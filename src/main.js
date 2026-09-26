@@ -6,6 +6,9 @@ import '@fontsource/baloo-2/700.css';
 import '@fontsource/baloo-2/800.css';
 import './styles.css';
 import { Game } from './Game.js';
+import { inject } from '@vercel/analytics';
+
+inject();
 
 const game = new Game(document.getElementById('game'));
 window.__game = game; // handy for debugging from the console
