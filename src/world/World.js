@@ -1,0 +1,152 @@
+import * as THREE from 'three';
+import { createMaterials, RAMP_SOFT } from './materials.js';
+import { Occupancy } from './occupancy.js';
+import { Sky } from './sky.js';
+import { PRESETS } from './palette.js';
+import { SignAtlas, registerSigns } from './signs.js';
+import { buildRoad } from '../track/roadMesh.js';
+import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
+import { buildMetro } from './metro.js';
+import { buildTemples } from './temples.js';
+import { buildBuildings } from './buildings.js';
+import { buildVegetation } from './vegetation.js';
+import { setAutoSelfLight } from '../vehicles/autoModel.js';
+
+const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+/**
+ * Owns everything static in the city plus the lighting rig.
+ * Built step by step so the loading bar can advance.
+ */
+export class World {
+  constructor(scene, track) {
+    this.scene = scene;
+    this.track = track;
+    this.animated = []; // objects with update(dt, t, camera)
+    this.time = 0;
+  }
+
+  async build(onProgress = () => {}) {
+    const { scene, track } = this;
+    this.occ = new Occupancy();
+    const add = (o) => o && scene.add(o);
+    const steps = [
+      ['Painting textures', () => (this.mats = createMaterials())],
+      ['Lighting the sky', () => this._buildSkyAndLights()],
+      ['Printing signboards', () => this._buildSigns()],
+      ['Laying the roads', () => {
+        this._buildGround();
+        add(buildRoad(track, this.mats, this.occ));
+      }],
+      ['Pouring the flyover', () => add(buildPropsPhase1(this))],
+      ['Running the metro', () => add(buildMetro(this))],
+      ['Blessing the temples', () => add(buildTemples(this))],
+      ['Building Cyber City', () => add(buildBuildings(this))],
+      ['Planting neem trees', () => add(buildVegetation(this))],
+      ['Switching on streetlights', () => add(buildPropsPhase2(this))],
+    ];
+    const timings = [];
+    for (let i = 0; i < steps.length; i++) {
+      onProgress(i / steps.length, steps[i][0]);
+      await tick();
+      const t0 = performance.now();
+      steps[i][1]();
+      timings.push(`${steps[i][0]}: ${Math.round(performance.now() - t0)}ms`);
+    }
+    if (import.meta.env?.DEV) console.info('[world build]', timings.join(' | '));
+    onProgress(1, 'Ready');
+  }
+
+  _buildSigns() {
+    const atlas = (this.atlas = new SignAtlas(4096));
+    registerSigns(atlas);
+    const tex = atlas.build();
+    this.signMats = {
+      neon: new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.45, color: new THREE.Color(2, 2, 2) }),
+      board: new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1, 1, 1) }),
+      toon: new THREE.MeshToonMaterial({ map: tex, gradientMap: RAMP_SOFT }),
+    };
+  }
+
+  _buildSkyAndLights() {
+    const scene = this.scene;
+    this.sky = new Sky(scene);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+    scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 3);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera;
+    sc.left = -75;
+    sc.right = 75;
+    sc.top = 75;
+    sc.bottom = -75;
+    sc.near = 1;
+    sc.far = 700;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.06;
+    scene.add(sun);
+    scene.add(sun.target);
+    this.sun = sun;
+    this.sunDir = new THREE.Vector3(-1, 0.3, 0).normalize();
+    scene.fog = new THREE.FogExp2(0xffffff, 0.0025);
+  }
+
+  _buildGround() {
+    const tex = this.mats.tex.ground;
+    tex.repeat.set(150, 150);
+    const mat = this.mats.ground;
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = 2;
+    mat.polygonOffsetUnits = 2;
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat);
+    g.rotation.x = -Math.PI / 2;
+    g.position.y = -0.1;
+    g.receiveShadow = true;
+    g.name = 'ground';
+    this.scene.add(g);
+  }
+
+  applyPreset(name) {
+    const p = PRESETS[name] || PRESETS.sunset;
+    this.preset = p;
+    this.presetName = name;
+    this.sky.applyPreset(p);
+    this.hemi.color.set(p.hemiSky);
+    this.hemi.groundColor.set(p.hemiGround);
+    this.hemi.intensity = p.hemiIntensity;
+    this.sun.color.set(p.sunLightColor);
+    this.sun.intensity = p.sunIntensity;
+    this.sunDir.set(...p.sunDir).normalize();
+    // keep the shadow-casting light reasonably high even for a low sun
+    this.lightDir = this.sunDir.clone();
+    this.lightDir.y = Math.max(this.lightDir.y, 0.32);
+    this.lightDir.normalize();
+    this.scene.fog.color.set(p.fogColor);
+    this.scene.fog.density = p.fogDensity;
+    const m = this.mats;
+    for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
+    m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
+    m.lightPool.opacity = 0.2 * p.lampGlow;
+    m.emissiveVC.color.setScalar(0.8 + 0.25 * p.neon);
+    this.signMats.neon.color.setScalar(1.3 + 0.6 * p.neon);
+    this.signMats.board.color.setScalar(0.85 + 0.2 * p.neon);
+    if (this.chevronMat) this.chevronMat.color.setScalar(1.4 + 0.5 * p.neon);
+    for (const gm of this.glowMaterials || []) gm.opacity = Math.min(1, 0.45 + 0.35 * p.lampGlow);
+    setAutoSelfLight(p.autoSelfLight ?? 0.06);
+  }
+
+  /** Keep the shadow frustum centred on the action, snapped to texels. */
+  update(dt, camera, focus) {
+    this.time += dt;
+    this.sky.update(dt, camera);
+    const sun = this.sun;
+    const target = focus || camera.position;
+    const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
+    const tx = Math.round(target.x / texel) * texel;
+    const tz = Math.round(target.z / texel) * texel;
+    sun.target.position.set(tx, 0, tz);
+    sun.position.set(tx + this.lightDir.x * 300, this.lightDir.y * 300, tz + this.lightDir.z * 300);
+    for (const a of this.animated) a.update(dt, this.time, camera);
+  }
+}

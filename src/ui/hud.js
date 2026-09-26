@@ -1,0 +1,261 @@
+import * as THREE from 'three';
+
+const $ = (id) => document.getElementById(id);
+export const ordinal = (n) => {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return s[(v - 20) % 10] || s[v] || s[0];
+};
+export function fmtTime(t) {
+  if (!isFinite(t)) return '--:--';
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
+}
+
+export class HUD {
+  constructor(track) {
+    this.track = track;
+    this.root = $('hud');
+    this.el = {
+      dots: $('progressDots'),
+      posNum: $('posNum'),
+      posSuffix: $('posSuffix'),
+      posOf: $('posOf'),
+      lap: $('lapNum'),
+      time: $('raceTime'),
+      best: $('bestTime'),
+      label: $('carLabel'),
+      clPos: $('clPos'),
+      clSpd: $('clSpd'),
+      nitroRing: $('nitroRing'),
+      nitroBtn: $('nitroBtn'),
+      gasBtn: $('gasBtn'),
+      brakeBtn: $('brakeBtn'),
+      countdown: $('countdown'),
+      toast: $('toast'),
+      wrong: $('wrongWay'),
+      minimap: $('minimap'),
+    };
+    this._v = new THREE.Vector3();
+    this._buildMinimap();
+    this.last = {};
+  }
+
+  show(on) {
+    this.root.classList.toggle('hidden', !on);
+  }
+
+  setupRace(vehicles, player, laps) {
+    this.vehicles = vehicles;
+    this.player = player;
+    this.laps = laps;
+    this.el.dots.innerHTML = '';
+    this.dotEls = new Map();
+    for (const v of vehicles) {
+      const d = document.createElement('div');
+      d.className = 'pdot' + (v === player ? ' me' : '');
+      if (v !== player) d.style.background = v.livery.body;
+      d.title = v.name;
+      this.el.dots.appendChild(d);
+      this.dotEls.set(v, d);
+    }
+    this.el.posOf.textContent = '/' + vehicles.length;
+    this.el.countdown.textContent = '';
+    this.el.countdown.className = 'countdown';
+    this.el.wrong.classList.add('hidden');
+    this.last = {};
+  }
+
+  countdown(text, go = false) {
+    const c = this.el.countdown;
+    c.textContent = text;
+    c.className = 'countdown';
+    void c.offsetWidth; // restart animation
+    c.className = 'countdown pop' + (go ? ' go' : '');
+  }
+
+  /** Comic onomatopoeia near a world position (horns, crashes). */
+  comic(text, worldPos, camera, width, height, color = '#ffd23f') {
+    const v = this._v.copy(worldPos);
+    v.project(camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) return;
+    const el = document.createElement('div');
+    el.className = 'comic';
+    el.textContent = text;
+    el.style.color = color;
+    el.style.left = `${(v.x * 0.5 + 0.5) * width}px`;
+    el.style.top = `${(-v.y * 0.5 + 0.5) * height}px`;
+    el.style.setProperty('--rot', `${(Math.random() - 0.5) * 24}deg`);
+    this.root.appendChild(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
+  toast(text, cls = '') {
+    const t = this.el.toast;
+    t.textContent = text;
+    t.className = 'toast';
+    void t.offsetWidth;
+    t.className = 'toast show ' + cls;
+  }
+
+  _set(key, el, value, prop = 'textContent') {
+    if (this.last[key] === value) return;
+    this.last[key] = value;
+    el[prop] = value;
+  }
+
+  update(dt, { race, camera, input, width, height, standings }) {
+    const p = this.player;
+    const L = this.track.length;
+    const total = this.laps * L;
+    // progress bar
+    for (const v of this.vehicles) {
+      const f = THREE.MathUtils.clamp(v.progress / total, 0, 1);
+      const el = this.dotEls.get(v);
+      const pct = (f * 100).toFixed(2) + '%';
+      if (el._pct !== pct) {
+        el.style.left = pct;
+        el._pct = pct;
+      }
+    }
+    const pos = standings.indexOf(p) + 1;
+    this._set('pos', this.el.posNum, String(pos));
+    this._set('suf', this.el.posSuffix, ordinal(pos));
+    this._set('lap', this.el.lap, `${Math.min(this.laps, p.lapsDone + 1)}/${this.laps}`);
+    this._set('time', this.el.time, fmtTime(race.time));
+    this._set('best', this.el.best, fmtTime(p.bestLap));
+
+    // floating label beside the auto (projected)
+    const v = this._v.copy(p.pos).add(new THREE.Vector3(0, 2.2, 0));
+    v.project(camera);
+    const visible = v.z < 1;
+    if (visible) {
+      const x = (v.x * 0.5 + 0.5) * width - 175;
+      const y = (-v.y * 0.5 + 0.5) * height - 60;
+      this.el.label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    }
+    this.el.label.style.opacity = visible ? '1' : '0';
+    this._set('clpos', this.el.clPos, String(pos));
+    this._set('clspd', this.el.clSpd, String(Math.round(Math.abs(p.speed) * 3.6)));
+
+    // nitro ring + buttons
+    const off = (276.46 * (1 - p.nitro)).toFixed(1);
+    this._set('nring', this.el.nitroRing.style, off, 'strokeDashoffset');
+    this.el.nitroBtn.classList.toggle('ready', p.nitro > 0.33 && !p.nitroActive);
+    this.el.nitroBtn.classList.toggle('empty', p.nitro < 0.01);
+    this.el.nitroBtn.classList.toggle('pressed', p.nitroActive);
+    this.el.gasBtn.classList.toggle('pressed', input.throttle > 0);
+    this.el.brakeBtn.classList.toggle('pressed', input.brake > 0);
+
+    this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
+    this._drawMinimap();
+  }
+
+  // ------------------------------------------------------------- minimap
+  _buildMinimap() {
+    const tr = this.track;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < tr.N; i++) {
+      minX = Math.min(minX, tr.x[i]);
+      maxX = Math.max(maxX, tr.x[i]);
+      minZ = Math.min(minZ, tr.z[i]);
+      maxZ = Math.max(maxZ, tr.z[i]);
+    }
+    const c = this.el.minimap;
+    // render at device resolution so the map stays crisp on Retina screens
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = c.height = Math.round(190 * dpr);
+    const S = c.width;
+    this.mapDpr = dpr;
+    const pad = 16 * dpr;
+    const scale = (S - pad * 2) / Math.max(maxX - minX, maxZ - minZ);
+    const ox = pad + (S - pad * 2 - (maxX - minX) * scale) / 2;
+    const oz = pad + (S - pad * 2 - (maxZ - minZ) * scale) / 2;
+    this.map = { toX: (x) => ox + (x - minX) * scale, toY: (z) => oz + (z - minZ) * scale };
+    const base = document.createElement('canvas');
+    base.width = S;
+    base.height = S;
+    const ctx = base.getContext('2d');
+    ctx.fillStyle = 'rgba(27,18,51,0.55)';
+    ctx.beginPath();
+    ctx.roundRect(0, 0, S, S, 22 * dpr);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,244,232,0.8)';
+    ctx.lineWidth = 3 * dpr;
+    ctx.stroke();
+    const path = (from, to, style, w) => {
+      ctx.strokeStyle = style;
+      ctx.lineWidth = w * dpr;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = from; i <= to; i++) {
+        const k = i % tr.N;
+        const x = this.map.toX(tr.x[k]);
+        const y = this.map.toY(tr.z[k]);
+        if (i === from) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    };
+    path(0, tr.N, '#1b1233', 11);
+    path(0, tr.N, '#fff4e8', 6);
+    // flyover in orange (drawn last so it sits "above" the crossing)
+    let f0 = -1;
+    let f1 = -1;
+    for (let i = 0; i < tr.N; i++) {
+      if (tr.y[i] > 0.3) {
+        if (f0 < 0) f0 = i;
+        f1 = i;
+      }
+    }
+    if (f0 >= 0) {
+      path(f0 - 2, f1 + 2, '#1b1233', 13);
+      path(f0 - 2, f1 + 2, '#ff8a3d', 7);
+    }
+    // start line
+    const sx = this.map.toX(tr.x[0]);
+    const sy = this.map.toY(tr.z[0]);
+    ctx.fillStyle = '#ff4f8b';
+    ctx.fillRect(sx - 2 * dpr, sy - 8 * dpr, 4 * dpr, 16 * dpr);
+    this.mapBase = base;
+  }
+
+  _drawMinimap() {
+    const c = this.el.minimap;
+    const ctx = c.getContext('2d');
+    const k = this.mapDpr;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(this.mapBase, 0, 0);
+    for (const v of this.vehicles) {
+      if (v === this.player) continue;
+      ctx.fillStyle = v.livery.body;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2 * k;
+      ctx.beginPath();
+      ctx.arc(this.map.toX(v.pos.x), this.map.toY(v.pos.z), 5 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    const p = this.player;
+    const x = this.map.toX(p.pos.x);
+    const y = this.map.toY(p.pos.z);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-p.heading + Math.PI);
+    ctx.scale(k, k);
+    ctx.fillStyle = '#ff3b4f';
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(7, 7);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-7, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}

@@ -1,0 +1,446 @@
+import * as THREE from 'three';
+import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
+import { mulberry32 } from './textures.js';
+import { addSignQuad } from './signs.js';
+import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
+
+const C = (h) => new THREE.Color(h);
+const METAL = C('#4a4a58');
+const CONCRETE = C('#cdbfb2');
+const WHITE = C('#ffffff');
+const CURB_TOP = 0.22;
+
+/** Soft additive point sprites for every light source (one draw call). */
+export function makeGlowPoints(positions, colors, size, texture) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const m = new THREE.PointsMaterial({
+    size,
+    map: texture,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true,
+    fog: true,
+  });
+  const p = new THREE.Points(g, m);
+  p.frustumCulled = false;
+  return p;
+}
+
+/**
+ * Phase 1 (before buildings): structures that must reserve space —
+ * flyover piers and roadside hoardings.
+ */
+export function buildPropsPhase1(world) {
+  const { track, occ, atlas } = world;
+  const cb = new ChunkedBuilder(200);
+  const fr = {};
+
+  // ---- flyover piers (hammerhead) under the bridge section
+  const cap = (() => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-1.6, 0);
+    shape.lineTo(1.6, 0);
+    shape.lineTo(6.8, 1.5);
+    shape.lineTo(-6.8, 1.5);
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, { depth: 2.4, bevelEnabled: false });
+    g.translate(0, 0, -1.2);
+    return g;
+  })();
+  const colGeo = new THREE.CylinderGeometry(1.1, 1.2, 1, 16);
+  let last = -1e9;
+  for (let s = 0; s < track.length; s += 2) {
+    const i = track.indexAt(s);
+    if (!track.elevated[i] || track.y[i] < RAMP_SOLID_BELOW + 0.3) continue;
+    if (s - last < 24) continue;
+    track.frameAt(s, fr);
+    // don't stand a pier on the road below (ignore the flyover itself)
+    let blocked = false;
+    for (let k = 0; k < track.N; k++) {
+      if (Math.abs(track.deltaS(s, k * track.ds)) < 60) continue;
+      const dx = fr.x - track.x[k];
+      const dz = fr.z - track.z[k];
+      if (dx * dx + dz * dz > 45 * 45) continue;
+      const t = dx * track.tx[k] + dz * track.tz[k];
+      if (Math.abs(t) > 1.6) continue;
+      const d = dx * -track.tz[k] + dz * track.tx[k];
+      const hw = CROSS.HW + CROSS.CURB + 1.4;
+      if (Math.abs(d) < hw || (track.divided[k] && d > CROSS.oppStart - 1.4 && d < CROSS.oppEnd + 1.4)) blocked = true;
+    }
+    if (blocked) continue;
+    last = s;
+    const deckBottom = track.y[i] - 1.4;
+    const colH = deckBottom - 1.5;
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(fr.x, colH / 2, fr.z), new THREE.Quaternion(), new THREE.Vector3(1, colH, 1));
+    cb.get(fr.x, fr.z, 'plain').addGeometry(colGeo, m, CONCRETE);
+    const mc = new THREE.Matrix4().compose(new THREE.Vector3(fr.x, colH, fr.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), fr.heading), new THREE.Vector3(1, 1, 1));
+    cb.get(fr.x, fr.z, 'plain').addGeometry(cap, mc, CONCRETE);
+  }
+  // "CYBER CITY FLYOVER" lettering on the bridge fascia over the start straight
+  {
+    const sCross = track.cpS[19] + (track.cpS[20] - track.cpS[19]) * 0.5;
+    track.frameAt(sCross, fr);
+    const item = atlas.get('banner_flyover');
+    for (const side of [-1, 1]) {
+      const d = side * (CROSS.parapetOuter + 0.08);
+      const x = fr.x + fr.rx * d;
+      const z = fr.z + fr.rz * d;
+      const ry = Math.atan2(fr.rx * side, fr.rz * side);
+      addSignQuad(cb.get(x, z, 'signNeon'), item, x, track.y[track.indexAt(sCross)] - 0.2, z, 15, 15 / item.aspect, ry);
+    }
+  }
+
+  // ---- unipole hoardings (reserve space before buildings)
+  const hoardings = [
+    { cp: 1, off: 20, side: -1, key: 'bb_autorush' },
+    { cp: 3, off: 30, side: 1, key: 'bb_realestate' },
+    { cp: 7, off: 40, side: -1, key: 'bb_bollywood' },
+    { cp: 12, off: 10, side: -1, key: 'bb_samosa' },
+    { cp: 17, off: 20, side: -1, key: 'bb_namaste' },
+    { cp: 24, off: 5, side: -1, key: 'bb_chai' },
+    { cp: 31, off: 10, side: 1, key: 'bb_realestate' },
+    { cp: 21, off: 20, side: 1, key: 'bb_autorush' },
+  ];
+  for (const h of hoardings) {
+    const s = track.cpS[h.cp] + h.off;
+    const i = track.indexAt(s);
+    track.frameAt(s, fr);
+    const base = h.side > 0 && track.divided[i] ? CROSS.farWalkEnd : CROSS.walkEnd;
+    const d = h.side * (Math.max(base, track.elevated[i] ? 12 : 0) + 5);
+    const x = fr.x + fr.rx * d;
+    const z = fr.z + fr.rz * d;
+    if (!occ.rectFree(x, z, 14, 4, fr.heading, 0)) continue;
+    // face oncoming traffic, angled toward the road
+    const ry = fr.heading + Math.PI - h.side * 0.45;
+    const poleH = track.y[i] + 11;
+    cb.get(x, z, 'plain').box(x, poleH / 2, z, 0.9, poleH, 0.9, ry, C('#5a5a66'));
+    cb.get(x, z, 'plain').box(x, poleH + 3.2, z, 13.4, 7.0, 0.5, ry, C('#2a2433'));
+    const item = atlas.get(h.key);
+    const ox = x + Math.sin(ry) * 0.3;
+    const oz = z + Math.cos(ry) * 0.3;
+    addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, poleH + 3.2, oz, 12.8, 6.4, ry);
+    // spot lights under the board
+    cb.get(ox, oz, 'emissive').box(ox, poleH - 0.3, oz, 11, 0.15, 0.3, ry, C('#fff2d0').multiplyScalar(2));
+    occ.markRect(x, z, 16, 6, fr.heading, 3);
+  }
+
+  const group = new THREE.Group();
+  group.name = 'props1';
+  cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board, signNeon: world.signMats.neon, emissive: world.mats.emissiveVC }, new Set(['plain']));
+  return group;
+}
+
+/**
+ * Phase 2 (after buildings): lamps, chevrons, gantries, road signs,
+ * bazaar wires and fairy lights, and all the light glows.
+ */
+export function buildPropsPhase2(world) {
+  const { track, occ, atlas, mats } = world;
+  const cb = new ChunkedBuilder(200);
+  const rnd = mulberry32(555);
+  const fr = {};
+  const glowPos = [];
+  const glowCol = [];
+  const pools = new GeoBuilder();
+  const lampCol = C('#ffd28a');
+  const addGlow = (x, y, z, c = lampCol) => {
+    glowPos.push(x, y, z);
+    glowCol.push(c.r, c.g, c.b);
+  };
+  const addPool = (x, y, z, r = 5.5) => {
+    pools.quad([x - r, y, z + r], [x + r, y, z + r], [x + r, y, z - r], [x - r, y, z - r], [0, 0, 1, 0, 1, 1, 0, 1], WHITE, [0, 1, 0]);
+  };
+  const metroS0 = track.cpS[track.layout.metro.from[0]] + track.layout.metro.from[1] - 8;
+  const metroS1 = track.cpS[track.layout.metro.to[0]] + track.layout.metro.to[1] + 8;
+
+  // ------------------------------------------------------- street lamps
+  const lamp = (px, pz, baseY, armDir, armLen, h, ry) => {
+    cb.get(px, pz, 'plain').box(px, baseY + h / 2, pz, 0.26, h, 0.26, ry, METAL);
+    const ax = px + armDir[0] * armLen * 0.5;
+    const az = pz + armDir[1] * armLen * 0.5;
+    const armRy = Math.atan2(armDir[0], armDir[1]);
+    cb.get(ax, az, 'plain').box(ax, baseY + h - 0.1, az, 0.14, 0.14, armLen, armRy, METAL);
+    const lx = px + armDir[0] * armLen;
+    const lz = pz + armDir[1] * armLen;
+    cb.get(lx, lz, 'lamp').box(lx, baseY + h - 0.3, lz, 0.45, 0.16, 0.9, armRy, WHITE);
+    addGlow(lx, baseY + h - 0.45, lz);
+    addPool(lx, baseY + 0.03, lz);
+  };
+  for (let s = 4; s < track.length; s += 32) {
+    const i = track.indexAt(s);
+    track.frameAt(s, fr);
+    const y = track.y[i];
+    const zone = track.zones[track.zoneIndex[i]].name;
+    const P = (d) => [fr.x + fr.rx * d, fr.z + fr.rz * d];
+    if (track.elevated[i]) {
+      // lamps on the parapets, staggered
+      const side = Math.round(s / 32) % 2 ? 1 : -1;
+      const [px, pz] = P(side * (CROSS.HW + 0.5));
+      lamp(px, pz, y + 1.0, [-side * fr.rx, -side * fr.rz], 2.2, 8.5, fr.heading);
+      continue;
+    }
+    if (zone === 'bazaar') continue; // handled by electric poles below
+    const [lx, lz] = P(-(CROSS.walkEnd - 0.6));
+    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], 2.6, 9, fr.heading);
+    const underMetro = track.inRange(s, metroS0, metroS1);
+    if (track.divided[i] && !underMetro) {
+      // double-arm pole in the median
+      const [mx, mz] = P(CROSS.medianCentre);
+      cb.get(mx, mz, 'plain').box(mx, 5.2, mz, 0.3, 10, 0.3, fr.heading, METAL);
+      for (const sd of [-1, 1]) {
+        const ax = mx + fr.rx * sd * 1.4;
+        const az = mz + fr.rz * sd * 1.4;
+        cb.get(ax, az, 'plain').box(ax, 10.1, az, 2.8, 0.14, 0.14, fr.heading, METAL);
+        const hx = mx + fr.rx * sd * 2.7;
+        const hz = mz + fr.rz * sd * 2.7;
+        cb.get(hx, hz, 'lamp').box(hx, 9.9, hz, 0.9, 0.16, 0.45, fr.heading, WHITE);
+        addGlow(hx, 9.75, hz);
+        addPool(hx, 0.03, hz);
+      }
+    } else if (track.divided[i]) {
+      const [fx, fz] = P(CROSS.farWalkEnd - 0.6);
+      if (occ.get(fx, fz) < 3) lamp(fx, fz, 0.22, [-fr.rx, -fr.rz], 2.6, 9, fr.heading);
+    } else {
+      const [rx2, rz2] = P(CROSS.walkEnd - 0.6);
+      if (occ.get(rx2, rz2) < 3 && Math.round(s / 32) % 2) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 2.6, 9, fr.heading);
+    }
+  }
+  // lamps under the metro viaduct soffit (the road underneath glows)
+  if (world.metroPath) {
+    const P = new THREE.Vector3();
+    for (let u = 12; u < world.metroPath.length; u += 30) {
+      world.metroPath.at(u, P);
+      if (Math.abs(P.x) > 700 || Math.abs(P.z) > 700) continue;
+      addGlow(P.x, 10.1, P.z, C('#bfe0ff'));
+    }
+  }
+
+  // ------------------------------------------------ neon chevron boards
+  let acc = 0;
+  for (let s = 0; s < track.length; s += 1) {
+    const i = track.indexAt(s);
+    const k = track.curv[i];
+    if (Math.abs(k) < 1 / 70) {
+      acc = 0;
+      continue;
+    }
+    acc += 1;
+    if (acc % 5 !== 1) continue; // one board every 5 m
+    track.frameAt(s, fr);
+    const outer = k > 0 ? 1 : -1; // left bend -> boards on the right edge
+    const y = track.y[i];
+    const elev = track.elevated[i];
+    const d = outer * (CROSS.HW + (elev ? 0.45 : 1.2));
+    const x = fr.x + fr.rx * d;
+    const z = fr.z + fr.rz * d;
+    // face the road
+    const ry = Math.atan2(-outer * fr.rx, -outer * fr.rz);
+    const zone = track.zones[track.zoneIndex[i]].name;
+    const item = atlas.get(zone === 'bazaar' ? 'chevron_y' : 'chevron');
+    const base = y + (elev ? 1.05 : CURB_TOP);
+    cb.get(x, z, 'plain').box(x, base + 0.35, z, 0.1, 0.7, 0.1, ry, METAL);
+    // flip arrows for left bends so they always point the way the road goes
+    const uv = outer > 0 ? { uv: [item.uv[2], item.uv[1], item.uv[0], item.uv[3]] } : item;
+    addSignQuad(cb.get(x, z, 'chevron'), uv, x, base + 1.25, z, 3.4, 1.1, ry);
+  }
+
+  // ------------------------------------------------ start / finish gantry
+  {
+    track.frameAt(1.5, fr);
+    const posts = [-(CROSS.walkEnd - 1.2), CROSS.medianCentre];
+    for (const d of posts) {
+      const x = fr.x + fr.rx * d;
+      const z = fr.z + fr.rz * d;
+      cb.get(x, z, 'plain').box(x, 4.2, z, 1.0, 8.4, 1.0, fr.heading, C('#f4f1ea'));
+      cb.get(x, z, 'plain').box(x, 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
+    }
+    const mid = (posts[0] + posts[1]) / 2;
+    const width = posts[1] - posts[0] + 1.6;
+    const x = fr.x + fr.rx * mid;
+    const z = fr.z + fr.rz * mid;
+    cb.get(x, z, 'plain').box(x, 7.8, z, width, 1.8, 0.9, fr.heading, C('#1b1233'));
+    const item = atlas.get('banner_start');
+    for (const f of [-1, 1]) {
+      const ox = x + fr.tx * f * 0.47;
+      const oz = z + fr.tz * f * 0.47;
+      addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, 7.8, oz, width - 0.4, (width - 0.4) / item.aspect, fr.heading + (f < 0 ? Math.PI : 0));
+    }
+    for (let k = 0; k < 12; k++) {
+      const d = posts[0] + ((k + 0.5) / 12) * (posts[1] - posts[0]);
+      const bx = fr.x + fr.rx * d - fr.tx * 0.5;
+      const bz = fr.z + fr.rz * d - fr.tz * 0.5;
+      cb.get(bx, bz, 'lamp').box(bx, 6.75, bz, 0.25, 0.25, 0.25, 0, WHITE);
+      addGlow(bx, 6.75, bz, C('#ffeecc'));
+    }
+  }
+
+  // ------------------------------------------------- direction gantries
+  const gantries = [
+    { cp: 3, off: -40, signs: ['rs_cyber', 'rs_nh48'] },
+    { cp: 8, off: 0, signs: ['rs_sikanderpur'] },
+    { cp: 12, off: 0, signs: ['rs_mg'] },
+    { cp: 19, off: -25, signs: ['rs_flyover', 'rs_nh48'] },
+    { cp: 25, off: 20, signs: ['rs_sadar'] },
+  ];
+  for (const g of gantries) {
+    const s = track.cpS[g.cp] + g.off;
+    const i = track.indexAt(s);
+    track.frameAt(s, fr);
+    const y = track.y[i];
+    const elev = track.elevated[i];
+    const dL = elev ? -(CROSS.HW + 0.4) : -(CROSS.walkEnd - 1.2);
+    const dR = elev ? CROSS.HW + 0.4 : track.divided[i] ? CROSS.medianCentre : CROSS.walkEnd - 1.2;
+    const base = y + (elev ? 1.0 : 0.22);
+    for (const d of [dL, dR]) {
+      const x = fr.x + fr.rx * d;
+      const z = fr.z + fr.rz * d;
+      cb.get(x, z, 'plain').box(x, base + 3.8, z, 0.45, 7.6, 0.45, fr.heading, C('#9aa0aa'));
+    }
+    const mid = (dL + dR) / 2;
+    const width = dR - dL;
+    const mx = fr.x + fr.rx * mid;
+    const mz = fr.z + fr.rz * mid;
+    cb.get(mx, mz, 'plain').box(mx, base + 7.4, mz, width, 0.5, 0.5, fr.heading, C('#9aa0aa'));
+    const n = g.signs.length;
+    g.signs.forEach((key, k) => {
+      const item = atlas.get(key);
+      const w = n > 1 ? Math.min(6.4, width / n - 0.5) : 6.8;
+      const d = mid + (k - (n - 1) / 2) * (width / n);
+      const x = fr.x + fr.rx * d - fr.tx * 0.3;
+      const z = fr.z + fr.rz * d - fr.tz * 0.3;
+      addSignQuad(cb.get(x, z, 'signToon'), item, x, base + 5.4, z, w, w / item.aspect, fr.heading + Math.PI, null, true);
+    });
+  }
+
+  // --------------------------------------- safety slogans + speed limits
+  const boards = [
+    { cp: 1, off: -30, key: 'sl_speed' },
+    { cp: 6, off: 20, key: 'sl_lane' },
+    { cp: 14, off: -10, key: 'sl_horn' },
+    { cp: 24, off: 20, key: 'sl_slow' },
+    { cp: 30, off: 15, key: 'sl_speed' },
+  ];
+  for (const b of boards) {
+    const s = track.cpS[b.cp] + b.off;
+    track.frameAt(s, fr);
+    const d = -(CROSS.walkEnd - 0.8);
+    const x = fr.x + fr.rx * d;
+    const z = fr.z + fr.rz * d;
+    if (occ.get(x, z) >= 3) continue;
+    const ry = fr.heading + Math.PI - 0.5;
+    for (const o of [-1.4, 1.4]) cb.get(x + Math.cos(ry) * o, z - Math.sin(ry) * o, 'plain').box(x + Math.cos(ry) * o, 1.2, z - Math.sin(ry) * o, 0.1, 2.4, 0.1, ry, METAL);
+    addSignQuad(cb.get(x, z, 'signToon'), atlas.get(b.key), x, 2.5, z, 3.6, 0.75, ry, null, true);
+  }
+  for (const [cp, off] of [[4, -20], [10, -30], [15, -25], [22, 10], [28, -10], [32, -15]]) {
+    const s = track.cpS[cp] + off;
+    track.frameAt(s, fr);
+    const d = -(CROSS.walkEnd - 0.5);
+    const x = fr.x + fr.rx * d;
+    const z = fr.z + fr.rz * d;
+    if (occ.get(x, z) >= 3 || track.elevated[track.indexAt(s)]) continue;
+    const ry = fr.heading + Math.PI - 0.35;
+    cb.get(x, z, 'plain').box(x, 1.4, z, 0.1, 2.8, 0.1, ry, METAL);
+    addSignQuad(cb.get(x, z, 'signToon'), atlas.get('speed40'), x, 3.1, z, 0.95, 0.95, ry, null, true);
+  }
+
+  // ----------------------------- bazaar: electric poles, wires, fairy lights
+  const wirePts = [];
+  const fairyPos = [];
+  const fairyCol = [];
+  const bulbColors = ['#ffcf6b', '#ff7a3d', '#ff4fb0', '#7ff3ff', '#b9ff5a'].map(C);
+  const bz = track.zones.find((z) => z.name === 'bazaar');
+  let bLen = bz.s1 - bz.s0;
+  if (bLen < 0) bLen += track.length;
+  const poles = { '-1': [], 1: [] };
+  let n = 0;
+  for (let s = 4; s < bLen - 4; s += 24, n++) {
+    const sAbs = bz.s0 + s;
+    track.frameAt(sAbs, fr);
+    for (const side of [-1, 1]) {
+      const d = side * (CROSS.walkEnd - 0.5);
+      const x = fr.x + fr.rx * d;
+      const z = fr.z + fr.rz * d;
+      cb.get(x, z, 'plain').box(x, 4.4, z, 0.3, 8.8, 0.3, fr.heading, C('#9a9a9a'));
+      cb.get(x, z, 'plain').box(x, 8.2, z, 1.8, 0.12, 0.12, fr.heading, C('#6a6a6a'));
+      // transformer box on some poles
+      if ((n + (side > 0 ? 1 : 0)) % 3 === 0) cb.get(x, z, 'plain').box(x - fr.rx * side * 0.4, 5.2, z - fr.rz * side * 0.4, 0.7, 1.0, 0.5, fr.heading, C('#5a6a5a'));
+      poles[side].push(new THREE.Vector3(x, 8.2, z));
+      // lamp bracket towards the road
+      if ((n + (side > 0 ? 0 : 1)) % 2 === 0) lamp(x, z, 0, [-side * fr.rx, -side * fr.rz], 1.4, 7.2, fr.heading);
+    }
+    // cross-road wires & fairy lights
+    const a = poles[-1][poles[-1].length - 1];
+    const b = poles[1][poles[1].length - 1];
+    if (n % 2 === 0) sagWire(wirePts, a, b, 1.2);
+    if (n % 2 === 1) {
+      const pts = catenary(a.clone().setY(7.6), b.clone().setY(7.6), 1.6, 22);
+      pts.forEach((p, k) => {
+        if (k === 0 || k === pts.length - 1) return;
+        fairyPos.push(p.x, p.y - 0.1, p.z);
+        const c = bulbColors[(k + n) % bulbColors.length];
+        fairyCol.push(c.r, c.g, c.b);
+      });
+      for (let k = 0; k < pts.length - 1; k++) wirePts.push(pts[k], pts[k + 1]);
+    }
+  }
+  // wires along each side of the street
+  for (const side of [-1, 1]) {
+    const list = poles[side];
+    for (let k = 0; k < list.length - 1; k++) {
+      for (const dy of [0, -0.45, -0.9]) sagWire(wirePts, list[k].clone().setY(list[k].y + dy), list[k + 1].clone().setY(list[k + 1].y + dy), 0.9 + rnd() * 0.6);
+    }
+  }
+  const wireGeo = new THREE.BufferGeometry().setFromPoints(wirePts);
+  const wires = new THREE.LineSegments(wireGeo, new THREE.LineBasicMaterial({ color: 0x1a1620 }));
+
+  // --------------------------------------------------------------- meshes
+  const group = new THREE.Group();
+  group.name = 'props2';
+  const chevronMat = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1, 1, 1).multiplyScalar(1.9) });
+  world.chevronMat = chevronMat;
+  cb.build(group, {
+    plain: mats.plain,
+    lamp: mats.lamp,
+    chevron: chevronMat,
+    signBoard: world.signMats.board,
+    signToon: world.signMats.toon,
+  }, new Set(['plain']));
+  group.add(wires);
+  const poolMesh = pools.toMesh(mats.lightPool, { receiveShadow: false });
+  poolMesh.renderOrder = 2;
+  group.add(poolMesh);
+  group.add(makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow));
+  if (fairyPos.length) group.add(makeGlowPoints(fairyPos, fairyCol, 0.55, mats.tex.glow));
+  if (world.diyas?.length) {
+    const dp = [];
+    const dc = [];
+    const orange = C('#ffb347');
+    for (const p of world.diyas) {
+      dp.push(p.x, p.y, p.z);
+      dc.push(orange.r, orange.g, orange.b);
+    }
+    group.add(makeGlowPoints(dp, dc, 0.8, mats.tex.glow));
+  }
+  world.glowMaterials = group.children.filter((c) => c.isPoints).map((p) => p.material);
+  return group;
+}
+
+function catenary(a, b, sag, n) {
+  const pts = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n;
+    const p = new THREE.Vector3().lerpVectors(a, b, t);
+    p.y -= sag * 4 * t * (1 - t);
+    pts.push(p);
+  }
+  return pts;
+}
+
+function sagWire(out, a, b, sag) {
+  const pts = catenary(a, b, sag, 8);
+  for (let k = 0; k < pts.length - 1; k++) out.push(pts[k], pts[k + 1]);
+}

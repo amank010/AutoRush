@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#1b1233" />
+    <title>Auto Rush — Gurugram Grand Prix</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body>
+    <canvas id="game" tabindex="0"></canvas>
+
+    <!-- Loading -->
+    <div id="loading" class="screen">
+      <div class="logo">
+        <div class="logo-top">AUTO</div>
+        <div class="logo-main">RUSH</div>
+        <div class="logo-sub">GURUGRAM GRAND PRIX</div>
+      </div>
+      <div class="load-bar"><div class="load-fill" id="loadFill"></div></div>
+      <div class="load-text" id="loadText">Starting the engine…</div>
+    </div>
+
+    <!-- Main menu -->
+    <div id="menu" class="screen hidden">
+      <div class="menu-panel">
+        <div class="logo small">
+          <div class="logo-top">AUTO</div>
+          <div class="logo-main">RUSH</div>
+          <div class="logo-sub">GURUGRAM GRAND PRIX</div>
+        </div>
+
+        <div class="garage">
+          <button class="arrow" id="prevAuto" aria-label="Previous auto">‹</button>
+          <div class="auto-card">
+            <div class="auto-name" id="autoName">Dilli Classic</div>
+            <div class="auto-tag" id="autoTag">The green-yellow CNG legend</div>
+            <div class="stats" id="autoStats"></div>
+          </div>
+          <button class="arrow" id="nextAuto" aria-label="Next auto">›</button>
+        </div>
+
+        <div class="options">
+          <div class="opt">
+            <span class="opt-label">Laps</span>
+            <div class="seg" data-opt="laps">
+              <button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="opt-label">Rivals</span>
+            <div class="seg" data-opt="difficulty">
+              <button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="opt-label">Time</span>
+            <div class="seg" data-opt="time">
+              <button data-v="sunset">Sunset</button><button data-v="night">Night</button>
+            </div>
+          </div>
+        </div>
+
+        <button class="big-btn" id="startBtn">START RACE <span class="hi">चलो!</span></button>
+        <div class="best" id="bestLap"></div>
+      </div>
+
+      <div class="controls-card">
+        <div class="ctl"><kbd>↑</kbd><span>Accelerate</span></div>
+        <div class="ctl"><kbd>↓</kbd><span>Brake / Reverse</span></div>
+        <div class="ctl"><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
+        <div class="ctl"><kbd>Space</kbd><span>Nitro (collect N₂O on the road)</span></div>
+        <div class="ctl"><kbd>H</kbd><span>Horn — pom pom!</span></div>
+        <div class="ctl"><kbd>C</kbd><span>Camera</span> <kbd>P</kbd><span>Pause</span> <kbd>M</kbd><span>Mute</span></div>
+      </div>
+    </div>
+
+    <!-- In-race HUD -->
+    <div id="hud" class="hidden">
+      <div class="progress">
+        <div class="progress-line"></div>
+        <div class="progress-cap start"></div>
+        <div class="progress-cap end"></div>
+        <div class="progress-dots" id="progressDots"></div>
+      </div>
+      <button class="pause-btn" id="pauseBtn" aria-label="Pause"><i></i><i></i></button>
+
+      <div class="race-info">
+        <div class="ri-pos"><span id="posNum">1</span><small id="posSuffix">st</small><em id="posOf">/8</em></div>
+        <div class="ri-row"><span class="ri-label">LAP</span><span id="lapNum">1/3</span></div>
+        <div class="ri-row"><span class="ri-label">TIME</span><span id="raceTime">0:00.00</span></div>
+        <div class="ri-row dim"><span class="ri-label">BEST</span><span id="bestTime">--:--</span></div>
+      </div>
+
+      <canvas id="minimap" width="190" height="190"></canvas>
+
+      <div id="carLabel" class="car-label">
+        <div class="cl-pos" id="clPos">5</div>
+        <div class="cl-spd"><span id="clSpd">0</span><small>km/h</small></div>
+      </div>
+
+      <div class="hud-btn nitro" id="nitroBtn">
+        <svg viewBox="0 0 100 100" class="ring"><circle cx="50" cy="50" r="44" class="ring-bg" /><circle cx="50" cy="50" r="44" class="ring-fill" id="nitroRing" /></svg>
+        <div class="nitro-icon"><span>N<sub>2</sub>O</span></div>
+        <div class="key-hint">SPACE</div>
+      </div>
+      <div class="hud-btn brake" id="brakeBtn"><div class="chev down"></div><div class="key-hint">↓</div></div>
+      <div class="hud-btn gas" id="gasBtn"><div class="chev up"></div><div class="key-hint">↑</div></div>
+      <div class="steer-zone left" id="steerL"></div>
+      <div class="steer-zone right" id="steerR"></div>
+
+      <div id="countdown" class="countdown"></div>
+      <div id="toast" class="toast"></div>
+      <div id="wrongWay" class="wrong-way hidden">WRONG WAY!</div>
+    </div>
+
+    <!-- Pause -->
+    <div id="pause" class="screen hidden">
+      <div class="panel">
+        <h2>PAUSED</h2>
+        <button class="big-btn" id="resumeBtn">RESUME</button>
+        <button class="btn" id="restartBtn">Restart race</button>
+        <button class="btn" id="quitBtn">Main menu</button>
+      </div>
+    </div>
+
+    <!-- Results -->
+    <div id="results" class="screen hidden">
+      <div class="panel wide">
+        <h2 id="resultTitle">FINISHED!</h2>
+        <div class="result-sub" id="resultSub"></div>
+        <table class="results-table" id="resultsTable"></table>
+        <div class="row">
+          <button class="big-btn" id="againBtn">RACE AGAIN</button>
+          <button class="btn" id="menuBtn">Main menu</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

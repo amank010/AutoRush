@@ -1,0 +1,21 @@
+{
+  "name": "auto-rush-gurugram",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Auto Rush: Gurugram Grand Prix — a browser auto-rickshaw racing game built with Three.js",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "@fontsource/baloo-2": "^5.3.0",
+    "@fontsource/bangers": "^5.3.0",
+    "@fontsource/teko": "^5.3.0",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "vite": "^8.3.1"
+  }
+}

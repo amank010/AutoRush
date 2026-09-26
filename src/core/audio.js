@@ -1,0 +1,395 @@
+/**
+ * Procedural audio (no sample files): auto-rickshaw engines, horn, nitro,
+ * impacts, UI sounds, city ambience and a light dhol + bass race loop.
+ */
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.ready = false;
+    try {
+      this.muted = localStorage.getItem('autorush.muted') === '1';
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  /** Must be called from a user gesture. */
+  init() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = (this.ctx = new AC());
+    this.comp = ctx.createDynamicsCompressor();
+    this.comp.threshold.value = -14;
+    this.comp.ratio.value = 4;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.connect(this.comp).connect(ctx.destination);
+    this.sfx = this._bus(0.9);
+    this.engines = this._bus(0.55);
+    this.music = this._bus(0.28);
+    this.ambient = this._bus(0.35);
+
+    const len = ctx.sampleRate * 2;
+    this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+
+    this.player = new EngineVoice(this, 1.0, false);
+    this.aiVoices = [new EngineVoice(this, 0.5, true), new EngineVoice(this, 0.5, true)];
+    this.gear = 0;
+    this.rpm = 0.1;
+
+    // continuous layers
+    this.nitroHiss = this._loopNoise('bandpass', 2400, 0.8, this.sfx);
+    this.scrapeNoise = this._loopNoise('bandpass', 3200, 2.5, this.sfx);
+    this.cityHum = this._loopNoise('lowpass', 380, 0.7, this.ambient);
+    this.cityHum.gain.gain.value = 0.25;
+    this.windNoise = this._loopNoise('highpass', 800, 0.5, this.sfx);
+    this.honkTimer = 2;
+    this.musicOn = false;
+    this.ready = true;
+  }
+
+  _bus(v) {
+    const g = this.ctx.createGain();
+    g.gain.value = v;
+    g.connect(this.master);
+    return g;
+  }
+
+  _loopNoise(type, freq, q, bus) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(f).connect(g).connect(bus);
+    src.start();
+    return { src, filter: f, gain: g };
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    try {
+      localStorage.setItem('autorush.muted', m ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
+  }
+
+  get now() {
+    return this.ctx.currentTime;
+  }
+
+  // ---------------------------------------------------------------- engine
+  /** speed (m/s), throttle 0..1, nitro bool, revOnly = countdown revving */
+  updatePlayer(dt, speed, throttle, nitro, revOnly = false) {
+    if (!this.ready) return;
+    const tops = [8, 15, 23, 32, 60];
+    let g = this.gear;
+    if (speed > tops[g] * 0.97 && g < tops.length - 1) g++;
+    if (g > 0 && speed < tops[g - 1] * 0.72) g--;
+    this.gear = g;
+    const lo = g === 0 ? 0 : tops[g - 1] * 0.62;
+    let target = Math.max(0.1, Math.min(1, (speed - lo) / (tops[g] - lo)));
+    if (revOnly) target = throttle ? 0.55 + Math.sin(performance.now() * 0.02) * 0.05 : 0.1;
+    if (!throttle && !revOnly) target *= 0.85;
+    this.rpm += (target - this.rpm) * Math.min(1, dt * (throttle ? 7 : 3));
+    this.player.set(this.rpm + (nitro ? 0.12 : 0), throttle || nitro ? 1 : 0.25, 1);
+    // wind rises with speed
+    this.windNoise.gain.gain.setTargetAtTime(Math.min(0.22, (speed / 45) ** 2 * 0.25), this.now, 0.1);
+  }
+
+  updateAI(slot, rpm, load, volume, pan) {
+    if (!this.ready) return;
+    this.aiVoices[slot].set(rpm, load, volume, pan);
+  }
+
+  setNitro(on) {
+    if (!this.ready) return;
+    this.nitroHiss.gain.gain.setTargetAtTime(on ? 0.35 : 0, this.now, on ? 0.05 : 0.2);
+  }
+
+  setScrape(level) {
+    if (!this.ready) return;
+    this.scrapeNoise.gain.gain.setTargetAtTime(Math.min(0.5, level), this.now, 0.03);
+  }
+
+  silenceEngines() {
+    if (!this.ready) return;
+    this.player.set(0.1, 0, 0);
+    for (const v of this.aiVoices) v.set(0.1, 0, 0, 0);
+    this.setNitro(false);
+    this.setScrape(0);
+    this.windNoise.gain.gain.setTargetAtTime(0, this.now, 0.1);
+  }
+
+  // --------------------------------------------------------------- one-shots
+  _tone(freq, type, t0, dur, vol, bus = this.sfx, freqEnd = null) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+    o.connect(g).connect(bus);
+    o.start(t0);
+    o.stop(t0 + dur + 0.05);
+    return { o, g };
+  }
+
+  _noiseBurst(t0, dur, vol, type, freq, q = 1, bus = this.sfx) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+    src.connect(f).connect(g).connect(bus);
+    src.start(t0, Math.random());
+    src.stop(t0 + dur + 0.05);
+    return { src, f, g };
+  }
+
+  /** The classic nasal two-tone auto horn: "paa-paa!" */
+  horn(volume = 1, pan = 0, pitch = 1) {
+    if (!this.ready) return;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0.28 * volume;
+    const p = ctx.createStereoPanner();
+    p.pan.value = pan;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1400 * pitch;
+    bp.Q.value = 1.2;
+    bp.connect(out).connect(p).connect(this.sfx);
+    const t = this.now;
+    for (const [start, dur] of [[0, 0.16], [0.24, 0.2]]) {
+      for (const f of [440 * pitch, 556 * pitch]) {
+        const o = ctx.createOscillator();
+        o.type = 'square';
+        o.frequency.value = f;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t + start);
+        g.gain.linearRampToValueAtTime(0.5, t + start + 0.015);
+        g.gain.setValueAtTime(0.5, t + start + dur - 0.03);
+        g.gain.linearRampToValueAtTime(0, t + start + dur);
+        o.connect(g).connect(bp);
+        o.start(t + start);
+        o.stop(t + start + dur + 0.02);
+      }
+    }
+  }
+
+  nitroBurst() {
+    if (!this.ready) return;
+    const t = this.now;
+    const n = this._noiseBurst(t, 0.7, 0.5, 'bandpass', 500, 1.5);
+    n.f.frequency.exponentialRampToValueAtTime(4000, t + 0.5);
+    this._tone(90, 'sine', t, 0.5, 0.5, this.sfx, 45);
+  }
+
+  pickup() {
+    if (!this.ready) return;
+    const t = this.now;
+    [880, 1175, 1568, 2093].forEach((f, i) => this._tone(f, 'triangle', t + i * 0.055, 0.22, 0.22));
+  }
+
+  hit(strength = 5) {
+    if (!this.ready) return;
+    const t = this.now;
+    const v = Math.min(1, strength / 12);
+    this._noiseBurst(t, 0.25, 0.6 * v + 0.1, 'lowpass', 900, 0.7);
+    this._tone(110, 'sine', t, 0.3, 0.6 * v + 0.1, this.sfx, 50);
+    this._noiseBurst(t, 0.12, 0.25 * v, 'highpass', 3500, 0.7);
+  }
+
+  beep(go = false) {
+    if (!this.ready) return;
+    const t = this.now;
+    this._tone(go ? 1320 : 660, 'square', t, go ? 0.6 : 0.18, 0.18);
+    this._tone(go ? 1320 : 660, 'sine', t, go ? 0.6 : 0.18, 0.2);
+  }
+
+  lap() {
+    if (!this.ready) return;
+    const t = this.now;
+    [784, 1047].forEach((f, i) => this._tone(f, 'triangle', t + i * 0.12, 0.35, 0.25));
+  }
+
+  fanfare(win) {
+    if (!this.ready) return;
+    const t = this.now;
+    const notes = win ? [523, 659, 784, 1047, 784, 1047] : [523, 622, 784, 698];
+    notes.forEach((f, i) => {
+      this._tone(f, 'square', t + i * 0.13, 0.3, 0.12);
+      this._tone(f / 2, 'triangle', t + i * 0.13, 0.3, 0.18);
+    });
+  }
+
+  click() {
+    if (!this.ready) return;
+    this._tone(1200, 'triangle', this.now, 0.06, 0.12);
+  }
+
+  /** Called every frame: city ambience with distant honking. */
+  ambience(dt, active) {
+    if (!this.ready) return;
+    this.cityHum.gain.gain.setTargetAtTime(active ? 0.3 : 0.18, this.now, 0.5);
+    this.honkTimer -= dt;
+    if (this.honkTimer <= 0) {
+      this.honkTimer = 1.5 + Math.random() * 4;
+      this.horn(0.18 + Math.random() * 0.15, Math.random() * 1.6 - 0.8, 0.8 + Math.random() * 0.5);
+    }
+  }
+
+  // ------------------------------------------------------------------ music
+  startMusic() {
+    if (!this.ready || this.musicOn) return;
+    this.musicOn = true;
+    this.step = 0;
+    this.nextTime = this.now + 0.1;
+    const bpm = 112;
+    this.stepDur = 60 / bpm / 4;
+    this._timer = setInterval(() => this._schedule(), 50);
+  }
+
+  stopMusic() {
+    this.musicOn = false;
+    clearInterval(this._timer);
+  }
+
+  _schedule() {
+    if (!this.musicOn) return;
+    while (this.nextTime < this.now + 0.15) {
+      this._playStep(this.step, this.nextTime);
+      this.nextTime += this.stepDur;
+      this.step = (this.step + 1) % 64;
+    }
+  }
+
+  _playStep(step, t) {
+    const s = step % 16;
+    const bar = Math.floor(step / 16);
+    // dhol: bass "dha" and treble "na"
+    if ([0, 6, 10].includes(s) || (bar === 3 && s === 14)) {
+      this._tone(95, 'sine', t, 0.28, 0.55, this.music, 55);
+    }
+    if ([4, 12].includes(s)) this._noiseBurst(t, 0.12, 0.35, 'bandpass', 1800, 2, this.music);
+    if (s % 2 === 1) this._noiseBurst(t, 0.04, 0.12, 'highpass', 6000, 1, this.music);
+    if ([3, 7, 11, 15].includes(s) && bar % 2) this._tone(420, 'triangle', t, 0.08, 0.12, this.music, 300);
+    // bass line (Bhairav-flavoured: C Db E F G Ab B)
+    const scale = [0, 1, 4, 5, 7, 8, 11];
+    const pattern = [0, -1, 0, 2, -1, 3, 4, -1, 0, -1, 5, 4, 3, -1, 2, 1];
+    const root = [48, 48, 53, 46][bar];
+    const n = pattern[s];
+    if (n >= 0) {
+      const midi = root + scale[n % scale.length] - 12;
+      const f = 440 * Math.pow(2, (midi - 69) / 12);
+      const { o } = this._tone(f, 'sawtooth', t, this.stepDur * 1.6, 0.2, this.music);
+      o.detune.value = 5;
+    }
+    // shehnai-ish lead every other bar
+    if (bar % 2 === 1 && [0, 3, 6, 8, 11, 14].includes(s)) {
+      const lead = [7, 8, 11, 12, 11, 8][[0, 3, 6, 8, 11, 14].indexOf(s)];
+      const f = 440 * Math.pow(2, (60 + lead - 69) / 12);
+      this._tone(f, 'square', t, this.stepDur * 2.2, 0.05, this.music);
+    }
+  }
+}
+
+/** One synthesized single-cylinder auto engine. */
+class EngineVoice {
+  constructor(audio, vol, panned) {
+    const ctx = audio.ctx;
+    this.ctx = ctx;
+    this.baseVol = vol;
+    this.osc = ctx.createOscillator();
+    this.osc.type = 'sawtooth';
+    this.osc2 = ctx.createOscillator();
+    this.osc2.type = 'square';
+    this.sub = ctx.createOscillator();
+    this.sub.type = 'sine';
+    const mix = ctx.createGain();
+    mix.gain.value = 0.5;
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.35;
+    const gs = ctx.createGain();
+    gs.gain.value = 0.6;
+    this.osc.connect(mix);
+    this.osc2.connect(g2).connect(mix);
+    this.sub.connect(gs).connect(mix);
+    // soft clipping for grit
+    this.shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) {
+      const x = (i / 1023) * 2 - 1;
+      curve[i] = Math.tanh(x * 2.5);
+    }
+    this.shaper.curve = curve;
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = 'lowpass';
+    this.filter.Q.value = 3;
+    // "putt-putt": amplitude modulation at half the firing rate
+    this.am = ctx.createGain();
+    this.am.gain.value = 0.6;
+    this.lfo = ctx.createOscillator();
+    this.lfo.type = 'square';
+    this.lfoDepth = ctx.createGain();
+    this.lfoDepth.gain.value = 0.4;
+    this.lfo.connect(this.lfoDepth).connect(this.am.gain);
+    // rattle
+    const noise = ctx.createBufferSource();
+    noise.buffer = audio.noiseBuf;
+    noise.loop = true;
+    this.noiseF = ctx.createBiquadFilter();
+    this.noiseF.type = 'bandpass';
+    this.noiseF.frequency.value = 1400;
+    this.noiseF.Q.value = 0.8;
+    this.noiseG = ctx.createGain();
+    this.noiseG.gain.value = 0;
+    noise.connect(this.noiseF).connect(this.noiseG).connect(this.am);
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    mix.connect(this.shaper).connect(this.filter).connect(this.am).connect(this.out);
+    if (panned) {
+      this.pan = ctx.createStereoPanner();
+      this.out.connect(this.pan).connect(audio.engines);
+    } else this.out.connect(audio.engines);
+    const t = ctx.currentTime;
+    for (const o of [this.osc, this.osc2, this.sub, this.lfo]) o.start(t);
+    noise.start(t);
+  }
+
+  set(rpm, load, volume = 1, pan = 0) {
+    const t = this.ctx.currentTime;
+    const f = 24 + rpm * 70;
+    this.osc.frequency.setTargetAtTime(f, t, 0.03);
+    this.osc2.frequency.setTargetAtTime(f * 1.5, t, 0.03);
+    this.sub.frequency.setTargetAtTime(f * 0.5, t, 0.03);
+    this.lfo.frequency.setTargetAtTime(f * 0.5, t, 0.03);
+    this.filter.frequency.setTargetAtTime(260 + rpm * 1500 + load * 500, t, 0.05);
+    this.noiseG.gain.setTargetAtTime(0.05 + rpm * 0.12 * load, t, 0.05);
+    this.out.gain.setTargetAtTime(this.baseVol * volume * (0.3 + 0.7 * load) * 0.5, t, 0.06);
+    if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.05);
+  }
+}

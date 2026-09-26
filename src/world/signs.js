@@ -1,0 +1,589 @@
+import * as THREE from 'three';
+import { makeCanvas, canvasTexture } from './textures.js';
+
+const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const HINDI = '"Baloo 2", "Kohinoor Devanagari", "Devanagari Sangam MN", sans-serif';
+const TEKO = '"Teko", "Arial Narrow", sans-serif';
+const SERIF = 'Georgia, "Times New Roman", serif';
+
+/**
+ * All signage text lives in one canvas atlas so that every sign in the city
+ * shares a single texture (a handful of draw calls instead of hundreds).
+ */
+export class SignAtlas {
+  constructor(width = 4096) {
+    this.width = width;
+    this.requests = [];
+    this.items = new Map();
+  }
+
+  add(key, w, h, draw) {
+    if (this.items.has(key) || this.requests.some((r) => r.key === key)) return;
+    this.requests.push({ key, w, h, draw });
+  }
+
+  build() {
+    const pad = 4;
+    const reqs = [...this.requests].sort((a, b) => b.h - a.h);
+    let x = 0;
+    let y = 0;
+    let rowH = 0;
+    for (const r of reqs) {
+      if (x + r.w + pad > this.width) {
+        x = 0;
+        y += rowH + pad;
+        rowH = 0;
+      }
+      r.x = x;
+      r.y = y;
+      x += r.w + pad;
+      rowH = Math.max(rowH, r.h);
+    }
+    const H = Math.ceil((y + rowH + pad) / 256) * 256;
+    const canvas = makeCanvas(this.width, H);
+    const ctx = canvas.getContext('2d');
+    for (const r of reqs) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(r.x, r.y, r.w, r.h);
+      ctx.clip();
+      ctx.translate(r.x, r.y);
+      r.draw(ctx, r.w, r.h);
+      ctx.restore();
+      // half-texel inset avoids bleeding between neighbours
+      const u0 = (r.x + 0.5) / this.width;
+      const u1 = (r.x + r.w - 0.5) / this.width;
+      const v1 = 1 - (r.y + 0.5) / H;
+      const v0 = 1 - (r.y + r.h - 0.5) / H;
+      this.items.set(r.key, { uv: [u0, v0, u1, v1], w: r.w, h: r.h, aspect: r.w / r.h });
+    }
+    this.canvas = canvas;
+    this.texture = canvasTexture(canvas, { repeat: false, aniso: 8 });
+    this.texture.wrapS = this.texture.wrapT = THREE.ClampToEdgeWrapping;
+    this.requests = [];
+    return this.texture;
+  }
+
+  get(key) {
+    const it = this.items.get(key);
+    if (!it) throw new Error('Unknown sign ' + key);
+    return it;
+  }
+}
+
+/**
+ * Vertical quad facing direction ry (normal = (sin ry, 0, cos ry)), centred
+ * at (cx, cy, cz). Pass `back` to also add the reverse face.
+ */
+export function addSignQuad(builder, item, cx, cy, cz, w, h, ry, color = null, back = false) {
+  const rx = Math.cos(ry);
+  const rz = -Math.sin(ry);
+  const hw = w / 2;
+  const hh = h / 2;
+  const [u0, v0, u1, v1] = item.uv;
+  const c = color || new THREE.Color(1, 1, 1);
+  const bl = [cx - rx * hw, cy - hh, cz - rz * hw];
+  const br = [cx + rx * hw, cy - hh, cz + rz * hw];
+  const tr = [cx + rx * hw, cy + hh, cz + rz * hw];
+  const tl = [cx - rx * hw, cy + hh, cz - rz * hw];
+  builder.quad(bl, br, tr, tl, [u0, v0, u1, v0, u1, v1, u0, v1], c, [Math.sin(ry), 0, Math.cos(ry)]);
+  if (back) {
+    // reverse side reads correctly from behind
+    builder.quad(br.slice(), bl.slice(), tl.slice(), tr.slice(), [u0, v0, u1, v0, u1, v1, u0, v1], c, [-Math.sin(ry), 0, -Math.cos(ry)]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing helpers
+// ---------------------------------------------------------------------------
+function fitFont(ctx, text, maxW, size, weight, family) {
+  let s = size;
+  ctx.font = `${weight} ${s}px ${family}`;
+  while (ctx.measureText(text).width > maxW && s > 8) {
+    s -= 2;
+    ctx.font = `${weight} ${s}px ${family}`;
+  }
+  return s;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+}
+
+/** Glowing channel letters on a transparent background (for bloom). */
+function neonText(text, { color = '#ffffff', family = SANS, weight = 800, italic = false, letterColors = null, size = 0.72 } = {}) {
+  return (ctx, w, h) => {
+    const s = fitFont(ctx, text, w * 0.94, h * size, weight, family);
+    ctx.font = `${italic ? 'italic ' : ''}${weight} ${s}px ${family}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (letterColors) {
+      const total = ctx.measureText(text).width;
+      let x = w / 2 - total / 2;
+      ctx.textAlign = 'left';
+      [...text].forEach((ch, i) => {
+        ctx.fillStyle = letterColors[i % letterColors.length];
+        ctx.fillText(ch, x, h / 2 + s * 0.04);
+        x += ctx.measureText(ch).width;
+      });
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillText(text, w / 2, h / 2 + s * 0.04);
+    }
+  };
+}
+
+function boardText(lines, { bg = '#1d4fa8', fg = '#ffffff', border = '#ffffff', radius = 18, family = SANS } = {}) {
+  return (ctx, w, h) => {
+    ctx.fillStyle = bg;
+    roundRect(ctx, 3, 3, w - 6, h - 6, radius);
+    ctx.fill();
+    if (border) {
+      ctx.strokeStyle = border;
+      ctx.lineWidth = Math.max(4, h * 0.035);
+      roundRect(ctx, h * 0.06, h * 0.06, w - h * 0.12, h - h * 0.12, radius * 0.7);
+      ctx.stroke();
+    }
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const n = lines.length;
+    lines.forEach((ln, i) => {
+      const t = typeof ln === 'string' ? { text: ln } : ln;
+      const isHindi = /[ऀ-ॿ]/.test(t.text);
+      const fam = t.family || (isHindi ? HINDI : family);
+      const slot = (h * 0.84) / n;
+      const size = fitFont(ctx, t.text, w * 0.86, slot * (t.scale || 0.78), t.weight || 700, fam);
+      ctx.font = `${t.weight || 700} ${size}px ${fam}`;
+      ctx.fillStyle = t.color || fg;
+      ctx.fillText(t.text, w / 2, h * 0.08 + slot * (i + 0.5) + size * (isHindi ? 0.12 : 0.04));
+    });
+  };
+}
+
+function arrowGlyph(ctx, x, y, s, dir) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate({ up: 0, right: Math.PI / 2, left: -Math.PI / 2, upright: Math.PI / 4, upleft: -Math.PI / 4 }[dir] || 0);
+  ctx.beginPath();
+  ctx.moveTo(0, -s);
+  ctx.lineTo(s * 0.7, -s * 0.2);
+  ctx.lineTo(s * 0.25, -s * 0.2);
+  ctx.lineTo(s * 0.25, s);
+  ctx.lineTo(-s * 0.25, s);
+  ctx.lineTo(-s * 0.25, -s * 0.2);
+  ctx.lineTo(-s * 0.7, -s * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/** Indian direction sign: blue (city) or green (NH), bilingual, with arrows. */
+function directionSign(rows, bg = '#1a56b8') {
+  return (ctx, w, h) => {
+    ctx.fillStyle = bg;
+    roundRect(ctx, 2, 2, w - 4, h - 4, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 6;
+    roundRect(ctx, 10, 10, w - 20, h - 20, 10);
+    ctx.stroke();
+    const n = rows.length;
+    const rh = (h - 30) / n;
+    rows.forEach((r, i) => {
+      const cy = 15 + rh * (i + 0.5);
+      ctx.fillStyle = '#fff';
+      arrowGlyph(ctx, 50, cy, rh * 0.3, r.dir);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const s1 = fitFont(ctx, r.en, w - 130, rh * 0.42, 700, SANS);
+      ctx.font = `700 ${s1}px ${SANS}`;
+      ctx.fillText(r.en, 95, cy - rh * 0.17);
+      if (r.hi) {
+        const s2 = fitFont(ctx, r.hi, w - 130, rh * 0.36, 700, HINDI);
+        ctx.font = `700 ${s2}px ${HINDI}`;
+        ctx.fillText(r.hi, 95, cy + rh * 0.22);
+      }
+      if (i < n - 1) {
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        ctx.fillRect(30, 15 + rh * (i + 1) - 1, w - 60, 2);
+      }
+    });
+  };
+}
+
+function stationBoard(name, hindi, line) {
+  const theme = {
+    rapid: { band: '#1b62c9', text: '#ffffff', tag: 'RAPID METRO', tagBg: '#f39c12' },
+    yellow: { band: '#f6c62a', text: '#1b1b22', tag: 'YELLOW LINE', tagBg: '#1b1b22' },
+    interchange: { band: '#1b62c9', text: '#ffffff', tag: 'RAPID METRO  •  YELLOW LINE', tagBg: '#f6c62a' },
+  }[line];
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#f4f1ea';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = theme.band;
+    ctx.fillRect(0, h * 0.08, w, h * 0.66);
+    // metro roundel (generic)
+    ctx.fillStyle = theme.text;
+    ctx.beginPath();
+    ctx.arc(h * 0.44, h * 0.41, h * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.band;
+    ctx.font = `800 ${h * 0.28}px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('M', h * 0.44, h * 0.43);
+    ctx.fillStyle = theme.text;
+    ctx.textAlign = 'left';
+    const s1 = fitFont(ctx, name, w * 0.52, h * 0.36, 800, SANS);
+    ctx.font = `800 ${s1}px ${SANS}`;
+    ctx.fillText(name, h * 0.85, h * 0.43);
+    const s2 = fitFont(ctx, hindi, w * 0.3, h * 0.34, 800, HINDI);
+    ctx.font = `800 ${s2}px ${HINDI}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(hindi, w - h * 0.25, h * 0.47);
+    // line tag
+    ctx.fillStyle = theme.tagBg;
+    ctx.fillRect(0, h * 0.78, w, h * 0.2);
+    ctx.fillStyle = theme.tagBg === '#1b1b22' ? '#f6c62a' : '#1b1b22';
+    ctx.font = `700 ${h * 0.14}px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(theme.tag, w / 2, h * 0.885);
+  };
+}
+
+function shopBoard(en, hi, bg, fg) {
+  return (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, bg);
+    g.addColorStop(1, shade(bg, -0.25));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+    const s1 = fitFont(ctx, hi, w * 0.9, h * 0.44, 800, HINDI);
+    ctx.font = `800 ${s1}px ${HINDI}`;
+    ctx.fillText(hi, w / 2, h * 0.36);
+    const s2 = fitFont(ctx, en, w * 0.9, h * 0.3, 700, SANS);
+    ctx.font = `700 ${s2}px ${SANS}`;
+    ctx.fillText(en.toUpperCase(), w / 2, h * 0.76);
+  };
+}
+
+function shade(hex, amt) {
+  const c = new THREE.Color(hex);
+  const hsl = {};
+  c.getHSL(hsl);
+  c.setHSL(hsl.h, hsl.s, Math.max(0, Math.min(1, hsl.l + amt)));
+  return '#' + c.getHexString();
+}
+
+function billboard(draw) {
+  return (ctx, w, h) => {
+    draw(ctx, w, h);
+    ctx.strokeStyle = '#1b1233';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+  };
+}
+
+function speedLimit(n) {
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.47, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#d0202a';
+    ctx.lineWidth = w * 0.1;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#111';
+    ctx.font = `700 ${w * 0.46}px ${TEKO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(n), w / 2, h * 0.56);
+  };
+}
+
+function chevronBoard(color = '#ff3fae') {
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#16102a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = color;
+    const n = 4;
+    const cw = w / n;
+    for (let i = 0; i < n; i++) {
+      const x = i * cw + cw * 0.18;
+      ctx.beginPath();
+      ctx.moveTo(x, h * 0.1);
+      ctx.lineTo(x + cw * 0.38, h * 0.1);
+      ctx.lineTo(x + cw * 0.78, h * 0.5);
+      ctx.lineTo(x + cw * 0.38, h * 0.9);
+      ctx.lineTo(x, h * 0.9);
+      ctx.lineTo(x + cw * 0.4, h * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Catalogue
+// ---------------------------------------------------------------------------
+export const BRANDS = [
+  { key: 'wework', text: 'WeWork', color: '#ffffff', family: SANS, weight: 800 },
+  { key: 'mckinsey', text: 'McKinsey & Company', color: '#ffffff', family: SERIF, weight: 700 },
+  { key: 'airtel', text: 'airtel', color: '#ff2a2a', family: SANS, weight: 800 },
+  { key: 'google', text: 'Google', letterColors: ['#4285f4', '#ea4335', '#fbbc05', '#4285f4', '#34a853', '#ea4335'], family: SANS, weight: 600 },
+  { key: 'accenture', text: 'accenture', color: '#b45bff', family: SANS, weight: 700 },
+  { key: 'deloitte', text: 'Deloitte.', color: '#86e05a', family: SANS, weight: 800 },
+  { key: 'kpmg', text: 'KPMG', color: '#3b7bff', family: SANS, weight: 900 },
+  { key: 'ey', text: 'EY', color: '#ffe600', family: SANS, weight: 900 },
+  { key: 'amex', text: 'AMERICAN EXPRESS', color: '#6fb6ff', family: SANS, weight: 800 },
+  { key: 'genpact', text: 'Genpact', color: '#ff8a3d', family: SANS, weight: 700 },
+  { key: 'microsoft', text: 'Microsoft', color: '#e8e8e8', family: SANS, weight: 600 },
+  { key: 'samsung', text: 'SAMSUNG', color: '#4f7bff', family: SANS, weight: 900 },
+  { key: 'zomato', text: 'zomato', color: '#ff4057', family: SANS, weight: 900, italic: true },
+  { key: 'makemytrip', text: 'MakeMyTrip', color: '#ff5a4f', family: SANS, weight: 800 },
+  { key: 'oyo', text: 'OYO', color: '#ff2a2a', family: SANS, weight: 900 },
+  { key: 'bcg', text: 'BCG', color: '#3ddc84', family: SERIF, weight: 700 },
+  { key: 'nagarro', text: 'nagarro', color: '#3ee0c0', family: SANS, weight: 700 },
+  { key: 'uber', text: 'Uber', color: '#ffffff', family: SANS, weight: 700 },
+  { key: 'dlf', text: 'DLF CYBER CITY', color: '#ffd27a', family: SANS, weight: 800 },
+  { key: 'cyberhub', text: 'CYBER HUB', color: '#ff4fd8', family: SANS, weight: 900 },
+  { key: 'ibm', text: 'IBM', color: '#5aa8ff', family: SANS, weight: 900 },
+  { key: 'pepsico', text: 'PepsiCo', color: '#4aa3ff', family: SANS, weight: 800 },
+];
+
+export const MALLS = [
+  { key: 'mall_mgf', text: 'MGF METROPOLITAN', color: '#ffcf5a' },
+  { key: 'mall_sahara', text: 'SAHARA MALL', color: '#ff6b9a' },
+  { key: 'mall_ambience', text: 'AMBIENCE MALL', color: '#7ff3ff' },
+  { key: 'mall_city', text: 'CITY CENTRE', color: '#b9ff5a' },
+];
+
+export const SHOPS = [
+  ['Sharma Sweets', 'शर्मा स्वीट्स', '#d32f2f', '#ffe082'],
+  ['Gupta General Store', 'गुप्ता जनरल स्टोर', '#1565c0', '#ffffff'],
+  ['Raju Chai Stall', 'राजू चाय', '#ff8f00', '#1b1233'],
+  ['Bikaner Namkeen', 'बीकानेर नमकीन', '#2e7d32', '#fff59d'],
+  ['Jai Mata Di Mobiles', 'जय माता दी मोबाइल', '#6a1b9a', '#ffffff'],
+  ['Aggarwal Sweets', 'अग्रवाल स्वीट्स', '#c62828', '#ffffff'],
+  ['Lucky Tailors', 'लकी टेलर्स', '#00838f', '#ffffff'],
+  ['Shiv Hardware', 'शिव हार्डवेयर', '#ef6c00', '#ffffff'],
+  ['Krishna Dhaba', 'कृष्णा ढाबा', '#4e342e', '#ffcc80'],
+  ['New Punjab Hotel', 'न्यू पंजाब होटल', '#ad1457', '#ffffff'],
+  ['Balaji Medicos', 'बालाजी मेडिकोज़', '#00695c', '#ffffff'],
+  ['Om Sai Photostat', 'ॐ साईं फोटोस्टेट', '#f9a825', '#1b1233'],
+  ['Ganesh Paan Bhandar', 'गणेश पान भंडार', '#2e7d32', '#ffffff'],
+  ['Haryana Handloom', 'हरियाणा हैंडलूम', '#5d4037', '#ffe0b2'],
+  ['Chole Bhature Corner', 'छोले भटूरे', '#e65100', '#ffffff'],
+  ['Laxmi Jewellers', 'लक्ष्मी ज्वेलर्स', '#b71c1c', '#ffd54f'],
+  ['Delhi Darbar', 'दिल्ली दरबार', '#1a237e', '#ffd54f'],
+  ['Sadar Bazaar Cloth House', 'सदर बाज़ार क्लॉथ हाउस', '#880e4f', '#ffffff'],
+];
+
+export const ROAD_SIGNS = {
+  rs_cyber: [
+    { dir: 'up', en: 'Cyber City', hi: 'साइबर सिटी' },
+    { dir: 'right', en: 'Golf Course Road', hi: 'गोल्फ कोर्स रोड' },
+  ],
+  rs_mg: [
+    { dir: 'up', en: 'M.G. Road', hi: 'एम. जी. रोड' },
+    { dir: 'left', en: 'IFFCO Chowk', hi: 'इफको चौक' },
+  ],
+  rs_sikanderpur: [
+    { dir: 'up', en: 'Sikanderpur', hi: 'सिकंदरपुर' },
+    { dir: 'right', en: 'Sohna Road', hi: 'सोहना रोड' },
+  ],
+  rs_sadar: [
+    { dir: 'up', en: 'Sadar Bazaar', hi: 'सदर बाज़ार' },
+    { dir: 'left', en: 'Sheetla Mata Mandir', hi: 'शीतला माता मंदिर' },
+  ],
+  rs_flyover: [
+    { dir: 'up', en: 'Cyber City Flyover', hi: 'साइबर सिटी फ्लाईओवर' },
+    { dir: 'upleft', en: 'Udyog Vihar', hi: 'उद्योग विहार' },
+  ],
+};
+
+export const NH_SIGN = [
+  { dir: 'up', en: 'NH 48  Delhi', hi: 'दिल्ली' },
+  { dir: 'upright', en: 'Jaipur', hi: 'जयपुर' },
+];
+
+export const SLOGANS = [
+  { key: 'sl_speed', text: 'SPEED THRILLS BUT KILLS' },
+  { key: 'sl_horn', text: 'HORN NOT OK PLEASE' },
+  { key: 'sl_lane', text: 'LANE DRIVING IS SANE DRIVING' },
+  { key: 'sl_slow', text: 'DRIVE SLOW, LIVE LONG' },
+];
+
+/** Register every sign the city uses. */
+export function registerSigns(atlas) {
+  for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
+  for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
+  SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
+  for (const [key, rows] of Object.entries(ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
+  atlas.add('rs_nh48', 640, 320, directionSign(NH_SIGN, '#0f7a3c'));
+  for (const s of SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
+  atlas.add('speed40', 256, 256, speedLimit(40));
+  atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
+  atlas.add('chevron_y', 512, 128, chevronBoard('#ffd23f'));
+  atlas.add('st_rapid_cyber', 1280, 240, stationBoard('CYBER CITY', 'साइबर सिटी', 'rapid'));
+  atlas.add('st_sikanderpur', 1280, 240, stationBoard('SIKANDERPUR', 'सिकंदरपुर', 'interchange'));
+  atlas.add('st_iffco', 1280, 240, stationBoard('IFFCO CHOWK', 'इफको चौक', 'yellow'));
+  atlas.add('st_mgroad', 1280, 240, stationBoard('M.G. ROAD', 'एम. जी. रोड', 'yellow'));
+  atlas.add('temple_sheetla', 768, 176, boardText(['श्री शीतला माता मंदिर', { text: 'SHRI SHEETLA MATA MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
+  atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
+  atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
+  atlas.add('banner_start', 1536, 200, (ctx, w, h) => {
+    const sq = h / 4;
+    for (let i = 0; i < w / sq; i++) {
+      for (let j = 0; j < 4; j++) {
+        if (i > 3 && i < w / sq - 4) continue;
+        ctx.fillStyle = (i + j) % 2 ? '#111' : '#fff';
+        ctx.fillRect(i * sq, j * sq, sq, sq);
+      }
+    }
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    g.addColorStop(0, '#ff4f8b');
+    g.addColorStop(1, '#ff8a3d');
+    ctx.fillStyle = g;
+    ctx.fillRect(sq * 4, 0, w - sq * 8, h);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s = fitFont(ctx, 'GURUGRAM GRAND PRIX', w - sq * 10, h * 0.62, 400, '"Bangers", Impact, sans-serif');
+    ctx.font = `400 ${s}px "Bangers", Impact, sans-serif`;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#1b1233';
+    ctx.strokeText('GURUGRAM GRAND PRIX', w / 2, h * 0.54);
+    ctx.fillText('GURUGRAM GRAND PRIX', w / 2, h * 0.54);
+  });
+  atlas.add('banner_flyover', 1536, 200, neonText('CYBER CITY FLYOVER', { color: '#7ff3ff', weight: 900 }));
+  atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
+
+  // Billboards (fictional ads)
+  atlas.add('bb_chai', 1024, 512, billboard((ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#ffb300');
+    g.addColorStop(1, '#ff6f00');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.22, h * 0.55, w * 0.13, h * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8d5524';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.22, h * 0.42, w * 0.11, h * 0.07, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1b1233';
+    ctx.textAlign = 'left';
+    ctx.font = `400 ${h * 0.24}px "Bangers", Impact, sans-serif`;
+    ctx.fillText('RAJU CHAI', w * 0.42, h * 0.38);
+    ctx.font = `800 ${h * 0.16}px ${HINDI}`;
+    ctx.fillText('एक कप, दो दोस्त', w * 0.42, h * 0.6);
+    ctx.font = `700 ${h * 0.1}px ${SANS}`;
+    ctx.fillText('Since 1987  •  Only ₹10', w * 0.42, h * 0.8);
+  }));
+  atlas.add('bb_realestate', 1024, 512, billboard((ctx, w, h) => {
+    ctx.fillStyle = '#0d1b3e';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#3a6fd8';
+    for (let i = 0; i < 6; i++) ctx.fillRect(w * 0.62 + i * 55, h * (0.2 + (i % 3) * 0.08), 40, h);
+    ctx.fillStyle = '#ffd54f';
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${h * 0.12}px ${SANS}`;
+    ctx.fillText('LUXURY 3 BHK', w * 0.06, h * 0.25);
+    ctx.fillStyle = '#fff';
+    ctx.font = `400 ${h * 0.22}px "Bangers", Impact, sans-serif`;
+    ctx.fillText('from ₹4.99 Cr*', w * 0.06, h * 0.52);
+    ctx.font = `600 ${h * 0.08}px ${SANS}`;
+    ctx.fillText('Golf Course Extension  •  Possession 2031', w * 0.06, h * 0.7);
+    ctx.fillStyle = '#9fb3d9';
+    ctx.font = `500 ${h * 0.06}px ${SANS}`;
+    ctx.fillText('*Terms, conditions & traffic apply', w * 0.06, h * 0.86);
+  }));
+  atlas.add('bb_samosa', 1024, 512, billboard((ctx, w, h) => {
+    ctx.fillStyle = '#c62828';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#f5b041';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      const x = w * (0.66 + i * 0.1);
+      ctx.moveTo(x, h * 0.25);
+      ctx.lineTo(x + w * 0.1, h * 0.75);
+      ctx.lineTo(x - w * 0.1, h * 0.75);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left';
+    ctx.font = `400 ${h * 0.26}px "Bangers", Impact, sans-serif`;
+    ctx.fillText('SAMOSA', w * 0.06, h * 0.38);
+    ctx.fillText('EXPRESS', w * 0.06, h * 0.64);
+    ctx.font = `700 ${h * 0.09}px ${SANS}`;
+    ctx.fillText('Hot. Crispy. Faster than your auto.', w * 0.06, h * 0.84);
+  }));
+  atlas.add('bb_bollywood', 1024, 512, billboard((ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#2b0f54');
+    g.addColorStop(1, '#ab1f65');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) {
+      ctx.fillStyle = `hsla(${280 + Math.random() * 80},90%,70%,0.6)`;
+      ctx.beginPath();
+      ctx.arc(Math.random() * w, Math.random() * h, 3 + Math.random() * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffd23f';
+    ctx.textAlign = 'center';
+    ctx.font = `400 ${h * 0.24}px "Bangers", Impact, sans-serif`;
+    ctx.fillText('BOLLYWOOD NIGHTS', w / 2, h * 0.45);
+    ctx.fillStyle = '#fff';
+    ctx.font = `700 ${h * 0.11}px ${SANS}`;
+    ctx.fillText('LIVE @ CYBER HUB  •  EVERY FRIDAY', w / 2, h * 0.7);
+  }));
+  atlas.add('bb_autorush', 1024, 512, billboard((ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, w, 0);
+    g.addColorStop(0, '#ff4f8b');
+    g.addColorStop(1, '#ff8a3d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffd23f';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#1b1233';
+    ctx.font = `400 ${h * 0.34}px "Bangers", Impact, sans-serif`;
+    ctx.strokeText('AUTO RUSH', w / 2, h * 0.46);
+    ctx.fillText('AUTO RUSH', w / 2, h * 0.46);
+    ctx.fillStyle = '#fff';
+    ctx.font = `800 ${h * 0.13}px ${HINDI}`;
+    ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
+    ctx.font = `700 ${h * 0.08}px ${SANS}`;
+    ctx.fillText('GURUGRAM GRAND PRIX 2026', w / 2, h * 0.88);
+  }));
+  atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
+    ctx.fillStyle = '#fff3e0';
+    ctx.fillRect(0, 0, w, h);
+    const colors = ['#ff9933', '#ffffff', '#138808'];
+    colors.forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect(0, (h / 3) * i, w * 0.08, h / 3);
+    });
+    ctx.fillStyle = '#1b1233';
+    ctx.textAlign = 'center';
+    ctx.font = `800 ${h * 0.26}px ${HINDI}`;
+    ctx.fillText('नमस्ते गुरुग्राम', w * 0.54, h * 0.48);
+    ctx.font = `700 ${h * 0.1}px ${SANS}`;
+    ctx.fillText('The Millennium City welcomes you', w * 0.54, h * 0.74);
+  }));
+}

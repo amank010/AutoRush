@@ -1,0 +1,344 @@
+import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+
+const quadVert = /* glsl */ `
+  varying vec2 vUv;
+  void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`;
+
+const downFrag = /* glsl */ `
+  uniform sampler2D src;
+  uniform vec2 texel;
+  uniform float threshold;
+  uniform float knee;
+  uniform bool prefilter;
+  varying vec2 vUv;
+  void main() {
+    vec3 a = texture2D(src, vUv + texel * vec2(-1.0, -1.0)).rgb;
+    vec3 b = texture2D(src, vUv + texel * vec2( 1.0, -1.0)).rgb;
+    vec3 c = texture2D(src, vUv + texel * vec2(-1.0,  1.0)).rgb;
+    vec3 d = texture2D(src, vUv + texel * vec2( 1.0,  1.0)).rgb;
+    vec3 col = (a + b + c + d) * 0.25;
+    if (prefilter) {
+      float br = max(col.r, max(col.g, col.b));
+      float soft = clamp(br - threshold + knee, 0.0, 2.0 * knee);
+      soft = soft * soft / (4.0 * knee + 1e-4);
+      float contrib = max(soft, br - threshold) / max(br, 1e-4);
+      col = min(col * contrib, vec3(24.0));
+    }
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const upFrag = /* glsl */ `
+  uniform sampler2D src;
+  uniform vec2 texel;
+  varying vec2 vUv;
+  void main() {
+    vec2 o = texel;
+    vec3 c = texture2D(src, vUv).rgb * 4.0;
+    c += texture2D(src, vUv + vec2(-o.x, 0.0)).rgb * 2.0;
+    c += texture2D(src, vUv + vec2( o.x, 0.0)).rgb * 2.0;
+    c += texture2D(src, vUv + vec2(0.0, -o.y)).rgb * 2.0;
+    c += texture2D(src, vUv + vec2(0.0,  o.y)).rgb * 2.0;
+    c += texture2D(src, vUv + vec2(-o.x, -o.y)).rgb;
+    c += texture2D(src, vUv + vec2( o.x, -o.y)).rgb;
+    c += texture2D(src, vUv + vec2(-o.x,  o.y)).rgb;
+    c += texture2D(src, vUv + vec2( o.x,  o.y)).rgb;
+    gl_FragColor = vec4(c / 16.0, 1.0);
+  }
+`;
+
+const compositeFrag = /* glsl */ `
+  uniform sampler2D tScene;
+  uniform sampler2D tDepth;
+  uniform sampler2D tBloom;
+  uniform vec2 resolution;
+  uniform float pixelRatio;
+  uniform float cameraNear;
+  uniform float cameraFar;
+  uniform float bloomStrength;
+  uniform float exposure;
+  uniform float outlineStrength;
+  uniform float speedBlur;
+  uniform float speedLines;
+  uniform float aberration;
+  uniform float vignette;
+  uniform float saturation;
+  uniform float contrast;
+  uniform float warm;
+  uniform float time;
+  uniform float flash;
+  uniform vec3 flashColor;
+  uniform vec2 focus;
+  varying vec2 vUv;
+
+  float invZ(float d) {
+    // perspective depth is affine in 1/z -> planes have zero Laplacian
+    return (cameraFar - d * (cameraFar - cameraNear)) / (cameraFar * cameraNear);
+  }
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+  vec3 aces(vec3 x) {
+    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
+
+  vec3 toSRGB(vec3 c) {
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+  }
+
+  void main() {
+    vec2 uv = vUv;
+    vec2 dir = uv - focus;
+    float r = length(dir * vec2(resolution.x / resolution.y, 1.0));
+
+    // ---- radial speed blur (stronger toward the edges)
+    vec3 col;
+    float blurAmt = speedBlur * smoothstep(0.12, 0.75, r);
+    if (blurAmt > 0.0005) {
+      vec3 acc = vec3(0.0);
+      float wsum = 0.0;
+      for (int i = 0; i < 10; i++) {
+        float t = float(i) / 9.0;
+        float w = 1.0 - t * 0.6;
+        acc += texture2D(tScene, uv - dir * t * blurAmt).rgb * w;
+        wsum += w;
+      }
+      col = acc / wsum;
+    } else {
+      col = texture2D(tScene, uv).rgb;
+    }
+    if (aberration > 0.0005) {
+      float ab = aberration * r;
+      col.r = texture2D(tScene, uv - dir * ab).r * 0.7 + col.r * 0.3;
+      col.b = texture2D(tScene, uv + dir * ab).b * 0.7 + col.b * 0.3;
+    }
+
+    // ---- ink outlines from the depth buffer (comic look)
+    float d0 = texture2D(tDepth, uv).x;
+    if (outlineStrength > 0.0 && d0 < 1.0) {
+      vec2 t = pixelRatio / resolution;
+      float c0 = invZ(d0);
+      float l = invZ(texture2D(tDepth, uv - vec2(t.x, 0.0)).x);
+      float rr = invZ(texture2D(tDepth, uv + vec2(t.x, 0.0)).x);
+      float dn = invZ(texture2D(tDepth, uv - vec2(0.0, t.y)).x);
+      float up = invZ(texture2D(tDepth, uv + vec2(0.0, t.y)).x);
+      float lap = abs(l + rr + dn + up - 4.0 * c0) / c0;
+      float e = smoothstep(0.06, 0.22, lap);
+      float dist = 1.0 / c0;
+      e *= 1.0 - smoothstep(40.0, 160.0, dist);
+      col *= 1.0 - e * outlineStrength;
+    }
+
+    // ---- bloom + exposure + tone map
+    col += texture2D(tBloom, uv).rgb * bloomStrength;
+    col *= exposure;
+    col = aces(col);
+    col = toSRGB(col);
+
+    // ---- grading (display space)
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(lum), col, saturation);
+    col = (col - 0.5) * contrast + 0.5;
+    col += vec3(warm, warm * 0.35, -warm) * smoothstep(0.35, 1.0, lum);
+    col += vec3(-warm * 0.4, 0.0, warm * 0.8) * (1.0 - smoothstep(0.0, 0.45, lum));
+
+    // ---- anime speed lines during boost
+    if (speedLines > 0.001) {
+      float ang = atan(dir.y, dir.x);
+      float bins = 140.0;
+      float id = floor((ang + 3.14159) / 6.28318 * bins);
+      float rnd = hash(vec2(id, 7.0));
+      float phase = fract(rnd * 13.0 + time * (1.2 + rnd * 1.5));
+      float start = 0.32 + rnd * 0.25 + phase * 0.3;
+      float band = abs(fract((ang + 3.14159) / 6.28318 * bins) - 0.5);
+      float line = step(0.82, rnd) * smoothstep(0.5, 0.25, band) * smoothstep(start, start + 0.1, r);
+      col = mix(col, vec3(1.0), line * speedLines * 0.55);
+    }
+
+    // ---- vignette, flash, grain
+    col *= mix(1.0, smoothstep(1.15, 0.35, r), vignette);
+    col = mix(col, flashColor, flash);
+    col += (hash(uv * resolution + fract(time) * 100.0) - 0.5) * 0.025;
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  }
+`;
+
+/**
+ * Custom render pipeline: HDR scene -> bloom mip chain -> composite with
+ * ink outlines, speed blur/lines, ACES tone mapping and colour grading.
+ */
+export class PostFX {
+  constructor(renderer) {
+    this.renderer = renderer;
+    this.enabled = true;
+    this.rtScene = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType,
+      samples: 4,
+      depthBuffer: true,
+    });
+    this.rtScene.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
+    this.mips = [];
+    for (let i = 0; i < 5; i++) {
+      this.mips.push(
+        new THREE.WebGLRenderTarget(4, 4, {
+          type: THREE.HalfFloatType,
+          depthBuffer: false,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+        })
+      );
+    }
+    this.downMat = new THREE.ShaderMaterial({
+      uniforms: {
+        src: { value: null },
+        texel: { value: new THREE.Vector2() },
+        threshold: { value: 1.0 },
+        knee: { value: 0.5 },
+        prefilter: { value: false },
+      },
+      vertexShader: quadVert,
+      fragmentShader: downFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.upMat = new THREE.ShaderMaterial({
+      uniforms: { src: { value: null }, texel: { value: new THREE.Vector2() } },
+      vertexShader: quadVert,
+      fragmentShader: upFrag,
+      blending: THREE.AdditiveBlending,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    this.params = {
+      bloomStrength: 0.55,
+      threshold: 1.0,
+      exposure: 1.0,
+      outlineStrength: 0.6,
+      speedBlur: 0,
+      speedLines: 0,
+      aberration: 0,
+      vignette: 0.35,
+      saturation: 1.1,
+      contrast: 1.05,
+      warm: 0.03,
+      flash: 0,
+      focus: new THREE.Vector2(0.5, 0.55),
+    };
+    this.compMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tScene: { value: this.rtScene.texture },
+        tDepth: { value: this.rtScene.depthTexture },
+        tBloom: { value: this.mips[0].texture },
+        resolution: { value: new THREE.Vector2(1, 1) },
+        pixelRatio: { value: 1 },
+        cameraNear: { value: 0.3 },
+        cameraFar: { value: 2000 },
+        bloomStrength: { value: 0.5 },
+        exposure: { value: 1 },
+        outlineStrength: { value: 0.6 },
+        speedBlur: { value: 0 },
+        speedLines: { value: 0 },
+        aberration: { value: 0 },
+        vignette: { value: 0.35 },
+        saturation: { value: 1.1 },
+        contrast: { value: 1.05 },
+        warm: { value: 0.03 },
+        time: { value: 0 },
+        flash: { value: 0 },
+        flashColor: { value: new THREE.Color(1, 1, 1) },
+        focus: { value: new THREE.Vector2(0.5, 0.55) },
+      },
+      vertexShader: quadVert,
+      fragmentShader: compositeFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.quad = new FullScreenQuad(this.downMat);
+    this.time = 0;
+  }
+
+  setSize(w, h, pixelRatio) {
+    const W = Math.max(1, Math.floor(w * pixelRatio));
+    const H = Math.max(1, Math.floor(h * pixelRatio));
+    this.rtScene.setSize(W, H);
+    let mw = W;
+    let mh = H;
+    for (const m of this.mips) {
+      mw = Math.max(1, mw >> 1);
+      mh = Math.max(1, mh >> 1);
+      m.setSize(mw, mh);
+    }
+    this.compMat.uniforms.resolution.value.set(W, H);
+    this.compMat.uniforms.pixelRatio.value = Math.max(1, pixelRatio);
+  }
+
+  render(scene, camera, dt) {
+    const r = this.renderer;
+    this.time += dt;
+    if (!this.enabled) {
+      r.setRenderTarget(null);
+      r.render(scene, camera);
+      return;
+    }
+    r.setRenderTarget(this.rtScene);
+    r.clear();
+    r.render(scene, camera);
+
+    // bloom: prefilter + downsample chain
+    const q = this.quad;
+    q.material = this.downMat;
+    let src = this.rtScene.texture;
+    let sw = this.rtScene.width;
+    let sh = this.rtScene.height;
+    for (let i = 0; i < this.mips.length; i++) {
+      const u = this.downMat.uniforms;
+      u.src.value = src;
+      u.texel.value.set(1 / sw, 1 / sh);
+      u.prefilter.value = i === 0;
+      u.threshold.value = this.params.threshold;
+      r.setRenderTarget(this.mips[i]);
+      q.render(r);
+      src = this.mips[i].texture;
+      sw = this.mips[i].width;
+      sh = this.mips[i].height;
+    }
+    // upsample, accumulating into the larger mip
+    q.material = this.upMat;
+    const autoClear = r.autoClear;
+    r.autoClear = false;
+    for (let i = this.mips.length - 1; i > 0; i--) {
+      const u = this.upMat.uniforms;
+      u.src.value = this.mips[i].texture;
+      u.texel.value.set(1 / this.mips[i].width, 1 / this.mips[i].height);
+      r.setRenderTarget(this.mips[i - 1]);
+      q.render(r);
+    }
+    r.autoClear = autoClear;
+
+    // composite
+    const cu = this.compMat.uniforms;
+    const p = this.params;
+    cu.cameraNear.value = camera.near;
+    cu.cameraFar.value = camera.far;
+    cu.bloomStrength.value = p.bloomStrength;
+    cu.exposure.value = p.exposure;
+    cu.outlineStrength.value = p.outlineStrength;
+    cu.speedBlur.value = p.speedBlur;
+    cu.speedLines.value = p.speedLines;
+    cu.aberration.value = p.aberration;
+    cu.vignette.value = p.vignette;
+    cu.saturation.value = p.saturation;
+    cu.contrast.value = p.contrast;
+    cu.warm.value = p.warm;
+    cu.flash.value = p.flash;
+    cu.focus.value.copy(p.focus);
+    cu.time.value = this.time;
+    q.material = this.compMat;
+    r.setRenderTarget(null);
+    q.render(r);
+  }
+}
