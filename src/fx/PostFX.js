@@ -71,6 +71,8 @@ const compositeFrag = /* glsl */ `
   uniform float flash;
   uniform vec3 flashColor;
   uniform vec2 focus;
+  uniform float wet;
+  uniform float lightning;
   varying vec2 vUv;
 
   float invZ(float d) {
@@ -132,8 +134,27 @@ const compositeFrag = /* glsl */ `
       col *= 1.0 - e * outlineStrength;
     }
 
+    // ---- wet road: lights smear into long vertical reflections. Wet ground
+    // writes (1 - wetness) to alpha; everything else writes 1.
+    float wetMask = (1.0 - texture2D(tScene, uv).a) * wet;
+    if (wetMask > 0.003) {
+      vec3 refl = vec3(0.0);
+      float ws = 0.0;
+      float jit = hash(uv * resolution);
+      for (int i = 0; i < 16; i++) {
+        float t = (float(i) + jit) / 16.0;
+        vec2 suv = uv + vec2((hash(uv * 400.0 + t) - 0.5) * 0.004, 0.008 + t * t * 0.42);
+        if (suv.y > 0.998) break;
+        float w = 1.0 - t * 0.8;
+        refl += texture2D(tBloom, suv).rgb * w;
+        ws += w;
+      }
+      col += refl / max(ws, 0.001) * wetMask * 2.2;
+    }
+
     // ---- bloom + exposure + tone map
     col += texture2D(tBloom, uv).rgb * bloomStrength;
+    col *= 1.0 + lightning * 1.6;
     col *= exposure;
     col = aces(col);
     col = toSRGB(col);
@@ -226,6 +247,8 @@ export class PostFX {
       contrast: 1.05,
       warm: 0.03,
       flash: 0,
+      wet: 0,
+      lightning: 0,
       focus: new THREE.Vector2(0.5, 0.55),
     };
     this.compMat = new THREE.ShaderMaterial({
@@ -251,6 +274,8 @@ export class PostFX {
         flash: { value: 0 },
         flashColor: { value: new THREE.Color(1, 1, 1) },
         focus: { value: new THREE.Vector2(0.5, 0.55) },
+        wet: { value: 0 },
+        lightning: { value: 0 },
       },
       vertexShader: quadVert,
       fragmentShader: compositeFrag,
@@ -335,6 +360,8 @@ export class PostFX {
     cu.contrast.value = p.contrast;
     cu.warm.value = p.warm;
     cu.flash.value = p.flash;
+    cu.wet.value = p.wet;
+    cu.lightning.value = p.lightning;
     cu.focus.value.copy(p.focus);
     cu.time.value = this.time;
     q.material = this.compMat;

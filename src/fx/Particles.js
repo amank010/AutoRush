@@ -185,6 +185,13 @@ export class Particles {
     this.smoke.spawn(p.x, p.y, p.z, vel.x * 0.2 + (r() - 0.5), 0.3 + r() * 0.4, vel.z * 0.2 + (r() - 0.5), 0.7 + r() * 0.5, 0.4, 1.8, 0.62, 0.5, 0.42, 0.35, 1.2, -0.1);
   }
 
+  /** Spray thrown up by tyres on a wet road. */
+  spray(p, vel) {
+    const r = Math.random;
+    const c = 0.78 + r() * 0.1;
+    this.smoke.spawn(p.x, p.y, p.z, vel.x * 0.35 + (r() - 0.5) * 1.2, 0.6 + r() * 0.9, vel.z * 0.35 + (r() - 0.5) * 1.2, 0.3 + r() * 0.25, 0.25, 0.95, c, c + 0.02, c + 0.06, 0.14, 1.6, 2.5);
+  }
+
   update(dt) {
     this.smoke.update(dt);
     this.glow.update(dt);

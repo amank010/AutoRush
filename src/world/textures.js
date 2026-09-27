@@ -279,27 +279,43 @@ export function glassFacade(seed = 5) {
       // spandrel band
       c.fillStyle = '#c6ced8';
       c.fillRect(x, y + rh * 0.8, cw, rh * 0.2);
-      // glass: vertical reflection gradient
-      const g = c.createLinearGradient(x, y, x + cw, y + rh * 0.8);
+      // glass: painted sky reflection, warm at the top, cool below
+      const g = c.createLinearGradient(x, y, x + cw * 0.3, y + rh * 0.8);
       const t = rnd();
-      g.addColorStop(0, `rgb(${150 + t * 40},${185 + t * 30},${215 + t * 25})`);
-      g.addColorStop(0.55, `rgb(${95 + t * 30},${130 + t * 30},${170 + t * 20})`);
-      g.addColorStop(1, `rgb(${70 + t * 20},${100 + t * 20},${140 + t * 20})`);
+      g.addColorStop(0, `rgb(${178 + t * 40},${196 + t * 25},${222 + t * 20})`);
+      g.addColorStop(0.5, `rgb(${98 + t * 30},${132 + t * 30},${178 + t * 20})`);
+      g.addColorStop(1, `rgb(${58 + t * 20},${80 + t * 20},${122 + t * 20})`);
       c.fillStyle = g;
       c.fillRect(x + 3, y + 3, cw - 6, rh * 0.8 - 4);
-      // diagonal sheen
-      c.fillStyle = 'rgba(255,255,255,0.12)';
+      // loose brush reflections across the pane
+      c.save();
       c.beginPath();
-      c.moveTo(x + cw * 0.2, y + 3);
-      c.lineTo(x + cw * 0.45, y + 3);
-      c.lineTo(x + cw * 0.15, y + rh * 0.8);
-      c.lineTo(x + 3, y + rh * 0.8);
-      c.closePath();
-      c.fill();
+      c.rect(x + 3, y + 3, cw - 6, rh * 0.8 - 4);
+      c.clip();
+      const nStroke = 1 + Math.floor(rnd() * 3);
+      for (let k2 = 0; k2 < nStroke; k2++) {
+        const sx = x + cw * (0.1 + rnd() * 0.8);
+        const wdt = 4 + rnd() * 16;
+        c.strokeStyle = `rgba(255,255,255,${0.1 + rnd() * 0.22})`;
+        c.lineWidth = wdt;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(sx + 26, y);
+        c.lineTo(sx - 26, y + rh * 0.8);
+        c.stroke();
+      }
+      strokes(c, S, S, rnd, ['rgba(255,255,255,0.08)', 'rgba(30,40,80,0.12)'], 6, 22, 5, -1.1, 0.3);
+      c.restore();
+      // ink frame (comic line work)
+      c.strokeStyle = 'rgba(28,22,48,0.55)';
+      c.lineWidth = 2.5;
+      c.strokeRect(x + 3, y + 3, cw - 6, rh * 0.8 - 4);
       // mullions
       c.fillStyle = '#e9edf2';
       c.fillRect(x, y, 3, rh);
       c.fillRect(x + cw / 2 - 1, y, 2, rh * 0.8);
+      c.fillStyle = 'rgba(28,22,48,0.35)';
+      c.fillRect(x + cw / 2 + 1, y + 3, 1.5, rh * 0.8 - 4);
       // lit interior
       if (rnd() < 0.42) {
         const warm = rnd() < 0.75;
@@ -348,19 +364,41 @@ export function concreteFacade(seed = 9) {
       const wy = y + rh * 0.2;
       const ww = cw * 0.64;
       const wh = rh * 0.52;
-      // window
-      c.fillStyle = '#3c4658';
+      // drip stain below the sill
+      const dg = c.createLinearGradient(0, wy + wh, 0, wy + wh + rh * 0.35);
+      dg.addColorStop(0, 'rgba(90,75,70,0.28)');
+      dg.addColorStop(1, 'rgba(90,75,70,0)');
+      c.fillStyle = dg;
+      c.fillRect(wx + ww * 0.1, wy + wh, ww * 0.8, rh * 0.35);
+      // window: painted glass with a loose reflection stroke
+      const wg = c.createLinearGradient(wx, wy, wx, wy + wh);
+      wg.addColorStop(0, '#5a6a86');
+      wg.addColorStop(1, '#2c3346');
+      c.fillStyle = wg;
       c.fillRect(wx, wy, ww, wh);
-      c.fillStyle = 'rgba(160,190,220,0.35)';
-      c.fillRect(wx + 3, wy + 3, ww * 0.45, wh - 6);
+      c.strokeStyle = 'rgba(200,220,240,0.3)';
+      c.lineWidth = 6 + rnd() * 6;
+      c.beginPath();
+      c.moveTo(wx + ww * (0.3 + rnd() * 0.4) + 12, wy + 2);
+      c.lineTo(wx + ww * 0.2, wy + wh - 2);
+      c.stroke();
       c.strokeStyle = '#d9d2c6';
       c.lineWidth = 4;
       c.strokeRect(wx, wy, ww, wh);
       c.fillStyle = '#d9d2c6';
       c.fillRect(wx + ww / 2 - 2, wy, 4, wh);
-      // sunshade (chajja)
-      c.fillStyle = 'rgba(110,95,85,0.8)';
+      // ink line work
+      c.strokeStyle = 'rgba(40,28,40,0.55)';
+      c.lineWidth = 2;
+      c.strokeRect(wx - 2, wy - 2, ww + 4, wh + 4);
+      // sunshade (chajja) with a painted shadow under it
+      c.fillStyle = 'rgba(60,45,50,0.22)';
+      c.fillRect(wx - 6, wy - 1, ww + 12, 10);
+      c.fillStyle = 'rgba(110,95,85,0.85)';
       c.fillRect(wx - 6, wy - 8, ww + 12, 7);
+      c.strokeStyle = 'rgba(40,28,40,0.5)';
+      c.lineWidth = 1.5;
+      c.strokeRect(wx - 6, wy - 8, ww + 12, 7);
       // AC unit on some windows — very Gurgaon
       if (rnd() < 0.35) {
         const ax = wx + (rnd() < 0.5 ? -4 : ww - 30);
@@ -445,6 +483,9 @@ export function shopFacade(seed = 13) {
         c.strokeStyle = ['#2e7d32', '#1565c0', '#6d4c41', '#00897b'][Math.floor(rnd() * 4)];
         c.lineWidth = 5;
         c.strokeRect(wx, wy, ww, wh);
+        c.strokeStyle = 'rgba(35,25,35,0.55)';
+        c.lineWidth = 2;
+        c.strokeRect(wx - 3, wy - 3, ww + 6, wh + 6);
         // window grille
         c.strokeStyle = 'rgba(30,30,30,0.7)';
         c.lineWidth = 2;
@@ -512,4 +553,45 @@ export function blobTexture() {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
   return canvasTexture(c, { repeat: false, srgb: false });
+}
+
+/**
+ * Grey painterly brush-stroke tile (mean ~0.5, seamless). Sampled in world
+ * space by the world shader to give every surface a hand-painted grain.
+ */
+export function brushTexture() {
+  const S = 512;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(404);
+  ctx.fillStyle = 'rgb(128,128,128)';
+  ctx.fillRect(0, 0, S, S);
+  blotches(ctx, S, S, rnd, ['rgba(255,255,255,ALPHA)', 'rgba(0,0,0,ALPHA)'], 70, 30, 110, 0.28);
+  // layered strokes in a few dominant directions, drawn wrapped for tiling
+  const layers = [
+    { n: 220, len: 50, w: 12, a: 0.3, alpha: 0.2 },
+    { n: 300, len: 30, w: 7, a: -0.5, alpha: 0.2 },
+    { n: 380, len: 16, w: 3, a: 1.2, alpha: 0.22 },
+  ];
+  ctx.lineCap = 'round';
+  for (const L of layers) {
+    for (let i = 0; i < L.n; i++) {
+      const x = rnd() * S;
+      const y = rnd() * S;
+      const ang = L.a + (rnd() - 0.5) * 0.5;
+      const len = L.len * (0.5 + rnd());
+      const light = rnd() < 0.5;
+      ctx.strokeStyle = light ? `rgba(255,255,255,${L.alpha})` : `rgba(0,0,0,${L.alpha})`;
+      ctx.lineWidth = L.w * (0.5 + rnd());
+      for (const ox of [-S, 0, S]) {
+        for (const oy of [-S, 0, S]) {
+          ctx.beginPath();
+          ctx.moveTo(x + ox, y + oy);
+          ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  return canvasTexture(c, { repeat: true, srgb: false, aniso: 4 });
 }

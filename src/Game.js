@@ -15,6 +15,13 @@ import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine } from './core/audio.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { mulberry32 } from './world/textures.js';
+import { WORLD_FX } from './world/materials.js';
+
+const ICONS = {
+  rain: '<svg viewBox="0 0 24 24"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/></svg>',
+  music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
+};
+const RAIN_CHANCE = 0.35;
 
 const $ = (id) => document.getElementById(id);
 const STEP = 1 / 120;
@@ -46,6 +53,10 @@ export class Game {
     this.acc = 0;
     this.time = 0;
     this.autopilot = null;
+    // weather is rolled once per visit: sometimes Gurugram gets a monsoon shower
+    const w = this.params.get('weather');
+    this.startRain = w ? w === 'rain' : Math.random() < RAIN_CHANCE;
+    this.notes = [];
     // Audio exists from the start so the first click/key anywhere (even on the
     // loading screen) switches sound on.
     this.audio = new AudioEngine();
@@ -56,7 +67,8 @@ export class Game {
   _onSoundOn() {
     $('soundHint').classList.add('hidden');
     if (this.state === 'menu') this.audio.startMusic('menu');
-    else if ((this.state === 'race' || this.state === 'countdown') && !this.paused) this.audio.startMusic('race');
+    else if ((this.state === 'race' || this.state === 'countdown') && !this.paused) this.audio.startMusic('race', false);
+    this.audio.setRain(this.world?.raining ? 1 : 0);
   }
 
   async init() {
@@ -92,8 +104,13 @@ export class Game {
       laps: saved.laps ?? 3,
       difficulty: saved.difficulty ?? 'normal',
       time: this.params.get('time') || saved.time || 'sunset',
+      weather: this.startRain ? 'rain' : 'clear',
     };
     this.world.applyPreset(this.settings.time);
+    this.world.setRain(this.settings.weather === 'rain', true);
+    PHYS.surfaceGrip = this.world.raining ? PHYS.wetGrip : 1;
+    this.world.onThunder = (delay, strength) => this.audio.thunder(delay, strength);
+    this.audio.setRain(this.world.raining ? 1 : 0);
 
     // ---- vehicles and race systems
     loadText.textContent = 'Starting the autos…';
@@ -133,6 +150,7 @@ export class Game {
     // warm up shaders so the first race frame doesn't hitch
     this.renderer.compile(this.scene, this.camera);
     $('loading').classList.add('hidden');
+    if (this.world.raining) this._rainNote('MONSOON SHOWER!', 'It’s raining in Gurugram — roads are slippery');
     this.last = performance.now();
     this.renderer.setAnimationLoop(() => this.frame());
   }
@@ -153,6 +171,7 @@ export class Game {
         const key = seg.dataset.opt;
         s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
         if (key === 'time') this.world.applyPreset(s.time);
+        if (key === 'weather') this.setWeather(s.weather === 'rain');
         refreshSeg();
         this._saveSettings();
         this._bestText();
@@ -173,7 +192,45 @@ export class Game {
   }
 
   _saveSettings() {
-    store('settings', this.settings);
+    // weather is not remembered: it is rolled fresh on every visit
+    const { weather, ...keep } = this.settings;
+    store('settings', keep);
+  }
+
+  setWeather(rain) {
+    this.settings.weather = rain ? 'rain' : 'clear';
+    this.world.setRain(rain);
+    PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
+    this.audio.setRain(rain ? 1 : 0);
+    if (rain) this._rainNote('MONSOON MODE', 'Rain on — wet roads, brake early');
+  }
+
+  _rainNote(title, text) {
+    this.notify({ icon: 'rain', cls: 'rain', title, text });
+  }
+
+  /** Queue a small game notification banner (weather, now playing…). */
+  notify(note) {
+    this.notes.push({ duration: 3.2, ...note });
+    if (!this.noteTimer) this._nextNote();
+  }
+
+  _nextNote() {
+    const el = $('notify');
+    const n = this.notes.shift();
+    if (!n) {
+      el.classList.remove('show');
+      this.noteTimer = 0;
+      return;
+    }
+    $('notifyIcon').innerHTML = ICONS[n.icon] || '';
+    $('notifyTitle').textContent = n.title;
+    $('notifyText').textContent = n.text;
+    el.className = 'notify show ' + (n.cls || '');
+    this.noteTimer = setTimeout(() => {
+      el.classList.remove('show');
+      this.noteTimer = setTimeout(() => this._nextNote(), 350);
+    }, n.duration * 1000);
   }
 
   _bestText() {
@@ -307,7 +364,9 @@ export class Game {
     this.hud.show(true);
     this.chase.snap(this.player);
     this.introT = 0;
-    this.audio.startMusic('race');
+    const song = this.audio.startMusic('race');
+    if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
+    if (song) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
   }
 
   togglePause(force) {
@@ -320,7 +379,7 @@ export class Game {
       this.audio.silenceEngines();
       this.audio.stopMusic();
     } else {
-      this.audio.startMusic('race');
+      this.audio.startMusic('race', false);
       this.last = performance.now();
     }
   }
@@ -382,6 +441,8 @@ export class Game {
     this.last = now;
     this._adaptQuality(dt);
     if (!this.paused) this.update(dt);
+    this.post.params.wet = WORLD_FX.uWet.value;
+    this.post.params.lightning = this.world.lightning;
     this.post.render(this.scene, this.camera, dt);
   }
 
@@ -581,6 +642,11 @@ export class Game {
         v.localToWorld(v.model.exhaustPos, tmp);
         const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
         this.particles.nitroFlame(tmp, back, vel);
+      }
+      if (WORLD_FX.uWet.value > 0.4 && Math.abs(v.speed) > 7 && Math.random() < dt * 40) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        v.localToWorld(tmp.set(0.52 * side, 0.12, -1.05), tmp);
+        this.particles.spray(tmp, vel);
       }
       if (Math.abs(v.slip) > 0.15 && Math.abs(v.speed) > 10 && Math.random() < 0.6) {
         v.localToWorld(new THREE.Vector3(0.55 * Math.sign(v.slip), 0.1, -0.9), tmp);

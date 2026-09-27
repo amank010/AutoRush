@@ -129,7 +129,8 @@ export class AIDriver {
     }
 
     // ---- speed control from the profile
-    let target = data.speed[tr.indexAt(s + 4)] * this.cornerSkill;
+    // corner speeds scale with the square root of available grip (wet roads)
+    let target = data.speed[tr.indexAt(s + 4)] * this.cornerSkill * Math.sqrt(PHYS.surfaceGrip);
     target = Math.min(target, followSpeed, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? 1.45 : 1));
     c.throttle = speed < target - 0.3 ? 1 : 0;
     c.brake = speed > target + 1.2 ? THREE.MathUtils.clamp((speed - target) / 6, 0.25, 1) : 0;

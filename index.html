@@ -92,6 +92,15 @@
       <div class="load-text" id="loadText">Starting the engine…</div>
     </div>
 
+    <!-- Game notifications: weather alerts, now playing -->
+    <div id="notify" class="notify" role="status" aria-live="polite">
+      <div class="notify-icon" id="notifyIcon"></div>
+      <div class="notify-body">
+        <div class="notify-title" id="notifyTitle"></div>
+        <div class="notify-text" id="notifyText"></div>
+      </div>
+    </div>
+
     <!-- Shown until the browser lets the page play sound -->
     <div id="soundHint" class="sound-hint hidden" role="status">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /></svg>
@@ -134,6 +143,16 @@
             <span class="opt-label">Time</span>
             <div class="seg" data-opt="time">
               <button data-v="sunset">Sunset</button><button data-v="night">Night</button>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="opt-label">Weather</span>
+            <div class="seg icon-seg" data-opt="weather">
+              <button data-v="clear" aria-label="Clear weather">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>Clear
+              </button><button data-v="rain" aria-label="Rain">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z" /><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8" /></svg>Rain
+              </button>
             </div>
           </div>
         </div>

@@ -56,8 +56,16 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   M.G. Road), company signage on office towers, temples, trees, neon chevrons,
   direction gantries and bazaar fairy lights.
 - **Sunset** and **Night** modes; 1, 3 or 5 laps; best lap saved in the browser.
-- Comic ink outlines, cel shading with painted highlights, bloom, speed lines
-  during nitro, and a synthesised auto engine that shifts through its gears.
+- **Monsoon rain**: about one visit in three starts with a shower (a banner
+  announces it), or switch it on from the menu's Weather row. Wet roads mirror
+  tail lights and neon, tyres throw spray, grip drops a little, and thunder
+  rolls in with the lightning.
+- **Three original soundtracks** — Dilli Dhol Express, Cyber City Nights and
+  Monsoon Tabla Groove — synthesised live in the browser (nothing to license);
+  each race picks one at random.
+- Comic ink outlines, cel shading with painted highlights, a hand-painted brush
+  grain and weathering on the whole city, bloom, speed lines during nitro, and a
+  synthesised auto engine that shifts through its gears.
 
 ## Project layout
 
@@ -68,8 +76,8 @@ src/
   world/             city builders: buildings, metro, temples, vegetation, props, signs, sky
   vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers
   race/Pickups.js    nitro canisters
-  fx/                post-processing, particles, speed ring
-  core/              input, chase camera, audio, geometry builder
+  fx/                post-processing, particles, rain, speed ring
+  core/              input, chase camera, audio + music tracks, geometry builder
   ui/hud.js          HUD, minimap, results helpers
 ```
 
@@ -79,5 +87,6 @@ city, metro and AI racing line are all regenerated from it.
 ## Dev helpers
 
 - `?view=track&s=300` — static camera at 300 m along the track (also `view=auto`, `view=top`, `view=free`).
-- `?time=night` — start in night mode. `?dpr=1` — force the render resolution scale.
+- `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
+  random weather roll. `?dpr=1` — force the render resolution scale.
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.

@@ -322,6 +322,92 @@ body {
     opacity: 0.6;
   }
 }
+.icon-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.icon-seg svg {
+  width: 20px;
+  height: 20px;
+  margin-top: -3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-seg svg circle,
+.icon-seg svg .cloud {
+  fill: currentColor;
+  fill-opacity: 0.25;
+}
+
+/* ------------------------------------------------------- notifications */
+.notify {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 280px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 20px 8px 10px;
+  border-radius: 16px;
+  background: var(--panel);
+  border: 3px solid var(--cream);
+  box-shadow: 5px 5px 0 var(--ink);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -30px) scale(0.9);
+  transition: opacity 0.25s, transform 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.notify.show {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.notify-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--grad);
+  border: 2px solid var(--cream);
+}
+.notify.rain .notify-icon {
+  background: linear-gradient(135deg, #5b8def 0%, #2b3f8f 100%);
+}
+.notify-icon svg {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.notify-icon svg .cloud,
+.notify-icon svg .fill {
+  fill: #fff;
+}
+.notify-title {
+  font-family: var(--display);
+  font-size: 30px;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.notify-text {
+  font-size: 19px;
+  letter-spacing: 0.04em;
+  opacity: 0.92;
+}
 .controls-card {
   pointer-events: auto;
   position: absolute;
@@ -933,4 +1019,19 @@ body.touch .steer-zone {
   font-size: 22px;
   line-height: 1.45;
   opacity: 0.92;
+}
+
+/* short landscape screens (laptops at 720p, phones sideways): keep the whole menu in view */
+@media (max-height: 780px) and (min-width: 801px) {
+  .menu-panel {
+    gap: 13px;
+    padding-top: 16px;
+    padding-bottom: 12px;
+  }
+  .logo.small .logo-top {
+    font-size: 36px;
+  }
+  .logo.small .logo-main {
+    font-size: 78px;
+  }
 }

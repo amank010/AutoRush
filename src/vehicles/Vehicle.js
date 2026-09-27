@@ -17,6 +17,8 @@ export const PHYS = {
   halfWidth: 0.7,
   radius: 0.74, // collision circles (two per vehicle)
   circleOffset: 0.62,
+  surfaceGrip: 1, // 1 dry, lower on wet roads (set by the game when it rains)
+  wetGrip: 0.88,
 };
 
 const tmpV = new THREE.Vector3();
@@ -137,7 +139,7 @@ export class Vehicle {
     const absV = Math.abs(vfNew);
     const handling = st.handling * this.gripMul;
     const steerYaw = this.steerSmooth * P.maxYaw * handling * Math.min(1, absV / 4.5) / (1 + Math.pow(absV / 26, 2) * 0.85);
-    const gripLimit = (P.grip * handling) / Math.max(absV, 1);
+    const gripLimit = (P.grip * P.surfaceGrip * handling) / Math.max(absV, 1);
     const yaw = THREE.MathUtils.clamp(steerYaw, -gripLimit, gripLimit);
     this.slip = Math.max(0, Math.abs(steerYaw) - Math.abs(yaw)) * Math.sign(steerYaw);
     // scrub speed while sliding
@@ -147,7 +149,7 @@ export class Vehicle {
     this.heading = wrapAngle(newH);
 
     // ---- lateral grip on residual sideways velocity (after bumps)
-    const maxDv = P.grip * 0.9 * dt;
+    const maxDv = P.grip * P.surfaceGrip * 0.9 * dt;
     vl -= THREE.MathUtils.clamp(vl, -maxDv, maxDv);
 
     // recompose in the new heading frame (velocity follows the nose)

@@ -1,3 +1,5 @@
+import { Kit, TRACKS } from './music.js';
+
 const MASTER = 0.8;
 
 /**
@@ -351,6 +353,9 @@ export class AudioEngine {
   ambience(dt, active) {
     if (!this.live) return;
     this.cityHum.gain.gain.setTargetAtTime(active ? 0.22 : 0.14, this.now, 1.2);
+    if (this.rainLevel > 0.05 && Math.random() < dt * 26 * this.rainLevel) {
+      this._tone(2600 + Math.random() * 2600, 'sine', this.now + Math.random() * 0.02, 0.018, 0.012 * this.rainLevel, this.ambient);
+    }
     this.honkTimer -= dt;
     if (this.honkTimer <= 0) {
       this.honkTimer = 1.5 + Math.random() * 4;
@@ -360,22 +365,36 @@ export class AudioEngine {
 
   // ------------------------------------------------------------------ music
   /**
-   * 'race': full dhol + bass + shehnai loop. 'menu': a laid-back version for
-   * the garage (softer dhol, no hi-hats, lead every other bar).
+   * 'menu': a laid-back cut of the dhol track for the garage.
+   * 'race': one of the three tracks, picked at random (never the same twice
+   * in a row). Returns the track name.
    */
-  startMusic(mode = 'race') {
-    if (!this.ready) return;
-    if (this.musicOn && this.musicMode === mode) return;
+  startMusic(mode = 'race', reshuffle = true) {
+    if (!this.ready) return null;
+    let idx = 0;
+    if (mode === 'race') {
+      if (reshuffle || this.raceTrack == null) {
+        const last = this.raceTrack ?? -1;
+        do idx = Math.floor(Math.random() * TRACKS.length);
+        while (idx === last && TRACKS.length > 1);
+        this.raceTrack = idx;
+      }
+      idx = this.raceTrack;
+    }
+    if (this.musicOn && this.musicMode === mode && this.trackIdx === idx) return TRACKS[idx].name;
     this.stopMusic();
+    this.kit ||= new Kit(this);
     this.musicOn = true;
     this.musicMode = mode;
+    this.trackIdx = idx;
+    this.track = TRACKS[idx];
     this.step = 0;
     this.nextTime = this.now + 0.1;
-    const bpm = mode === 'menu' ? 96 : 112;
-    this.stepDur = 60 / bpm / 4;
+    this.stepDur = 60 / (mode === 'menu' ? 96 : this.track.bpm) / 4;
     this.music.gain.cancelScheduledValues(this.now);
-    this.music.gain.setTargetAtTime(mode === 'menu' ? 0.22 : 0.28, this.now, 0.3);
+    this.music.gain.setTargetAtTime(mode === 'menu' ? 0.24 : 0.3, this.now, 0.3);
     this._timer = setInterval(() => this._schedule(), 50);
+    return this.track.name;
   }
 
   stopMusic() {
@@ -388,40 +407,42 @@ export class AudioEngine {
     // after a long stall (tab in background) don't try to catch up
     if (this.nextTime < this.now - 0.2) this.nextTime = this.now + 0.05;
     while (this.nextTime < this.now + 0.15) {
-      this._playStep(this.step, this.nextTime);
+      this.track.play(this.kit, this.step, this.nextTime, this.musicMode === 'menu');
       this.nextTime += this.stepDur;
       this.step = (this.step + 1) % 64;
     }
   }
 
-  _playStep(step, t) {
-    const menu = this.musicMode === 'menu';
-    const s = step % 16;
-    const bar = Math.floor(step / 16);
-    // dhol: bass "dha" and treble "na"
-    if ([0, 6, 10].includes(s) || (bar === 3 && s === 14)) {
-      this._tone(95, 'sine', t, 0.28, menu ? 0.4 : 0.55, this.music, 55);
+  // ------------------------------------------------------------ weather
+  /** Rain on the road and canopy: a soft pink-noise bed plus droplet ticks. */
+  setRain(level) {
+    if (!this.ready) return;
+    if (!this.rainBed) {
+      this.rainBed = this._loopNoise('bandpass', 2200, 0.4, this.ambient, this.pinkBuf);
+      this.rainLow = this._loopNoise('lowpass', 420, 0.5, this.ambient, this.brownBuf);
     }
-    if ([4, 12].includes(s)) this._noiseBurst(t, 0.12, menu ? 0.2 : 0.35, 'bandpass', 1800, 2, this.music);
-    if (!menu && s % 2 === 1) this._noiseBurst(t, 0.04, 0.1, 'highpass', 6000, 1, this.music);
-    if ([3, 7, 11, 15].includes(s) && bar % 2) this._tone(420, 'triangle', t, 0.08, 0.12, this.music, 300);
-    // bass line (Bhairav-flavoured: C Db E F G Ab B)
-    const scale = [0, 1, 4, 5, 7, 8, 11];
-    const pattern = [0, -1, 0, 2, -1, 3, 4, -1, 0, -1, 5, 4, 3, -1, 2, 1];
-    const root = [48, 48, 53, 46][bar];
-    const n = pattern[s];
-    if (n >= 0) {
-      const midi = root + scale[n % scale.length] - 12;
-      const f = 440 * Math.pow(2, (midi - 69) / 12);
-      const { o } = this._tone(f, 'sawtooth', t, this.stepDur * 1.6, menu ? 0.15 : 0.2, this.music);
-      o.detune.value = 5;
-    }
-    // shehnai-ish lead every other bar
-    if (bar % 2 === 1 && [0, 3, 6, 8, 11, 14].includes(s)) {
-      const lead = [7, 8, 11, 12, 11, 8][[0, 3, 6, 8, 11, 14].indexOf(s)];
-      const f = 440 * Math.pow(2, (60 + lead - 69) / 12);
-      this._tone(f, menu ? 'triangle' : 'square', t, this.stepDur * 2.2, menu ? 0.09 : 0.05, this.music);
-    }
+    this.rainLevel = level;
+    this.rainBed.gain.gain.setTargetAtTime(level * 0.3, this.now, 0.4);
+    this.rainLow.gain.gain.setTargetAtTime(level * 0.4, this.now, 0.4);
+  }
+
+  /** Thunder: a crack, then a long low rumble. */
+  thunder(delay = 1, strength = 1) {
+    if (!this.live) return;
+    const t = this.now + delay;
+    this._noiseBurst(t, 0.35, 0.35 * strength, 'lowpass', 2600, 0.6, this.ambient);
+    const src = this._loopSource(this.brownBuf);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 160;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(1.6 * strength, t + 0.25);
+    g.gain.exponentialRampToValueAtTime(0.4 * strength, t + 1.2);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 4.5);
+    src.connect(f).connect(g).connect(this.ambient);
+    src.start(t, Math.random());
+    src.stop(t + 4.6);
   }
 }
 

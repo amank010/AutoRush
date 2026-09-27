@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { createMaterials, RAMP_SOFT } from './materials.js';
+import { createMaterials, RAMP_SOFT, WORLD_FX } from './materials.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
-import { PRESETS } from './palette.js';
+import { PRESETS, RAIN } from './palette.js';
+import { Rain } from '../fx/Rain.js';
 import { SignAtlas, registerSigns } from './signs.js';
 import { buildRoad } from '../track/roadMesh.js';
 import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
@@ -24,6 +25,10 @@ export class World {
     this.track = track;
     this.animated = []; // objects with update(dt, t, camera)
     this.time = 0;
+    this.raining = false;
+    this.lightning = 0; // 0..1 flash level, read by the game for PostFX
+    this.onThunder = null; // (delaySeconds, strength) => void
+    this.lightningTimer = 6;
   }
 
   async build(onProgress = () => {}) {
@@ -90,6 +95,7 @@ export class World {
     this.sun = sun;
     this.sunDir = new THREE.Vector3(-1, 0.3, 0).normalize();
     scene.fog = new THREE.FogExp2(0xffffff, 0.0025);
+    this.rainFx = new Rain(scene);
   }
 
   _buildGround() {
@@ -107,8 +113,19 @@ export class World {
     this.scene.add(g);
   }
 
+  /** Monsoon on/off: overcast sky, mist, wet roads, falling rain. */
+  setRain(on, instant = false) {
+    this.raining = on;
+    this.rainFx.setRaining(on, instant);
+    if (instant) WORLD_FX.uWet.value = on ? 1 : 0;
+    this.lightningTimer = 4 + Math.random() * 6;
+    this.applyPreset(this.presetName || 'sunset');
+  }
+
   applyPreset(name) {
-    const p = PRESETS[name] || PRESETS.sunset;
+    const base = PRESETS[name] || PRESETS.sunset;
+    const p = this.raining ? { ...base, ...RAIN[name] } : base;
+    this.rainFx.setNight(name === 'night');
     this.preset = p;
     this.presetName = name;
     this.sky.applyPreset(p);
@@ -124,6 +141,7 @@ export class World {
     this.lightDir.normalize();
     this.scene.fog.color.set(p.fogColor);
     this.scene.fog.density = p.fogDensity;
+    WORLD_FX.uSkyRefl.value.set(p.skyReflect || p.fogColor);
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
     m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
@@ -148,5 +166,21 @@ export class World {
     sun.target.position.set(tx, 0, tz);
     sun.position.set(tx + this.lightDir.x * 300, this.lightDir.y * 300, tz + this.lightDir.z * 300);
     for (const a of this.animated) a.update(dt, this.time, camera);
+    // weather: roads soak up / dry out gradually, rain eases in and out
+    const wet = this.raining ? 1 : 0;
+    WORLD_FX.uWet.value += (wet - WORLD_FX.uWet.value) * Math.min(1, dt * 0.5);
+    this.rainFx.update(dt, camera, focus);
+    this.lightning = Math.max(0, this.lightning - dt * 3.2);
+    if (this.raining) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningTimer = 9 + Math.random() * 16;
+        const strength = 0.5 + Math.random() * 0.5;
+        this.lightning = strength;
+        // a second flicker a moment later
+        setTimeout(() => (this.lightning = Math.max(this.lightning, strength * 0.7)), 140 + Math.random() * 120);
+        this.onThunder?.(0.6 + Math.random() * 1.8, strength);
+      }
+    }
   }
 }

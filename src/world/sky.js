@@ -12,7 +12,7 @@ const skyVert = /* glsl */ `
 
 const skyFrag = /* glsl */ `
   uniform vec3 top, mid, horizon, ground, sunColor, sunDir, cloudColor, cloudShade;
-  uniform float time, cloudAmount, stars;
+  uniform float time, cloudAmount, stars, overcast;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -30,13 +30,14 @@ const skyFrag = /* glsl */ `
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
-    vec3 col = mix(horizon, mid, smoothstep(0.0, 0.28, h));
-    col = mix(col, top, smoothstep(0.25, 0.9, h));
+    // bands sit low so the whole gradient reads from a race camera
+    vec3 col = mix(horizon, mid, smoothstep(-0.02, 0.16, h));
+    col = mix(col, top, smoothstep(0.12, 0.55, h));
     col = mix(ground, col, smoothstep(-0.08, 0.0, h));
 
     float sd = max(dot(d, normalize(sunDir)), 0.0);
     // horizon glow toward the sun
-    col += sunColor * pow(sd, 6.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, h));
+    col += sunColor * pow(sd, 6.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, h)) * (1.0 - overcast * 0.7);
 
     // painterly cloud streaks: stretched fbm on the dome
     vec2 uv = d.xz / (h + 0.18);
@@ -47,10 +48,12 @@ const skyFrag = /* glsl */ `
     cl *= smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.45, 0.8, h));
     float lit = pow(sd, 3.0) * 0.8 + 0.25 + (1.0 - smoothstep(0.0, 0.35, h)) * 0.3;
     vec3 cc = mix(cloudShade, cloudColor, clamp(lit + (n2 - 0.5) * 0.6, 0.0, 1.0));
-    col = mix(col, cc, cl * cloudAmount);
+    // monsoon: a rolling grey deck of cloud over the whole dome
+    cl = max(cl * cloudAmount, overcast * smoothstep(-0.05, 0.08, h) * (0.55 + 0.45 * smoothstep(0.35, 0.75, n)));
+    col = mix(col, cc, cl);
 
     // sun disc on top of everything
-    col += sunColor * (smoothstep(0.9993, 0.9997, sd) * 5.0 + pow(sd, 400.0) * 1.5);
+    col += sunColor * (smoothstep(0.9993, 0.9997, sd) * 5.0 + pow(sd, 400.0) * 1.5) * (1.0 - overcast);
 
     // stars
     if (stars > 0.0) {
@@ -76,6 +79,7 @@ export class Sky {
       cloudShade: { value: new THREE.Color() },
       cloudAmount: { value: 1 },
       stars: { value: 0 },
+      overcast: { value: 0 },
       time: { value: 0 },
     };
     const mat = new THREE.ShaderMaterial({
@@ -106,6 +110,7 @@ export class Sky {
     u.cloudShade.value.set(p.cloudShade);
     u.cloudAmount.value = p.cloudAmount;
     u.stars.value = p.stars;
+    u.overcast.value = p.overcast || 0;
     this.skyline.applyPreset(p);
   }
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
-import { RAMP_SOFT } from './materials.js';
+import { RAMP_SOFT, paintWorld } from './materials.js';
 import { mulberry32 } from './textures.js';
 import { CROSS } from '../track/roadMesh.js';
 
@@ -332,42 +332,36 @@ function palmTree() {
   return b.toGeometry();
 }
 
-/** Bougainvillea hedge blob: green with magenta flower clusters. */
+/** Bougainvillea shrub: a painted leafy mound with clumps of magenta bracts. */
 function bushGeometry() {
-  let g = new THREE.IcosahedronGeometry(1, 2);
-  g.deleteAttribute('normal');
-  g.deleteAttribute('uv');
-  g = mergeVertices(g);
-  {
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-      const k = 1 + Math.sin(x * 4 + 1) * Math.cos(z * 3.5) * 0.12;
-      p.setXYZ(i, x * k, y * k, z * k);
-    }
-    g.computeVertexNormals();
-  }
-  const n = g.attributes.position.count;
-  const colors = new Float32Array(n * 3);
-  const green = C('#3f7a30');
-  const green2 = C('#4a8a36');
-  const pink = C('#e83e9c');
-  const pink2 = C('#c93a8a');
-  const rnd = mulberry32(99);
-  const pos = g.attributes.position;
-  for (let i = 0; i < n; i++) {
-    // flowers cluster on the sunny top half, in patches
-    const y = pos.getY(i);
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const patch = Math.sin(x * 4.1 + z * 2.3) * Math.cos(y * 3.3 - z) > 0.05;
-    const r = rnd();
-    const c = y > -0.2 && patch ? (r < 0.6 ? pink : pink2) : r < 0.5 ? green : green2;
-    colors.set([c.r, c.g, c.b], i * 3);
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const b = new GeoBuilder();
-  b.addGeometry(g, mat(0, 0.45, 0, 0.85, 0.5, 0.75));
+  const leaves = canopy(
+    [
+      [0, 0.5, 0, 0.62],
+      [0.5, 0.38, 0.15, 0.46],
+      [-0.48, 0.4, -0.1, 0.48],
+      [0.05, 0.42, 0.45, 0.42],
+    ],
+    { top: '#6fae45', bottom: '#1f4a22', seed: 21, amount: 0.22, bend: 0.7 }
+  );
+  leaves.scale(1, 0.85, 1);
+  b.addGeometry(leaves, mat(0, 0, 0));
+  // flower clumps sit on the canopy surface, mostly on the sunny upper half
+  const rnd = mulberry32(99);
+  const pinks = ['#ff4fa8', '#e8338a', '#ff7cc0', '#d0268a'];
+  const p = leaves.attributes.position;
+  const n = leaves.attributes.normal;
+  let placed = 0;
+  for (let tries = 0; tries < 400 && placed < 14; tries++) {
+    const i = Math.floor(rnd() * p.count);
+    if (n.getY(i) < 0.05 || p.getY(i) < 0.3) continue;
+    const s2 = 0.13 + rnd() * 0.09;
+    const x = p.getX(i) + n.getX(i) * s2 * 0.35;
+    const y = p.getY(i) + n.getY(i) * s2 * 0.35;
+    const z = p.getZ(i) + n.getZ(i) * s2 * 0.35;
+    b.addGeometry(lumpy(1, 1, placed * 3.1, 0.3), mat(x, y, z, s2, s2 * 0.65, s2), C(pinks[placed % pinks.length]));
+    placed++;
+  }
   return b.toGeometry();
 }
 
@@ -437,7 +431,7 @@ export function buildVegetation(world) {
   }
 
   const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry() };
-  const material = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT });
+  const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.9, grime: 0, rim: 1.4 });
   const group = new THREE.Group();
   group.name = 'vegetation';
   const tint = new THREE.Color();

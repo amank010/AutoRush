@@ -11,6 +11,7 @@ import {
   glowTexture,
   blobTexture,
   checkerTexture,
+  brushTexture,
 } from './textures.js';
 
 /** Stepped lighting ramp for the cel-shaded look. */
@@ -32,6 +33,107 @@ export const RAMP_HARD = gradientMap([0.32, 0.62, 1.0]); // vehicles: crisp comi
 export const RAMP_SOFT = gradientMap([0.3, 0.42, 0.58, 0.78, 1.0]); // world: painterly
 
 /**
+ * Uniforms shared by every "painted" world material. World updates them
+ * (wetness when it rains, the sky colour that wet ground reflects).
+ */
+export const WORLD_FX = {
+  uBrush: { value: null },
+  uWet: { value: 0 },
+  uSkyRefl: { value: new THREE.Color('#f7a879') },
+};
+
+/**
+ * Turn a toon material into a hand-painted one (GameDesignStyle backdrops):
+ * world-space brush grain, grime creeping up from the pavement, rain-stain
+ * streaks down walls, a sky-tinted rim light, and wet darkening + sky sheen
+ * on flat ground when it rains.
+ *   paint:  strength of the brush grain (0..1)
+ *   grime:  strength of base grime / wall streaks (0..1)
+ *   road:   ground surface; also writes a wetness mask to alpha for the
+ *           screen-space light streak reflections in PostFX
+ */
+export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1 } = {}) {
+  WORLD_FX.uBrush.value ||= brushTexture();
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, WORLD_FX);
+    shader.uniforms.uPaint = { value: paint };
+    shader.uniforms.uGrime = { value: grime };
+    shader.uniforms.uRim = { value: rim };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNorm;')
+      .replace(
+        '#include <fog_vertex>',
+        `#include <fog_vertex>
+        vec4 wp4 = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          wp4 = instanceMatrix * wp4;
+        #endif
+        wp4 = modelMatrix * wp4;
+        vWPos = wp4.xyz;
+        vWNorm = normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWPos;
+        varying vec3 vWNorm;
+        uniform sampler2D uBrush;
+        uniform float uWet, uPaint, uGrime, uRim;
+        uniform vec3 uSkyRefl;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 wn = normalize(vWNorm);
+        vec3 bw = pow(abs(wn), vec3(4.0));
+        bw /= (bw.x + bw.y + bw.z);
+        vec3 bp = vWPos * 0.14;
+        float brush = texture2D(uBrush, bp.zy).r * bw.x + texture2D(uBrush, bp.xz).r * bw.y + texture2D(uBrush, bp.xy).r * bw.z;
+        float fine = texture2D(uBrush, bp.xz * 3.1 + bp.y * 1.7).r;
+        diffuseColor.rgb *= 1.0 + clamp((brush - 0.5) * 0.7 + (fine - 0.5) * 0.25, -0.3, 0.3) * uPaint;
+        // painters shift hue as well as value: warm and cool strokes
+        float hueN = texture2D(uBrush, bp.zx * 0.37 + bp.y * 0.21 + 0.5).r;
+        vec3 tint = mix(vec3(1.07, 0.98, 0.9), vec3(0.9, 0.97, 1.09), smoothstep(0.35, 0.65, hueN));
+        diffuseColor.rgb *= mix(vec3(1.0), tint, 0.75 * uPaint);
+        float vert = 1.0 - smoothstep(0.35, 0.7, abs(wn.y));
+        // grime at the foot of walls, and rain stains running down them
+        float g0 = (1.0 - smoothstep(0.0, 2.6, vWPos.y + (brush - 0.5) * 1.6)) * vert;
+        float streak = texture2D(uBrush, vec2((vWPos.x + vWPos.z) * 0.35, vWPos.y * 0.012)).r;
+        float stains = smoothstep(0.52, 0.72, streak) * vert * 0.35;
+        diffuseColor.rgb *= 1.0 - (g0 * 0.32 + stains) * uGrime;
+        // monsoon: everything a little darker, flat ground much darker
+        float flatG = smoothstep(0.55, 0.9, wn.y);
+        diffuseColor.rgb *= 1.0 - uWet * (0.16 + 0.3 * flatG);`
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        {
+          vec3 vdir = normalize(vViewPosition);
+          float fres = pow(1.0 - saturate(dot(normal, vdir)), 3.0);
+          #if NUM_HEMI_LIGHTS > 0
+            reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * diffuseColor.rgb * smoothstep(0.5, 0.85, 1.0 - saturate(dot(normal, vdir))) * 0.25 * uRim;
+          #endif
+          // wet sheen: flat ground mirrors the sky, strongest in puddles
+          float pud = smoothstep(0.42, 0.62, texture2D(uBrush, vWPos.xz * 0.045).r);
+          reflectedLight.indirectDiffuse += uSkyRefl * (0.05 + 0.5 * fres) * (0.45 + 0.8 * pud) * flatG * uWet;
+        }`
+      );
+    if (road) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        float wetMask = uWet * flatG * (0.45 + 0.55 * smoothstep(0.4, 0.6, texture2D(uBrush, vWPos.xz * 0.045).r));
+        gl_FragColor.a = 1.0 - wetMask;`
+      );
+    }
+  };
+  mat.customProgramCacheKey = () => `paintWorld${road ? 'Road' : ''}`;
+  return mat;
+}
+
+/**
  * Shared material library. Everything that changes with time of day is kept
  * here so World.applyPreset() can retune it in one place.
  */
@@ -51,23 +153,24 @@ export function createMaterials() {
   const concrete = concreteFacade();
   const shop = shopFacade();
 
-  const toon = (params) => new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, ...params });
+  const toon = (params, fx) => paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, ...params }), fx);
+  const ROAD = { paint: 0.45, grime: 0, road: true };
 
   const m = {
     tex,
-    road: toon({ map: tex.road }),
-    roadOld: toon({ map: tex.roadOld }),
-    curb: toon({ map: tex.curb }),
-    paver: toon({ map: tex.paver }),
-    grass: toon({ map: tex.grass }),
-    ground: toon({ map: tex.ground }),
-    checker: toon({ map: tex.checker }),
-    // vertex-coloured, untextured (trim, roofs, concrete, props)
-    plain: toon({ vertexColors: true }),
+    road: toon({ map: tex.road }, ROAD),
+    roadOld: toon({ map: tex.roadOld }, ROAD),
+    curb: toon({ map: tex.curb }, { paint: 0.5, grime: 0.4, road: true }),
+    paver: toon({ map: tex.paver }, ROAD),
+    grass: toon({ map: tex.grass }, { paint: 0.6, grime: 0 }),
+    ground: toon({ map: tex.ground }, { paint: 0.6, grime: 0, road: true }),
+    checker: toon({ map: tex.checker }, ROAD),
+    // vertex-coloured, untextured (trim, roofs, concrete, props, metro, flyover)
+    plain: toon({ vertexColors: true }, { paint: 1.1, grime: 1 }),
     // facades: map tinted by vertex colour + lit windows
-    glass: toon({ map: glass.map, emissiveMap: glass.emissiveMap, emissive: 0xffffff, vertexColors: true }),
-    concrete: toon({ map: concrete.map, emissiveMap: concrete.emissiveMap, emissive: 0xffffff, vertexColors: true }),
-    shop: toon({ map: shop.map, emissiveMap: shop.emissiveMap, emissive: 0xffffff, vertexColors: true }),
+    glass: toon({ map: glass.map, emissiveMap: glass.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.55, grime: 0.6 }),
+    concrete: toon({ map: concrete.map, emissiveMap: concrete.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.8, grime: 1 }),
+    shop: toon({ map: shop.map, emissiveMap: shop.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.8, grime: 1 }),
     // self-lit: lamp bulbs, neon tubes (colour > 1 feeds the bloom)
     lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.85, 0.55).multiplyScalar(3) }),
     neonPink: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff3fae').multiplyScalar(2.2) }),
