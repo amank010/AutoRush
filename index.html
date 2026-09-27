@@ -4,11 +4,82 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#1b1233" />
-    <title>Auto Rush — Gurugram Grand Prix</title>
+
+    <title>Auto Rush — Auto-Rickshaw Racing Game | Gurugram Grand Prix</title>
+    <meta
+      name="description"
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram — Cyber City towers, metro stations and the flyover. Free browser racing game, no download."
+    />
+    <link rel="canonical" href="https://autorush.autos/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Link previews (WhatsApp, X, Slack, Discord, Facebook…) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Auto Rush" />
+    <meta property="og:title" content="Auto Rush — Gurugram Grand Prix" />
+    <meta
+      property="og:description"
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram. Free in your browser — चलो!"
+    />
+    <meta property="og:url" content="https://autorush.autos/" />
+    <meta property="og:image" content="https://autorush.autos/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Auto-rickshaws lined up on the start grid under a Gurugram Grand Prix banner" />
+    <meta property="og:locale" content="en_IN" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Auto Rush — Gurugram Grand Prix" />
+    <meta
+      name="twitter:description"
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram. Free in your browser — चलो!"
+    />
+    <meta name="twitter:image" content="https://autorush.autos/og.jpg" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Auto Rush: Gurugram Grand Prix",
+        "url": "https://autorush.autos/",
+        "image": "https://autorush.autos/og.jpg",
+        "description": "A single-player browser racing game. Drive an Indian auto-rickshaw against seven CPU rivals through a stylised Gurugram: Cyber City office towers, Rapid Metro and Yellow Line stations, a flyover and the old Sadar Bazaar.",
+        "genre": ["Racing", "Arcade"],
+        "applicationCategory": "Game",
+        "gamePlatform": "Web browser",
+        "operatingSystem": "Any (WebGL2 browser)",
+        "playMode": "SinglePlayer",
+        "inLanguage": "en",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+    </script>
   </head>
   <body>
     <canvas id="game" tabindex="0"></canvas>
+
+    <noscript>
+      <div class="noscript-note">
+        <h1>Auto Rush — Gurugram Grand Prix</h1>
+        <p>
+          Auto Rush is a free browser racing game. You drive an Indian auto-rickshaw against seven
+          CPU rivals on a two-kilometre circuit through a stylised Gurugram: the glass office towers
+          of Cyber City, four elevated metro stations (Cyber City, Sikanderpur, IFFCO Chowk and
+          M.G. Road), a flyover that crosses over its own start straight, and the old Sadar Bazaar
+          past the Sheetla Mata Mandir.
+        </p>
+        <p>
+          Steer with the arrow keys, collect N₂O canisters from the road for a nitro boost, and pick
+          from eight auto liveries, three difficulty levels, one to five laps, and sunset or night.
+          Nothing to install — <strong>please enable JavaScript to play</strong>.
+        </p>
+      </div>
+    </noscript>
 
     <!-- Loading -->
     <div id="loading" class="screen">

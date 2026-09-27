@@ -863,3 +863,31 @@ body.touch .steer-zone {
     transform: translate(-50%, -150%) rotate(var(--rot)) scale(0.95);
   }
 }
+
+/* Shown only when JavaScript is disabled (also read by crawlers that don't run JS) */
+.noscript-note {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: auto;
+  padding: 48px 24px;
+  background: radial-gradient(circle at 50% 30%, #4b2366 0%, #1d1036 55%, #0f0820 100%);
+  font-family: var(--hud);
+  color: var(--cream);
+  text-align: center;
+}
+.noscript-note h1 {
+  font: 400 clamp(46px, 9vw, 92px) / 1 var(--display);
+  color: var(--yellow);
+  -webkit-text-stroke: 3px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 5px 5px 0 var(--pink);
+  margin-bottom: 22px;
+}
+.noscript-note p {
+  max-width: 620px;
+  margin: 0 auto 16px;
+  font-size: 22px;
+  line-height: 1.45;
+  opacity: 0.92;
+}
