@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_SOFT } from './materials.js';
 import { mulberry32 } from './textures.js';
@@ -17,8 +17,8 @@ function mat(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
   return M.compose(V.set(x, y, z), Q, S.set(sx, sy, sz));
 }
 
-/** Lumpy blob: icosphere with deterministic, crack-free vertex noise. */
-function blob(radius, detail, seed, amount = 0.22) {
+/** Lumpy icosphere (indexed, so its normals stay smooth) with crack-free vertex noise. */
+function lumpy(radius, detail, seed, amount = 0.18) {
   let g = new THREE.IcosahedronGeometry(radius, detail);
   g.deleteAttribute('normal');
   g.deleteAttribute('uv');
@@ -30,75 +30,305 @@ function blob(radius, detail, seed, amount = 0.22) {
     const k = 1 + n * amount;
     p.setXYZ(i, x * k, y * k * 0.92, z * k);
   }
-  g = g.toNonIndexed();
   g.computeVertexNormals();
   return g;
 }
 
+/**
+ * Painted canopy: a cluster of lumpy blobs shaded as one soft volume. Normals
+ * are bent towards the canopy centre (so the toon ramp paints one big form
+ * instead of faceted lumps) and vertex colours run from a shadowed underside
+ * to a sunlit crown, with a little per-vertex mottling.
+ */
+function canopy(blobs, { top, bottom, seed = 1, detail = 1, bend = 0.65, amount = 0.18, column = false }) {
+  const parts = blobs.map(([x, y, z, r], i) => lumpy(r, detail, seed + i * 2.3, amount).translate(x, y, z));
+  const g = mergeGeometries(parts, false);
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  g.computeBoundingBox();
+  const bb = g.boundingBox;
+  const centre = bb.getCenter(new THREE.Vector3());
+  centre.y -= (bb.max.y - bb.min.y) * 0.12; // bias normals upwards a touch
+  const cTop = C(top);
+  const cBot = C(bottom);
+  const colors = new Float32Array(p.count * 3);
+  const rnd = mulberry32(seed * 977);
+  const v = new THREE.Vector3();
+  const r = new THREE.Vector3();
+  const nn = new THREE.Vector3();
+  const c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    r.subVectors(v, centre);
+    if (column) r.y *= 0.2; // bend towards the trunk axis, not a point
+    r.normalize();
+    nn.fromBufferAttribute(n, i).lerp(r, bend).normalize();
+    n.setXYZ(i, nn.x, nn.y, nn.z);
+    const t = THREE.MathUtils.clamp((v.y - bb.min.y) / (bb.max.y - bb.min.y), 0, 1);
+    c.copy(cBot).lerp(cTop, Math.pow(t, 0.8));
+    c.multiplyScalar(0.92 + rnd() * 0.16);
+    colors.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return g;
+}
+
+/** Tapered tube along a list of points (bark rings as alternating vertex colours). */
+function tube(points, r0, r1, radial, colA, colB, bandEvery = 1) {
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const idx = [];
+  const ca = C(colA);
+  const cb = C(colB);
+  const t = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const n = points.length;
+  for (let i = 0; i < n; i++) {
+    const a = points[Math.max(0, i - 1)];
+    const b = points[Math.min(n - 1, i + 1)];
+    t.subVectors(b, a).normalize();
+    s.set(1, 0, 0).cross(t).normalize();
+    if (s.lengthSq() < 1e-6) s.set(0, 0, 1);
+    u.crossVectors(t, s).normalize();
+    const rad = THREE.MathUtils.lerp(r0, r1, i / (n - 1));
+    const cc = Math.floor(i / bandEvery) % 2 ? ca : cb;
+    for (let k = 0; k <= radial; k++) {
+      const ang = (k / radial) * Math.PI * 2;
+      const nx = Math.cos(ang) * s.x + Math.sin(ang) * u.x;
+      const ny = Math.cos(ang) * s.y + Math.sin(ang) * u.y;
+      const nz = Math.cos(ang) * s.z + Math.sin(ang) * u.z;
+      pos.push(points[i].x + nx * rad, points[i].y + ny * rad, points[i].z + nz * rad);
+      nor.push(nx, ny, nz);
+      col.push(cc.r, cc.g, cc.b);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    for (let k = 0; k < radial; k++) {
+      const a = i * (radial + 1) + k;
+      const b = a + radial + 1;
+      idx.push(a, a + 1, b, b, a + 1, b + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+function trunkWithBranches(b, h, r0, r1, branches, bark) {
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0.05, h * 0.5, 0.03), new THREE.Vector3(0, h, 0)], r0, r1, 7, bark, bark), mat(0, 0, 0));
+  for (const [dx, dz, len, up] of branches) {
+    const a = new THREE.Vector3(0, h * 0.85, 0);
+    const m = new THREE.Vector3(dx * len * 0.5, h * 0.85 + up * 0.55, dz * len * 0.5);
+    const e = new THREE.Vector3(dx * len, h * 0.85 + up, dz * len);
+    b.addGeometry(tube([a, m, e], r1 * 0.8, r1 * 0.35, 5, bark, bark), mat(0, 0, 0));
+  }
+}
+
 function roundTree() {
   const b = new GeoBuilder();
-  b.addGeometry(new THREE.CylinderGeometry(0.2, 0.32, 3.4, 7), mat(0, 1.7, 0), C('#6b4a32'));
-  b.addGeometry(new THREE.CylinderGeometry(0.1, 0.14, 1.6, 5), mat(0.5, 3.4, 0.2, 1, 1, 1, 0.3, 0, -0.7), C('#6b4a32'));
-  const greens = ['#4f8a3a', '#5f9a42', '#3f7a30', '#6aa84a'];
-  const blobs = [
-    [0, 4.6, 0, 2.3],
-    [1.3, 4.0, 0.6, 1.6],
-    [-1.2, 4.1, -0.5, 1.7],
-    [0.2, 5.6, -0.3, 1.5],
-    [-0.4, 4.0, 1.2, 1.4],
-  ];
-  blobs.forEach(([x, y, z, r], i) => b.addGeometry(blob(r, 1, i * 3.7), mat(x, y, z), C(greens[i % greens.length])));
+  trunkWithBranches(b, 2.9, 0.26, 0.15, [[0.8, 0.3, 1.3, 1.3], [-0.6, 0.5, 1.2, 1.4], [0.1, -0.9, 1.2, 1.2]], '#6b4a32');
+  b.addGeometry(
+    canopy(
+      [
+        [0, 4.7, 0, 1.95],
+        [1.35, 4.2, 0.5, 1.4],
+        [-1.3, 4.3, -0.4, 1.45],
+        [0.3, 5.7, -0.2, 1.35],
+        [-0.4, 4.1, 1.2, 1.35],
+      ],
+      { top: '#8cc152', bottom: '#2c5e25', seed: 3 }
+    ),
+    mat(0, 0, 0)
+  );
   return b.toGeometry();
 }
 
 function peepalTree() {
   const b = new GeoBuilder();
-  b.addGeometry(new THREE.CylinderGeometry(0.45, 0.8, 4.5, 8), mat(0, 2.25, 0), C('#7a5a40'));
-  for (const [rx, rz] of [[0.5, 0.3], [-0.5, -0.2], [0.1, -0.6]]) b.addGeometry(new THREE.CylinderGeometry(0.18, 0.3, 3, 6), mat(rx * 1.4, 4.8, rz * 1.4, 1, 1, 1, rz, 0, -rx), C('#7a5a40'));
-  // sacred red threads around the trunk
-  b.addGeometry(new THREE.TorusGeometry(0.62, 0.05, 4, 14), mat(0, 1.2, 0, 1, 1, 1, Math.PI / 2), C('#d32f2f'));
-  b.addGeometry(new THREE.TorusGeometry(0.6, 0.05, 4, 14), mat(0, 1.45, 0, 1, 1, 1, Math.PI / 2), C('#ffb300'));
-  const greens = ['#3f7f32', '#4f9040', '#2f6a28', '#5a9a3c'];
-  const blobs = [
-    [0, 7.4, 0, 3.6],
-    [2.4, 6.4, 1.2, 2.6],
-    [-2.5, 6.6, -0.8, 2.7],
-    [0.8, 8.8, -1.0, 2.4],
-    [-1.0, 6.2, 2.2, 2.3],
-    [1.2, 6.0, -2.4, 2.2],
-  ];
-  blobs.forEach(([x, y, z, r], i) => b.addGeometry(blob(r, 1, 10 + i * 2.1), mat(x, y, z), C(greens[i % greens.length])));
+  trunkWithBranches(b, 4.4, 0.8, 0.42, [[1, 0.4, 2.6, 1.8], [-0.9, -0.3, 2.5, 2.0], [0.2, 1, 2.3, 1.7], [-0.2, -1, 2.4, 1.6]], '#7a5a40');
+  // sacred red and saffron threads around the trunk
+  b.addGeometry(new THREE.TorusGeometry(0.72, 0.05, 4, 16), mat(0, 1.2, 0, 1, 1, 1, Math.PI / 2), C('#d32f2f'));
+  b.addGeometry(new THREE.TorusGeometry(0.7, 0.05, 4, 16), mat(0, 1.45, 0, 1, 1, 1, Math.PI / 2), C('#ffb300'));
+  b.addGeometry(
+    canopy(
+      [
+        [0, 7.6, 0, 3.4],
+        [2.5, 6.6, 1.2, 2.6],
+        [-2.6, 6.8, -0.8, 2.7],
+        [0.8, 9.0, -1.0, 2.4],
+        [-1.0, 6.4, 2.3, 2.4],
+        [1.2, 6.2, -2.5, 2.3],
+        [-1.6, 8.6, 1.0, 2.1],
+      ],
+      { top: '#7fb548', bottom: '#24521f', seed: 11 }
+    ),
+    mat(0, 0, 0)
+  );
   return b.toGeometry();
 }
 
+/** Ashoka (Polyalthia longifolia): a slender flame of drooping foliage. */
 function ashokaTree() {
   const b = new GeoBuilder();
-  b.addGeometry(new THREE.CylinderGeometry(0.12, 0.18, 1.6, 6), mat(0, 0.8, 0), C('#5a4030'));
-  const g = blob(1, 1, 5.3, 0.12);
-  b.addGeometry(g, mat(0, 5.2, 0, 1.25, 4.8, 1.25), C('#2f6b2a'));
-  b.addGeometry(blob(1, 1, 8.1, 0.15), mat(0, 2.6, 0, 1.45, 1.6, 1.45), C('#3a7a30'));
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 1.6, 0)], 0.14, 0.1, 6, '#5a4030', '#5a4030'), mat(0, 0, 0));
+  // silhouette: rounded skirt near the ground, widest low down, pointed crown
+  const profile = new THREE.SplineCurve(
+    [[0, 0.15], [0.05, 0.78], [0.2, 1.0], [0.45, 0.84], [0.7, 0.55], [0.9, 0.22], [1, 0]].map(([t, r]) => new THREE.Vector2(t, r))
+  );
+  const rows = 16;
+  const seg = 14;
+  const y0 = 1.1;
+  const y1 = 8.8;
+  const pos = [];
+  const col = [];
+  const idx = [];
+  const dark = C('#1d4623');
+  const light = C('#64984a');
+  const c = new THREE.Color();
+  for (let j = 0; j <= rows; j++) {
+    const pt = profile.getPoint(j / rows);
+    const t = pt.x;
+    const y = y0 + (y1 - y0) * t;
+    for (let k = 0; k <= seg; k++) {
+      const a = (k / seg) * Math.PI * 2;
+      const kk = k % seg;
+      // clumps of drooping leaves: ridges that twist slightly down the column
+      const streak = Math.sin(kk * ((Math.PI * 2 * 5) / seg) - j * 0.6);
+      const wob = 1 + 0.09 * streak + 0.06 * Math.sin(kk * ((Math.PI * 2 * 3) / seg) + j * 1.3);
+      const r = 0.98 * pt.y * wob;
+      pos.push(Math.cos(a) * r, y - (j === 1 ? 0.12 * (1 + streak) : 0), Math.sin(a) * r);
+      c.copy(dark).lerp(light, Math.pow(t, 0.9) * 0.85 + 0.1);
+      c.multiplyScalar(0.88 + 0.12 * streak);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  for (let j = 0; j < rows; j++) {
+    for (let k = 0; k < seg; k++) {
+      const a0 = j * (seg + 1) + k;
+      const b0 = a0 + seg + 1;
+      idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  // soften: bend normals towards the trunk axis so it shades as one form
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i), 0.35, p.getZ(i)).normalize();
+    v.lerp(new THREE.Vector3(n.getX(i), n.getY(i), n.getZ(i)), 0.5).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
+  b.addGeometry(g, mat(0, 0, 0));
   return b.toGeometry();
+}
+
+/** A drooping palm frond: V-folded leaf blade on an arched rachis, double sided. */
+function frond(b, base, yaw, length, lift, droop, width, colBase, colTip) {
+  const N = 7;
+  const dir = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
+  const up = new THREE.Vector3(0, 1, 0);
+  const spine = [];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    spine.push(base.clone().addScaledVector(dir, length * t * 0.9).addScaledVector(up, length * (lift * t - droop * t * t)));
+  }
+  const cb = C(colBase);
+  const ct = C(colTip);
+  const rachis = C('#b3a64e');
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const idx = [];
+  const tan = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
+  const pushV = (p, n, c) => {
+    pos.push(p.x, p.y, p.z);
+    nor.push(n.x, n.y, n.z);
+    col.push(c.r, c.g, c.b);
+  };
+  const leaf = new THREE.Color();
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    tan.subVectors(spine[Math.min(N, i + 1)], spine[Math.max(0, i - 1)]).normalize();
+    side.crossVectors(tan, up).normalize();
+    nrm.crossVectors(side, tan).normalize();
+    // leaflets: widest in the middle, jagged edge
+    let w = width * Math.pow(Math.sin(Math.PI * Math.min(1, 0.08 + t * 1.02)), 0.6) * (i % 2 ? 1 : 0.78);
+    if (i === 0) w *= 0.3;
+    const fold = w * 0.45; // leaflets hang below the rachis
+    leaf.copy(cb).lerp(ct, t);
+    const P = spine[i];
+    const L = P.clone().addScaledVector(side, w).addScaledVector(nrm, -fold);
+    const R = P.clone().addScaledVector(side, -w).addScaledVector(nrm, -fold);
+    const nL = nrm.clone().addScaledVector(side, 0.6).normalize();
+    const nR = nrm.clone().addScaledVector(side, -0.6).normalize();
+    pushV(L, nL, leaf);
+    pushV(P, nrm, rachis.clone().lerp(leaf, 0.5));
+    pushV(R, nR, leaf);
+  }
+  for (let i = 0; i < N; i++) {
+    const a = i * 3;
+    const n = a + 3;
+    idx.push(a, n, a + 1, a + 1, n, n + 1); // left half
+    idx.push(a + 1, n + 1, a + 2, a + 2, n + 1, n + 2); // right half
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  b.addGeometry(g, mat(0, 0, 0));
+  // back faces (the vegetation material is single sided)
+  const back = g.clone();
+  const bi = back.index.array;
+  for (let i = 0; i < bi.length; i += 3) [bi[i + 1], bi[i + 2]] = [bi[i + 2], bi[i + 1]];
+  const bn = back.attributes.normal;
+  for (let i = 0; i < bn.count; i++) bn.setXYZ(i, -bn.getX(i), -bn.getY(i), -bn.getZ(i));
+  b.addGeometry(back, mat(0, 0, 0));
 }
 
 function palmTree() {
   const b = new GeoBuilder();
-  const segs = 6;
-  let x = 0;
-  let y = 0;
-  for (let i = 0; i < segs; i++) {
-    const h = 1.35;
-    const lean = 0.06 * i;
-    b.addGeometry(new THREE.CylinderGeometry(0.2 - i * 0.012, 0.24 - i * 0.012, h, 7), mat(x, y + h / 2, 0, 1, 1, 1, 0, 0, -lean), C(i % 2 ? '#8a6a4a' : '#7a5a3c'));
-    x += Math.sin(lean) * h;
-    y += Math.cos(lean) * h;
+  const H = 7.4;
+  const lean = 0.85;
+  const pts = [];
+  for (let i = 0; i <= 12; i++) {
+    const t = i / 12;
+    pts.push(new THREE.Vector3(lean * Math.pow(t, 1.7), H * t, 0));
   }
-  for (let k = 0; k < 9; k++) {
-    const a = (k / 9) * Math.PI * 2;
-    const frond = new THREE.BoxGeometry(0.5, 0.06, 3.2);
-    frond.translate(0, 0, 1.6);
-    b.addGeometry(frond, mat(x, y, 0, 1, 1, 1, 0.55 + (k % 2) * 0.25, a, 0), C(k % 2 ? '#3f8a3a' : '#5aa040'));
+  // flared base, ringed bark
+  b.addGeometry(tube(pts, 0.25, 0.17, 7, '#8a6a4a', '#6f5238', 1), mat(0, 0, 0));
+  b.addGeometry(new THREE.CylinderGeometry(0.25, 0.36, 0.5, 7), mat(0, 0.1, 0), C('#6f5238'));
+  const top = pts[pts.length - 1];
+  // crown shaft + coconuts
+  b.addGeometry(new THREE.CylinderGeometry(0.2, 0.26, 0.7, 7), mat(top.x, top.y - 0.1, 0), C('#5f6b2a'));
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI * 2 + 0.4;
+    b.addGeometry(new THREE.IcosahedronGeometry(0.15, 0), mat(top.x + Math.cos(a) * 0.28, top.y - 0.35 - (k % 2) * 0.08, Math.sin(a) * 0.28), C(k % 2 ? '#7a6a24' : '#5a6a22'));
   }
-  b.addGeometry(new THREE.SphereGeometry(0.35, 8, 6), mat(x, y - 0.1, 0), C('#6b5a2a'));
+  const crown = new THREE.Vector3(top.x, top.y + 0.15, 0);
+  // drooping outer fronds
+  const n = 10;
+  for (let k = 0; k < n; k++) {
+    const yaw = (k / n) * Math.PI * 2 + (k % 2) * 0.18;
+    const len = 3.3 + (k % 3) * 0.3;
+    frond(b, crown, yaw, len, 0.62, 1.05 + (k % 2) * 0.2, 0.5, k % 2 ? '#2e6a2a' : '#356f2c', k % 2 ? '#8fbf4f' : '#7db246');
+  }
+  // young fronds reaching up from the centre
+  for (let k = 0; k < 3; k++) {
+    frond(b, crown, (k / 3) * Math.PI * 2 + 0.5, 2.2, 1.2, 0.75, 0.36, '#4a8a34', '#a4cc5a');
+  }
   return b.toGeometry();
 }
 

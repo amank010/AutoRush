@@ -5,7 +5,7 @@ import { World } from './world/World.js';
 import { PostFX } from './fx/PostFX.js';
 import { Particles } from './fx/Particles.js';
 import { SpeedRing } from './fx/SpeedRing.js';
-import { buildAuto } from './vehicles/autoModel.js';
+import { buildAuto, loadAutoModel } from './vehicles/autoModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData } from './vehicles/AIDriver.js';
@@ -46,9 +46,21 @@ export class Game {
     this.acc = 0;
     this.time = 0;
     this.autopilot = null;
+    // Audio exists from the start so the first click/key anywhere (even on the
+    // loading screen) switches sound on.
+    this.audio = new AudioEngine();
+    this.audio.onUnlock = () => this._onSoundOn();
+    this.audio.unlock();
+  }
+
+  _onSoundOn() {
+    $('soundHint').classList.add('hidden');
+    if (this.state === 'menu') this.audio.startMusic('menu');
+    else if ((this.state === 'race' || this.state === 'countdown') && !this.paused) this.audio.startMusic('race');
   }
 
   async init() {
+    const autoModel = loadAutoModel(); // downloads while the city is built
     await loadFonts();
     const renderer = (this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -85,6 +97,7 @@ export class Game {
 
     // ---- vehicles and race systems
     loadText.textContent = 'Starting the autos…';
+    await autoModel;
     await new Promise((r) => requestAnimationFrame(r));
     this.racing = new RacingData(this.track);
     const glowTexture = this.world.mats.tex.glow;
@@ -100,7 +113,6 @@ export class Game {
     this.chase = new ChaseCamera(this.camera);
     this.input = new Input();
     this.input.onAction = (a) => this.onAction(a);
-    this.audio = new AudioEngine();
     this.hud = new HUD(this.track);
     this.ai = new Map();
 
@@ -112,6 +124,7 @@ export class Game {
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && (this.state === 'race' || this.state === 'countdown')) this.togglePause(true);
+      this.audio.setHidden(document.hidden);
     });
     this.resize();
     loadFill.style.width = '100%';
@@ -205,8 +218,9 @@ export class Game {
     ['pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
     $('menu').classList.remove('hidden');
     this.hud.show(false);
-    this.audio.stopMusic();
+    this.audio.startMusic('menu');
     this.audio.silenceEngines();
+    $('soundHint').classList.toggle('hidden', this.audio.live || !this.audio.ctx);
     this.particles.clear();
     this.speedRing.mesh.visible = false;
     this._showLivery();
@@ -228,7 +242,7 @@ export class Game {
       if (i === sel) {
         v.place(9, 0);
         v.model.chassis.add(this.headlight, this.headTarget);
-        this.headlight.position.set(0, 1.0, 1.3);
+        this.headlight.position.copy(v.model.lensPos);
         this.headTarget.position.set(0, -1.5, 14);
         this.headlight.target = this.headTarget;
       } else {
@@ -276,7 +290,7 @@ export class Game {
     // player extras
     this.speedRing.attach(this.player.model.root);
     this.player.model.chassis.add(this.headlight, this.headTarget);
-    this.headlight.position.set(0, 1.0, 1.3);
+    this.headlight.position.copy(this.player.model.lensPos);
     this.headTarget.position.set(0, -1.5, 14);
     this.headlight.target = this.headTarget;
 
@@ -293,7 +307,7 @@ export class Game {
     this.hud.show(true);
     this.chase.snap(this.player);
     this.introT = 0;
-    this.audio.startMusic();
+    this.audio.startMusic('race');
   }
 
   togglePause(force) {
@@ -306,7 +320,7 @@ export class Game {
       this.audio.silenceEngines();
       this.audio.stopMusic();
     } else {
-      this.audio.startMusic();
+      this.audio.startMusic('race');
       this.last = performance.now();
     }
   }

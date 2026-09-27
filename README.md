@@ -5,9 +5,11 @@ through a stylised Gurugram: Cyber City glass towers, Rapid Metro and Yellow Lin
 stations, a flyover that crosses over its own start straight, and the old Sadar
 Bazaar with the Sheetla Mata Mandir.
 
-Built with **Three.js + Vite** (plain JavaScript). Everything — the autos, city,
-signage, textures, music and sound effects — is generated in code, so there are no
-asset downloads.
+Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
+style 3D model, simplified to ~15k triangles and stored as a compressed glTF
+(`src/vehicles/models/auto-rickshaw.glb`, 220 KB); each livery repaints it in a
+cel shader. Everything else — the city, trees, signage, textures, music and sound
+effects — is generated in code.
 
 ## Run it
 
@@ -19,6 +21,9 @@ npm run dev        # opens on http://localhost:5173
 `npm run build` produces a static site in `dist/` that can be hosted anywhere
 (`npm run preview` serves the build locally). Best in a recent Chrome, Edge,
 Safari or Firefox with WebGL2.
+
+Browsers block sound until the visitor interacts with the page, so the music
+starts on the first click, tap or key press anywhere (a hint shows until then).
 
 ## Controls
 
@@ -51,8 +56,8 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   M.G. Road), company signage on office towers, temples, trees, neon chevrons,
   direction gantries and bazaar fairy lights.
 - **Sunset** and **Night** modes; 1, 3 or 5 laps; best lap saved in the browser.
-- Comic ink outlines, cel shading, bloom, speed lines during nitro, and a
-  synthesised auto engine that shifts through its gears.
+- Comic ink outlines, cel shading with painted highlights, bloom, speed lines
+  during nitro, and a synthesised auto engine that shifts through its gears.
 
 ## Project layout
 
@@ -61,7 +66,7 @@ src/
   Game.js            game loop, states (menu → countdown → race → results)
   track/             layout (control points, zones, stations), Track queries, road mesh
   world/             city builders: buildings, metro, temples, vegetation, props, signs, sky
-  vehicles/          auto model, liveries, physics (Vehicle), CPU drivers (AIDriver)
+  vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers
   race/Pickups.js    nitro canisters
   fx/                post-processing, particles, speed ring
   core/              input, chase camera, audio, geometry builder

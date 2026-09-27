@@ -279,6 +279,49 @@ body {
   text-align: center;
   min-height: 22px;
 }
+.sound-hint {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px 4px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 2px solid rgba(255, 244, 232, 0.55);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  animation: hintPulse 1.6s ease-in-out infinite;
+}
+.sound-hint svg {
+  width: 22px;
+  height: 22px;
+  margin-top: -3px;
+  fill: none;
+  stroke: var(--yellow);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sound-hint svg path:first-child {
+  fill: var(--yellow);
+}
+.hint-touch,
+.touch .hint-desktop {
+  display: none;
+}
+.touch .hint-touch {
+  display: inline;
+}
+@keyframes hintPulse {
+  50% {
+    opacity: 0.6;
+  }
+}
 .controls-card {
   pointer-events: auto;
   position: absolute;

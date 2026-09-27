@@ -1,12 +1,19 @@
+const MASTER = 0.8;
+
 /**
  * Procedural audio (no sample files): auto-rickshaw engines, horn, nitro,
- * impacts, UI sounds, city ambience and a light dhol + bass race loop.
+ * impacts, UI sounds, city ambience and a light dhol + bass music loop.
+ *
+ * Browsers only let a page make sound after the visitor has interacted with
+ * it, so the context is created at page load and resumed on the very first
+ * click / tap / key press anywhere (see unlock()).
  */
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
     this.ready = false;
+    this.onUnlock = null; // called once when sound is actually running
     try {
       this.muted = localStorage.getItem('autorush.muted') === '1';
     } catch {
@@ -14,42 +21,118 @@ export class AudioEngine {
     }
   }
 
-  /** Must be called from a user gesture. */
+  /** True once the context is running (i.e. sound can actually be heard). */
+  get live() {
+    return this.ready && this.ctx.state === 'running';
+  }
+
+  /**
+   * Create the audio context now (it may start suspended) and resume it on
+   * the first user gesture. Safe to call before the game has loaded.
+   */
+  unlock() {
+    this.init();
+    if (!this.ctx) return;
+    const events = ['pointerdown', 'pointerup', 'keydown', 'touchend', 'click'];
+    const tryResume = () => {
+      if (this.ctx.state === 'running') {
+        for (const e of events) window.removeEventListener(e, tryResume, true);
+      } else this.ctx.resume().catch(() => {});
+    };
+    for (const e of events) window.addEventListener(e, tryResume, true);
+    tryResume(); // allowed straight away if the browser trusts this site
+  }
+
+  /** Pause all sound while the tab is hidden. */
+  setHidden(hidden) {
+    if (!this.ctx || !this._started) return;
+    if (hidden) this.ctx.suspend().catch(() => {});
+    else this.ctx.resume().catch(() => {});
+  }
+
+  /** First time the context runs: build the graph, fade in, tell the game. */
+  _onRunning() {
+    if (this._started || this.ctx.state !== 'running') return;
+    this._started = true;
+    this._build();
+    this.master.gain.cancelScheduledValues(this.now);
+    this.master.gain.setValueAtTime(0, this.now);
+    this.master.gain.setTargetAtTime(this.muted ? 0 : MASTER, this.now, 0.15);
+    this.onUnlock?.();
+  }
+
   init() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = (this.ctx = new AC());
+    ctx.addEventListener('statechange', () => this._onRunning());
+    queueMicrotask(() => this._onRunning());
+  }
+
+  /** The mixer, noise beds and engine voices (built once sound is allowed). */
+  _build() {
+    const ctx = this.ctx;
     this.comp = ctx.createDynamicsCompressor();
     this.comp.threshold.value = -14;
     this.comp.ratio.value = 4;
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.gain.value = 0;
     this.master.connect(this.comp).connect(ctx.destination);
     this.sfx = this._bus(0.9);
     this.engines = this._bus(0.55);
     this.music = this._bus(0.28);
     this.ambient = this._bus(0.35);
 
+    // white noise for short percussive bursts, pink / brown for the
+    // continuous beds (white noise loops read as hiss)
     const len = ctx.sampleRate * 2;
     this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const d = this.noiseBuf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.pinkBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    this.brownBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const w = this.noiseBuf.getChannelData(0);
+    const pk = this.pinkBuf.getChannelData(0);
+    const br = this.brownBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, last = 0;
+    for (let i = 0; i < len; i++) {
+      const x = Math.random() * 2 - 1;
+      w[i] = x;
+      // Paul Kellet's pink filter
+      b0 = 0.99886 * b0 + x * 0.0555179;
+      b1 = 0.99332 * b1 + x * 0.0750759;
+      b2 = 0.969 * b2 + x * 0.153852;
+      b3 = 0.8665 * b3 + x * 0.3104856;
+      b4 = 0.55 * b4 + x * 0.5329522;
+      b5 = -0.7616 * b5 - x * 0.016898;
+      pk[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + x * 0.5362) * 0.11;
+      b6 = x * 0.115926;
+      last = (last + 0.02 * x) / 1.02;
+      br[i] = last * 3.5;
+    }
+    // loop seamlessly: crossfade the tail of the beds into their first
+    // `fade` samples, and loop back to just after them (see _loopSource)
+    const fade = Math.floor(ctx.sampleRate * 0.05);
+    for (const d of [pk, br]) {
+      for (let i = 0; i < fade; i++) {
+        const t = i / fade;
+        d[len - fade + i] = d[len - fade + i] * (1 - t) + d[i] * t;
+      }
+    }
+    this.loopFrom = fade / ctx.sampleRate;
 
     this.player = new EngineVoice(this, 1.0, false);
     this.aiVoices = [new EngineVoice(this, 0.5, true), new EngineVoice(this, 0.5, true)];
     this.gear = 0;
     this.rpm = 0.1;
 
-    // continuous layers
-    this.nitroHiss = this._loopNoise('bandpass', 2400, 0.8, this.sfx);
+    // continuous layers (all start silent)
+    this.nitroHiss = this._loopNoise('bandpass', 1800, 0.7, this.sfx, this.pinkBuf);
     this.scrapeNoise = this._loopNoise('bandpass', 3200, 2.5, this.sfx);
-    this.cityHum = this._loopNoise('lowpass', 380, 0.7, this.ambient);
-    this.cityHum.gain.gain.value = 0.25;
-    this.windNoise = this._loopNoise('highpass', 800, 0.5, this.sfx);
+    this.cityHum = this._loopNoise('lowpass', 320, 0.6, this.ambient, this.brownBuf);
+    this.windNoise = this._loopNoise('bandpass', 600, 0.6, this.sfx, this.pinkBuf);
     this.honkTimer = 2;
     this.musicOn = false;
     this.ready = true;
@@ -62,11 +145,21 @@ export class AudioEngine {
     return g;
   }
 
-  _loopNoise(type, freq, q, bus) {
-    const ctx = this.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
+  /** A looping noise source; the crossfaded beds wrap back past their fade-in. */
+  _loopSource(buffer) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
     src.loop = true;
+    if (buffer !== this.noiseBuf) {
+      src.loopStart = this.loopFrom;
+      src.loopEnd = buffer.duration;
+    }
+    return src;
+  }
+
+  _loopNoise(type, freq, q, bus, buffer = this.noiseBuf) {
+    const ctx = this.ctx;
+    const src = this._loopSource(buffer);
     const f = ctx.createBiquadFilter();
     f.type = type;
     f.frequency.value = freq;
@@ -85,7 +178,7 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.8, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : MASTER, this.ctx.currentTime, 0.05);
   }
 
   get now() {
@@ -107,8 +200,11 @@ export class AudioEngine {
     if (!throttle && !revOnly) target *= 0.85;
     this.rpm += (target - this.rpm) * Math.min(1, dt * (throttle ? 7 : 3));
     this.player.set(this.rpm + (nitro ? 0.12 : 0), throttle || nitro ? 1 : 0.25, 1);
-    // wind rises with speed
-    this.windNoise.gain.gain.setTargetAtTime(Math.min(0.22, (speed / 45) ** 2 * 0.25), this.now, 0.1);
+    // a soft air rush that only comes in at speed (a quiet pink-noise bed,
+    // pitched up as the auto goes faster)
+    const air = Math.max(0, (speed - 12) / 34);
+    this.windNoise.gain.gain.setTargetAtTime(Math.min(0.07, air * air * 0.07), this.now, 0.25);
+    this.windNoise.filter.frequency.setTargetAtTime(450 + speed * 14, this.now, 0.3);
   }
 
   updateAI(slot, rpm, load, volume, pan) {
@@ -118,7 +214,7 @@ export class AudioEngine {
 
   setNitro(on) {
     if (!this.ready) return;
-    this.nitroHiss.gain.gain.setTargetAtTime(on ? 0.35 : 0, this.now, on ? 0.05 : 0.2);
+    this.nitroHiss.gain.gain.setTargetAtTime(on ? 0.22 : 0, this.now, on ? 0.06 : 0.2);
   }
 
   setScrape(level) {
@@ -171,7 +267,7 @@ export class AudioEngine {
 
   /** The classic nasal two-tone auto horn: "paa-paa!" */
   horn(volume = 1, pan = 0, pitch = 1) {
-    if (!this.ready) return;
+    if (!this.live) return;
     const ctx = this.ctx;
     const out = ctx.createGain();
     out.gain.value = 0.28 * volume;
@@ -201,7 +297,7 @@ export class AudioEngine {
   }
 
   nitroBurst() {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     const n = this._noiseBurst(t, 0.7, 0.5, 'bandpass', 500, 1.5);
     n.f.frequency.exponentialRampToValueAtTime(4000, t + 0.5);
@@ -209,13 +305,13 @@ export class AudioEngine {
   }
 
   pickup() {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     [880, 1175, 1568, 2093].forEach((f, i) => this._tone(f, 'triangle', t + i * 0.055, 0.22, 0.22));
   }
 
   hit(strength = 5) {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     const v = Math.min(1, strength / 12);
     this._noiseBurst(t, 0.25, 0.6 * v + 0.1, 'lowpass', 900, 0.7);
@@ -224,20 +320,20 @@ export class AudioEngine {
   }
 
   beep(go = false) {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     this._tone(go ? 1320 : 660, 'square', t, go ? 0.6 : 0.18, 0.18);
     this._tone(go ? 1320 : 660, 'sine', t, go ? 0.6 : 0.18, 0.2);
   }
 
   lap() {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     [784, 1047].forEach((f, i) => this._tone(f, 'triangle', t + i * 0.12, 0.35, 0.25));
   }
 
   fanfare(win) {
-    if (!this.ready) return;
+    if (!this.live) return;
     const t = this.now;
     const notes = win ? [523, 659, 784, 1047, 784, 1047] : [523, 622, 784, 698];
     notes.forEach((f, i) => {
@@ -247,14 +343,14 @@ export class AudioEngine {
   }
 
   click() {
-    if (!this.ready) return;
+    if (!this.live) return;
     this._tone(1200, 'triangle', this.now, 0.06, 0.12);
   }
 
   /** Called every frame: city ambience with distant honking. */
   ambience(dt, active) {
-    if (!this.ready) return;
-    this.cityHum.gain.gain.setTargetAtTime(active ? 0.3 : 0.18, this.now, 0.5);
+    if (!this.live) return;
+    this.cityHum.gain.gain.setTargetAtTime(active ? 0.22 : 0.14, this.now, 1.2);
     this.honkTimer -= dt;
     if (this.honkTimer <= 0) {
       this.honkTimer = 1.5 + Math.random() * 4;
@@ -263,13 +359,22 @@ export class AudioEngine {
   }
 
   // ------------------------------------------------------------------ music
-  startMusic() {
-    if (!this.ready || this.musicOn) return;
+  /**
+   * 'race': full dhol + bass + shehnai loop. 'menu': a laid-back version for
+   * the garage (softer dhol, no hi-hats, lead every other bar).
+   */
+  startMusic(mode = 'race') {
+    if (!this.ready) return;
+    if (this.musicOn && this.musicMode === mode) return;
+    this.stopMusic();
     this.musicOn = true;
+    this.musicMode = mode;
     this.step = 0;
     this.nextTime = this.now + 0.1;
-    const bpm = 112;
+    const bpm = mode === 'menu' ? 96 : 112;
     this.stepDur = 60 / bpm / 4;
+    this.music.gain.cancelScheduledValues(this.now);
+    this.music.gain.setTargetAtTime(mode === 'menu' ? 0.22 : 0.28, this.now, 0.3);
     this._timer = setInterval(() => this._schedule(), 50);
   }
 
@@ -279,7 +384,9 @@ export class AudioEngine {
   }
 
   _schedule() {
-    if (!this.musicOn) return;
+    if (!this.musicOn || !this.live) return;
+    // after a long stall (tab in background) don't try to catch up
+    if (this.nextTime < this.now - 0.2) this.nextTime = this.now + 0.05;
     while (this.nextTime < this.now + 0.15) {
       this._playStep(this.step, this.nextTime);
       this.nextTime += this.stepDur;
@@ -288,14 +395,15 @@ export class AudioEngine {
   }
 
   _playStep(step, t) {
+    const menu = this.musicMode === 'menu';
     const s = step % 16;
     const bar = Math.floor(step / 16);
     // dhol: bass "dha" and treble "na"
     if ([0, 6, 10].includes(s) || (bar === 3 && s === 14)) {
-      this._tone(95, 'sine', t, 0.28, 0.55, this.music, 55);
+      this._tone(95, 'sine', t, 0.28, menu ? 0.4 : 0.55, this.music, 55);
     }
-    if ([4, 12].includes(s)) this._noiseBurst(t, 0.12, 0.35, 'bandpass', 1800, 2, this.music);
-    if (s % 2 === 1) this._noiseBurst(t, 0.04, 0.12, 'highpass', 6000, 1, this.music);
+    if ([4, 12].includes(s)) this._noiseBurst(t, 0.12, menu ? 0.2 : 0.35, 'bandpass', 1800, 2, this.music);
+    if (!menu && s % 2 === 1) this._noiseBurst(t, 0.04, 0.1, 'highpass', 6000, 1, this.music);
     if ([3, 7, 11, 15].includes(s) && bar % 2) this._tone(420, 'triangle', t, 0.08, 0.12, this.music, 300);
     // bass line (Bhairav-flavoured: C Db E F G Ab B)
     const scale = [0, 1, 4, 5, 7, 8, 11];
@@ -305,14 +413,14 @@ export class AudioEngine {
     if (n >= 0) {
       const midi = root + scale[n % scale.length] - 12;
       const f = 440 * Math.pow(2, (midi - 69) / 12);
-      const { o } = this._tone(f, 'sawtooth', t, this.stepDur * 1.6, 0.2, this.music);
+      const { o } = this._tone(f, 'sawtooth', t, this.stepDur * 1.6, menu ? 0.15 : 0.2, this.music);
       o.detune.value = 5;
     }
     // shehnai-ish lead every other bar
     if (bar % 2 === 1 && [0, 3, 6, 8, 11, 14].includes(s)) {
       const lead = [7, 8, 11, 12, 11, 8][[0, 3, 6, 8, 11, 14].indexOf(s)];
       const f = 440 * Math.pow(2, (60 + lead - 69) / 12);
-      this._tone(f, 'square', t, this.stepDur * 2.2, 0.05, this.music);
+      this._tone(f, menu ? 'triangle' : 'square', t, this.stepDur * 2.2, menu ? 0.09 : 0.05, this.music);
     }
   }
 }
@@ -357,17 +465,16 @@ class EngineVoice {
     this.lfoDepth = ctx.createGain();
     this.lfoDepth.gain.value = 0.4;
     this.lfo.connect(this.lfoDepth).connect(this.am.gain);
-    // rattle
-    const noise = ctx.createBufferSource();
-    noise.buffer = audio.noiseBuf;
-    noise.loop = true;
+    // mechanical rattle, shaped by the same low-pass as the exhaust note so
+    // it never turns into a separate hiss
+    const noise = audio._loopSource(audio.pinkBuf);
     this.noiseF = ctx.createBiquadFilter();
     this.noiseF.type = 'bandpass';
-    this.noiseF.frequency.value = 1400;
-    this.noiseF.Q.value = 0.8;
+    this.noiseF.frequency.value = 900;
+    this.noiseF.Q.value = 1.2;
     this.noiseG = ctx.createGain();
     this.noiseG.gain.value = 0;
-    noise.connect(this.noiseF).connect(this.noiseG).connect(this.am);
+    noise.connect(this.noiseF).connect(this.noiseG).connect(this.filter);
     this.out = ctx.createGain();
     this.out.gain.value = 0;
     mix.connect(this.shaper).connect(this.filter).connect(this.am).connect(this.out);
@@ -388,7 +495,7 @@ class EngineVoice {
     this.sub.frequency.setTargetAtTime(f * 0.5, t, 0.03);
     this.lfo.frequency.setTargetAtTime(f * 0.5, t, 0.03);
     this.filter.frequency.setTargetAtTime(260 + rpm * 1500 + load * 500, t, 0.05);
-    this.noiseG.gain.setTargetAtTime(0.05 + rpm * 0.12 * load, t, 0.05);
+    this.noiseG.gain.setTargetAtTime(0.03 + rpm * 0.1 * load, t, 0.05);
     this.out.gain.setTargetAtTime(this.baseVol * volume * (0.3 + 0.7 * load) * 0.5, t, 0.06);
     if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.05);
   }
