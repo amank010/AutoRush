@@ -197,6 +197,11 @@ export class LobbyUI {
     }
   }
 
+  /** A message on the first screen (e.g. an invite that leads nowhere). */
+  notice(text, cls = '') {
+    this._msg(text, cls);
+  }
+
   _msg(text, cls = '') {
     const el = $('mpMsg');
     el.textContent = text;

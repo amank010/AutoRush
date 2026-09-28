@@ -3770,6 +3770,55 @@ body.mp .sp-only {
   }
 }
 
+/* short frames (CrazyGames embeds the game at about 1175×610): the menu
+   fits without scrolling */
+@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+  .menu-panel {
+    gap: 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .logo.small .logo-top {
+    font-size: 26px;
+  }
+  .logo.small .logo-main {
+    font-size: 56px;
+    -webkit-text-stroke: 3px var(--ink);
+  }
+  .logo.small .logo-sub {
+    font-size: 13px;
+    margin-top: 6px;
+  }
+  .menu-panel .auto-tag {
+    display: none;
+  }
+  .menu-panel .auto-name {
+    margin-bottom: 6px;
+  }
+  .menu-panel .big-btn {
+    font-size: 32px;
+    padding: 10px 18px 7px;
+  }
+  .menu-panel .big-btn .hi {
+    font-size: 25px;
+  }
+  .mp-btn {
+    font-size: 20px;
+    padding: 7px 14px 4px;
+  }
+}
+/* the panels scroll only on tiny screens, without a scrollbar eating their
+   width (which pushed the auto card sideways into a second scrollbar) */
+.menu-panel,
+.lobby-panel {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.menu-panel::-webkit-scrollbar,
+.lobby-panel::-webkit-scrollbar {
+  display: none;
+}
+
 #lobby {
   justify-content: flex-start;
   align-items: stretch;
@@ -4483,5 +4532,37 @@ body.mp .sp-only {
     min-width: calc(16 * var(--u));
     height: calc(16 * var(--u));
     font-size: calc(12 * var(--u));
+  }
+}
+
+/* short landscape frames (CrazyGames embeds at about 1175×610): the room in
+   two columns — PIN and racers | your auto, settings, START — so START stays
+   in view. (Last in the file: it overrides the room's own rules above.) */
+@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+  #lobby.in-room {
+    background: linear-gradient(90deg, rgba(18, 10, 36, 0.88) 0%, rgba(18, 10, 36, 0.62) 68%, rgba(18, 10, 36, 0.15) 100%);
+  }
+  #lobby.in-room .lobby-panel {
+    width: min(900px, 80vw);
+    gap: 12px;
+    padding-top: 14px;
+  }
+  #lobbyRoom {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 22px;
+  }
+  .room-col {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    flex: 1;
+    min-width: 0;
+  }
+  .lobby-name {
+    font-size: 40px;
+  }
+  .pin-digits {
+    font-size: 52px;
   }
 }

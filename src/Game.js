@@ -47,6 +47,9 @@ const POSE_EVERY = 0.05; // s: online, each browser streams its auto's pose 20 t
 const POSE_EVERY_IDLE = 0.25; // … and 4 times a second while parked on the grid
 
 const $ = (id) => document.getElementById(id);
+/** The room an invite points at ("roomName" too: the CrazyGames QA tool's example uses it). */
+const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
+const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
 
@@ -202,8 +205,8 @@ export class Game {
     const mpUrl = serverUrl();
     if (mpUrl) this._initMultiplayer(mpUrl);
     // an invite link (?room=1234, or the CrazyGames invite parameter)
-    const invite = this.params.get('room') || CG.inviteParam('room');
-    this.pendingRoom = this.mp && /^\d{4}$/.test(invite || '') ? invite : null;
+    const invite = this.params.get('room') || CG.inviteParam('room') || CG.inviteParam('roomName');
+    this.pendingRoom = this.mp && invite ? invite.trim() : null;
     // CrazyGames "play with friends": open straight into a new room
     this.instantRoom = !!this.mp && !this.pendingRoom && CG.isInstantMultiplayer;
     window.addEventListener('resize', () => this.resize());
@@ -1592,10 +1595,15 @@ export class Game {
     this.accountReady = CG.username().then((name) => name && this.lobby.setAccountName(name));
     // a friend's invite accepted while the game is already open: that room
     CG.onJoinRoom((params) => {
-      const pin = String(params?.room ?? '');
-      if (!/^\d{4}$/.test(pin) || this.mp.room?.pin === pin) return;
+      const pin = inviteRoom(params);
+      if (this.mp.room?.pin === pin) return; // already there
+      if (!isPin(pin) && this.mp.inRoom) {
+        // don't pull anyone out of their room (or race) for a broken invite
+        this.notify({ icon: 'friends', title: 'INVITE', text: 'That invite isn’t a room PIN — ask your friend for theirs', duration: 3.5 });
+        return;
+      }
       if (this.mp.inRoom) this.mp.leave();
-      this.openLobby(pin);
+      this._openInvite(pin);
     });
     mp.on('room', (room) => this._onRoom(room))
       .on('status', (st) => this._onNetStatus(st))
@@ -1649,8 +1657,17 @@ export class Game {
     this.pendingRoom = null;
     this.instantRoom = false;
     await this.accountReady; // join under the CrazyGames username
-    if (pin) this.openLobby(pin);
+    if (pin) this._openInvite(pin);
     else this.openLobby('', { create: true });
+  }
+
+  /** Into the room an invite points at, or say why not (an old or broken invite). */
+  _openInvite(pin) {
+    if (isPin(pin)) this.openLobby(pin);
+    else {
+      this.openLobby();
+      this.lobby.notice('That invite isn’t a room PIN — ask your friend for their 4-digit PIN', 'err');
+    }
   }
 
   _roomLink(pin) {
