@@ -1,0 +1,21 @@
+name: Keep Auto Rush server awake
+
+# Render's free plan sleeps a web service after 15 minutes with no traffic
+# (see server/README.md). This just visits /health often enough that it
+# never gets the chance, so the first friend to open a room doesn't wait
+# ~30-60 s for a cold start. Free: GitHub gives every account CI minutes,
+# and each run here takes a few seconds.
+on:
+  schedule:
+    - cron: '*/10 * * * *' # every 10 minutes
+  workflow_dispatch: {} # "Run workflow" button, for a manual check
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the race server
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 https://autorush.onrender.com/health)
+          echo "Response: $code"
+          [ "$code" = "200" ] || exit 1
