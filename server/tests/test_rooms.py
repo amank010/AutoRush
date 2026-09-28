@@ -106,7 +106,7 @@ def test_pin_guessing_is_throttled_per_address():
 
 def test_names_are_cleaned_and_made_unique():
     assert clean_name("  Raju\u0000   bhai\n ") == "Raju bhai"
-    assert clean_name("Bunty the fastest auto") == "Bunty the fast"  # 14 characters
+    assert clean_name("Bunty the fastest auto rickshaw") == "Bunty the fastest au"  # 20 characters
     assert clean_name("") == "Racer" and clean_name(None) == "Racer"
     lobby, room, players, conns = make_room(1)
     _, p2 = lobby.join({"t": "join", "pin": room.pin, "name": "aman", "v": PROTOCOL}, FakeConn(), "1.1.1.1", 0)

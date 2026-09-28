@@ -17,6 +17,7 @@ export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.platformMuted = false;
     this.ready = false;
     this.onUnlock = null; // called once when sound is actually running
     try {
@@ -27,6 +28,17 @@ export class AudioEngine {
   }
 
   /** True once the context is running (i.e. sound can actually be heard). */
+  /** No sound: the player's mute (M), or the platform's (CrazyGames settings). */
+  get silent() {
+    return this.muted || this.platformMuted;
+  }
+
+  /** The portal asks the game to be quiet (not remembered: it's their setting). */
+  setPlatformMuted(m) {
+    this.platformMuted = m;
+    if (this.master) this.master.gain.setTargetAtTime(this.silent ? 0 : MASTER, this.ctx.currentTime, 0.05);
+  }
+
   get live() {
     return this.ready && this.ctx.state === 'running';
   }
@@ -60,7 +72,7 @@ export class AudioEngine {
     this._build();
     this.master.gain.cancelScheduledValues(this.now);
     this.master.gain.setValueAtTime(0, this.now);
-    this.master.gain.setTargetAtTime(this.muted ? 0 : MASTER, this.now, 0.15);
+    this.master.gain.setTargetAtTime(this.silent ? 0 : MASTER, this.now, 0.15);
     this.onUnlock?.();
   }
 
@@ -180,7 +192,7 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : MASTER, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(this.silent ? 0 : MASTER, this.ctx.currentTime, 0.05);
   }
 
   get now() {

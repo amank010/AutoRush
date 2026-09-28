@@ -3834,6 +3834,10 @@ body.mp .sp-only {
   user-select: text;
   -webkit-user-select: text; /* iOS won't let you type into unselectable fields */
 }
+.text-in[readonly] {
+  color: var(--yellow);
+  border-style: dashed;
+}
 .text-in:focus {
   border-color: var(--yellow);
   box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.25);

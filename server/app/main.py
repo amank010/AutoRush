@@ -5,7 +5,9 @@ Endpoints:     GET /health     room/player counts (for uptime checks)
                WS  /ws         the game protocol (see rooms.py and README)
 
 Environment:
-  ALLOWED_ORIGINS  comma-separated list of page origins allowed to connect
+  ALLOWED_ORIGINS  comma-separated list of page origins allowed to connect,
+                   `*` wildcards allowed, e.g.
+                   https://autorush.autos,https://*.crazygames.com
                    (default: any; nothing here relies on cookies, so an open
                    policy is safe, but you can pin it to your domains)
   STATIC_DIR       serve a built game (the Vite dist/ folder) from / as
@@ -20,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from fnmatch import fnmatchcase
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -43,6 +46,12 @@ proxy_hops = int(os.environ.get("PROXY_HOPS", "1"))
 
 def _reject_constant(name: str):
     raise ValueError(f"{name} is not allowed")  # NaN/Infinity would break the browsers' JSON.parse
+
+
+def origin_allowed(origin: str) -> bool:
+    if not allowed_origins:
+        return True
+    return any(fnmatchcase(origin, pattern) for pattern in allowed_origins)
 
 
 def parse(text: str):
@@ -145,7 +154,7 @@ def _client_ip(ws: WebSocket) -> str:
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     origin = (ws.headers.get("origin") or "").rstrip("/")
-    if allowed_origins and origin not in allowed_origins:
+    if not origin_allowed(origin):
         await ws.close(4003)
         return
     await ws.accept()

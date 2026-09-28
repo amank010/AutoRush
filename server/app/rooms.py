@@ -42,7 +42,7 @@ MIN_LAP_S = 15.0  # no lap of any track is faster than this, even flat out on ni
 FINISH_SLACK_S = 3.0  # a reported finish time must be this close to the server's clock
 OFFLINE_GRACE_MS = 120_000  # a dropped connection keeps its seat this long (long enough to go and share the PIN)
 HOST_AWAY_MS = 10_000  # an offline host hands the room to someone who is there
-MAX_NAME = 14
+MAX_NAME = 20  # CrazyGames usernames are 6-20 characters
 STATE_FIELDS = 16  # numbers in one pose update
 
 

@@ -163,3 +163,14 @@ def test_a_spoofed_forwarded_for_cannot_dodge_the_pin_limit(client, monkeypatch)
             ws.send_json({"t": "join", "pin": "4242", "name": "x", "v": PROTOCOL})
             codes.append(recv_until(ws, "err")["code"])
     assert codes[-1] == "slow_down"
+
+
+def test_allowed_origins_take_wildcards(monkeypatch):
+    monkeypatch.setattr(main, "allowed_origins", {"https://autorush.autos", "https://*.crazygames.com"})
+    assert main.origin_allowed("https://autorush.autos")
+    assert main.origin_allowed("https://games.crazygames.com")
+    assert main.origin_allowed("https://abc.game-files.crazygames.com")
+    assert not main.origin_allowed("https://evil.example.com")
+    assert not main.origin_allowed("https://crazygames.com.evil.com")
+    monkeypatch.setattr(main, "allowed_origins", set())
+    assert main.origin_allowed("https://anything.example")

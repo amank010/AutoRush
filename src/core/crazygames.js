@@ -15,6 +15,13 @@
  */
 
 const INIT_TIMEOUT = 4000; // don't let a blocked CDN hold up the loading screen
+/**
+ * Our own sites and other portals, where the SDK never initialises: waiting
+ * for it there only held up every page load by INIT_TIMEOUT. (Listed rather
+ * than detecting CrazyGames, so a CrazyGames domain we don't know about still
+ * waits for its cloud saves.)
+ */
+const OFF_PLATFORM = /(^|\.)(autorush\.autos|vercel\.app|itch\.io|itch\.zone|hwcdn\.net)$/;
 
 const sdk = () => window.CrazyGames?.SDK;
 
@@ -29,10 +36,14 @@ function scriptLoaded() {
   });
 }
 
-/** Run an SDK call, swallowing anything the SDK throws at us. */
+/**
+ * Run an SDK call, swallowing anything the SDK throws at us. Nothing is
+ * called before the SDK has initialised: off the platform (our own domain)
+ * it never does, and every call would only log an error.
+ */
 function call(fn, fallback) {
   const s = sdk();
-  if (!s) return fallback;
+  if (!s || !CG.ready) return fallback;
   try {
     return fn(s);
   } catch (err) {
@@ -51,16 +62,26 @@ export const CG = {
   },
 
   async init() {
+    if (OFF_PLATFORM.test(location.hostname)) return; // saves use localStorage
     await scriptLoaded();
     const s = sdk();
     if (!s) return;
+    // ready only once init has really finished (even if that is after the
+    // timeout: a slow CDN on CrazyGames still gets its saves and ads)
+    let started;
     try {
-      await Promise.race([s.init(), new Promise((r) => setTimeout(r, INIT_TIMEOUT))]);
-      this.ready = true;
-      this.environment = s.environment || 'disabled';
+      started = Promise.resolve(s.init()).then(
+        () => {
+          this.ready = true;
+          this.environment = s.environment || 'disabled';
+        },
+        (err) => console.warn('[crazygames] init failed', err)
+      );
     } catch (err) {
       console.warn('[crazygames] init failed', err);
+      return;
     }
+    await Promise.race([started, new Promise((r) => setTimeout(r, INIT_TIMEOUT))]);
   },
 
   // ---------------------------------------------------------------- loading
@@ -94,6 +115,11 @@ export const CG = {
   },
 
   // ------------------------------------------------------------ multiplayer
+  // https://docs.crazygames.com/requirements/multiplayer/ — the game tells
+  // the platform which room the player is in (so friends can join from the
+  // CrazyGames UI), opens straight into a room for "instant multiplayer", and
+  // switches rooms when an invite is accepted mid-game.
+
   /** A parameter of the CrazyGames invite link the game was opened from. */
   inviteParam(name) {
     return call((s) => s.game.getInviteParam(name), null);
@@ -103,6 +129,56 @@ export const CG = {
   inviteLink(params) {
     if (!this.onPlatform) return null;
     return call((s) => s.game.inviteLink(params), null);
+  },
+
+  /** Launched from the CrazyGames "play with friends" UI: go straight into a room. */
+  get isInstantMultiplayer() {
+    return !!call((s) => s.game.isInstantMultiplayer, false);
+  },
+
+  /**
+   * The player is in room `roomId`; `joinable` while friends can still come
+   * in. The invite button (shown only while joinable) carries the same
+   * parameters as the room, so a friend's click lands in it.
+   */
+  updateRoom(roomId, joinable, inviteParams) {
+    call((s) => s.game.updateRoom({ roomId, isJoinable: joinable, inviteParams }));
+    if (joinable) call((s) => s.game.showInviteButton(inviteParams));
+    else call((s) => s.game.hideInviteButton());
+  },
+
+  leftRoom() {
+    call((s) => s.game.hideInviteButton());
+    call((s) => s.game.leftRoom());
+  },
+
+  /** fn(inviteParams): a friend's invite was accepted while the game is open. */
+  onJoinRoom(fn) {
+    call((s) => s.game.addJoinRoomListener(fn));
+  },
+
+  /**
+   * The logged-in player's CrazyGames username, or null. Only on the
+   * platform: the SDK's local mode invents a "User1" for every tab.
+   */
+  async username() {
+    const s = sdk();
+    if (!s || !this.onPlatform) return null;
+    try {
+      if (!s.user.isUserAccountAvailable) return null;
+      const user = await s.user.getUser();
+      return user?.username || null;
+    } catch {
+      return null;
+    }
+  },
+
+  // --------------------------------------------------------------- settings
+  /** fn(settings) now and whenever the platform changes them ({ muteAudio, disableChat }). */
+  onSettings(fn) {
+    const now = call((s) => s.game.settings, null);
+    if (now) fn(now);
+    call((s) => s.game.addSettingsChangeListener(fn));
   },
 
   // -------------------------------------------------------------------- ads

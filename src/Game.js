@@ -133,6 +133,8 @@ export class Game {
     await fonts; // signboards are lettered in the game fonts
     await this.world.init(progress(0, 0.25));
     await sdk; // saves live in the SDK's data module
+    // the portal can ask for silence (its own mute button / settings)
+    CG.onSettings((st) => this.audio.setPlatformMuted(!!st.muteAudio));
     // the garage shows the track raced last (a race then picks one at random)
     const saved = store('settings') || {};
     const forced = this.params.get('track');
@@ -202,6 +204,8 @@ export class Game {
     // an invite link (?room=1234, or the CrazyGames invite parameter)
     const invite = this.params.get('room') || CG.inviteParam('room');
     this.pendingRoom = this.mp && /^\d{4}$/.test(invite || '') ? invite : null;
+    // CrazyGames "play with friends": open straight into a new room
+    this.instantRoom = !!this.mp && !this.pendingRoom && CG.isInstantMultiplayer;
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && (this.state === 'race' || this.state === 'countdown')) this.togglePause(true);
@@ -1344,7 +1348,8 @@ export class Game {
   /** The daily bonus pop-up, once per calendar day. */
   _maybeDaily() {
     const offer = this.profile.dailyOffer();
-    if (!offer || this.params.get('view') || this.params.get('nodaily')) return;
+    // nothing between a player and the room their friends are waiting in
+    if (!offer || this.params.get('view') || this.params.get('nodaily') || this.pendingRoom || this.instantRoom) return;
     const days = $('dailyDays');
     days.innerHTML = DAILY.map((pts, i) => {
       const d = i + 1;
@@ -1583,6 +1588,15 @@ export class Game {
       link: (pin) => this._roomLink(pin),
       onJoined: (resumed) => this._onJoined(resumed),
     });
+    // on CrazyGames, rooms show the player's username (friends recognise it)
+    this.accountReady = CG.username().then((name) => name && this.lobby.setAccountName(name));
+    // a friend's invite accepted while the game is already open: that room
+    CG.onJoinRoom((params) => {
+      const pin = String(params?.room ?? '');
+      if (!/^\d{4}$/.test(pin) || this.mp.room?.pin === pin) return;
+      if (this.mp.inRoom) this.mp.leave();
+      this.openLobby(pin);
+    });
     mp.on('room', (room) => this._onRoom(room))
       .on('status', (st) => this._onNetStatus(st))
       .on('prepare', (m) => this._onPrepare(m))
@@ -1602,13 +1616,16 @@ export class Game {
       .on('error', (err) => this.lobby.flash(err.message));
   }
 
-  /** The multiplayer screen, from the menu (or an invite link, with its PIN). */
-  openLobby(pin = '') {
+  /**
+   * The multiplayer screen, from the menu (or an invite link, with its PIN).
+   * opts.create: open a new room at once (CrazyGames instant multiplayer).
+   */
+  openLobby(pin = '', opts) {
     if (!this.mp) return;
     this.audio.init();
     this.audio.click();
     this.enterLobby();
-    if (!this.mp.inRoom) this.lobby.openEntry(pin);
+    if (!this.mp.inRoom) this.lobby.openEntry(pin, opts);
   }
 
   enterLobby() {
@@ -1619,12 +1636,21 @@ export class Game {
     this.lobby.show(true);
   }
 
-  /** Opened from an invite link: straight to that room (after the daily bonus). */
-  _joinPendingRoom() {
+  /**
+   * Opened from an invite link: straight into that room. Launched as a
+   * CrazyGames instant multiplayer game: straight into a new room, so
+   * friends can join at once.
+   */
+  async _joinPendingRoom() {
+    if (!this.booted || !$('daily').classList.contains('hidden')) return;
     const pin = this.pendingRoom;
-    if (!pin || !this.booted || !$('daily').classList.contains('hidden')) return;
+    const instant = this.instantRoom;
+    if (!pin && !instant) return;
     this.pendingRoom = null;
-    this.openLobby(pin);
+    this.instantRoom = false;
+    await this.accountReady; // join under the CrazyGames username
+    if (pin) this.openLobby(pin);
+    else this.openLobby('', { create: true });
   }
 
   _roomLink(pin) {
@@ -1654,11 +1680,25 @@ export class Game {
 
   _onRoom(room) {
     if (room) this.lastPin = room.pin; // to offer it again if the connection is lost
+    this._platformRoom(room);
     document.body.classList.toggle('mp', !!room);
     this._roomUrl(room?.pin);
     if (this.lobby.visible) this.lobby.render();
     // the host's time of day and weather show in everyone's showroom
     if (room && this.state === 'lobby' && room.phase === 'lobby') this._applyLook(room.settings.time, room.settings.weather === 'rain');
+  }
+
+  /**
+   * Tell CrazyGames which room the player is in, so friends can join from
+   * its UI: joinable while the room waits in the lobby and has a free seat.
+   */
+  _platformRoom(room) {
+    const joinable = !!room && room.phase === 'lobby' && room.players.length < room.max;
+    const key = room ? `${room.pin}:${joinable}` : null;
+    if (key === this.platformRoomKey) return;
+    if (room) CG.updateRoom(room.pin, joinable, { room: room.pin });
+    else CG.leftRoom();
+    this.platformRoomKey = key;
   }
 
   _onNetStatus(st) {

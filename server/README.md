@@ -104,7 +104,7 @@ long request timeout (WebSockets count as requests).
 
 | Variable | Default | |
 | --- | --- | --- |
-| `ALLOWED_ORIGINS` | any | Comma-separated page origins allowed to connect, e.g. `https://autorush.autos,https://www.autorush.autos`. Leave empty while the game is also on CrazyGames/itch (their iframes use their own domains). |
+| `ALLOWED_ORIGINS` | any | Comma-separated page origins allowed to connect; `*` wildcards work. With the game on CrazyGames too: `https://autorush.autos,https://www.autorush.autos,https://*.crazygames.com` (add `https://*.itch.zone` for itch). A game page whose origin isn't listed gets HTTP 403 and no multiplayer. Empty = any origin, which is safe here (no cookies or accounts). |
 | `PROXY_HOPS` | `1` | Reverse proxies in front of the server, used to find each player's real address for rate limiting. `1` for Render/Railway/Fly; `0` if clients connect directly. |
 | `STATIC_DIR` | — | Also serve a built game from `/` (single-service deployment: build with `VITE_MP_URL=/ws`). |
 
@@ -114,6 +114,29 @@ long request timeout (WebSockets count as requests).
 VITE_MP_URL=/ws npm run build
 STATIC_DIR=../dist uvicorn app.main:app --port 8000     # from server/
 ```
+
+## CrazyGames
+
+The game follows the [multiplayer requirements](https://docs.crazygames.com/requirements/multiplayer/)
+through the SDK (`src/core/crazygames.js`, `Game._platformRoom`):
+
+- **Update Room**: the room's PIN is reported with `updateRoom`, joinable
+  while it waits in the lobby with a free seat, not during a race; the
+  invite button shows exactly while it is joinable; `leftRoom` on leaving.
+- **Invite link**: COPY LINK / SHARE use the SDK's `inviteLink({ room })`;
+  a friend who opens it (`getInviteParam('room')`) goes straight in.
+- **Instant multiplayer**: with `isInstantMultiplayer` the game opens
+  straight into a new room (no daily-bonus pop-up in the way).
+- **Room join listener**: accepting an invite while playing switches rooms
+  without a reload.
+- **Usernames**: a logged-in player's CrazyGames username is their name in
+  rooms, on name tags and on the results.
+- **Next round**: after a race everyone goes back to the same room.
+- The SDK's `muteAudio` setting silences the game.
+
+Build the zip with the server's URL: `npm run build` reads `VITE_MP_URL` from
+`.env.production` (local only, gitignored). In the developer portal set the
+lobby size to min 2, max 8.
 
 ## Limits
 
