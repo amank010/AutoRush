@@ -93,6 +93,18 @@ export const CG = {
     call((s) => s.game.happytime());
   },
 
+  // ------------------------------------------------------------ multiplayer
+  /** A parameter of the CrazyGames invite link the game was opened from. */
+  inviteParam(name) {
+    return call((s) => s.game.getInviteParam(name), null);
+  },
+
+  /** A link to this game on CrazyGames that carries `params`, or null elsewhere. */
+  inviteLink(params) {
+    if (!this.onPlatform) return null;
+    return call((s) => s.game.inviteLink(params), null);
+  },
+
   // -------------------------------------------------------------------- ads
   /**
    * Show a midgame ad and resolve once it is over (or immediately if there is

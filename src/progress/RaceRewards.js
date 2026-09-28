@@ -73,6 +73,7 @@ export class RaceRewards {
 
     // ---- overtakes: a rival that was ahead is now behind, close by
     for (const r of this.rivals) {
+      if (r.gone) continue; // a friend who quit is not an overtake
       const isAhead = r.finished || r.progress > p.progress;
       const was = this.ahead.get(r);
       this.ahead.set(r, isAhead);

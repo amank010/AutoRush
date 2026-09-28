@@ -1,0 +1,321 @@
+import { LIVERIES } from '../vehicles/liveries.js';
+import { Multiplayer, MpError } from '../net/Multiplayer.js';
+
+const $ = (id) => document.getElementById(id);
+const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
+/** A name to start from, so nobody has to type one before playing. */
+const FUN_NAMES = ['Auto Raja', 'Turbo Tiwari', 'Rapid Rani', 'Nitro Nair', 'Dhoom Dhillon', 'Jugaad Jha', 'Bullet Bansal', 'Speedy Sethi', 'Tez Tara', 'Pom Pom Pinky'];
+const WAKE_HINT_AFTER = 2500; // ms: a sleeping free-tier server takes a while
+
+/**
+ * The multiplayer screens. First: your name, CREATE A ROOM, or a friend's
+ * PIN. Then the room: the PIN to share, who is in, your auto, the host's
+ * race settings and, for the host, START.
+ *
+ * Everything shown here is re-rendered from mp.room, the server's copy of
+ * the room, whenever it changes.
+ */
+export class LobbyUI {
+  /**
+   * opts: store (save function), audio, livery() -> current livery id,
+   * onCycleAuto(dir), onBack(), link(pin) -> share URL, onJoined(resumed).
+   */
+  constructor(mp, opts) {
+    this.mp = mp;
+    this.o = opts;
+    this.root = $('lobby');
+    this.name = $('mpName');
+    this.pin = $('mpPin');
+    this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
+    this._bind();
+  }
+
+  get visible() {
+    return !this.root.classList.contains('hidden');
+  }
+
+  show(on) {
+    this.root.classList.toggle('hidden', !on);
+    if (on) this.render();
+  }
+
+  /**
+   * Open on the first screen. With a PIN (from an invite link) it is filled
+   * in, and if we already know the player's name it joins straight away.
+   */
+  openEntry(pin = '') {
+    this.show(true);
+    this._msg('');
+    if (!pin) return;
+    this.pin.value = pin;
+    // straight in if we know who this is (or they are reloading into their seat)
+    if (this.o.store('mpName') || Multiplayer.savedSeat(pin)) this._join();
+    else {
+      this._msg('Pick a name, then JOIN');
+      this.name.focus();
+      this.name.select();
+    }
+  }
+
+  _bind() {
+    $('lobbyBack').addEventListener('click', () => {
+      this.o.audio.click();
+      this.o.onBack();
+    });
+    $('mpCreate').addEventListener('click', () => this._create());
+    $('mpJoinForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      this._join();
+    });
+    this.pin.addEventListener('input', () => {
+      const digits = this.pin.value.replace(/\D/g, '').slice(0, 4);
+      if (digits !== this.pin.value) this.pin.value = digits;
+      if (digits.length === 4) this._join(); // like typing a code in a lift
+    });
+    this.name.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.name.blur();
+    });
+    $('mpPrevAuto').addEventListener('click', () => this.o.onCycleAuto(-1));
+    $('mpNextAuto').addEventListener('click', () => this.o.onCycleAuto(1));
+    $('mpStart').addEventListener('click', () => {
+      this.o.audio.click();
+      this.mp.start();
+    });
+    $('roomOpts').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      const seg = b?.closest('.seg');
+      if (!b || !seg || !this.mp.isHost || this.mp.room.phase !== 'lobby') return;
+      const key = seg.dataset.mp;
+      const value = key === 'laps' ? +b.dataset.v : b.dataset.v;
+      this.mp.room.settings[key] = value; // show it now; the server echoes it to everyone
+      this.mp.setSettings({ [key]: value });
+      this.o.audio.click();
+      this.render();
+    });
+    $('roomPlayers').addEventListener('click', (e) => {
+      const b = e.target.closest('.kick');
+      if (b) this.mp.kick(b.dataset.pid);
+    });
+    $('mpCopy').addEventListener('click', () => this._copy());
+    const share = $('mpShare');
+    share.classList.toggle('hidden', !navigator.share);
+    share.addEventListener('click', () => {
+      const pin = this.mp.room?.pin;
+      if (!pin) return;
+      navigator.share({ title: 'Auto Rush', text: `Race me in Auto Rush! Room PIN ${pin}`, url: this.o.link(pin) }).catch(() => {});
+    });
+  }
+
+  // ------------------------------------------------------------ entering
+  _playerName() {
+    const name = this.name.value.replace(/\s+/g, ' ').trim().slice(0, 14);
+    if (!name) return null;
+    this.name.value = name;
+    this.o.store('mpName', name);
+    return name;
+  }
+
+  async _create() {
+    if (this.busy) return;
+    const name = this._playerName();
+    if (!name) return this._needName();
+    this.o.audio.click();
+    await this._connect(() => this.mp.create(name, this.o.livery()), 'Creating a room…');
+  }
+
+  async _join() {
+    if (this.busy) return;
+    const pin = this.pin.value.replace(/\D/g, '');
+    if (pin.length !== 4) {
+      this._msg('The PIN has 4 digits', 'err');
+      this.pin.focus();
+      return;
+    }
+    // back in the room this tab was in before a reload? take the same seat
+    const seat = Multiplayer.savedSeat(pin);
+    const name = this._playerName();
+    if (!name && !seat) return this._needName();
+    this.o.audio.click();
+    this.pin.blur(); // phones: put the keyboard away
+    await this._connect(async () => {
+      if (seat) {
+        try {
+          const w = await this.mp.resume(seat);
+          this.resumed = true;
+          return w;
+        } catch {
+          /* the seat has gone: join as someone new */
+        }
+      }
+      if (!name) throw new MpError('name', 'Type your name first');
+      return this.mp.join(pin, name, this.o.livery());
+    }, `Joining room ${pin}…`);
+  }
+
+  _needName() {
+    this._msg('Type your name first', 'err');
+    this.name.focus();
+  }
+
+  async _connect(fn, text) {
+    this.busy = true;
+    this.resumed = false;
+    this.root.classList.add('busy');
+    this._msg(text);
+    const slow = setTimeout(() => this._msg('Waking up the race server… the first time can take up to a minute'), WAKE_HINT_AFTER);
+    try {
+      await fn();
+      this._msg('');
+      this.o.onJoined?.(this.resumed);
+    } catch (err) {
+      this._msg(err.message, 'err');
+      if (err.code === 'not_found') this.pin.select();
+    } finally {
+      clearTimeout(slow);
+      this.busy = false;
+      this.root.classList.remove('busy');
+      this.render();
+    }
+  }
+
+  _msg(text, cls = '') {
+    const el = $('mpMsg');
+    el.textContent = text;
+    el.className = 'lobby-msg ' + cls;
+  }
+
+  /** A short message in the room (a refused request, a copied link). */
+  flash(text, cls = 'warn') {
+    this.flashText = { text, cls, until: performance.now() + 3000 };
+    this.render();
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => this.render(), 3100);
+  }
+
+  async _copy() {
+    const pin = this.mp.room?.pin;
+    if (!pin) return;
+    const link = this.o.link(pin);
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(link);
+      ok = true;
+    } catch {
+      // older browsers, or no permission: the old way
+      const t = document.createElement('textarea');
+      t.value = link;
+      t.style.cssText = 'position:fixed;opacity:0';
+      document.body.appendChild(t);
+      t.select();
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        /* nothing more to try */
+      }
+      t.remove();
+    }
+    const b = $('mpCopy');
+    b.textContent = ok ? 'COPIED!' : `PIN ${pin}`;
+    clearTimeout(this.copyTimer);
+    this.copyTimer = setTimeout(() => (b.textContent = 'COPY LINK'), 1800);
+    this.o.audio.click();
+  }
+
+  // -------------------------------------------------------------- render
+  render() {
+    const room = this.mp.room;
+    this.root.classList.toggle('in-room', !!room);
+    $('lobbyEntry').classList.toggle('hidden', !!room);
+    $('lobbyRoom').classList.toggle('hidden', !room);
+    $('lobbyBack').textContent = room ? '‹ Leave' : '‹ Back';
+    $('lobbyBack').setAttribute('aria-label', room ? 'Leave the room' : 'Back to the menu');
+    if (room) this._renderRoom(room);
+  }
+
+  _renderRoom(room) {
+    const mp = this.mp;
+    const host = room.host === mp.me;
+    $('roomPin').textContent = room.pin;
+    $('roomCount').textContent = `${room.players.length}/${room.max}`;
+
+    const list = $('roomPlayers');
+    list.classList.toggle('many', room.players.length > 4); // two columns
+    // only someone who just walked in gets the entrance animation
+    const known = this.known?.pin === room.pin ? this.known.pids : null;
+    this.known = { pin: room.pin, pids: new Set(room.players.map((p) => p.pid)) };
+    list.replaceChildren(
+      ...room.players.map((p) => {
+        const li = document.createElement('li');
+        li.className = (p.pid === mp.me ? 'me ' : '') + (p.online ? '' : 'off ') + (known && !known.has(p.pid) ? 'new' : '');
+        const lv = LIVERY.get(p.livery) || LIVERIES[0];
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        sw.style.background = lv.body;
+        const name = document.createElement('span');
+        name.className = 'pl-name';
+        name.textContent = p.name;
+        li.append(sw, name);
+        const tag = (text, cls = '') => {
+          const t = document.createElement('em');
+          t.className = 'pl-tag ' + cls;
+          t.textContent = text;
+          li.append(t);
+        };
+        if (p.pid === room.host) tag('HOST');
+        if (p.pid === mp.me) tag('YOU', 'you');
+        if (!p.online) tag('OFFLINE', 'off');
+        else if (room.phase !== 'lobby' && p.inRace) tag('RACING', 'racing');
+        const auto = document.createElement('small');
+        auto.className = 'pl-auto';
+        auto.textContent = lv.name;
+        li.append(auto);
+        if (host && p.pid !== mp.me) {
+          const k = document.createElement('button');
+          k.className = 'kick';
+          k.dataset.pid = p.pid;
+          k.textContent = '✕';
+          k.setAttribute('aria-label', `Remove ${p.name}`);
+          li.append(k);
+        }
+        return li;
+      })
+    );
+
+    $('mpAuto').textContent = (LIVERY.get(this.o.livery()) || LIVERIES[0]).name;
+
+    const canEdit = host && room.phase === 'lobby';
+    for (const seg of $('roomOpts').querySelectorAll('.seg')) {
+      const v = String(room.settings[seg.dataset.mp]);
+      seg.classList.toggle('locked', !canEdit);
+      for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === v);
+    }
+
+    const online = room.players.filter((p) => p.online).length;
+    const start = $('mpStart');
+    let msg = '';
+    let cls = '';
+    if (room.phase !== 'lobby') {
+      const racing = room.players.filter((p) => p.inRace).length;
+      start.classList.add('hidden');
+      msg = `Race in progress (${racing} racing) — you’ll be on the grid for the next one`;
+    } else if (host) {
+      start.classList.remove('hidden');
+      start.disabled = online < 2;
+      start.innerHTML = online < 2 ? 'WAITING FOR FRIENDS…' : 'START RACE <span class="hi">चलो!</span>';
+      msg = online < 2 ? 'Share the PIN — friends join on their own phone or computer' : `${online} racers ready — start when everyone’s in`;
+    } else {
+      start.classList.add('hidden');
+      msg = `Waiting for ${mp.player(room.host)?.name || 'the host'} to start the race…`;
+    }
+    if (mp.status === 'reconnecting') {
+      msg = 'Connection lost — reconnecting…';
+      cls = 'warn';
+    } else if (this.flashText && performance.now() < this.flashText.until) {
+      msg = this.flashText.text;
+      cls = this.flashText.cls;
+    }
+    const el = $('roomMsg');
+    el.textContent = msg;
+    el.className = 'lobby-msg ' + cls;
+  }
+}

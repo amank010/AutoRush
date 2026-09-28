@@ -1,0 +1,575 @@
+"""Rooms, players and the race flow for Auto Rush multiplayer.
+
+The server is a referee and a relay, not a physics engine: every browser
+simulates its own auto and streams its pose to the others at ~20 Hz. The
+server owns everything the players have to agree on: who is in the room,
+the race settings, the grid, the moment the lights go green (on the server
+clock, which every client syncs to), finishing order and results.
+
+Everything here is plain synchronous code driven by one asyncio event loop,
+so it needs no locks. Messages leave through Player.send(), which only
+queues them; each connection's writer task does the socket I/O, so a slow
+phone never holds up anybody else's updates.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import secrets
+import time
+from collections import deque
+from typing import Any, Protocol
+
+PROTOCOL = 1
+PIN_DIGITS = 4
+MAX_PLAYERS = 8  # the game's grid has eight slots
+MIN_PLAYERS = 2
+MAX_ROOMS = 4000
+
+TRACKS = ("cyber", "nh48", "mahipalpur")
+LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger")
+LAPS = (1, 3, 5)
+TIMES = ("sunset", "night")
+WEATHERS = ("clear", "rain")
+DEFAULT_SETTINGS = {"track": "random", "laps": 3, "time": "sunset", "weather": "clear"}
+
+COUNTDOWN_MS = 4000  # "go" message -> green light (the 3-2-1 plays in the last 3 s)
+LOAD_TIMEOUT_MS = 25_000  # anyone still building the city after this starts late
+FINISH_GRACE_MS = 60_000  # after the winner crosses the line, the rest get this long
+RACE_CAP_MS_PER_LAP = 240_000  # hard stop for a race nobody finishes
+MIN_LAP_S = 15.0  # no lap of any track is faster than this, even flat out on nitro
+FINISH_SLACK_S = 3.0  # a reported finish time must be this close to the server's clock
+OFFLINE_GRACE_MS = 120_000  # a dropped connection keeps its seat this long (long enough to go and share the PIN)
+HOST_AWAY_MS = 10_000  # an offline host hands the room to someone who is there
+MAX_NAME = 14
+STATE_FIELDS = 16  # numbers in one pose update
+
+
+def now_ms() -> float:
+    return time.monotonic() * 1000.0
+
+
+def dumps(msg: dict) -> str:
+    return json.dumps(msg, separators=(",", ":"), allow_nan=False)
+
+
+def clean_name(raw: Any) -> str:
+    """Printable, single-spaced, at most MAX_NAME characters."""
+    text = raw if isinstance(raw, str) else ""
+    text = "".join(ch for ch in text if ch.isprintable())
+    text = " ".join(text.split())[:MAX_NAME].strip()
+    return text or "Racer"
+
+
+def clean_livery(raw: Any) -> str:
+    return raw if raw in LIVERIES else LIVERIES[0]
+
+
+class Conn(Protocol):
+    """What a Player needs from its connection (see main.Connection)."""
+
+    def send(self, text: str) -> None: ...
+
+    def close(self, code: int = 1000) -> None: ...
+
+
+class GameError(Exception):
+    """A request the server refuses; `code` is for the client, `msg` for people."""
+
+    def __init__(self, code: str, msg: str):
+        super().__init__(msg)
+        self.code = code
+        self.msg = msg
+
+
+class Player:
+    def __init__(self, pid: str, name: str, livery: str, conn: Conn | None, now: float):
+        self.pid = pid
+        self.name = name
+        self.livery = livery
+        self.token = secrets.token_urlsafe(18)
+        self.conn = conn
+        self.online = True
+        self.offline_since = 0.0
+        self.joined = now
+        self.reset_race()
+
+    def reset_race(self) -> None:
+        self.in_race = False
+        self.loaded = False
+        self.status = ""  # racing | finished | dnf | left
+        self.finish_time: float | None = None
+        self.best_lap: float | None = None
+        self.progress = 0.0
+
+    def send(self, text: str) -> None:
+        if self.conn is not None and self.online:
+            self.conn.send(text)
+
+    def public(self) -> dict:
+        return {
+            "pid": self.pid,
+            "name": self.name,
+            "livery": self.livery,
+            "online": self.online,
+            "inRace": self.in_race,
+        }
+
+
+class Room:
+    def __init__(self, pin: str, now: float):
+        self.pin = pin
+        self.players: dict[str, Player] = {}  # insertion order = join order
+        self.host = ""
+        self.phase = "lobby"  # lobby | loading | racing
+        self.settings = dict(DEFAULT_SETTINGS)
+        self.race_id = 0
+        self.race: dict | None = None
+        self.last_results: dict | None = None
+        self.next_pid = 1
+        self.track_bag: list[str] = []
+        self.last_track = ""
+        self.touched = now
+
+    # ------------------------------------------------------------ messaging
+    def snapshot(self) -> dict:
+        return {
+            "pin": self.pin,
+            "host": self.host,
+            "phase": self.phase,
+            "race": self.race_id,
+            "settings": self.settings,
+            "players": [p.public() for p in self.players.values()],
+            "max": MAX_PLAYERS,
+        }
+
+    def broadcast(self, msg: dict, *, exclude: Player | None = None, racers_only: bool = False) -> None:
+        text = dumps(msg)
+        for p in self.players.values():
+            if p is exclude or (racers_only and not p.in_race):
+                continue
+            p.send(text)
+
+    def broadcast_room(self) -> None:
+        self.broadcast({"t": "room", "room": self.snapshot()})
+
+    # -------------------------------------------------------------- members
+    def add(self, name: str, livery: str, conn: Conn, now: float) -> Player:
+        if len(self.players) >= MAX_PLAYERS:
+            raise GameError("full", f"Room {self.pin} is full ({MAX_PLAYERS}/{MAX_PLAYERS})")
+        taken = {p.name.lower() for p in self.players.values()}
+        base, n = name, 2
+        while name.lower() in taken:
+            suffix = f" {n}"
+            name = base[: MAX_NAME - len(suffix)] + suffix
+            n += 1
+        pid = f"p{self.next_pid}"
+        self.next_pid += 1
+        player = Player(pid, name, livery, conn, now)
+        self.players[pid] = player
+        if not self.host:
+            self.host = pid
+        self.touched = now
+        return player
+
+    def welcome(self, player: Player) -> None:
+        player.send(dumps({"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot()}))
+        # someone rejoining after the race ended still gets to see how it went
+        if self.last_results and player.pid in {r["pid"] for r in self.last_results["rows"]}:
+            player.send(dumps(self.last_results))
+
+    def disconnect(self, player: Player, now: float) -> None:
+        """The socket dropped: keep the seat for a while in case they come back."""
+        player.online = False
+        player.conn = None
+        player.offline_since = now
+        self.broadcast_room()
+
+    def resume(self, player: Player, conn: Conn, now: float) -> None:
+        old = player.conn
+        player.conn = conn
+        player.online = True
+        player.offline_since = 0.0
+        if old is not None and old is not conn:
+            old.close(4000)  # the half-dead socket this one replaces
+        self.touched = now
+        self.welcome(player)
+        self.broadcast_room()
+
+    def remove(self, player: Player, now: float, reason: str = "left") -> None:
+        if self.players.pop(player.pid, None) is None:
+            return
+        if player.in_race and self.race and player.status == "racing":
+            player.status = "left"
+        if self.race and player.pid in self.race["racers"]:
+            self.race["gone"][player.pid] = player
+        if self.host == player.pid:
+            # the longest-serving player still connected takes over
+            rest = sorted(self.players.values(), key=lambda p: (not p.online, p.joined))
+            self.host = rest[0].pid if rest else ""
+        self.broadcast({"t": "left", "p": player.pid, "reason": reason})
+        self.broadcast_room()
+        if self.race:
+            self._check_race_over(now)
+
+    # ------------------------------------------------------------- requests
+    def handle(self, player: Player, msg: dict, now: float) -> None:
+        t = msg.get("t")
+        self.touched = now
+        if t == "s":
+            self._relay_state(player, msg.get("d"))
+        elif t == "horn":
+            if player.in_race and self.phase == "racing":
+                self.broadcast({"t": "horn", "p": player.pid}, exclude=player, racers_only=True)
+        elif t == "livery":
+            player.livery = clean_livery(msg.get("livery"))
+            self.broadcast_room()
+        elif t == "settings":
+            self._set_settings(player, msg)
+        elif t == "start":
+            self._start(player, now)
+        elif t == "loaded":
+            self._loaded(player, msg.get("race"), now)
+        elif t == "finish":
+            self._finish(player, msg, now)
+        elif t == "retire":
+            self._retire(player, now)
+        elif t == "kick":
+            self._kick(player, msg.get("pid"), now)
+        else:
+            raise GameError("bad_request", f"Unknown message {t!r}")
+
+    def _require_host(self, player: Player) -> None:
+        if player.pid != self.host:
+            raise GameError("not_host", "Only the host can do that")
+
+    def _set_settings(self, player: Player, msg: dict) -> None:
+        self._require_host(player)
+        if self.phase != "lobby":
+            raise GameError("busy", "Wait for this race to finish")
+        s = self.settings
+        if msg.get("track") in (*TRACKS, "random"):
+            s["track"] = msg["track"]
+        if msg.get("laps") in LAPS:
+            s["laps"] = msg["laps"]
+        if msg.get("time") in TIMES:
+            s["time"] = msg["time"]
+        if msg.get("weather") in WEATHERS:
+            s["weather"] = msg["weather"]
+        self.broadcast_room()
+
+    def _kick(self, player: Player, pid: Any, now: float) -> None:
+        self._require_host(player)
+        target = self.players.get(pid) if isinstance(pid, str) else None
+        if target is None or target is player:
+            return
+        conn = target.conn
+        target.send(dumps({"t": "kicked"}))
+        self.remove(target, now, reason="kicked")
+        if conn is not None:
+            conn.close(4001)
+
+    # ----------------------------------------------------------------- race
+    def _pick_track(self) -> str:
+        choice = self.settings["track"]
+        if choice != "random":
+            return choice
+        if not self.track_bag:
+            bag = list(TRACKS)
+            random.shuffle(bag)
+            if bag[0] == self.last_track and len(bag) > 1:
+                bag[0], bag[1] = bag[1], bag[0]
+            self.track_bag = bag
+        return self.track_bag.pop(0)
+
+    def _start(self, player: Player, now: float) -> None:
+        self._require_host(player)
+        if self.phase != "lobby":
+            raise GameError("busy", "A race is already on")
+        racers = [p for p in self.players.values() if p.online]
+        if len(racers) < MIN_PLAYERS:
+            raise GameError("alone", "You need at least one friend in the room to race")
+        random.shuffle(racers)  # the grid
+        track = self._pick_track()
+        self.last_track = track
+        self.race_id += 1
+        for p in self.players.values():
+            p.reset_race()
+        for p in racers:
+            p.in_race = True
+            p.status = "racing"
+        s = self.settings
+        self.race = {
+            "id": self.race_id,
+            "track": track,
+            "laps": s["laps"],
+            "racers": [p.pid for p in racers],
+            "gone": {},  # pid -> Player, racers who left mid-race (for the results)
+            "load_deadline": now + LOAD_TIMEOUT_MS,
+            "go_at": 0.0,
+            "first_finish": 0.0,
+        }
+        self.phase = "loading"
+        self.last_results = None
+        self.broadcast(
+            {
+                "t": "prepare",
+                "race": self.race_id,
+                "track": track,
+                "laps": s["laps"],
+                "time": s["time"],
+                "weather": s["weather"],
+                "grid": [p.pid for p in racers],
+                "players": [{"pid": p.pid, "name": p.name, "livery": p.livery} for p in racers],
+            },
+            racers_only=True,
+        )
+        self.broadcast_room()
+
+    def _loaded(self, player: Player, race_id: Any, now: float) -> None:
+        if self.phase != "loading" or race_id != self.race_id or not player.in_race:
+            return
+        player.loaded = True
+        racers = [self.players[pid] for pid in self.race["racers"] if pid in self.players]
+        if all(p.loaded or not p.online or not p.in_race for p in racers):
+            self._go(now)
+
+    def _go(self, now: float) -> None:
+        self.phase = "racing"
+        self.race["go_at"] = now + COUNTDOWN_MS
+        self.broadcast({"t": "go", "race": self.race_id, "at": round(self.race["go_at"], 1)}, racers_only=True)
+        self.broadcast_room()
+
+    def _relay_state(self, player: Player, d: Any) -> None:
+        if not player.in_race or self.phase not in ("loading", "racing"):
+            return
+        if not isinstance(d, list) or not 0 < len(d) <= STATE_FIELDS:
+            return
+        if not all(type(x) in (int, float) for x in d):
+            return
+        if len(d) > 12:
+            player.progress = float(d[12])
+        self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
+
+    def _finish(self, player: Player, msg: dict, now: float) -> None:
+        race = self.race
+        if self.phase != "racing" or not race or msg.get("race") != race["id"] or player.status != "racing":
+            return
+        go_at = race["go_at"]
+        if now < go_at:
+            return
+        elapsed = (now - go_at) / 1000.0
+        reported = msg.get("time")
+        # trust the client's own timing (it excludes network lag) only when it
+        # agrees with the server's clock; otherwise the server's clock wins
+        t = float(reported) if type(reported) in (int, float) and abs(reported - elapsed) <= FINISH_SLACK_S else elapsed
+        if t < race["laps"] * MIN_LAP_S:
+            return  # faster than physically possible
+        best = msg.get("best")
+        player.finish_time = round(t, 3)
+        player.best_lap = round(float(best), 3) if type(best) in (int, float) and 0 < best < t + 1e-6 else None
+        player.status = "finished"
+        if not race["first_finish"]:
+            race["first_finish"] = now
+        place = 1 + sum(
+            1
+            for p in self._racers()
+            if p is not player and p.status == "finished" and p.finish_time is not None and p.finish_time < t
+        )
+        self.broadcast(
+            {"t": "fin", "p": player.pid, "time": player.finish_time, "best": player.best_lap, "place": place},
+            racers_only=True,
+        )
+        self._check_race_over(now)
+        if self.race:
+            self._send_results(final=False)
+
+    def _retire(self, player: Player, now: float) -> None:
+        """Back to the room before the race is over (the auto is out of the race)."""
+        if not player.in_race:
+            return
+        if player.status == "racing":
+            player.status = "dnf"
+        player.in_race = False
+        self.broadcast({"t": "left", "p": player.pid, "reason": "retired"}, racers_only=True)
+        self.broadcast_room()
+        if self.race:
+            self._check_race_over(now)
+
+    def _racers(self) -> list[Player]:
+        """Everyone who started this race, including those who have since left."""
+        race = self.race
+        out = []
+        for pid in race["racers"]:
+            p = self.players.get(pid) or race["gone"].get(pid)
+            if p is not None:
+                out.append(p)
+        return out
+
+    def _results(self, final: bool) -> dict:
+        racers = self._racers()
+        rank = {"finished": 0, "racing": 1, "dnf": 2, "left": 3}
+        racers.sort(
+            key=lambda p: (
+                rank.get(p.status, 3),
+                p.finish_time if p.finish_time is not None else 0.0,
+                -p.progress,
+            )
+        )
+        rows = []
+        for i, p in enumerate(racers):
+            status = p.status
+            if final and status == "racing":
+                status = "dnf"
+            rows.append(
+                {
+                    "pid": p.pid,
+                    "name": p.name,
+                    "livery": p.livery,
+                    "place": i + 1,
+                    "status": status,
+                    "time": p.finish_time,
+                    "best": p.best_lap,
+                }
+            )
+        return {"t": "results", "race": self.race["id"], "track": self.race["track"], "final": final, "rows": rows}
+
+    def _send_results(self, final: bool) -> None:
+        msg = self._results(final)
+        if final:
+            self.last_results = msg
+            self.broadcast(msg)  # also to anyone who went back to the room early
+        else:
+            self.broadcast(msg, racers_only=True)
+
+    def _check_race_over(self, now: float) -> None:
+        race = self.race
+        if not race or self.phase == "lobby":
+            return
+        racers = self._racers()
+        still = [p for p in racers if p.status == "racing" and p.pid in self.players]
+        timed_out = False
+        if self.phase == "racing":
+            if race["first_finish"] and now - race["first_finish"] > FINISH_GRACE_MS:
+                timed_out = True
+            if now - race["go_at"] > race["laps"] * RACE_CAP_MS_PER_LAP:
+                timed_out = True
+        if still and not timed_out:
+            return
+        for p in racers:
+            if p.status == "racing":
+                p.status = "dnf"
+        self._send_results(final=True)
+        self.phase = "lobby"
+        self.race = None
+        for p in self.players.values():
+            p.in_race = False
+            p.loaded = False
+        self.broadcast_room()
+
+    # ----------------------------------------------------------------- time
+    def tick(self, now: float) -> bool:
+        """Timeouts. Returns False once the room is empty and can be dropped."""
+        for p in list(self.players.values()):
+            if not p.online and now - p.offline_since > OFFLINE_GRACE_MS:
+                self.remove(p, now, reason="timeout")
+        host = self.players.get(self.host)
+        if host is not None and not host.online and now - host.offline_since > HOST_AWAY_MS:
+            here = [p for p in self.players.values() if p.online]
+            if here:
+                self.host = min(here, key=lambda p: p.joined).pid
+                self.broadcast_room()
+        if self.phase == "loading" and self.race and now > self.race["load_deadline"]:
+            self._go(now)
+        elif self.phase == "racing":
+            self._check_race_over(now)
+        return bool(self.players)
+
+
+class Lobby:
+    """All rooms, by PIN, plus a little protection against PIN guessing."""
+
+    FAIL_WINDOW_MS = 60_000
+    MAX_FAILS = 12  # wrong PINs per address per minute
+
+    def __init__(self) -> None:
+        self.rooms: dict[str, Room] = {}
+        self.fails: dict[str, deque] = {}
+
+    def _new_pin(self) -> str:
+        lo, hi = 10 ** (PIN_DIGITS - 1), 10**PIN_DIGITS - 1
+        for _ in range(200):
+            pin = str(random.randint(lo, hi))
+            if pin not in self.rooms:
+                return pin
+        raise GameError("busy", "The server is full right now — try again in a minute")
+
+    def _throttle(self, ip: str, now: float) -> None:
+        q = self.fails.get(ip)
+        if q is None:
+            return
+        while q and now - q[0] > self.FAIL_WINDOW_MS:
+            q.popleft()
+        if len(q) >= self.MAX_FAILS:
+            raise GameError("slow_down", "Too many wrong PINs — wait a minute and try again")
+
+    def _failed(self, ip: str, now: float) -> None:
+        self.fails.setdefault(ip, deque()).append(now)
+
+    @staticmethod
+    def _check_version(msg: dict) -> None:
+        if msg.get("v") != PROTOCOL:
+            raise GameError("version", "The game has been updated — refresh the page to play online")
+
+    def create(self, msg: dict, conn: Conn, now: float) -> tuple[Room, Player]:
+        self._check_version(msg)
+        if len(self.rooms) >= MAX_ROOMS:
+            raise GameError("busy", "The server is full right now — try again in a minute")
+        room = Room(self._new_pin(), now)
+        self.rooms[room.pin] = room
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now)
+        room.welcome(player)
+        return room, player
+
+    def join(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
+        self._check_version(msg)
+        self._throttle(ip, now)
+        pin = msg.get("pin")
+        room = self.rooms.get(pin) if isinstance(pin, str) else None
+        if room is None:
+            self._failed(ip, now)
+            raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now)
+        room.welcome(player)
+        room.broadcast_room()
+        return room, player
+
+    def resume(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
+        self._check_version(msg)
+        self._throttle(ip, now)
+        room = self.rooms.get(msg.get("pin")) if isinstance(msg.get("pin"), str) else None
+        player = room.players.get(msg.get("pid")) if room and isinstance(msg.get("pid"), str) else None
+        token = msg.get("token")
+        if player is None or not isinstance(token, str) or not secrets.compare_digest(token, player.token):
+            self._failed(ip, now)
+            raise GameError("gone", "Your seat in that room has gone")
+        room.resume(player, conn, now)
+        return room, player
+
+    def tick(self, now: float) -> None:
+        for pin, room in list(self.rooms.items()):
+            if not room.tick(now):
+                del self.rooms[pin]
+        for ip, q in list(self.fails.items()):
+            while q and now - q[0] > self.FAIL_WINDOW_MS:
+                q.popleft()
+            if not q:
+                del self.fails[ip]
+
+    def stats(self) -> dict:
+        return {
+            "rooms": len(self.rooms),
+            "players": sum(len(r.players) for r in self.rooms.values()),
+            "racing": sum(1 for r in self.rooms.values() if r.phase != "lobby"),
+        }

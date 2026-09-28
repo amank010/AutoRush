@@ -17,9 +17,13 @@ import { CG } from './core/crazygames.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { PointsHUD, fmtPts } from './ui/points.js';
 import { GarageUI } from './ui/garage.js';
+import { LobbyUI } from './ui/lobby.js';
+import { Multiplayer, serverUrl } from './net/Multiplayer.js';
+import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
 import { mulberry32 } from './world/textures.js';
+import { wrapAngle } from './track/Track.js';
 import { WORLD_FX } from './world/materials.js';
 
 const ICONS = {
@@ -27,6 +31,8 @@ const ICONS = {
   music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
   road: '<svg viewBox="0 0 24 24"><path d="M9 3 6 21M15 3l3 18"/><path d="M12 5v3M12 11v3M12 17v3"/></svg>',
   unlock: '<svg viewBox="0 0 24 24"><rect class="fill" x="4.5" y="10.5" width="15" height="10.5" rx="2.4"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.7"/></svg>',
+  flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path class="fill" d="M5 4h14l-3 4.5 3 4.5H5z"/></svg>',
+  friends: '<svg viewBox="0 0 24 24"><circle class="fill" cx="9" cy="8" r="3.2"/><path class="fill" d="M3 19.5c.4-3.4 2.8-5.4 6-5.4s5.6 2 6 5.4z"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M18 14.4c1.8.7 2.8 2.4 3 5"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
 const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
@@ -37,6 +43,8 @@ const PART_ANCHORS = {
   accel: new THREE.Vector3(0.2, 0.26, -1.46), // exhaust
 };
 const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
+const POSE_EVERY = 0.05; // s: online, each browser streams its auto's pose 20 times a second
+const POSE_EVERY_IDLE = 0.25; // … and 4 times a second while parked on the grid
 
 const $ = (id) => document.getElementById(id);
 const STEP = 1 / 120;
@@ -53,6 +61,9 @@ async function loadFonts() {
  * Goes through the CrazyGames data module, which syncs to the player's account
  * when they are logged in and falls back to localStorage when they are not.
  */
+/** Escape text for innerHTML (online, racers name themselves). */
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 function store(key, value) {
   try {
     if (value === undefined) return JSON.parse(CG.getItem('autorush.' + key));
@@ -154,18 +165,19 @@ export class Game {
     await autoModel;
     await new Promise((r) => requestAnimationFrame(r));
     this.racing = new RacingData(this.track);
-    const glowTexture = this.world.mats.tex.glow;
-    const shadowMaterial = this.world.mats.shadowBlob;
-    this.vehicles = [];
+    // one auto per livery (the showroom line-up and the single-player
+    // grid); an online race can need a second of the same livery, and those
+    // are built when first needed (see _raceAuto)
+    this.fleet = [];
+    this.extraAutos = [];
     for (const [i, lv] of LIVERIES.entries()) {
-      const model = buildAuto(lv, { glowTexture, shadowMaterial, passengers: [0, 1, 2, 0, 1, 2, 1, 0][i], seed: i, cap: i % 3 === 1 });
-      this.scene.add(model.root);
-      this.vehicles.push(new Vehicle({ track: this.track, model, livery: lv, name: lv.name }));
+      this.fleet.push(this._buildVehicle(lv, i));
       loadFill.style.width = `${Math.round(90 + (6 * (i + 1)) / LIVERIES.length)}%`;
       if (i % 2) await new Promise((r) => setTimeout(r)); // let the loading screen paint
     }
+    this.vehicles = this.fleet; // the autos taking part in whatever is on screen
     this.particles = new Particles(this.scene);
-    this.pickups = new NitroPickups(this.scene, this.track, glowTexture);
+    this.pickups = new NitroPickups(this.scene, this.track, this.world.mats.tex.glow);
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
     this.chase.aspect = this.camera.aspect;
@@ -184,6 +196,12 @@ export class Game {
     this.headTarget = new THREE.Object3D();
 
     this._bindUI();
+    // online races: only offered when this build knows a race server
+    const mpUrl = serverUrl();
+    if (mpUrl) this._initMultiplayer(mpUrl);
+    // an invite link (?room=1234, or the CrazyGames invite parameter)
+    const invite = this.params.get('room') || CG.inviteParam('room');
+    this.pendingRoom = this.mp && /^\d{4}$/.test(invite || '') ? invite : null;
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && (this.state === 'race' || this.state === 'countdown')) this.togglePause(true);
@@ -204,7 +222,28 @@ export class Game {
     this._maybeDaily();
     // the weather banner waits until the daily bonus (if any) is claimed
     this.bootRainNote = this.world.raining;
-    if ($('daily').classList.contains('hidden')) this._bootNotes();
+    if ($('daily').classList.contains('hidden')) {
+      this._bootNotes();
+      this._joinPendingRoom();
+    }
+  }
+
+  _buildVehicle(lv, seed) {
+    const opts = {
+      glowTexture: this.world.mats.tex.glow,
+      shadowMaterial: this.world.mats.shadowBlob,
+      passengers: [0, 1, 2, 0, 1, 2, 1, 0][seed % 8],
+      seed,
+      cap: seed % 3 === 1,
+    };
+    const model = buildAuto(lv, opts);
+    this.scene.add(model.root);
+    return new Vehicle({ track: this.track, model, livery: lv, name: lv.name });
+  }
+
+  /** Every auto built so far, whether or not it is in use. */
+  _allAutos() {
+    return [...this.fleet, ...this.extraAutos];
   }
 
   _bootNotes() {
@@ -228,25 +267,25 @@ export class Game {
 
   /** Show the "click for sound" hint in the garage until sound is on. */
   _soundHint() {
-    $('soundHint').classList.toggle('hidden', this.audio.live || this.state !== 'menu');
+    $('soundHint').classList.toggle('hidden', this.audio.live || (this.state !== 'menu' && this.state !== 'lobby'));
   }
 
   // ------------------------------------------------------------------ UI
   _bindUI() {
     const s = this.settings;
     const refreshSeg = () => {
-      document.querySelectorAll('.seg').forEach((seg) => {
+      document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
         const key = seg.dataset.opt;
         seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(s[key]) === b.dataset.v));
       });
     };
-    document.querySelectorAll('.seg').forEach((seg) => {
+    document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
       seg.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b) return;
         const key = seg.dataset.opt;
         s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
-        if (key === 'time') this.world.applyPreset(s.time);
+        if (key === 'time') this._applyLook(s.time, this.world.raining);
         if (key === 'weather') this.setWeather(s.weather === 'rain');
         refreshSeg();
         this._saveSettings();
@@ -269,7 +308,7 @@ export class Game {
     $('upgradeBtn').addEventListener('click', () => this.openGarage());
     $('unlockBtn').addEventListener('click', () => this.unlockSelected());
     $('garageBtn').addEventListener('click', () => this.openGarage());
-    $('garBack').addEventListener('click', () => this.enterMenu());
+    $('garBack').addEventListener('click', () => (this.mp?.inRoom ? this.enterLobby() : this.enterMenu()));
     $('garRace').addEventListener('click', () => this.startRace());
     $('upPopLater').addEventListener('click', () => {
       this.audio.click();
@@ -283,6 +322,14 @@ export class Game {
       } else this.openGarage();
     });
     $('dailyClaim').addEventListener('click', () => this._claimDaily());
+    // online
+    $('mpBtn').addEventListener('click', () => this.openLobby());
+    $('mpRoomBtn').addEventListener('click', () => this.enterLobby());
+    $('mpQuitBtn').addEventListener('click', () => this.enterMenu());
+    $('mpRetireBtn').addEventListener('click', () => {
+      this.mp?.retire();
+      this.enterLobby();
+    });
     // after the finish line a tap (or Enter) jumps straight to the leaderboard
     window.addEventListener('pointerdown', (e) => {
       if (this.state === 'finished' && !e.target.closest('button')) this._showResults();
@@ -353,10 +400,18 @@ export class Game {
 
   setWeather(rain) {
     this.settings.weather = rain ? 'rain' : 'clear';
-    this.world.setRain(rain);
-    PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
-    this.audio.setRain(rain ? 1 : 0);
+    this._applyLook(this.world.presetName, rain);
     if (rain) this._rainNote('MONSOON MODE', 'Rain on — wet roads, brake early');
+  }
+
+  /** Time of day and rain (rain also takes grip off the road). */
+  _applyLook(time, rain) {
+    if (this.world.raining !== rain) {
+      this.world.setRain(rain);
+      PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
+      this.audio.setRain(rain ? 1 : 0);
+    }
+    if (this.world.presetName !== time) this.world.applyPreset(time);
   }
 
   _rainNote(title, text) {
@@ -483,7 +538,7 @@ export class Game {
     this._refreshWallet(true);
     this.clearNotes(); // the player's own news goes first, not behind a weather banner
     this.notify({ icon: 'unlock', title: 'AUTO UNLOCKED!', text: `${lv.name} is yours — upgrade it in the garage`, duration: 3 });
-    const v = this.vehicles[this.settings.livery];
+    const v = this.fleet[this.settings.livery];
     this.particles.burst(v.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), new THREE.Color(2.2, 1.7, 0.4), 60);
     this.showroomHop = 1;
   }
@@ -501,23 +556,33 @@ export class Game {
 
   // --------------------------------------------------------------- states
   enterMenu() {
+    if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
+    this._toShowroom('menu');
+    // an online race may have raced at night or in the rain
+    this._applyLook(this.settings.time, this.settings.weather === 'rain');
+    this._showLivery();
+    this._bestText();
+    if (this.booted) this._maybeDaily();
+  }
+
+  /** Leave whatever was on (a race, the garage…) for the showroom behind a menu. */
+  _toShowroom(state) {
     CG.gameplayStop();
-    this.state = 'menu';
+    this._endNetRace();
+    this.state = state;
     this.paused = false;
+    this.netMenu = false;
     this.autopilot = null;
-    ['pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    ['pause', 'results', 'upPop', 'menu', 'lobby'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
-    $('menu').classList.remove('hidden');
+    $(state).classList.remove('hidden');
     this.hud.show(false);
     this.audio.startMusic('menu');
     this.audio.silenceEngines();
     this._soundHint();
     this.particles.clear();
     this.speedRing.mesh.visible = false;
-    this._showLivery();
-    this._bestText();
     this._arrangeShowroom();
-    if (this.booted) this._maybeDaily();
     this.post.params.speedBlur = 0;
     this.post.params.speedLines = 0;
     this.post.params.aberration = 0;
@@ -526,8 +591,11 @@ export class Game {
   _arrangeShowroom() {
     const sel = this.settings.livery;
     let slot = 0;
-    this.vehicles.forEach((v, i) => {
+    this.vehicles = this.fleet;
+    for (const v of this.extraAutos) v.model.root.visible = false;
+    this.fleet.forEach((v, i) => {
       v.reset();
+      v.remote = false;
       v.controls.throttle = v.controls.brake = v.controls.steer = 0;
       v.controls.nitro = false;
       v.model.root.visible = true;
@@ -582,10 +650,15 @@ export class Game {
   }
 
   _beginRace() {
-    ['menu', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
     const rnd = mulberry32((Date.now() & 0xffff) + 7);
     const s = this.settings;
-    this.player = this.vehicles[s.livery];
+    this.vehicles = this.fleet;
+    for (const v of this.fleet) {
+      v.remote = false;
+      v.model.root.visible = true;
+    }
+    for (const v of this.extraAutos) v.model.root.visible = false;
+    this.player = this.fleet[s.livery];
     const names = [...CPU_NAMES].sort(() => rnd() - 0.5);
     const others = this.vehicles.filter((v) => v !== this.player).sort(() => rnd() - 0.5);
     this.ai = new Map();
@@ -604,6 +677,12 @@ export class Game {
     // grid: player 6th, CPUs fill the rest
     const order = [...others];
     order.splice(GRID_SLOT_PLAYER, 0, this.player);
+    this._startGrid(order, s.laps, s.difficulty);
+  }
+
+  /** Line `order` up on the grid (front to back) and start the countdown. */
+  _startGrid(order, laps, difficulty) {
+    ['menu', 'lobby', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
     order.forEach((v, k) => {
       v.reset();
       const row = Math.floor(k / 2);
@@ -621,10 +700,11 @@ export class Game {
 
     this.pickups.reset();
     this.particles.clear();
-    this.laps = s.laps;
+    this.laps = laps;
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
     this.paused = false;
+    this.netMenu = false;
     this.racesPlayed = (this.racesPlayed || 0) + 1;
     CG.gameplayStart();
     this.lastCount = 4;
@@ -635,7 +715,7 @@ export class Game {
     this.pointsHud.reset();
     this.rewards = new RaceRewards({
       laps: this.laps,
-      difficulty: s.difficulty,
+      difficulty,
       onReward: (r) => {
         this.pointsHud.add(r);
         this.audio.reward(r.points >= 100 || r.kind === 'overtake' && r.label !== 'OVERTAKE');
@@ -648,7 +728,8 @@ export class Game {
     const song = this.audio.startMusic('race');
     const layout = TRACKS[this.trackIdx];
     this.clearNotes();
-    this.notify({ icon: 'road', title: layout.name, text: layout.tagline, duration: 3.4 });
+    const friends = this.net ? ` — vs ${order.length - 1} friend${order.length > 2 ? 's' : ''}` : '';
+    this.notify({ icon: 'road', title: layout.name, text: layout.tagline + friends, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
     // on a phone the track banner is enough during the countdown
     if (song && !this.hud.compact.matches) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
@@ -656,10 +737,22 @@ export class Game {
 
   togglePause(force) {
     if (this.state !== 'race' && this.state !== 'countdown') return;
+    if (this.net) {
+      // an online race can't stop for one player: this is just a menu, and
+      // the auto coasts while it is open
+      const open = force ?? !this.netMenu;
+      if (open === this.netMenu) return;
+      this.netMenu = open;
+      $('pause').classList.toggle('hidden', !open);
+      $('pauseTitle').textContent = 'RACE MENU';
+      $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
+      return;
+    }
     const next = force ?? !this.paused;
     if (next === this.paused) return;
     this.paused = next;
     $('pause').classList.toggle('hidden', !this.paused);
+    $('pauseTitle').textContent = 'PAUSED';
     $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
     if (this.paused) {
       CG.gameplayStop();
@@ -683,14 +776,21 @@ export class Game {
       if (a === 'enter' && $('daily').classList.contains('hidden')) this.startRace();
       return;
     }
+    if (this.state === 'lobby') {
+      if (a === 'pause' && !this.mp?.inRoom) this.enterMenu();
+      return;
+    }
     if (this.state === 'garage') {
-      if (a === 'pause') this.enterMenu();
+      if (this.mp?.inRoom) {
+        if (a === 'pause') this.enterLobby();
+      } else if (a === 'pause') this.enterMenu();
       else if (a === 'enter') this.startRace();
       return;
     }
     if (a === 'pause') {
-      if (this.state === 'results') this.enterMenu();
-      else this.togglePause();
+      if (this.state !== 'results') this.togglePause();
+      else if (this.net) this.enterLobby();
+      else this.enterMenu();
       return;
     }
     if (this.paused) return;
@@ -700,6 +800,7 @@ export class Game {
       if (this.state === 'race' || this.state === 'countdown') {
         const at = this.player.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
         this.hud.comic('PAA PAA!', at, this.camera, this.width, this.height);
+        if (this.net) this.mp.horn(); // friends hear it too
       }
     } else if (a === 'camera') {
       const name = this.chase.cycle();
@@ -708,7 +809,8 @@ export class Game {
       this.player.rescue();
       this.chase.snap(this.player);
     } else if (a === 'enter' && this.state === 'results') {
-      this.startRace();
+      if (this.net) this.enterLobby();
+      else this.startRace();
     } else if (a === 'enter' && this.state === 'finished') {
       this._showResults();
     }
@@ -769,19 +871,20 @@ export class Game {
     }
     if (this.state === 'loading') return;
     // the showroom shifts the projection; everything else wants it centred
-    if (this.state !== 'menu' && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
-    if (this.state === 'menu') this.updateMenu(dt);
+    const showroom = this.state === 'menu' || this.state === 'lobby';
+    if (!showroom && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
+    if (showroom) this.updateMenu(dt);
     else if (this.state === 'garage') this.updateGarage(dt);
     else this.updateRace(dt);
     this.audio.ambience(dt, this.state === 'race');
   }
 
   updateMenu(dt) {
-    const v = this.vehicles[this.settings.livery];
+    const v = this.fleet[this.settings.livery];
     this.showroomAngle += dt * 0.18;
     const a = v.heading + this.showroomAngle;
     const cam = this.camera;
-    this._frameAuto(v, a, 50, this._menuRegion());
+    this._frameAuto(v, a, 50, this.state === 'lobby' ? this._lobbyRegion() : this._menuRegion());
     this._showroomPose(v, dt);
     for (const veh of this.vehicles) veh.syncModel(dt);
     this.world.update(dt, cam, v.pos);
@@ -797,7 +900,8 @@ export class Game {
 
     // ---- countdown
     if (this.state === 'countdown') {
-      race.countdown -= dt;
+      if (this.net) this._netCountdown(dt);
+      else race.countdown -= dt;
       const n = Math.ceil(race.countdown - 0.9);
       if (n !== this.lastCount && n >= 1 && n <= 3) {
         this.lastCount = n;
@@ -823,6 +927,9 @@ export class Game {
           this.rewards.perfectStart();
         }
       }
+    } else if (this.net) {
+      // online: everybody's clock is the server's, so finish times compare
+      race.time = Math.max(race.time, (this.mp.serverNow() - this.net.goAt) / 1000);
     } else {
       race.time += dt;
     }
@@ -830,36 +937,27 @@ export class Game {
     // ---- controls
     if (!this.autopilot) {
       const wasNitro = p.nitroActive;
-      p.controls.throttle = input.throttle;
-      p.controls.brake = input.brake;
-      p.controls.steer = input.steer;
-      p.controls.nitro = input.nitro;
-      if (!wasNitro && input.nitro && p.nitro > 0.05 && this.state === 'race') this.audio.nitroBurst();
+      const live = !this.netMenu; // online the race goes on behind the menu: coast
+      p.controls.throttle = live ? input.throttle : 0;
+      p.controls.brake = live ? input.brake : 0;
+      p.controls.steer = live ? input.steer : 0;
+      p.controls.nitro = live && input.nitro;
+      if (!wasNitro && p.controls.nitro && p.nitro > 0.05 && this.state === 'race') this.audio.nitroBurst();
     }
-    const onHorn = (v) => {
-      const dx = v.pos.x - this.camera.position.x;
-      const dz = v.pos.z - this.camera.position.z;
-      const d = Math.hypot(dx, dz);
-      // horns carry a street or so, then fade out completely
-      if (d > HORN_RANGE) return;
-      const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-      const pan = (dx * right.x + dz * right.z) / Math.max(d, 1);
-      this.audio.horn((1 - d / HORN_RANGE) ** 1.5, pan, 0.9 + Math.random() * 0.25);
-      if (d < 30) {
-        const words = ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'];
-        const at = v.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
-        this.hud.comic(words[Math.floor(Math.random() * words.length)], at, this.camera, this.width, this.height, v.livery.trim);
-      }
-    };
+    const onHorn = (v) => this._rivalHorn(v);
     for (const ai of this.ai.values()) ai.update(dt, this.vehicles, p, onHorn);
     if (this.autopilot) this.autopilot.update(dt, this.vehicles, null);
+    if (this.net) {
+      const now = this.mp.serverNow();
+      for (const d of this.net.drivers.values()) d.update(dt, now);
+    }
 
-    // ---- physics (fixed step)
+    // ---- physics (fixed step; online, friends' autos are moved by their own browsers)
     this.acc += dt;
     let steps = 0;
     const hits = [];
     while (this.acc >= STEP && steps < 8) {
-      for (const v of this.vehicles) v.step(STEP);
+      for (const v of this.vehicles) if (!v.remote) v.step(STEP);
       collideVehicles(this.vehicles, (a, b, imp, at) => hits.push({ a, b, imp, at: at.clone() }));
       this.acc -= STEP;
       steps++;
@@ -872,6 +970,7 @@ export class Game {
     // ---- laps & finishing
     const L = this.track.length;
     for (const v of this.vehicles) {
+      if (v.remote) continue; // their laps come from their own browser
       const done = Math.max(0, Math.floor(v.progress / L));
       while (done > v.lapsDone && !v.finished) {
         v.lapsDone++;
@@ -887,11 +986,14 @@ export class Game {
       }
     }
     race.standings = [...this.vehicles].sort((a, b) => {
+      if (a.gone !== b.gone) return a.gone ? 1 : -1;
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1;
       if (b.finished) return 1;
       return b.progress - a.progress;
     });
+
+    if (this.net) this._sendPose();
 
     // ---- rewards: overtakes, the full-throttle kilometre
     if (this.state === 'race') {
@@ -994,6 +1096,10 @@ export class Game {
     // never let a rival's auto fill the lens when the camera passes through it
     for (const v of this.vehicles) {
       if (v === p) continue;
+      if (v.absent) {
+        v.model.root.visible = false;
+        continue;
+      }
       const c = this.camera.position;
       const dx = v.pos.x - c.x;
       const dy = v.pos.y + 0.9 - c.y;
@@ -1017,7 +1123,7 @@ export class Game {
     this.audio.setNitro(p.nitroActive);
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.vehicles
-      .filter((v) => v !== p)
+      .filter((v) => v !== p && !v.absent)
       .map((v) => ({ v, d: v.pos.distanceTo(camPos) }))
       .sort((a, b) => a.d - b.d)
       .slice(0, 2)
@@ -1043,11 +1149,34 @@ export class Game {
       // hand the wheel to an autopilot for the cool-down lap
       this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
       this._saveBests();
+      if (this.net) this.mp.finish(this.net.id, p.finishTime, p.bestLap);
     }
     if (this.state === 'finished') {
       this.finishTimer += dt;
       // a moment to see the WINNER / 4TH! pop, then the leaderboard
       if (this.finishTimer > 1.5) this._showResults();
+    }
+    // online, the leaderboard fills in as friends cross the line
+    if (this.net && this.state === 'results' && (this.net.tableT = (this.net.tableT || 0) + dt) > 0.5) {
+      this.net.tableT = 0;
+      this._renderNetResults();
+    }
+  }
+
+  /** A rival (CPU or friend) honking: heard nearby, panned, and spelled out. */
+  _rivalHorn(v) {
+    const dx = v.pos.x - this.camera.position.x;
+    const dz = v.pos.z - this.camera.position.z;
+    const d = Math.hypot(dx, dz);
+    // horns carry a street or so, then fade out completely
+    if (d > HORN_RANGE) return;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const pan = (dx * right.x + dz * right.z) / Math.max(d, 1);
+    this.audio.horn((1 - d / HORN_RANGE) ** 1.5, pan, 0.9 + Math.random() * 0.25);
+    if (d < 30) {
+      const words = ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'];
+      const at = v.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
+      this.hud.comic(words[Math.floor(Math.random() * words.length)], at, this.camera, this.width, this.height, v.livery.trim);
     }
   }
 
@@ -1097,6 +1226,14 @@ export class Game {
     if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
     $('resultTitle').textContent = pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     $('resultSub').textContent = pos === 1 ? 'Gurugram ka asli Auto Raja!' : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
+    $('results').classList.remove('hidden');
+    this.audio.stopMusic();
+    if (this.net) {
+      this.net.phrase = pos === 1 ? 'Gurugram ka asli Auto Raja!' : 'Your friends were quicker — rematch!';
+      this._renderNetResults();
+      this._showRewards(pos);
+      return;
+    }
     const table = $('resultsTable');
     table.innerHTML =
       '<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
@@ -1108,8 +1245,6 @@ export class Game {
             `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${v === this.player ? 'You' : v.name}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td></tr>`
         )
         .join('');
-    $('results').classList.remove('hidden');
-    this.audio.stopMusic();
     this._showRewards(pos);
   }
 
@@ -1140,7 +1275,7 @@ export class Game {
       list.appendChild(li);
     });
     const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[sum.difficulty] || '';
-    $('rwMult').textContent = sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
+    $('rwMult').textContent = this.net ? 'Online race' : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
     const n = streak.streak % STREAK_WINS || (streak.streak ? STREAK_WINS : 0);
     $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
@@ -1178,7 +1313,7 @@ export class Game {
     const pr = this.profile;
     const lv = this.player.livery;
     const ups = pr.affordableUpgrades(lv.id);
-    const unlock = pr.affordableUnlock();
+    const unlock = this.net ? null : pr.affordableUnlock(); // unlocking happens in the main menu
     if (!ups.length && !unlock) return;
     const go = $('upPopGo');
     const stats = $('upPopStats');
@@ -1232,7 +1367,10 @@ export class Game {
       this._bestText();
     });
     this.audio.coins(9);
-    setTimeout(() => this._bootNotes(), 1200);
+    setTimeout(() => {
+      this._bootNotes();
+      this._joinPendingRoom();
+    }, 1200);
   }
 
   /** A handful of coins flying from one element to another. */
@@ -1285,7 +1423,7 @@ export class Game {
   }
 
   updateGarage(dt) {
-    const v = this.vehicles[this.settings.livery];
+    const v = this.fleet[this.settings.livery];
     this.garageT += dt;
     // side-on from the auto's left (model +X), so its nose points to the left
     // of the screen, with a slow sway so it doesn't look like a still
@@ -1363,6 +1501,16 @@ export class Game {
     return { l: panel ? panel.right : W * 0.4, r: W, t: wallet ? wallet.bottom + 10 : 60, b: keys ? keys.top - 4 : H - 20 };
   }
 
+  /** Screen space the multiplayer panel leaves for the auto. */
+  _lobbyRegion() {
+    const W = this.width;
+    const H = this.height;
+    const panel = this._rect(document.querySelector('.lobby-panel'));
+    // portrait: above the panel; landscape: to its right
+    if (W / H < 0.8) return { l: 0, r: W, t: 16, b: panel ? panel.top + 12 : H * 0.45 };
+    return { l: panel ? panel.right : W * 0.4, r: W, t: 20, b: H - 20 };
+  }
+
   /** Screen space the upgrade cards leave for the auto. */
   _garageRegion() {
     const W = this.width;
@@ -1402,7 +1550,7 @@ export class Game {
   }
 
   _onUpgraded(key) {
-    const v = this.vehicles[this.settings.livery];
+    const v = this.fleet[this.settings.livery];
     this.audio.upgrade();
     this.showroomHop = 1;
     const at = this._partWorld(v, key, new THREE.Vector3());
@@ -1413,6 +1561,337 @@ export class Game {
     const label = STATS.find((st) => st.key === key).label;
     this.garage.pop(`${label} UP!`, (sc.x * 0.5 + 0.5) * this.width, (-sc.y * 0.5 + 0.5) * this.height - 20);
     if (this.profile.level(v.livery.id, key) === MAX_LEVEL) this.notify({ icon: 'unlock', title: `${label} MAXED!`, text: `${v.livery.name} is fully tuned in ${label.toLowerCase()}`, duration: 2.6 });
+  }
+
+  // --------------------------------------------------------- online races
+  /**
+   * Racing friends over the network (see src/net/ and server/). In a room
+   * the game has a 'lobby' state (the showroom behind the room screen); a
+   * race runs through the usual countdown → race → finished → results
+   * states with `this.net` set: only the player's own auto is simulated
+   * here, friends' autos follow the poses their browsers stream.
+   */
+  _initMultiplayer(url) {
+    const mp = (this.mp = new Multiplayer(url));
+    $('mpBtn').classList.remove('hidden');
+    this.lobby = new LobbyUI(mp, {
+      store,
+      audio: this.audio,
+      livery: () => LIVERIES[this.settings.livery].id,
+      onCycleAuto: (dir) => this.cycleOwned(dir),
+      onBack: () => this.enterMenu(),
+      link: (pin) => this._roomLink(pin),
+      onJoined: (resumed) => this._onJoined(resumed),
+    });
+    mp.on('room', (room) => this._onRoom(room))
+      .on('status', (st) => this._onNetStatus(st))
+      .on('prepare', (m) => this._onPrepare(m))
+      .on('go', (m) => {
+        if (this.net?.id === m.race) this.net.goAt = m.at;
+      })
+      .on('state', (pid, d) => this.net?.drivers.get(pid)?.push(d))
+      .on('horn', (pid) => {
+        const v = this.net?.byPid.get(pid);
+        if (v && !v.absent && this.state !== 'results') this._rivalHorn(v);
+      })
+      .on('finish', (m) => this._onNetFinish(m))
+      .on('results', (m) => this._onNetResults(m))
+      .on('left', (pid, reason) => this._onNetLeft(pid, reason))
+      .on('kicked', () => this._netExit('The host removed you from the room', true))
+      .on('lost', () => this._netExit('Lost the connection to the room — join again with the PIN'))
+      .on('error', (err) => this.lobby.flash(err.message));
+  }
+
+  /** The multiplayer screen, from the menu (or an invite link, with its PIN). */
+  openLobby(pin = '') {
+    if (!this.mp) return;
+    this.audio.init();
+    this.audio.click();
+    this.enterLobby();
+    if (!this.mp.inRoom) this.lobby.openEntry(pin);
+  }
+
+  enterLobby() {
+    if (!this.mp) return this.enterMenu();
+    this._toShowroom('lobby');
+    const room = this.mp.room;
+    if (room) this._applyLook(room.settings.time, room.settings.weather === 'rain');
+    this.lobby.show(true);
+  }
+
+  /** Opened from an invite link: straight to that room (after the daily bonus). */
+  _joinPendingRoom() {
+    const pin = this.pendingRoom;
+    if (!pin || !this.booted || !$('daily').classList.contains('hidden')) return;
+    this.pendingRoom = null;
+    this.openLobby(pin);
+  }
+
+  _roomLink(pin) {
+    const cg = CG.inviteLink({ room: pin }); // on CrazyGames, a link to the game page
+    if (cg) return cg;
+    const url = new URL(location.origin + location.pathname);
+    url.searchParams.set('room', pin);
+    return url.href;
+  }
+
+  /** Keep ?room=PIN in the address bar while in a room, so a reload comes back. */
+  _roomUrl(pin) {
+    try {
+      const url = new URL(location.href);
+      if (pin) url.searchParams.set('room', pin);
+      else url.searchParams.delete('room');
+      if (url.href !== location.href) history.replaceState(history.state, '', url);
+    } catch {
+      /* sandboxed iframe */
+    }
+  }
+
+  _onJoined(resumed) {
+    // came back after a reload while a race was on: that race is lost to us
+    if (resumed && this.mp.player(this.mp.me)?.inRace && !this.net) this.mp.retire();
+  }
+
+  _onRoom(room) {
+    if (room) this.lastPin = room.pin; // to offer it again if the connection is lost
+    document.body.classList.toggle('mp', !!room);
+    this._roomUrl(room?.pin);
+    if (this.lobby.visible) this.lobby.render();
+    // the host's time of day and weather show in everyone's showroom
+    if (room && this.state === 'lobby' && room.phase === 'lobby') this._applyLook(room.settings.time, room.settings.weather === 'rain');
+  }
+
+  _onNetStatus(st) {
+    if (this.lobby.visible) this.lobby.render();
+    if (this.net && (this.state === 'race' || this.state === 'countdown')) {
+      if (st === 'reconnecting') this.hud.toast('RECONNECTING…');
+      else if (st === 'online') this.hud.toast('BACK ONLINE');
+    }
+  }
+
+  /** Kicked, or the connection could not be won back. */
+  _netExit(text, toMenu = false) {
+    const pin = this.lastPin;
+    if (toMenu) this.enterMenu();
+    else {
+      this.enterLobby();
+      this.lobby.openEntry();
+      if (pin) $('mpPin').value = pin;
+    }
+    this.clearNotes();
+    this.notify({ icon: 'friends', title: toMenu ? 'REMOVED' : 'OFFLINE', text, duration: 4 });
+  }
+
+  /** In the lobby: switch to the next auto you own. */
+  cycleOwned(dir) {
+    const n = LIVERIES.length;
+    let i = this.settings.livery;
+    for (let k = 0; k < n; k++) {
+      i = (i + dir + n) % n;
+      if (this.profile.owns(LIVERIES[i].id)) break;
+    }
+    this.settings.livery = i;
+    this._saveSettings();
+    this._arrangeShowroom();
+    this.audio.init();
+    this.audio.horn(0.6);
+    this.mp.setLivery(LIVERIES[i].id);
+    this.lobby.render();
+  }
+
+  /** The host pressed START: build the track and line up on the grid. */
+  async _onPrepare(m) {
+    if (!this.mp?.inRoom) return;
+    // whatever this player was looking at, the race is on
+    this.clearNotes();
+    ['menu', 'lobby', 'pause', 'results', 'upPop', 'daily'].forEach((id) => $(id).classList.add('hidden'));
+    this.garage.close();
+    this.rewardAnim = null;
+    this._endNetRace();
+    this.net = { id: m.race, goAt: 0, drivers: new Map(), byPid: new Map(), results: null, waitT: 0, nextSend: 0 };
+    this._applyLook(m.time, m.weather === 'rain');
+    await this.loadTrack(trackIndex(m.track));
+    if (this.net?.id !== m.race) return; // left the room while the city was built
+    this._beginNetRace(m);
+    this.mp.loaded(m.race);
+  }
+
+  _beginNetRace(m) {
+    const net = this.net;
+    const me = this.mp.me;
+    const lvIdx = (id) => Math.max(0, LIVERIES.findIndex((lv) => lv.id === id));
+    const mine = m.players.find((pl) => pl.pid === me);
+    const p = (this.player = this.fleet[mine ? lvIdx(mine.livery) : this.settings.livery]);
+    const taken = new Set([p]);
+    net.byPid.set(me, p);
+    for (const pl of m.players) {
+      if (pl.pid === me) continue;
+      const v = this._raceAuto(lvIdx(pl.livery), taken);
+      taken.add(v);
+      v.name = pl.name;
+      v.remote = true;
+      v.isPlayer = true; // a person: picks up every N2O canister it drives through
+      v.stats = v.livery.stats; // (their upgrades live in their own browser)
+      v.skill = 1;
+      v.gripMul = 1;
+      net.byPid.set(pl.pid, v);
+      net.drivers.set(pl.pid, new RemoteDriver(v, this.track));
+    }
+    for (const v of this._allAutos()) v.model.root.visible = taken.has(v);
+    this.vehicles = m.grid.map((pid) => net.byPid.get(pid)).filter(Boolean);
+    this.ai = new Map();
+    this.autopilot = null;
+    p.remote = false;
+    p.isPlayer = true;
+    p.name = 'You';
+    p.stats = this.profile.statsFor(p.livery.id); // with the player's upgrades
+    p.skill = 1;
+    p.gripMul = 1;
+    this._startGrid(this.vehicles, m.laps, 'normal');
+  }
+
+  /** An auto of livery `idx` not in `taken` (a second one is built if needed). */
+  _raceAuto(idx, taken) {
+    const base = this.fleet[idx];
+    if (!taken.has(base)) return base;
+    let v = this.extraAutos.find((a) => a.livery === base.livery && !taken.has(a));
+    if (!v) {
+      v = this._buildVehicle(base.livery, LIVERIES.length + this.extraAutos.length);
+      this.extraAutos.push(v);
+    }
+    v.track = this.track;
+    return v;
+  }
+
+  /** Online the lights follow the server clock, so they go green together. */
+  _netCountdown(dt) {
+    const net = this.net;
+    if (!net.goAt) {
+      this.race.countdown = 99; // until everyone has built the city
+      net.waitT += dt;
+      if (net.waitT > 2.5 && !net.waitNote) {
+        net.waitNote = true;
+        this.notify({ icon: 'friends', title: 'GET READY', text: 'Waiting for everyone to reach the grid…', duration: 3 });
+      }
+      return;
+    }
+    this.race.countdown = (net.goAt - this.mp.serverNow()) / 1000 + 0.9;
+  }
+
+  /** Stream the player's auto to the others (see RemoteDriver.POSE). */
+  _sendPose() {
+    const net = this.net;
+    const p = this.player;
+    const now = this.mp.serverNow();
+    if (now < net.nextSend) return;
+    net.nextSend = Math.max((net.nextSend || now) + (p.frozen ? POSE_EVERY_IDLE : POSE_EVERY) * 1000, now);
+    const dts = net.sentAt ? (now - net.sentAt) / 1000 : 0;
+    const yawRate = dts > 0.001 && dts < 1 ? wrapAngle(p.heading - net.sentHeading) / dts : 0;
+    net.sentAt = now;
+    net.sentHeading = p.heading;
+    const r = (x, k = 100) => Math.round(x * k) / k;
+    const flags = (p.controls.throttle > 0 ? FLAG.throttle : 0) | (p.controls.brake > 0 ? FLAG.brake : 0) | (p.nitroActive ? FLAG.nitro : 0);
+    this.mp.sendState([
+      Math.round(now),
+      r(p.pos.x),
+      r(p.pos.y),
+      r(p.pos.z),
+      r(p.heading, 1000),
+      r(p.vx),
+      r(p.vz),
+      r(p.speed),
+      r(yawRate, 1000),
+      r(p.steerSmooth),
+      r(p.slip, 1000),
+      flags,
+      r(p.progress, 10),
+      p.lapsDone,
+    ]);
+  }
+
+  _onNetFinish(m) {
+    const v = this.net?.byPid.get(m.p);
+    if (!v || v === this.player) return;
+    v.finished = true;
+    v.finishTime = m.time;
+    if (m.best) v.bestLap = m.best;
+    v.lapsDone = this.laps;
+    if (this.state === 'race' || this.state === 'countdown' || this.state === 'finished') {
+      this.notify({ icon: 'flag', title: 'FINISHED!', text: `${v.name} takes ${m.place}${ordinal(m.place)} place`, duration: 2.6 });
+    }
+    if (this.state === 'results') this._renderNetResults();
+  }
+
+  _onNetResults(m) {
+    const net = this.net;
+    if (!net || m.race !== net.id) return;
+    net.results = m;
+    for (const row of m.rows) {
+      const v = net.byPid.get(row.pid);
+      if (!v || v === this.player) continue;
+      if (row.status === 'finished' && row.time != null && !v.finished) {
+        v.finished = true;
+        v.finishTime = row.time;
+        v.lapsDone = this.laps;
+      }
+      if (row.best) v.bestLap = row.best;
+      v.dnf = row.status === 'dnf';
+    }
+    if (this.state === 'results') this._renderNetResults();
+  }
+
+  /** A friend left the race (quit to the room, left the room, or lost). */
+  _onNetLeft(pid, reason) {
+    const net = this.net;
+    const v = net?.byPid.get(pid);
+    if (!v || v === this.player || v.gone) return;
+    if (!v.finished) {
+      v.gone = true;
+      v.absent = true;
+      v.model.root.visible = false;
+      net.drivers.delete(pid);
+      if (this.state === 'race' || this.state === 'countdown') {
+        const text = reason === 'retired' ? `${v.name} is out of the race` : `${v.name} left the room`;
+        this.notify({ icon: 'friends', title: 'RACER OUT', text, duration: 2.6 });
+      }
+    }
+    if (this.state === 'results') this._renderNetResults();
+  }
+
+  /** The online leaderboard: live, as friends cross the line. */
+  _renderNetResults() {
+    const net = this.net;
+    const p = this.player;
+    const final = !!net.results?.final;
+    const racing = this.race.standings.filter((v) => !v.finished && !v.gone && !v.dnf).length;
+    $('resultSub').textContent = final || !racing ? net.phrase || '' : `${racing} still racing…`;
+    const status = (v) => {
+      if (v.finished) return fmtTime(v.finishTime);
+      if (v.gone) return 'LEFT';
+      if (final || v.dnf) return 'DNF';
+      return `LAP ${Math.min(this.laps, v.lapsDone + 1)}/${this.laps}`;
+    };
+    const rows = this.race.standings;
+    const me = rows.indexOf(p);
+    $('resultsTable').innerHTML =
+      '<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
+      rows
+        .map(
+          (v, i) =>
+            (i === me && me > 3 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td></tr>' : '') +
+            `<tr class="${v === p ? 'me' : i >= 3 ? 'extra' : ''}${v.finished ? '' : ' live'}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${esc(v === p ? 'You' : v.name)}<small class="livery"> · ${esc(v.livery.name)}</small></td><td>${fmtTime(v.bestLap)}</td><td>${status(v)}</td></tr>`
+        )
+        .join('');
+  }
+
+  /** Online race over for this player (back to the room, or out of it). */
+  _endNetRace() {
+    if (!this.net) return;
+    this.net = null;
+    for (const v of this._allAutos()) {
+      v.remote = false;
+      v.gone = v.absent = v.dnf = false;
+    }
   }
 
   // ------------------------------------------------------------ debug
@@ -1431,7 +1910,7 @@ export class Game {
     const view = p.get('view') || 'track';
     const cam = this.camera;
     if (view === 'auto') {
-      const a = this.vehicles[+(p.get('i') || 0)];
+      const a = this.fleet[+(p.get('i') || 0)];
       const ang = +(p.get('ang') || 2.4) + (p.get('spin') ? t * 0.5 : 0);
       const dist = +(p.get('dist') || 5);
       cam.position.set(a.pos.x + Math.sin(a.heading + ang) * dist, a.pos.y + +(p.get('h') || 1.8), a.pos.z + Math.cos(a.heading + ang) * dist);

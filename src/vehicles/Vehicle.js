@@ -92,6 +92,10 @@ export class Vehicle {
     this.wrongWay = 0;
     this.visualSteer = 0;
     this.frozen = false;
+    // online only: left the race / not heard from lately / out of time
+    this.gone = false;
+    this.absent = false;
+    this.dnf = false;
   }
 
   /** Place on the track at arc length s, lateral d, facing along the track. */
@@ -304,15 +308,23 @@ export class Vehicle {
 
 const _fr = {};
 
-/** Circle-based collisions between vehicles (two circles each). */
+/**
+ * Circle-based collisions between vehicles (two circles each). In an online
+ * race a friend's auto (`remote`) is only ever moved by their own browser,
+ * so here it is an immovable body and the local auto takes the whole push.
+ */
 export function collideVehicles(vehicles, onHit) {
   const P = PHYS;
   const n = vehicles.length;
   for (let a = 0; a < n; a++) {
     const A = vehicles[a];
+    if (A.absent) continue;
     for (let b = a + 1; b < n; b++) {
       const B = vehicles[b];
+      if (B.absent || (A.remote && B.remote)) continue;
       if (Math.abs(A.pos.y - B.pos.y) > 2) continue;
+      const wa = A.remote ? 0 : B.remote ? 1 : 0.5; // share of the push
+      const wb = B.remote ? 0 : A.remote ? 1 : 0.5;
       const dx0 = B.pos.x - A.pos.x;
       const dz0 = B.pos.z - A.pos.z;
       if (dx0 * dx0 + dz0 * dz0 > 16) continue;
@@ -331,21 +343,27 @@ export function collideVehicles(vehicles, onHit) {
           dx /= d;
           dz /= d;
           const pen = minD - d;
-          A.pos.x -= dx * pen * 0.5;
-          A.pos.z -= dz * pen * 0.5;
-          B.pos.x += dx * pen * 0.5;
-          B.pos.z += dz * pen * 0.5;
+          A.pos.x -= dx * pen * wa;
+          A.pos.z -= dz * pen * wa;
+          B.pos.x += dx * pen * wb;
+          B.pos.z += dz * pen * wb;
           const rv = (B.vx - A.vx) * dx + (B.vz - A.vz) * dz;
           if (rv < 0) {
-            const j = -rv * 0.6; // restitution-ish, equal mass
-            A.vx -= dx * j;
-            A.vz -= dz * j;
-            B.vx += dx * j;
-            B.vz += dz * j;
+            // restitution-ish, equal mass: each auto takes its own half of
+            // the impulse (a remote one gets its half in its own browser)
+            const j = -rv * 0.6;
             // a little spin for drama
             const spin = THREE.MathUtils.clamp(-rv * 0.012, 0, 0.06);
-            A.heading = wrapAngle(A.heading + spin * ca * cbb);
-            B.heading = wrapAngle(B.heading - spin * ca * cbb);
+            if (wa) {
+              A.vx -= dx * j;
+              A.vz -= dz * j;
+              A.heading = wrapAngle(A.heading + spin * ca * cbb);
+            }
+            if (wb) {
+              B.vx += dx * j;
+              B.vz += dz * j;
+              B.heading = wrapAngle(B.heading - spin * ca * cbb);
+            }
             A.hitImpact = Math.max(A.hitImpact, -rv);
             B.hitImpact = Math.max(B.hitImpact, -rv);
             onHit?.(A, B, -rv, tmpV.set((ax + bx) / 2, A.pos.y + 0.6, (az + bz) / 2));

@@ -1,0 +1,308 @@
+"""Room logic, driven directly with fake connections and a fake clock."""
+
+import json
+
+import pytest
+
+from app.rooms import (
+    COUNTDOWN_MS,
+    FINISH_GRACE_MS,
+    LOAD_TIMEOUT_MS,
+    MAX_PLAYERS,
+    OFFLINE_GRACE_MS,
+    PROTOCOL,
+    GameError,
+    Lobby,
+    clean_name,
+)
+
+
+class FakeConn:
+    def __init__(self):
+        self.sent = []
+        self.closed = None
+
+    def send(self, text):
+        self.sent.append(json.loads(text))
+
+    def close(self, code=1000):
+        self.closed = code
+
+    def of(self, t):
+        return [m for m in self.sent if m["t"] == t]
+
+    def last(self, t):
+        msgs = self.of(t)
+        return msgs[-1] if msgs else None
+
+
+def make_room(n=3, now=0.0):
+    lobby = Lobby()
+    conns = [FakeConn() for _ in range(n)]
+    room, host = lobby.create({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL}, conns[0], now)
+    players = [host]
+    for i in range(1, n):
+        _, p = lobby.join({"t": "join", "pin": room.pin, "name": f"P{i}", "livery": "mumbai", "v": PROTOCOL}, conns[i], "1.2.3.4", now)
+        players.append(p)
+    return lobby, room, players, conns
+
+
+def start_race(room, players, conns, now=1000.0, laps=1):
+    room.handle(players[0], {"t": "settings", "laps": laps, "track": "cyber"}, now)
+    room.handle(players[0], {"t": "start"}, now)
+    race_id = room.race_id
+    for p in players:
+        room.handle(p, {"t": "loaded", "race": race_id}, now)
+    return race_id, room.race["go_at"]
+
+
+def test_create_gives_a_four_digit_pin_and_a_welcome():
+    lobby, room, players, conns = make_room(1)
+    assert len(room.pin) == 4 and room.pin.isdigit() and room.pin[0] != "0"
+    w = conns[0].last("welcome")
+    assert w["pid"] == players[0].pid and w["token"] and w["room"]["host"] == players[0].pid
+    assert lobby.rooms[room.pin] is room
+
+
+def test_join_by_pin_and_everyone_sees_the_new_player():
+    lobby, room, players, conns = make_room(3)
+    for c in conns:
+        m = c.last("room")
+        room_now = m["room"] if m else c.last("welcome")["room"]
+        assert [p["name"] for p in room_now["players"]] == ["Aman", "P1", "P2"]
+
+
+def test_wrong_pin_and_version_and_full_room():
+    lobby, room, players, conns = make_room(1)
+    wrong = "1000" if room.pin != "1000" else "1001"
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": wrong, "name": "x", "v": PROTOCOL}, FakeConn(), "9.9.9.9", 0)
+    assert e.value.code == "not_found"
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": room.pin, "name": "x", "v": PROTOCOL + 1}, FakeConn(), "9.9.9.9", 0)
+    assert e.value.code == "version"
+    for i in range(MAX_PLAYERS - 1):
+        lobby.join({"t": "join", "pin": room.pin, "name": f"n{i}", "v": PROTOCOL}, FakeConn(), "9.9.9.9", 0)
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": room.pin, "name": "late", "v": PROTOCOL}, FakeConn(), "9.9.9.9", 0)
+    assert e.value.code == "full"
+
+
+def test_pin_guessing_is_throttled_per_address():
+    lobby = Lobby()
+    codes = []
+    for _ in range(Lobby.MAX_FAILS + 2):
+        try:
+            lobby.join({"t": "join", "pin": "4321", "name": "x", "v": PROTOCOL}, FakeConn(), "6.6.6.6", 0)
+        except GameError as e:
+            codes.append(e.code)
+    assert codes[: Lobby.MAX_FAILS] == ["not_found"] * Lobby.MAX_FAILS
+    assert codes[-1] == "slow_down"
+    lobby.tick(Lobby.FAIL_WINDOW_MS + 1)  # a minute later it lets them try again
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": "4321", "name": "x", "v": PROTOCOL}, FakeConn(), "6.6.6.6", Lobby.FAIL_WINDOW_MS + 1)
+    assert e.value.code == "not_found"
+
+
+def test_names_are_cleaned_and_made_unique():
+    assert clean_name("  Raju\u0000   bhai\n ") == "Raju bhai"
+    assert clean_name("Bunty the fastest auto") == "Bunty the fast"  # 14 characters
+    assert clean_name("") == "Racer" and clean_name(None) == "Racer"
+    lobby, room, players, conns = make_room(1)
+    _, p2 = lobby.join({"t": "join", "pin": room.pin, "name": "aman", "v": PROTOCOL}, FakeConn(), "1.1.1.1", 0)
+    assert p2.name == "aman 2"
+
+
+def test_only_the_host_changes_settings_and_starts():
+    lobby, room, players, conns = make_room(2)
+    with pytest.raises(GameError) as e:
+        room.handle(players[1], {"t": "settings", "laps": 5}, 0)
+    assert e.value.code == "not_host"
+    room.handle(players[0], {"t": "settings", "laps": 5, "track": "nh48", "time": "night", "weather": "rain"}, 0)
+    room.handle(players[0], {"t": "settings", "laps": 7, "track": "moon"}, 0)  # invalid values are ignored
+    assert room.settings == {"track": "nh48", "laps": 5, "time": "night", "weather": "rain"}
+    assert conns[1].last("room")["room"]["settings"]["laps"] == 5
+    with pytest.raises(GameError):
+        room.handle(players[1], {"t": "start"}, 0)
+
+
+def test_cannot_race_alone():
+    lobby, room, players, conns = make_room(1)
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "alone"
+
+
+def test_full_race_flow():
+    lobby, room, players, conns = make_room(3)
+    room.handle(players[0], {"t": "settings", "laps": 1, "track": "random"}, 0)
+    room.handle(players[0], {"t": "start"}, 1000)
+    prep = conns[1].last("prepare")
+    assert prep["track"] in ("cyber", "nh48", "mahipalpur") and prep["laps"] == 1
+    assert sorted(prep["grid"]) == sorted(p.pid for p in players)
+    assert room.phase == "loading"
+    # the lights wait for everyone to load the track
+    room.handle(players[0], {"t": "loaded", "race": prep["race"]}, 1500)
+    room.handle(players[1], {"t": "loaded", "race": prep["race"]}, 1600)
+    assert not conns[0].of("go")
+    room.handle(players[2], {"t": "loaded", "race": prep["race"]}, 2000)
+    go = conns[0].last("go")
+    assert go["at"] == 2000 + COUNTDOWN_MS and room.phase == "racing"
+    go_at = go["at"]
+
+    # poses are relayed to the other racers only, as sent
+    d = [go_at + 10, 1.5, 0, 2.5, 0.1, 0, 0, 0, 0, 0, 0, 1, 12.5, 0]
+    room.handle(players[1], {"t": "s", "d": d}, go_at + 10)
+    assert conns[0].last("s") == {"t": "s", "p": players[1].pid, "d": d}
+    assert conns[2].last("s")["p"] == players[1].pid
+    assert not conns[1].of("s")
+    room.handle(players[1], {"t": "s", "d": ["x"]}, go_at + 20)  # junk is dropped
+    room.handle(players[1], {"t": "s", "d": list(range(40))}, go_at + 20)
+    assert len(conns[0].of("s")) == 1
+
+    # finishing: times are checked against the server clock
+    room.handle(players[2], {"t": "finish", "race": prep["race"], "time": 5.0, "best": 5.0}, go_at + 5000)
+    assert players[2].status == "racing"  # a 5 s lap is impossible
+    room.handle(players[2], {"t": "finish", "race": prep["race"], "time": 61.2, "best": 61.2}, go_at + 61_300)
+    fin = conns[0].last("fin")
+    assert fin["p"] == players[2].pid and fin["place"] == 1 and fin["time"] == 61.2
+    # a claimed time far from the server clock is replaced by the server's
+    room.handle(players[0], {"t": "finish", "race": prep["race"], "time": 20.0, "best": 20.0}, go_at + 64_000)
+    assert players[0].finish_time == 64.0 and conns[1].last("fin")["place"] == 2
+    partial = conns[1].last("results")
+    assert partial["final"] is False and [r["status"] for r in partial["rows"]] == ["finished", "finished", "racing"]
+
+    room.handle(players[1], {"t": "finish", "race": prep["race"], "time": 70.0, "best": 69.0}, go_at + 70_050)
+    final = conns[0].last("results")
+    assert final["final"] is True
+    assert [r["pid"] for r in final["rows"]] == [players[2].pid, players[0].pid, players[1].pid]
+    assert [r["place"] for r in final["rows"]] == [1, 2, 3]
+    assert room.phase == "lobby" and room.race is None
+    assert not any(p.in_race for p in players)
+
+
+def test_stragglers_do_not_hold_up_the_start_or_the_end():
+    lobby, room, players, conns = make_room(3)
+    room.handle(players[0], {"t": "start"}, 0)
+    room.handle(players[0], {"t": "loaded", "race": room.race_id}, 100)
+    room.tick(LOAD_TIMEOUT_MS - 1)
+    assert room.phase == "loading"
+    room.tick(LOAD_TIMEOUT_MS + 1)
+    assert room.phase == "racing"  # the slow loaders start late
+    go_at = room.race["go_at"]
+    laps = room.race["laps"]
+    t = laps * 30.0
+    room.handle(players[0], {"t": "finish", "race": room.race_id, "time": t, "best": 30.0}, go_at + t * 1000)
+    room.tick(go_at + t * 1000 + FINISH_GRACE_MS - 10)
+    assert room.phase == "racing"
+    room.tick(go_at + t * 1000 + FINISH_GRACE_MS + 10)
+    final = conns[1].last("results")
+    assert final["final"] and [r["status"] for r in final["rows"]] == ["finished", "dnf", "dnf"]
+    assert room.phase == "lobby"
+
+
+def test_retire_and_leave_mid_race_end_the_race_when_nobody_is_left_racing():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    room.handle(players[1], {"t": "retire"}, go_at + 1000)
+    assert conns[0].last("left") == {"t": "left", "p": players[1].pid, "reason": "retired"}
+    assert room.phase == "racing"
+    room.remove(players[2], go_at + 2000)
+    assert room.phase == "racing"
+    room.handle(players[0], {"t": "finish", "race": race_id, "time": 40.0, "best": 40.0}, go_at + 40_000)
+    final = conns[0].last("results")
+    assert final["final"] and [(r["pid"], r["status"]) for r in final["rows"]] == [
+        (players[0].pid, "finished"),
+        (players[1].pid, "dnf"),
+        (players[2].pid, "left"),
+    ]
+    # the retired player went back to the room and sees the final results too
+    assert conns[1].last("results")["final"]
+
+
+def test_host_leaving_hands_the_room_over_and_an_empty_room_is_dropped():
+    lobby, room, players, conns = make_room(2)
+    room.remove(players[0], 10)
+    assert room.host == players[1].pid
+    assert conns[1].last("room")["room"]["host"] == players[1].pid
+    room.remove(players[1], 20)
+    lobby.tick(30)
+    assert room.pin not in lobby.rooms
+
+
+def test_a_dropped_connection_can_resume_its_seat_within_the_grace_period():
+    lobby, room, players, conns = make_room(2)
+    p1 = players[1]
+    room.disconnect(p1, 100)
+    assert conns[0].last("room")["room"]["players"][1]["online"] is False
+    new = FakeConn()
+    with pytest.raises(GameError):
+        lobby.resume({"t": "resume", "pin": room.pin, "pid": p1.pid, "token": "nope", "v": PROTOCOL}, new, "1.1.1.1", 200)
+    lobby.resume({"t": "resume", "pin": room.pin, "pid": p1.pid, "token": p1.token, "v": PROTOCOL}, new, "1.1.1.1", 300)
+    assert p1.online and p1.conn is new and new.last("welcome")["pid"] == p1.pid
+    # after the grace period the seat is given up
+    room.disconnect(p1, 1000)
+    lobby.tick(1000 + OFFLINE_GRACE_MS + 1)
+    assert p1.pid not in room.players
+    with pytest.raises(GameError) as e:
+        lobby.resume({"t": "resume", "pin": room.pin, "pid": p1.pid, "token": p1.token, "v": PROTOCOL}, FakeConn(), "1.1.1.1", 2000)
+    assert e.value.code == "gone"
+
+
+def test_resuming_replaces_the_old_socket():
+    lobby, room, players, conns = make_room(2)
+    old = conns[1]
+    new = FakeConn()
+    lobby.resume({"t": "resume", "pin": room.pin, "pid": players[1].pid, "token": players[1].token, "v": PROTOCOL}, new, "1.1.1.1", 5)
+    assert old.closed == 4000 and players[1].conn is new
+
+
+def test_kick():
+    lobby, room, players, conns = make_room(3)
+    with pytest.raises(GameError):
+        room.handle(players[1], {"t": "kick", "pid": players[2].pid}, 0)
+    room.handle(players[0], {"t": "kick", "pid": players[2].pid}, 0)
+    assert conns[2].last("kicked") and conns[2].closed == 4001
+    assert players[2].pid not in room.players
+    assert conns[1].last("left") == {"t": "left", "p": players[2].pid, "reason": "kicked"}
+
+
+def test_joining_mid_race_waits_in_the_room():
+    lobby, room, players, conns = make_room(2)
+    race_id, go_at = start_race(room, players, conns)
+    late_conn = FakeConn()
+    _, late = lobby.join({"t": "join", "pin": room.pin, "name": "Late", "v": PROTOCOL}, late_conn, "1.1.1.1", go_at + 100)
+    assert late_conn.last("welcome")["room"]["phase"] == "racing" and not late.in_race
+    room.handle(players[0], {"t": "s", "d": [1, 2, 3]}, go_at + 200)
+    assert not late_conn.of("s")  # spectators don't get the pose stream
+    with pytest.raises(GameError):
+        room.handle(players[0], {"t": "start"}, go_at + 300)
+
+
+def test_random_track_bag_never_repeats_back_to_back():
+    lobby, room, players, conns = make_room(2)
+    seen = []
+    for i in range(12):
+        now = i * 1e7
+        room.handle(players[0], {"t": "start"}, now)  # settings.track is "random"
+        seen.append(room.race["track"])
+        room.tick(now + LOAD_TIMEOUT_MS + 1)  # nobody loads: start anyway
+        room.tick(now + 5e6)  # and time the race out
+        assert room.phase == "lobby"
+    assert all(a != b for a, b in zip(seen, seen[1:]))
+    assert set(seen) == {"cyber", "nh48", "mahipalpur"}
+
+
+def test_an_offline_host_hands_the_room_over():
+    from app.rooms import HOST_AWAY_MS
+
+    lobby, room, players, conns = make_room(3)
+    room.disconnect(players[0], 1000)
+    room.tick(1000 + HOST_AWAY_MS - 1)
+    assert room.host == players[0].pid  # a moment away is fine
+    room.tick(1000 + HOST_AWAY_MS + 1)
+    assert room.host == players[1].pid
+    assert conns[2].last("room")["room"]["host"] == players[1].pid
+    # coming back doesn't take it back
+    lobby.resume({"t": "resume", "pin": room.pin, "pid": players[0].pid, "token": players[0].token, "v": PROTOCOL}, FakeConn(), "1.1.1.1", 20_000)
+    assert room.host == players[1].pid and players[0].online

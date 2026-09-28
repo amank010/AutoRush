@@ -1,0 +1,405 @@
+/**
+ * Online races with friends: the connection to the Auto Rush race server
+ * (server/ in this repo), a copy of its clock, and the room the player is in.
+ *
+ * Every browser drives its own auto and streams its pose; the server keeps
+ * the room, the grid, the moment the lights go green and the results. The
+ * other half of the protocol is server/app/rooms.py.
+ *
+ * Events (mp.on(name, fn)): status, room, prepare, go, state, horn, finish,
+ * results, left, kicked, lost, error.
+ */
+
+export const PROTOCOL = 1;
+
+const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
+const REQUEST_TIMEOUT = 10000;
+const PING_EVERY = 2000;
+const DEAD_AFTER = 7000; // no pong for this long: the connection is gone
+const RESUME_FOR = 110000; // the server keeps a dropped seat for 2 minutes
+const SEAT_KEY = 'autorush.mpSeat';
+
+/** WebSocket URL of the race server, or null when this build has none. */
+export function serverUrl() {
+  const base = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
+  const env = import.meta.env.VITE_MP_URL;
+  if (env) return env.startsWith('/') ? base + env : env;
+  // `npm run dev` proxies /ws to a local server (vite.config.js)
+  return import.meta.env.DEV ? base + '/ws' : null;
+}
+
+export class MpError extends Error {
+  constructor(code, message) {
+    super(message || MESSAGES[code] || code);
+    this.code = code;
+  }
+}
+
+const MESSAGES = {
+  unreachable: 'Can’t reach the race server. Check your connection and try again.',
+  timeout: 'The race server didn’t answer. Try again.',
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class Multiplayer {
+  constructor(url) {
+    this.url = url;
+    this.ws = null;
+    this.status = 'offline'; // offline | connecting | online | reconnecting
+    this.room = null;
+    this.me = null;
+    this.token = null;
+    this.offset = 0; // server clock - performance.now()
+    this.rtt = 0;
+    this.samples = [];
+    this.handlers = {};
+    this.pending = null;
+    // Leaving the page (a reload, a link, closing the tab) must drop the
+    // socket: otherwise a page frozen in the back/forward cache keeps it
+    // open and looks online. The server keeps the seat, so a reload or
+    // Back takes it again.
+    window.addEventListener('pagehide', () => {
+      if (this.room) this._shut();
+    });
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted && this.room && !this.ws) this._reconnect();
+    });
+    // back from another app (phones freeze background tabs): check at once
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !this.room || this.reconnecting) return;
+      if (!this.ws) this._reconnect();
+      else if (performance.now() - this.lastPong > DEAD_AFTER) this._closed(this.ws);
+      else this._ping();
+    });
+  }
+
+  on(name, fn) {
+    this.handlers[name] = fn;
+    return this;
+  }
+
+  _emit(name, ...args) {
+    this.handlers[name]?.(...args);
+  }
+
+  get inRoom() {
+    return !!this.room;
+  }
+
+  get isHost() {
+    return !!this.room && this.room.host === this.me;
+  }
+
+  player(pid) {
+    return this.room?.players.find((p) => p.pid === pid) || null;
+  }
+
+  /** The server's clock (ms), as well as this browser can tell. */
+  serverNow() {
+    return performance.now() + this.offset;
+  }
+
+  // ------------------------------------------------------------ requests
+  async create(name, livery) {
+    await this._open();
+    return this._request({ t: 'create', name, livery, v: PROTOCOL });
+  }
+
+  async join(pin, name, livery) {
+    await this._open();
+    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL });
+  }
+
+  /** Take back a seat kept from before a page reload (see savedSeat). */
+  async resume(seat) {
+    await this._open();
+    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL });
+  }
+
+  /** The seat this tab held in room `pin` before a reload, if any. */
+  static savedSeat(pin) {
+    try {
+      const s = JSON.parse(sessionStorage.getItem(SEAT_KEY));
+      return s && s.pin === pin ? s : null;
+    } catch {
+      return null;
+    }
+  }
+
+  leave() {
+    if (this.room) this._send({ t: 'leave' });
+    this._shut(); // the close goes out after the "leave" above
+    this._dropRoom();
+    this._setStatus('offline');
+  }
+
+  setLivery(livery) {
+    this._send({ t: 'livery', livery });
+  }
+
+  setSettings(patch) {
+    this._send({ t: 'settings', ...patch });
+  }
+
+  start() {
+    this._send({ t: 'start' });
+  }
+
+  loaded(race) {
+    this._send({ t: 'loaded', race });
+  }
+
+  /** One pose of the local auto (dropped when the connection is congested). */
+  sendState(d) {
+    if (this.ws?.bufferedAmount > 32768) return;
+    this._send({ t: 's', d });
+  }
+
+  horn() {
+    this._send({ t: 'horn' });
+  }
+
+  finish(race, time, best) {
+    this._send({ t: 'finish', race, time, best: isFinite(best) ? best : null });
+  }
+
+  retire() {
+    this._send({ t: 'retire' });
+  }
+
+  kick(pid) {
+    this._send({ t: 'kick', pid });
+  }
+
+  // ---------------------------------------------------------- connection
+  _setStatus(s) {
+    if (this.status === s) return;
+    this.status = s;
+    this._emit('status', s);
+  }
+
+  _send(msg) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  _open() {
+    if (this.ws && this._openPromise) return this._openPromise;
+    this._setStatus(this.room ? 'reconnecting' : 'connecting');
+    let ws;
+    try {
+      ws = new WebSocket(this.url);
+    } catch {
+      return Promise.reject(new MpError('unreachable'));
+    }
+    this.ws = ws;
+    this._openPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new MpError('unreachable'));
+        this._closed(ws);
+      }, CONNECT_TIMEOUT);
+      ws.onopen = () => {
+        clearTimeout(timer);
+        this._opened();
+        resolve();
+      };
+      ws.onclose = (e) => {
+        clearTimeout(timer);
+        reject(new MpError('unreachable'));
+        this._closed(ws, e.code);
+      };
+      ws.onmessage = (e) => this._message(e.data);
+    });
+    return this._openPromise;
+  }
+
+  _opened() {
+    this.lastPong = performance.now();
+    this.samples = [];
+    // a quick burst to learn the clock, then a steady heartbeat
+    for (let i = 0; i < 5; i++) setTimeout(() => this._ping(), i * 150);
+    clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (performance.now() - this.lastPong > DEAD_AFTER) {
+        this._closed(this.ws); // don't wait for TCP to notice
+        return;
+      }
+      this._ping();
+    }, PING_EVERY);
+  }
+
+  _ping() {
+    this._send({ t: 'ping', c: performance.now() });
+  }
+
+  _pong(m) {
+    const now = performance.now();
+    this.lastPong = now;
+    const rtt = now - m.c;
+    if (!(rtt >= 0 && rtt < 5000)) return;
+    this.samples.push({ rtt, offset: m.s + rtt / 2 - now });
+    if (this.samples.length > 12) this.samples.shift();
+    // the quickest round trip had the least time to be delayed one way only
+    const best = this.samples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+    this.offset = best.offset;
+    this.rtt = best.rtt;
+  }
+
+  /** A socket closed (or was given up on): try to get the seat back. */
+  _closed(ws, code) {
+    if (!ws || ws !== this.ws) return;
+    this._shut();
+    this.pending?.reject(new MpError('unreachable'));
+    this.pending = null;
+    // 4000: this seat was taken over by a newer connection; 4001: kicked
+    if (this.room && code !== 4000 && code !== 4001) this._reconnect();
+    else this._setStatus('offline');
+  }
+
+  async _reconnect() {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    const until = performance.now() + RESUME_FOR;
+    let delay = 400;
+    let gone = false;
+    while (this.room && performance.now() < until) {
+      try {
+        await this._open();
+        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL });
+        this.reconnecting = false;
+        return;
+      } catch (err) {
+        if (err.code === 'gone' || err.code === 'version') {
+          gone = true;
+          break;
+        }
+        await sleep(delay);
+        delay = Math.min(delay * 2, 3000);
+      }
+    }
+    this.reconnecting = false;
+    if (!this.room) return; // left meanwhile
+    this._shut();
+    this._dropRoom();
+    this._setStatus('offline');
+    this._emit('lost', gone);
+  }
+
+  /** Forget the socket: no more events from it, and close it. */
+  _shut() {
+    const ws = this.ws;
+    this.ws = null;
+    this._openPromise = null;
+    clearInterval(this.pingTimer);
+    if (!ws) return;
+    ws.onopen = ws.onclose = ws.onmessage = null;
+    try {
+      ws.close(1000);
+    } catch {
+      /* already closed */
+    }
+  }
+
+  /** Send a create/join/resume and wait for the welcome (or the refusal). */
+  _request(msg) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending = null;
+        reject(new MpError('timeout'));
+      }, REQUEST_TIMEOUT);
+      this.pending = {
+        resolve: (m) => {
+          clearTimeout(timer);
+          resolve(m);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      };
+      this._send(msg);
+    });
+  }
+
+  _message(data) {
+    let m;
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return;
+    }
+    switch (m.t) {
+      case 's':
+        this._emit('state', m.p, m.d);
+        break;
+      case 'pong':
+        this._pong(m);
+        break;
+      case 'welcome':
+        this.me = m.pid;
+        this.token = m.token;
+        this._setRoom(m.room);
+        this._saveSeat();
+        this._setStatus('online');
+        this.pending?.resolve(m);
+        this.pending = null;
+        break;
+      case 'room':
+        this._setRoom(m.room);
+        break;
+      case 'err':
+        if (this.pending) {
+          this.pending.reject(new MpError(m.code, m.msg));
+          this.pending = null;
+        } else this._emit('error', new MpError(m.code, m.msg));
+        break;
+      case 'prepare':
+        this._emit('prepare', m);
+        break;
+      case 'go':
+        this._emit('go', m);
+        break;
+      case 'horn':
+        this._emit('horn', m.p);
+        break;
+      case 'fin':
+        this._emit('finish', m);
+        break;
+      case 'results':
+        this._emit('results', m);
+        break;
+      case 'left':
+        this._emit('left', m.p, m.reason);
+        break;
+      case 'kicked':
+        this._dropRoom();
+        this._emit('kicked');
+        break;
+    }
+  }
+
+  _setRoom(room) {
+    this.room = room;
+    this._emit('room', room);
+  }
+
+  _dropRoom() {
+    if (!this.room) return;
+    this.room = null;
+    this.me = this.token = null;
+    try {
+      sessionStorage.removeItem(SEAT_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    this._emit('room', null);
+  }
+
+  _saveSeat() {
+    try {
+      sessionStorage.setItem(SEAT_KEY, JSON.stringify({ pin: this.room.pin, pid: this.me, token: this.token }));
+    } catch {
+      /* storage unavailable: a reload just joins as someone new */
+    }
+  }
+}

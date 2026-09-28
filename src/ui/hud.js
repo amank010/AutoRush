@@ -11,11 +11,14 @@ export const ordinal = (n) => {
  * CSS media queries of the same name in styles.css.
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
+const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
 
 export function fmtTime(t) {
   if (!isFinite(t)) return '--:--';
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  // round to hundredths first: 69.998 is 1:10.00, not 1:09.100 or 1:010.00
+  const cs = Math.round(t * 100);
+  const m = Math.floor(cs / 6000);
+  const s = (cs - m * 6000) / 100;
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
 }
 
@@ -42,12 +45,14 @@ export class HUD {
       toast: $('toast'),
       wrong: $('wrongWay'),
       minimap: $('minimap'),
+      tags: $('nameTags'),
     };
     this._v = new THREE.Vector3();
     this._r = new THREE.Vector3();
     this.compact = matchMedia(COMPACT_QUERY);
     this._buildMinimap();
     this.last = {};
+    this.tagEls = new Map();
   }
 
   show(on) {
@@ -91,6 +96,21 @@ export class HUD {
     for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
     this.last = {};
+    // online: a name tag over every friend's auto
+    this.el.tags.innerHTML = '';
+    this.tagEls = new Map();
+    for (const v of vehicles) {
+      if (!v.remote) continue;
+      const tag = document.createElement('div');
+      tag.className = 'name-tag';
+      tag.style.setProperty('--c', v.livery.body);
+      const pos = document.createElement('b');
+      const name = document.createElement('span');
+      name.textContent = v.name;
+      tag.append(pos, name);
+      this.el.tags.appendChild(tag);
+      this.tagEls.set(v, { tag, pos, shown: false, x: '', pos0: '' });
+    }
   }
 
   countdown(text, go = false) {
@@ -139,9 +159,10 @@ export class HUD {
     for (const v of this.vehicles) {
       const f = THREE.MathUtils.clamp(v.progress / total, 0, 1);
       const el = this.dotEls.get(v);
-      const pct = (f * 100).toFixed(2) + '%';
+      const pct = v.gone ? 'gone' : (f * 100).toFixed(2) + '%';
       if (el._pct !== pct) {
-        el.style.left = pct;
+        if (v.gone) el.style.display = 'none';
+        else el.style.left = pct;
         el._pct = pct;
       }
     }
@@ -186,6 +207,40 @@ export class HUD {
 
     this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
     this._drawMinimap();
+    if (this.tagEls.size) this._updateTags(camera, width, height, standings);
+  }
+
+  /** Friends' names over their autos, fading out with distance. */
+  _updateTags(camera, width, height, standings) {
+    const v3 = this._v;
+    const cam = camera.position;
+    for (const [v, t] of this.tagEls) {
+      const d = v.gone ? Infinity : v.renderPos.distanceTo(cam);
+      let show = d < TAG_RANGE && v.model.root.visible;
+      if (show) {
+        v3.copy(v.renderPos);
+        v3.y += 2.25;
+        v3.project(camera);
+        show = v3.z < 1 && Math.abs(v3.x) < 1.2 && Math.abs(v3.y) < 1.2;
+      }
+      if (show !== t.shown) {
+        t.tag.style.display = show ? '' : 'none';
+        t.shown = show;
+      }
+      if (!show) continue;
+      const x = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
+      if (x !== t.x) {
+        t.tag.style.transform = x;
+        t.x = x;
+      }
+      t.tag.style.opacity = THREE.MathUtils.clamp((TAG_RANGE - d) / 50, 0, 1).toFixed(2);
+      t.tag.style.zIndex = String(1000 - Math.round(d)); // the nearer auto's name on top
+      const pos = String(standings.indexOf(v) + 1);
+      if (pos !== t.pos0) {
+        t.pos.textContent = pos;
+        t.pos0 = pos;
+      }
+    }
   }
 
   // ------------------------------------------------------------- minimap
@@ -270,7 +325,7 @@ export class HUD {
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.drawImage(this.mapBase, 0, 0);
     for (const v of this.vehicles) {
-      if (v === this.player) continue;
+      if (v === this.player || v.absent) continue;
       ctx.fillStyle = v.livery.body;
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 2 * k;

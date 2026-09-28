@@ -1,0 +1,3 @@
+# The multiplayer server is deployed separately (see server/README.md);
+# keep Vercel from mistaking it for Python functions.
+server

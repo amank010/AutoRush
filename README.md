@@ -1,7 +1,7 @@
 # Auto Rush — Gurugram Grand Prix
 
 A browser racing game where you race an Indian auto-rickshaw against 7 CPU autos
-through a stylised Gurugram: Cyber City glass towers, Rapid Metro and Yellow Line
+— or up to 7 friends online, with a 4-digit room PIN — through a stylised Gurugram: Cyber City glass towers, Rapid Metro and Yellow Line
 stations, a flyover that crosses over its own start straight, and the old Sadar
 Bazaar with the Sheetla Mata Mandir.
 
@@ -21,6 +21,14 @@ npm run dev        # opens on http://localhost:5173
 `npm run build` produces a static site in `dist/` that can be hosted anywhere
 (`npm run preview` serves the build locally). Best in a recent Chrome, Edge,
 Safari or Firefox with WebGL2.
+
+For multiplayer, also run the race server (Python 3.11+, see
+[server/README.md](server/README.md)):
+
+```bash
+cd server && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && cd ..
+npm run server     # port 8000; `npm run dev` proxies /ws to it
+```
 
 Browsers block sound until the visitor interacts with the page, so the music
 starts on the first click, tap or key press anywhere (a hint shows until then).
@@ -79,6 +87,31 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   grain and weathering on the whole city, bloom, speed lines during nitro, and a
   synthesised auto engine that shifts through its gears.
 
+## Play with friends
+
+**PLAY WITH FRIENDS** on the main menu (shown when the build knows a race
+server) opens the multiplayer screen:
+
+1. Type a name and **CREATE A ROOM**. You get a 4-digit PIN (and a link to
+   copy or share).
+2. Friends open the link, or tap PLAY WITH FRIENDS and type the PIN — on
+   their own phone or computer. Up to 8 racers; no sign-up.
+3. Everyone picks one of their own autos. The host picks the track (or
+   Random), laps, time of day and weather, and presses **START RACE**.
+4. Everyone's city loads, the lights go green together, and you race. Names
+   float over your friends' autos; horns are heard by whoever is near.
+5. The leaderboard fills in as friends cross the line (the rest get a minute
+   after the winner). **BACK TO ROOM** for a rematch.
+
+Online races pay Rush points like any other race (difficulty ×1). Nobody can
+pause an online race: P / Esc opens a menu while your auto coasts. A dropped
+connection reconnects to the same seat, and reloading the page in a room
+takes you back into it.
+
+The game is served as before (Vercel); the race server runs separately — see
+[server/README.md](server/README.md) for how it works and how to deploy it,
+then set `VITE_MP_URL=wss://<server>/ws` in the game's build environment.
+
 ## Points and upgrades
 
 Points ("Rush points") are earned during a race and shown live under the minimap;
@@ -125,7 +158,11 @@ src/
   fx/                post-processing, particles, rain, speed ring
   core/              input, chase camera, audio + music tracks, geometry builder
   progress/          player profile (points, unlocks, upgrades, streaks) and race rewards
-  ui/                hud.js (HUD, minimap), points.js (in-race points), garage.js (upgrade garage)
+  net/               multiplayer: Multiplayer.js (connection, clock sync, room),
+                     RemoteDriver.js (friends' autos from their streamed poses)
+  ui/                hud.js (HUD, minimap, name tags), points.js (in-race points),
+                     garage.js (upgrade garage), lobby.js (multiplayer screens)
+server/              the multiplayer server (FastAPI + WebSockets) — see server/README.md
 ```
 
 Each track is a layout in `src/track/layouts/` (control points, elevation keys,
@@ -139,6 +176,7 @@ switches track. To add a track, write a layout and add it to
 - `?view=track&s=300` — static camera at 300 m along the track (also `view=auto`, `view=top`, `view=free`).
 - `?track=cyber` / `nh48` / `mahipalpur` — always race that track.
 - `?nodaily=1` — don't show the daily bonus pop-up.
+- `?room=1234` — open straight into multiplayer room 1234 (this is the invite link).
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
   random weather roll. `?dpr=1` — force the render resolution scale.
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.

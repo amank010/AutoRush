@@ -19,7 +19,10 @@ export class Input {
     };
     const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter' };
 
+    // typing a name or a room PIN must not drive the auto (or honk, pause…)
+    const typing = (e) => e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]');
     window.addEventListener('keydown', (e) => {
+      if (typing(e)) return;
       if (map[e.code]) {
         this.keys.add(map[e.code]);
         e.preventDefault();
