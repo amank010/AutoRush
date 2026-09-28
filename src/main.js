@@ -6,14 +6,22 @@ import '@fontsource/baloo-2/700.css';
 import '@fontsource/baloo-2/800.css';
 import './styles.css';
 import { Game } from './Game.js';
+import { CG } from './core/crazygames.js';
 import { inject } from '@vercel/analytics';
 
-inject();
+// Only on our own Vercel deployment: everywhere else (CrazyGames' CDN, itch,
+// a local build) the script 404s and puts an error in the console, which is
+// exactly the kind of thing portal QA flags.
+if (/(^|\.)autorush\.autos$|\.vercel\.app$/.test(location.hostname)) inject();
 
-const game = new Game(document.getElementById('game'));
-window.__game = game; // handy for debugging from the console
-game.init().catch((err) => {
-  console.error(err);
-  const t = document.getElementById('loadText');
-  if (t) t.textContent = 'Something went wrong: ' + err.message;
+// The CrazyGames SDK has to be ready before anything reads a saved best lap or
+// asks for an ad. It resolves instantly (and harmlessly) off-platform.
+CG.init().then(() => {
+  const game = new Game(document.getElementById('game'));
+  window.__game = game; // handy for debugging from the console
+  game.init().catch((err) => {
+    console.error(err);
+    const t = document.getElementById('loadText');
+    if (t) t.textContent = 'Something went wrong: ' + err.message;
+  });
 });

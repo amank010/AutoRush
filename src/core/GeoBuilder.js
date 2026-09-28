@@ -121,11 +121,15 @@ export class GeoBuilder {
     // +x face (tall or short side)
     this.quad(T(hx, y0, hz), T(hx, y0, -hz), T(hx, yB, -hz), T(hx, yB, hz), uvq(sz, y0, y0, yB, yB), c, N(1, 0, 0));
     this.quad(T(-hx, y0, -hz), T(-hx, y0, hz), T(-hx, yA, hz), T(-hx, yA, -hz), uvq(sz, y0, y0, yA, yA), c, N(-1, 0, 0));
-    // sloped roof
+    // sloped roof, glazed like the facade: pane columns across it and
+    // "floors" up the slope, at the facade's scale (not one stretched tile)
     const dy = h1 - h0;
     const len = Math.hypot(sx, dy);
     const n = N(-dy / len, sx / len, 0);
-    this.quad(T(-hx, yA, hz), T(hx, yB, hz), T(hx, yB, -hz), T(-hx, yA, -hz), [0, 0, 1, 0, 1, 1, 0, 1], topColor || c, n);
+    const u1 = uvOff[0] + sz / tile[0];
+    const vA = uvOff[1] + (dy >= 0 ? 0 : len / tile[1]);
+    const vB = uvOff[1] + (dy >= 0 ? len / tile[1] : 0);
+    this.quad(T(-hx, yA, hz), T(hx, yB, hz), T(hx, yB, -hz), T(-hx, yA, -hz), [uvOff[0], vA, uvOff[0], vB, u1, vB, u1, vA], topColor || c, n);
   }
 
   /** Append an existing BufferGeometry transformed by a Matrix4, tinted with colour c. */

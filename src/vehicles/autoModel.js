@@ -5,7 +5,7 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD } from '../world/materials.js';
-import { makeCanvas, canvasTexture } from '../world/textures.js';
+import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
 
 // Local frame: +Z forward, +Y up, origin on the ground midway between axles.
@@ -62,7 +62,7 @@ function withSelfLight(mat) {
 function sharedMaterials() {
   if (shared) return shared;
   shared = {
-    people: withSelfLight(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD })),
+    people: peopleMaterial(),
     glass: glassMaterial(),
     head: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.95, 0.8).multiplyScalar(4) }),
     outline: makeOutlineMaterial(0.022),
@@ -580,74 +580,290 @@ function decalTexture(livery) {
 // ---------------------------------------------------------------------------
 // Driver and passengers (procedural, vertex coloured)
 // ---------------------------------------------------------------------------
-const M = new THREE.Matrix4();
-const Q = new THREE.Quaternion();
-const S = new THREE.Vector3();
-const P = new THREE.Vector3();
-const E = new THREE.Euler();
+// Each part carries a cloth kind in uv.x (the people material has no map) so
+// the shader can weave checks into shirts, twill into trousers and strands
+// into hair; uv.y is a per-person pattern seed.
+const KIND = { skin: 0, shirt: 1, pants: 2, hair: 3, plain: 4 };
+const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34'];
+const HAIRS = ['#15110f', '#15110f', '#2a1c14', '#15110f', '#6f6a66'];
+const PASSENGER_SHIRTS = ['#d8452f', '#3b7dd8', '#f2c14e', '#7e57c2', '#26a69a', '#e86a9a'];
 
-function mat(x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-  E.set(rx, ry, rz);
-  Q.setFromEuler(E);
-  return M.compose(P.set(x, y, z), Q, S.set(sx, sy, sz));
+/** Cel-shaded skin and cloth: toon ramp plus woven patterns and brush grain. */
+function peopleMaterial() {
+  const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.selfLight = selfLight;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vObjP;\nvarying vec2 vCloth;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjP = position;\nvCloth = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        uniform float selfLight;
+        varying vec3 vObjP;
+        varying vec2 vCloth;
+        float pHash(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.zyx + 31.32);
+          return fract((p.x + p.y) * p.z);
+        }
+        float pNoise(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(pHash(i), pHash(i + vec3(1, 0, 0)), f.x), mix(pHash(i + vec3(0, 1, 0)), pHash(i + vec3(1, 1, 0)), f.x), f.y),
+            mix(mix(pHash(i + vec3(0, 0, 1)), pHash(i + vec3(1, 0, 1)), f.x), mix(pHash(i + vec3(0, 1, 1)), pHash(i + vec3(1, 1, 1)), f.x), f.y),
+            f.z);
+        }
+        // crisp line of width w in a repeating coordinate (aa = its screen
+        // derivative), faded out before it can shimmer
+        float weave(float c, float w, float aa) {
+          float f = abs(fract(c) - 0.5);
+          return smoothstep(w + aa, w - aa, f) * (1.0 - smoothstep(0.25, 0.5, aa));
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        {
+          vec3 p = vObjP;
+          int kind = int(vCloth.x + 0.5);
+          float seed = vCloth.y;
+          float n = pNoise(p * 38.0) * 0.6 + pNoise(p * 90.0) * 0.4;
+          float tone = 0.92 + 0.16 * n;
+          // pattern coordinates and their derivatives, taken outside the
+          // per-kind branches
+          float u = (p.x + p.z * 0.35) * 26.0 + seed * 5.0;
+          float v = p.y * 26.0 + seed * 3.0;
+          float twill = (p.x + p.y + p.z) * 140.0;
+          float comb = (p.x * 0.9 + p.y * 0.4) * 160.0;
+          float du = fwidth(u), dv = fwidth(v), dt = fwidth(twill), dc = fwidth(comb);
+          if (kind == 1) {
+            // shirts: madras checks, pinstripes or plain, by person
+            if (seed < 0.4) {
+              float a = weave(u, 0.16, du), b = weave(v, 0.16, dv);
+              float a2 = weave(u * 0.5 + 0.25, 0.05, du * 0.5), b2 = weave(v * 0.5 + 0.25, 0.05, dv * 0.5);
+              tone *= 1.0 - 0.16 * max(a, b) - 0.12 * a * b + 0.1 * max(a2, b2);
+            } else if (seed < 0.75) {
+              tone *= 1.0 - 0.2 * weave(u * 0.8, 0.09, du * 0.8);
+            }
+            // fabric folds: soft darker creases
+            tone *= 0.93 + 0.1 * smoothstep(0.3, 0.7, pNoise(p * vec3(10.0, 4.0, 10.0)));
+          } else if (kind == 2) {
+            tone *= 1.0 - 0.07 * weave(twill, 0.2, dt);
+            tone *= 0.9 + 0.12 * smoothstep(0.35, 0.65, pNoise(p * vec3(12.0, 3.0, 12.0)));
+          } else if (kind == 3) {
+            // combed strands
+            tone *= 1.0 - 0.22 * weave(comb, 0.18, dc);
+          } else if (kind == 0) {
+            tone = 0.95 + 0.1 * n;
+          }
+          diffuseColor.rgb *= tone;
+        }`
+      )
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * selfLight;')
+      .replace(
+        '#include <lights_fragment_end>',
+        /* glsl */ `#include <lights_fragment_end>
+        #if NUM_HEMI_LIGHTS > 0
+          // sky rim light, same as the auto's paint
+          float fresP = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+          reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * diffuseColor.rgb * smoothstep(0.55, 0.82, fresP) * 0.4;
+        #endif`
+      );
+  };
+  m.customProgramCacheKey = () => 'autoPeople';
+  return m;
+}
+
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+const _qe = new THREE.Quaternion();
+const _ee = new THREE.Euler();
+
+/** base * T(x,y,z) R(rx,ry,rz) S(sx,sy,sz) as a new matrix. */
+function place(base, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
+  _qe.setFromEuler(_ee.set(rx, ry, rz));
+  const local = new THREE.Matrix4().compose(V3(x, y, z), _qe, V3(sx, sy, sz));
+  return base ? new THREE.Matrix4().multiplyMatrices(base, local) : local;
 }
 
 /** Matrix placing a Y-aligned primitive between points a and b. */
 function between(a, b) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
-  Q.setFromUnitVectors(UP, dir.normalize());
+  const q = new THREE.Quaternion().setFromUnitVectors(UP, dir.clone().normalize());
   const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-  return { m: M.compose(mid, Q, S.set(1, 1, 1)), len };
+  return { m: new THREE.Matrix4().compose(mid, q, V3(1, 1, 1)), len };
+}
+
+// torso profile (radius, height above the hips) for the lathe
+const TORSO = [[0.0, -0.02], [0.135, 0.0], [0.148, 0.05], [0.138, 0.13], [0.15, 0.22], [0.162, 0.32], [0.158, 0.4], [0.125, 0.47], [0.055, 0.515], [0.0, 0.52]];
+const TORSO_SX = 1.16;
+const TORSO_SZ = 0.8;
+/** Half depth of the torso's front surface at height y above the hips. */
+function torsoFront(y) {
+  for (let i = 1; i < TORSO.length; i++) {
+    const [r0, y0] = TORSO[i - 1];
+    const [r1, y1] = TORSO[i];
+    if (y <= y1) return (r0 + ((y - y0) / (y1 - y0)) * (r1 - r0)) * TORSO_SZ;
+  }
+  return 0;
 }
 
 function buildPeople(livery, opts) {
   const people = new GeoBuilder();
   const ink = new GeoBuilder();
-  const add = (geom, m, c, outline = true) => {
-    people.addGeometry(geom, m, c);
+  const seed = opts.seed || 0;
+  const rnd = mulberry32(9173 + seed * 131);
+  let variant = 0;
+  const add = (geom, m, c, kind, outline = false) => {
+    people.addGeometry(geom, m, c, [0, 0], [kind, variant]);
     if (outline) ink.addGeometry(geom, m, c);
   };
-  const skin = col(opts.skin || '#8a5a3c');
-  const hair = col('#15110f');
-  const pants = col('#3a3a48');
+  // shared primitives (scaled by the placement matrices)
+  const sphere = new THREE.SphereGeometry(1, 16, 12);
+  const ball = new THREE.SphereGeometry(1, 8, 6);
+  const cube = new THREE.BoxGeometry(1, 1, 1);
+  const capsule = (r, a, b, c, kind, outline, radial = 10) => {
+    const t = between(a, b);
+    add(new THREE.CapsuleGeometry(r, t.len, 3, radial), t.m, c, kind, outline);
+  };
+  const cone = (r0, r1, a, b, c, kind, outline) => {
+    const t = between(a, b);
+    add(new THREE.CylinderGeometry(r1, r0, t.len, 10, 1, false), t.m, c, kind, outline);
+  };
+  const skin = col(opts.skin || SKINS[seed % SKINS.length]);
+  const dark = col('#1a1418');
+  const pants = col(['#3a3a48', '#4a4034', '#2c3444', '#57524a'][seed % 4]);
   const FLOOR_Y = 0.42;
-  const addPerson = (x, z, shirt, seatY, leanFwd, driver) => {
-    // torso
-    add(new THREE.CapsuleGeometry(0.16, 0.3, 4, 10), mat(x, seatY + 0.36, z, leanFwd, 0, 0, 1.18, 1, 0.85), shirt);
-    // head + hair
-    const hz = z + (driver ? 0.07 : 0.02);
-    add(new THREE.SphereGeometry(0.1, 14, 10), mat(x, seatY + 0.75, hz), skin);
-    if (opts.cap && driver) {
-      add(new THREE.CylinderGeometry(0.105, 0.11, 0.07, 14), mat(x, seatY + 0.82, hz), col(opts.capColor || '#e9e2cf'));
+
+  /**
+   * One seated person. (x, z): seat position; lean: forward tilt of the
+   * torso (radians); arms: 'bar' (hands on the handlebar) or 'lap'.
+   */
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, cap, female, hair }) => {
+    variant = rnd();
+    const hairCol = col(hair);
+    const hip = V3(x, seatY + 0.06, z);
+    const body = new THREE.Matrix4().compose(hip, new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), lean), V3(1, 1, 1));
+    const T = (lx, ly, lz) => V3(lx, ly, lz).applyMatrix4(body);
+    const shirtHi = shirt.clone().multiplyScalar(1.12);
+
+    // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
+    const torsoGeo = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), 16);
+    add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
+    for (const sx of [-1, 1]) add(sphere, place(body, sx * 0.168, 0.405, -0.005, 0, 0, 0, 0.072, 0.066, 0.07), shirt, KIND.shirt, true);
+    if (female) {
+      // kurta falls over the lap
+      add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, 16, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
     } else {
-      add(new THREE.SphereGeometry(0.106, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(x, seatY + 0.765, hz - 0.012), hair);
+      add(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
+      add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
+      // placket buttons and a breast pocket with a pen, as every auto-wallah has
+      for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
+      add(cube, place(body, -0.075, 0.305, torsoFront(0.305) - 0.004, 0.08, 0.28, 0, 0.068, 0.072, 0.014), shirtHi, KIND.shirt);
+      add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 6), place(body, -0.058, 0.335, torsoFront(0.335) + 0.008), col('#1f4fb8'), KIND.plain);
     }
-    // thighs and shins
+    // collar: band round the neck plus two points folded onto the chest
+    add(new THREE.TorusGeometry(0.058, 0.017, 6, 16), place(body, 0, 0.49, 0.008, Math.PI / 2 - 0.25, 0, 0, 1.05, 1, 1), shirtHi, KIND.shirt, true);
+    if (!female) {
+      for (const sx of [-1, 1]) add(cube, place(body, sx * 0.038, 0.452, 0.067, -0.55, sx * -0.35, sx * 0.55, 0.06, 0.012, 0.05), shirtHi, KIND.shirt);
+    }
+
+    // ---- neck and head (kept upright, not leaning with the body)
+    const neckBase = T(0, 0.47, 0.01);
+    const H = T(0, 0.665, 0.03);
+    H.z += lean * 0.06;
+    cone(0.046, 0.042, neckBase, V3(H.x, H.y - 0.06, H.z - 0.01), skin, KIND.skin, true);
+    const head = new THREE.Matrix4().makeTranslation(H.x, H.y, H.z);
+    add(sphere, place(head, 0, 0, 0, 0, 0, 0, 0.092, 0.108, 0.1), skin, KIND.skin, true);
+    add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
     for (const sx of [-1, 1]) {
-      const a = new THREE.Vector3(x + sx * 0.09, seatY + 0.06, z);
-      const b = new THREE.Vector3(x + sx * 0.11, seatY + 0.1, z + 0.36);
-      const t = between(a, b);
-      add(new THREE.CapsuleGeometry(0.07, t.len, 3, 8), t.m, pants, false);
-      const c2 = new THREE.Vector3(x + sx * 0.12, FLOOR_Y, z + 0.44);
-      const r = between(b, c2);
-      add(new THREE.CapsuleGeometry(0.06, r.len, 3, 8), r.m, pants, false);
+      add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
+      add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
+      add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
+      add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
+    }
+    add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
+    if (!female) {
+      // the mustache: bushy, drooping at the ends
+      const mu = hairCol.clone().multiplyScalar(0.9);
+      capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
+      for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
+    } else {
+      add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
+    }
+    add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
+
+    // hair (or cap): a cap of hair tilted back to show the forehead
+    const hairGeo = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    if (cap) {
+      const capCol = col(opts.capColor || '#e9e2cf');
+      add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
+      add(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
+      add(new THREE.CylinderGeometry(1, 1, 1, 16, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
+    } else {
+      add(hairGeo, place(head, 0, 0.012, -0.01, -0.8, 0, 0, 0.1, 0.113, 0.108), hairCol, KIND.hair, true);
+      // side parting sweep and sideburns
+      add(sphere, place(head, -0.035, 0.07, 0.035, 0.3, 0, 0.4, 0.055, 0.03, 0.06), hairCol, KIND.hair);
+      for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
+      if (female) {
+        add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
+        // long hair pulled back over the ears
+        add(sphere, place(head, 0, 0.012, -0.022, -0.15, 0, 0, 0.1, 0.1, 0.104), hairCol, KIND.hair);
+      }
+    }
+
+    // ---- arms: short sleeves, bare forearms, fists
+    for (const sx of [-1, 1]) {
+      const S = T(sx * 0.172, 0.4, -0.005);
+      let hand;
+      let E;
+      if (arms === 'bar') {
+        hand = V3(sx * 0.29, 1.08, 0.56);
+        E = S.clone().lerp(hand, 0.48).add(V3(sx * 0.075, -0.1, -0.05));
+      } else {
+        hand = V3(x + sx * 0.11, seatY + 0.15, z + 0.3);
+        E = S.clone().lerp(hand, 0.5).add(V3(sx * 0.07, -0.02, -0.08));
+      }
+      const cuff = S.clone().lerp(E, 0.62);
+      capsule(0.062, S, cuff, shirt, KIND.shirt, true);
+      cone(0.066, 0.066, S.clone().lerp(E, 0.56), S.clone().lerp(E, 0.66), shirtHi, KIND.shirt); // sleeve hem
+      capsule(0.043, cuff, E, skin, KIND.skin, true);
+      const wrist = E.clone().lerp(hand, 0.84);
+      cone(0.042, 0.034, E, wrist, skin, KIND.skin, true);
+      add(ball, place(null, E.x, E.y, E.z, 0, 0, 0, 0.042, 0.042, 0.042), skin, KIND.skin);
+      // fist, oriented along the forearm, with the thumb on top
+      const fa = between(E, hand);
+      const fist = fa.m.clone().setPosition(hand);
+      add(sphere, fist.clone().multiply(place(null, 0, 0, 0, 0, 0, 0, 0.042, 0.055, 0.047)), skin, KIND.skin, true);
+      add(ball, fist.clone().multiply(place(null, sx * -0.012, 0.012, 0.03, 0.4, 0, 0, 0.016, 0.03, 0.016)), skin, KIND.skin);
+    }
+
+    // ---- legs: trousers, bare ankles, chappals
+    for (const sx of [-1, 1]) {
+      const Hp = V3(x + sx * 0.085, seatY + 0.07, z);
+      const K = V3(x + sx * 0.12, seatY + 0.12, z + 0.37);
+      const A = V3(x + sx * 0.13, FLOOR_Y + 0.09, z + 0.44);
+      capsule(0.08, Hp, K, pants, KIND.pants, true);
+      capsule(0.064, K, A, pants, KIND.pants, true);
+      cone(0.069, 0.069, A.clone().add(V3(0, 0.02, 0)), A.clone().add(V3(0, 0.055, 0)), pants.clone().multiplyScalar(0.9), KIND.pants); // hem
+      capsule(0.034, A, V3(A.x, FLOOR_Y + 0.045, A.z + 0.12), skin, KIND.skin);
+      add(cube, place(null, A.x, FLOOR_Y + 0.012, A.z + 0.06, 0, 0, 0, 0.1, 0.022, 0.25), col('#3b2a20'), KIND.plain);
+      add(cube, place(null, A.x, FLOOR_Y + 0.05, A.z + 0.085, 0, 0, 0, 0.085, 0.022, 0.03), col(female ? '#c2182b' : '#6b4a2e'), KIND.plain);
+      if (female) capsule(0.083, Hp.clone().add(V3(0, 0.01, 0.02)), K.clone().lerp(Hp, 0.25).add(V3(0, 0.015, 0)), shirt, KIND.shirt); // kurta over the thighs
     }
   };
+
   // driver on the front seat, hands on the handlebar grips
   const seatY = 0.78;
-  addPerson(0, 0.0, col(livery.shirt), seatY, 0.2, true);
-  for (const sx of [-1, 1]) {
-    const a = new THREE.Vector3(sx * 0.2, seatY + 0.5, 0.03);
-    const b = new THREE.Vector3(sx * 0.29, 1.08, 0.56);
-    const { m, len } = between(a, b);
-    add(new THREE.CapsuleGeometry(0.055, len, 3, 8), m, col(livery.shirt), false);
-    add(new THREE.SphereGeometry(0.05, 8, 6), mat(b.x, b.y, b.z), skin, false);
-  }
-  const passengerShirts = ['#d8452f', '#3b7dd8', '#f2c14e', '#7e57c2', '#26a69a'];
+  addPerson({ x: 0, z: 0, seatY, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: opts.cap, hair: HAIRS[seed % HAIRS.length] });
   for (let p = 0; p < (opts.passengers || 0); p++) {
     const x = p === 0 ? 0.28 : -0.28;
-    addPerson(x, -0.78, col(passengerShirts[((opts.seed || 0) + p * 2) % passengerShirts.length]), 0.8, -0.05, false);
+    const female = (seed + p) % 3 === 1;
+    addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
   }
   return { geo: people.toGeometry(), ink: outlineGeometry(ink.toGeometry()) };
 }

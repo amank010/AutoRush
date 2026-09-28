@@ -375,22 +375,29 @@ export function buildVegetation(world) {
   const add = (type, x, z, s = 1, y = 0) => lists[type].push({ x, y, z, s: s * (0.85 + rnd() * 0.3), r: rnd() * Math.PI * 2, t: rnd() });
   const fr = {};
   const N = track.N;
-  const metroS0 = track.cpS[track.layout.metro.from[0]] + track.layout.metro.from[1];
-  const metroS1 = track.cpS[track.layout.metro.to[0]] + track.layout.metro.to[1];
+  const metro = track.layout.metro;
+  const metroS0 = metro ? track.cpS[metro.from[0]] + metro.from[1] : 0;
+  const metroS1 = metro ? track.cpS[metro.to[0]] + metro.to[1] : 0;
+  const bounds = track.layout.cityBounds;
 
   for (let s = 0; s < track.length; s += 1) {
     const i = track.indexAt(s);
     if (track.elevated[i]) continue;
     track.frameAt(s, fr);
-    const zone = track.zones[track.zoneIndex[i]].name;
+    const zn = track.zones[track.zoneIndex[i]];
+    const zone = zn.kind || zn.name;
     const P = (d) => [fr.x + fr.rx * d, fr.z + fr.rz * d];
     const free = (x, z) => occ.get(x, z) < 2;
     const k = Math.round(s);
     // footpath trees (between lamp posts)
-    const spacing = zone === 'bazaar' ? 34 : 16;
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12 }[zone] || 16;
     if (k % spacing === 8) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
-      if (free(x, z)) add(zone === 'golf' || zone === 'cyber' ? (rnd() < 0.5 ? 'ashoka' : 'round') : 'round', x, z, zone === 'bazaar' ? 1.1 : 1);
+      const kind =
+        zone === 'golf' || zone === 'cyber' || zone === 'aerocity' || zone === 'expressway'
+          ? rnd() < 0.5 ? 'ashoka' : 'round'
+          : zone === 'greenbelt' ? (rnd() < 0.25 ? 'peepal' : 'round') : 'round';
+      if (free(x, z)) add(kind, x, z, zone === 'bazaar' ? 1.1 : 1);
       if (track.divided[i]) {
         const [x2, z2] = P(CROSS.farWalkEnd - 1.0);
         if (free(x2, z2)) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
@@ -405,20 +412,20 @@ export function buildVegetation(world) {
         const [x, z] = P(CROSS.medianCentre + (rnd() - 0.5) * 1.2);
         if (occ.get(x, z) < 2) add('bush', x, z, 0.9);
       }
-      const underMetro = track.inRange(s, metroS0 - 10, metroS1 + 10);
+      const underMetro = !!metro && track.inRange(s, metroS0 - 10, metroS1 + 10);
       if (!underMetro && k % 22 === 11) {
         const [x, z] = P(CROSS.medianCentre);
-        add(zone === 'cyber' ? 'palm' : 'ashoka', x, z, 1.1);
+        add(zone === 'cyber' || zone === 'aerocity' ? 'palm' : 'ashoka', x, z, 1.1);
       }
     }
   }
 
   // requested specimen trees (peepal next to temples)
-  for (const r of world.treeRequests || []) add(r.type, r.x, r.z, 1);
+  for (const r of world.treeRequests || []) add(r.type, r.x, r.z, 1, r.y || 0);
 
   // parks & gaps between buildings
-  for (let z = -560; z < 660; z += 11) {
-    for (let x = -620; x < 700; x += 11) {
+  for (let z = bounds.minZ; z < bounds.maxZ; z += 11) {
+    for (let x = bounds.minX; x < bounds.maxX; x += 11) {
       if (rnd() > 0.42) continue;
       const px = x + (rnd() - 0.5) * 8;
       const pz = z + (rnd() - 0.5) * 8;
@@ -431,6 +438,18 @@ export function buildVegetation(world) {
   }
 
   const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry() };
+  // no tree may grow up through a flyover, the metro viaduct or a canopy
+  for (const [type, list] of Object.entries(lists)) {
+    const g = geos[type];
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    const height = bb.max.y;
+    const radius = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4;
+    lists[type] = list.filter((it) => {
+      const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
+      return !world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s);
+    });
+  }
   const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.9, grime: 0, rim: 1.4 });
   const group = new THREE.Group();
   group.name = 'vegetation';

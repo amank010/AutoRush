@@ -1035,3 +1035,273 @@ body.touch .steer-zone {
     font-size: 78px;
   }
 }
+
+/* touch screens never need the keyboard help */
+body.touch .controls-card {
+  display: none;
+}
+
+/* phones held sideways (and other very short screens): a compact garage that
+   fits without scrolling, with START always in view */
+@media (max-height: 520px) {
+  .menu-panel {
+    width: min(430px, 58vw);
+    padding: 8px 14px 8px 18px;
+    gap: 8px;
+    max-height: 100%;
+    overflow-y: auto; /* anything shorter still can scroll to START */
+  }
+  .logo.small .logo-top {
+    font-size: 20px;
+    text-shadow: 3px 3px 0 var(--ink);
+  }
+  .logo.small .logo-main {
+    font-size: 44px;
+    -webkit-text-stroke: 3px var(--ink);
+  }
+  .logo.small .logo-sub {
+    display: none;
+  }
+  .garage {
+    gap: 8px;
+  }
+  .arrow {
+    width: 38px;
+    height: 38px;
+    font-size: 30px;
+  }
+  .auto-card {
+    padding: 7px 12px 6px;
+    border-width: 2px;
+    box-shadow: 4px 4px 0 rgba(255, 79, 139, 0.55);
+  }
+  .auto-name {
+    font-size: 24px;
+  }
+  .auto-tag {
+    font-size: 14px;
+    margin: 2px 0 4px;
+  }
+  .stats {
+    grid-template-columns: 52px 1fr;
+    gap: 1px 8px;
+    font-size: 12px;
+  }
+  .stat-bar {
+    height: 6px;
+  }
+  .options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+  }
+  .opt {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+  .opt-label {
+    width: auto;
+    font-size: 13px;
+  }
+  .seg button {
+    font-size: 16px;
+    padding: 7px 2px 4px;
+  }
+  .big-btn {
+    font-size: 28px;
+    padding: 9px 14px 6px;
+    border-width: 3px;
+    box-shadow: 0 5px 0 var(--ink), 0 0 24px rgba(255, 79, 139, 0.45);
+  }
+  .big-btn .hi {
+    font-size: 22px;
+  }
+  .best {
+    font-size: 13px;
+    min-height: 0;
+  }
+  .sound-hint {
+    top: 8px;
+    font-size: 15px;
+    padding: 5px 12px 3px;
+  }
+  .notify {
+    top: 44px;
+  }
+  /* pause and results */
+  .panel {
+    padding: 12px 22px 14px;
+    gap: 8px;
+    min-width: 280px;
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+  }
+  .panel h2 {
+    font-size: 44px;
+  }
+  .result-sub {
+    font-size: 18px;
+  }
+  .btn {
+    font-size: 20px;
+    padding: 9px 14px 6px;
+  }
+  .row {
+    margin-top: 2px;
+  }
+  .results-table {
+    font-size: 16px;
+  }
+  .results-table td {
+    padding: 2px 8px 0;
+  }
+  .results-table td:first-child {
+    font-size: 20px;
+    width: 34px;
+  }
+  .results-table .swatch {
+    width: 11px;
+    height: 11px;
+  }
+}
+
+/* keyboard hints under the round buttons mean nothing on a touch screen */
+body.touch .hud-btn .key-hint {
+  display: none;
+}
+
+/* in-race HUD on phones held sideways: smaller gauges and thumb buttons so
+   nothing overlaps the road, the minimap or each other */
+@media (max-height: 520px) {
+  .progress {
+    top: 10px;
+    left: 56px;
+    right: 80px;
+  }
+  .pause-btn {
+    top: 6px;
+    right: 16px;
+    width: 44px;
+    height: 44px;
+    gap: 7px;
+  }
+  .pause-btn i {
+    width: 12px;
+    height: 38px;
+    border-width: 3px;
+  }
+  .race-info {
+    top: 44px;
+    left: 16px;
+  }
+  .ri-pos {
+    font-size: 46px;
+    -webkit-text-stroke: 2px var(--ink);
+    text-shadow: 3px 3px 0 var(--ink);
+  }
+  .ri-pos small {
+    font-size: 22px;
+  }
+  .ri-pos em {
+    font-size: 19px;
+  }
+  .ri-row {
+    font-size: 18px;
+    gap: 8px;
+  }
+  .ri-row.dim {
+    font-size: 15px;
+  }
+  .ri-label {
+    width: 38px;
+  }
+  #minimap {
+    top: 56px;
+    right: 14px;
+    width: 104px;
+    height: 104px;
+  }
+  .cl-pos {
+    font-size: 28px;
+    -webkit-text-stroke: 2px var(--cream);
+  }
+  .cl-spd {
+    font-size: 30px;
+    -webkit-text-stroke: 3px var(--ink);
+  }
+  .cl-spd small {
+    font-size: 17px;
+    margin-top: 2px;
+  }
+  .hud-btn.brake,
+  .hud-btn.gas {
+    bottom: 14px;
+    width: 84px;
+    height: 84px;
+    border-width: 5px;
+  }
+  .hud-btn.brake {
+    left: 18px;
+  }
+  .hud-btn.gas {
+    right: 18px;
+  }
+  .chev {
+    width: 46px;
+    height: 46px;
+  }
+  .hud-btn.nitro {
+    left: 22px;
+    bottom: 112px;
+    width: 74px;
+    height: 74px;
+  }
+  .nitro-icon {
+    width: 44px;
+    height: 44px;
+    border-width: 3px;
+  }
+  .nitro-icon span {
+    font-size: 20px;
+  }
+  .nitro-icon sub {
+    font-size: 12px;
+  }
+  .steer-zone {
+    top: 34%;
+    bottom: 112px;
+  }
+  .countdown {
+    font-size: 130px;
+    -webkit-text-stroke: 6px var(--ink);
+    text-shadow: 7px 7px 0 var(--pink);
+  }
+  .countdown.go {
+    font-size: 110px;
+  }
+  .toast {
+    font-size: 36px;
+    top: 24%;
+  }
+  .wrong-way {
+    font-size: 50px;
+  }
+  /* results: 8 rows and the buttons on one screen */
+  .panel h2 {
+    font-size: 36px;
+  }
+  .result-sub {
+    font-size: 15px;
+    margin-top: -4px;
+  }
+  .results-table {
+    font-size: 14px;
+  }
+  .results-table td {
+    padding: 1px 8px 0;
+  }
+  .results-table td:first-child {
+    font-size: 17px;
+  }
+}

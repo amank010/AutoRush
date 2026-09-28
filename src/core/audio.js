@@ -135,7 +135,6 @@ export class AudioEngine {
     this.scrapeNoise = this._loopNoise('bandpass', 3200, 2.5, this.sfx);
     this.cityHum = this._loopNoise('lowpass', 320, 0.6, this.ambient, this.brownBuf);
     this.windNoise = this._loopNoise('bandpass', 600, 0.6, this.sfx, this.pinkBuf);
-    this.honkTimer = 2;
     this.musicOn = false;
     this.ready = true;
   }
@@ -349,17 +348,15 @@ export class AudioEngine {
     this._tone(1200, 'triangle', this.now, 0.06, 0.12);
   }
 
-  /** Called every frame: city ambience with distant honking. */
+  /**
+   * Called every frame: city hum and rain patter. Horns only ever come from
+   * autos that actually honk (Game spatialises them), never from a timer.
+   */
   ambience(dt, active) {
     if (!this.live) return;
     this.cityHum.gain.gain.setTargetAtTime(active ? 0.22 : 0.14, this.now, 1.2);
     if (this.rainLevel > 0.05 && Math.random() < dt * 26 * this.rainLevel) {
       this._tone(2600 + Math.random() * 2600, 'sine', this.now + Math.random() * 0.02, 0.018, 0.012 * this.rainLevel, this.ambient);
-    }
-    this.honkTimer -= dt;
-    if (this.honkTimer <= 0) {
-      this.honkTimer = 1.5 + Math.random() * 4;
-      this.horn(0.18 + Math.random() * 0.15, Math.random() * 1.6 - 0.8, 0.8 + Math.random() * 0.5);
     }
   }
 

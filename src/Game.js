@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Track } from './track/Track.js';
-import { LAYOUT } from './track/layout.js';
+import { TRACKS, trackIndex } from './track/layouts/index.js';
 import { World } from './world/World.js';
 import { PostFX } from './fx/PostFX.js';
 import { Particles } from './fx/Particles.js';
@@ -13,6 +13,7 @@ import { NitroPickups } from './race/Pickups.js';
 import { Input } from './core/input.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine } from './core/audio.js';
+import { CG } from './core/crazygames.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { mulberry32 } from './world/textures.js';
 import { WORLD_FX } from './world/materials.js';
@@ -20,8 +21,10 @@ import { WORLD_FX } from './world/materials.js';
 const ICONS = {
   rain: '<svg viewBox="0 0 24 24"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/></svg>',
   music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
+  road: '<svg viewBox="0 0 24 24"><path d="M9 3 6 21M15 3l3 18"/><path d="M12 5v3M12 11v3M12 17v3"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
+const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
 
 const $ = (id) => document.getElementById(id);
 const STEP = 1 / 120;
@@ -33,11 +36,15 @@ async function loadFonts() {
   await Promise.race([Promise.all(specs.map((s) => document.fonts.load(s, 'AaZz09 हिन्दी').catch(() => null))), timeout]);
 }
 
-/** Tiny localStorage wrapper that never throws. store(k) reads, store(k, v) writes. */
+/**
+ * Tiny save wrapper that never throws. store(k) reads, store(k, v) writes.
+ * Goes through the CrazyGames data module, which syncs to the player's account
+ * when they are logged in and falls back to localStorage when they are not.
+ */
 function store(key, value) {
   try {
-    if (value === undefined) return JSON.parse(localStorage.getItem('autorush.' + key));
-    localStorage.setItem('autorush.' + key, JSON.stringify(value));
+    if (value === undefined) return JSON.parse(CG.getItem('autorush.' + key));
+    CG.setItem('autorush.' + key, JSON.stringify(value));
   } catch {
     return null;
   }
@@ -72,6 +79,7 @@ export class Game {
   }
 
   async init() {
+    CG.loadingStart();
     const autoModel = loadAutoModel(); // downloads while the city is built
     await loadFonts();
     const renderer = (this.renderer = new THREE.WebGLRenderer({
@@ -88,17 +96,22 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
     this.post = new PostFX(renderer);
 
-    this.track = new Track(LAYOUT);
-    this.world = new World(this.scene, this.track);
+    this.world = new World(this.scene);
     const loadFill = $('loadFill');
     const loadText = $('loadText');
-    await this.world.build((p, label) => {
-      loadFill.style.width = `${Math.round(p * 90)}%`;
+    const progress = (from, to) => (p, label) => {
+      loadFill.style.width = `${Math.round((from + p * (to - from)) * 100)}%`;
       loadText.textContent = label + '…';
-    });
+    };
+    await this.world.init(progress(0, 0.25));
+    // the garage shows the track raced last (a race then picks one at random)
+    const saved = store('settings') || {};
+    const forced = this.params.get('track');
+    this.trackIdx = trackIndex(forced || saved.track || TRACKS[0].id);
+    this.track = new Track(TRACKS[this.trackIdx]);
+    await this.world.buildTrack(this.track, progress(0.25, 0.9));
 
     // ---- settings
-    const saved = store('settings') || {};
     this.settings = {
       livery: Math.min(LIVERIES.length - 1, saved.livery ?? 0),
       laps: saved.laps ?? 3,
@@ -106,6 +119,7 @@ export class Game {
       time: this.params.get('time') || saved.time || 'sunset',
       weather: this.startRain ? 'rain' : 'clear',
     };
+    this.post.noiseTexture = WORLD_FX.uBrush.value;
     this.world.applyPreset(this.settings.time);
     this.world.setRain(this.settings.weather === 'rain', true);
     PHYS.surfaceGrip = this.world.raining ? PHYS.wetGrip : 1;
@@ -150,6 +164,7 @@ export class Game {
     // warm up shaders so the first race frame doesn't hitch
     this.renderer.compile(this.scene, this.camera);
     $('loading').classList.add('hidden');
+    CG.loadingStop();
     if (this.world.raining) this._rainNote('MONSOON SHOWER!', 'It’s raining in Gurugram — roads are slippery');
     this.last = performance.now();
     this.renderer.setAnimationLoop(() => this.frame());
@@ -194,7 +209,62 @@ export class Game {
   _saveSettings() {
     // weather is not remembered: it is rolled fresh on every visit
     const { weather, ...keep } = this.settings;
-    store('settings', keep);
+    store('settings', { ...keep, track: TRACKS[this.trackIdx].id });
+  }
+
+  // --------------------------------------------------------------- tracks
+  /**
+   * Which track the next race uses: a shuffled bag of every track, so all
+   * of them come round before any repeats, and never the same one twice in
+   * a row. ?track=<id> pins one (testing).
+   */
+  pickTrack() {
+    const forced = this.params.get('track');
+    if (forced) return trackIndex(forced);
+    if (!this.trackBag?.length) {
+      const bag = TRACKS.map((_, i) => i);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
+      }
+      if (bag[0] === this.lastRaceTrack && bag.length > 1) [bag[0], bag[1]] = [bag[1], bag[0]];
+      this.trackBag = bag;
+    }
+    return this.trackBag.shift();
+  }
+
+  /** Rebuild the city around another track (no-op if it is already built). */
+  async loadTrack(idx) {
+    if (idx === this.trackIdx && this.track) return;
+    const layout = TRACKS[idx];
+    const el = $('loading');
+    const loadFill = $('loadFill');
+    const loadText = $('loadText');
+    el.classList.remove('hidden');
+    this.state = 'loading'; // nothing simulates while the city is rebuilt
+    loadFill.style.width = '0%';
+    loadText.textContent = `Heading to ${layout.short}…`;
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    this.trackIdx = idx;
+    this.track = new Track(layout);
+    await this.world.buildTrack(this.track, (p) => (loadFill.style.width = `${Math.round(p * 100)}%`));
+    this.racing = new RacingData(this.track);
+    for (const v of this.vehicles) v.track = this.track;
+    this.pickups.setTrack(this.track);
+    this.hud.setTrack(this.track);
+    this._saveSettings();
+    this.renderer.compile(this.scene, this.camera);
+    el.classList.add('hidden');
+  }
+
+  _bestKey(kind) {
+    const id = TRACKS[this.trackIdx].id;
+    return kind === 'lap' ? `bestLap.${id}` : `bestRace.${id}.${this.settings.laps}`;
+  }
+
+  /** Best lap on the current track (the Cyber City record predates tracks). */
+  _bestLap() {
+    return store(this._bestKey('lap')) ?? (TRACKS[this.trackIdx].id === 'cyber' ? store('bestLap') : null);
   }
 
   setWeather(rain) {
@@ -213,6 +283,14 @@ export class Game {
   notify(note) {
     this.notes.push({ duration: 3.2, ...note });
     if (!this.noteTimer) this._nextNote();
+  }
+
+  /** Drop queued banners (stale menu notices must not delay race news). */
+  clearNotes() {
+    this.notes.length = 0;
+    clearTimeout(this.noteTimer);
+    this.noteTimer = 0;
+    $('notify').classList.remove('show');
   }
 
   _nextNote() {
@@ -234,19 +312,19 @@ export class Game {
   }
 
   _bestText() {
-    const best = store('bestLap');
-    const race = store(`bestRace.${this.settings.laps}`);
+    // records per track, for the tracks raced so far
+    const bests = TRACKS.map((t) => [t.short, store(`bestLap.${t.id}`) ?? (t.id === 'cyber' ? store('bestLap') : null)]).filter(([, b]) => b);
     const tips = [
       'Collect N₂O canisters on the road for nitro!',
       'Tip: press ↑ when the countdown shows 1 for a PERFECT START',
       'Tip: lift off before the IFFCO Chowk hairpin — autos tip over!',
       'Tip: the flyover straight is the best place to burn nitro',
       'Tip: press H to honk — every auto driver does',
+      'Every race is on a random track: Cyber City, NH-48 or Mahipalpur',
+      'Tip: brake before the NH-48 U-turn flyovers, they are tight',
     ];
     const tip = tips[Math.floor(Math.random() * tips.length)];
-    $('bestLap').textContent = best
-      ? `BEST LAP ${fmtTime(best)}${race ? `  •  BEST ${this.settings.laps}-LAP RACE ${fmtTime(race)}` : ''}`
-      : tip;
+    $('bestLap').textContent = bests.length ? 'BEST LAPS  ' + bests.map(([n, b]) => `${n} ${fmtTime(b)}`).join('  •  ') : tip;
   }
 
   _showLivery() {
@@ -269,6 +347,7 @@ export class Game {
 
   // --------------------------------------------------------------- states
   enterMenu() {
+    CG.gameplayStop();
     this.state = 'menu';
     this.paused = false;
     this.autopilot = null;
@@ -313,9 +392,33 @@ export class Game {
     this.showroomAngle = 2.2;
   }
 
-  startRace() {
+  /**
+   * Race button. Every race after the first gets a midgame ad break first —
+   * the natural transition the SDK docs ask for. The ad itself is a no-op off
+   * the CrazyGames platform, and a missing ad never blocks the race.
+   */
+  async startRace() {
+    if (this.adPending) return;
     this.audio.init();
     this.audio.click();
+    this.adPending = true; // also guards against double clicks while a track loads
+    if (this.racesPlayed) {
+      CG.gameplayStop();
+      await CG.midgameAd({
+        onStart: () => this.audio.setHidden(true),
+        onEnd: () => this.audio.setHidden(document.hidden),
+      });
+    }
+    // every race is on a random track (restart keeps the current one)
+    const idx = this.state === 'menu' || this.state === 'results' ? this.pickTrack() : this.trackIdx;
+    ['menu', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
+    await this.loadTrack(idx);
+    this.lastRaceTrack = idx;
+    this.adPending = false;
+    this._beginRace();
+  }
+
+  _beginRace() {
     ['menu', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
     const rnd = mulberry32((Date.now() & 0xffff) + 7);
     const s = this.settings;
@@ -357,6 +460,8 @@ export class Game {
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
     this.paused = false;
+    this.racesPlayed = (this.racesPlayed || 0) + 1;
+    CG.gameplayStart();
     this.lastCount = 4;
     this.finishTimer = 0;
     this.finishOrbit = 0;
@@ -365,6 +470,9 @@ export class Game {
     this.chase.snap(this.player);
     this.introT = 0;
     const song = this.audio.startMusic('race');
+    const layout = TRACKS[this.trackIdx];
+    this.clearNotes();
+    this.notify({ icon: 'road', title: layout.name, text: layout.tagline, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
     if (song) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
   }
@@ -376,9 +484,11 @@ export class Game {
     this.paused = next;
     $('pause').classList.toggle('hidden', !this.paused);
     if (this.paused) {
+      CG.gameplayStop();
       this.audio.silenceEngines();
       this.audio.stopMusic();
     } else {
+      CG.gameplayStart();
       this.audio.startMusic('race', false);
       this.last = performance.now();
     }
@@ -465,6 +575,7 @@ export class Game {
       this.vehicles.forEach((v) => v.syncModel(dt));
       return;
     }
+    if (this.state === 'loading') return;
     if (this.state === 'menu') this.updateMenu(dt);
     else this.updateRace(dt);
     this.audio.ambience(dt, this.state === 'race');
@@ -489,7 +600,7 @@ export class Game {
     }
     for (const veh of this.vehicles) veh.syncModel(dt);
     this.world.update(dt, cam, v.pos);
-    this.pickups.update(dt, [], this.time);
+    this.pickups.update(dt, [], this.time, this.camera);
     if (Math.random() < dt * 6) this.particles.exhaust(v.localToWorld(v.model.exhaustPos, new THREE.Vector3()), new THREE.Vector3());
     this.particles.update(dt);
   }
@@ -543,9 +654,11 @@ export class Game {
       const dx = v.pos.x - this.camera.position.x;
       const dz = v.pos.z - this.camera.position.z;
       const d = Math.hypot(dx, dz);
+      // horns carry a street or so, then fade out completely
+      if (d > HORN_RANGE) return;
       const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
       const pan = (dx * right.x + dz * right.z) / Math.max(d, 1);
-      this.audio.horn(Math.max(0.15, 1 - d / 40), pan, 0.9 + Math.random() * 0.25);
+      this.audio.horn((1 - d / HORN_RANGE) ** 1.5, pan, 0.9 + Math.random() * 0.25);
       if (d < 30) {
         const words = ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'];
         const at = v.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
@@ -592,7 +705,7 @@ export class Game {
     });
 
     // ---- pickups
-    for (const ev of this.pickups.update(dt, this.vehicles, this.time)) {
+    for (const ev of this.pickups.update(dt, this.vehicles, this.time, this.camera)) {
       if (ev.vehicle === p) {
         this.audio.pickup();
         this.hud.toast('+ N₂O', 'nitro');
@@ -740,24 +853,26 @@ export class Game {
   _onPlayerLap(lapTime) {
     const p = this.player;
     this.audio.lap();
-    const best = store('bestLap');
+    const best = this._bestLap();
     let msg = `LAP ${fmtTime(lapTime)}`;
     if (!best || lapTime < best) {
-      store('bestLap', lapTime);
+      store(this._bestKey('lap'), lapTime);
       msg = `NEW BEST LAP ${fmtTime(lapTime)}`;
+      if (best) CG.happytime(); // only once there was a time to beat
     }
     if (p.lapsDone === this.laps - 1) msg = 'FINAL LAP!';
     if (p.lapsDone < this.laps) this.hud.toast(msg);
   }
 
   _saveBests() {
-    const key = `bestRace.${this.laps}`;
+    const key = this._bestKey('race');
     const prev = store(key);
     if (!prev || this.player.finishTime < prev) store(key, this.player.finishTime);
   }
 
   _showResults() {
     if (this.state === 'results') return;
+    CG.gameplayStop();
     this.state = 'results';
     this.hud.show(false);
     const race = this.race;
@@ -773,6 +888,7 @@ export class Game {
     });
     rows.sort((a, b) => a.t - b.t);
     const pos = rows.findIndex((r) => r.v === this.player) + 1;
+    if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
     $('resultTitle').textContent = pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     $('resultSub').textContent = pos === 1 ? 'Gurugram ka asli Auto Raja!' : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
     const table = $('resultsTable');

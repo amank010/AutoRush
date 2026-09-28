@@ -31,10 +31,10 @@ export const CROSS = {
 
 const C = (hex) => new THREE.Color(hex);
 const COL = {
-  parapet: C('#dcc0b0'),
-  parapetBand: C('#b99585'),
-  deck: C('#b8a8a0'),
-  wall: C('#c9b2a2'),
+  parapet: C('#e8e2d9'),
+  parapetBand: C('#d2cac0'),
+  deck: C('#aaa39e'),
+  wall: C('#dad2c8'),
   walkEdge: C('#a7968a'),
   medianEdge: C('#8c7a66'),
 };
@@ -134,6 +134,21 @@ export function buildRoad(track, mats, occ) {
     cb.get(a[0], a[2], key).quad(a, b, c, d, [0, 0, 1, 0, 1, 1, 0, 1], color);
   };
 
+  // Painted kerb band (curb texture) on the parapet's inner face, from
+  // (dA, hA) to (dB, hB); u runs up the band, v along the road.
+  const band = (i, dA, hA, dB, hB) => {
+    const j = i + 1;
+    const v0 = (i * ds) / curbLen;
+    const v1 = (j * ds) / curbLen;
+    const a = P(i, dA, hA);
+    const b = P(i, dB, hB);
+    const c = P(j, dB, hB);
+    const d = P(j, dA, hA);
+    const uA = hA < hB ? 0 : 1;
+    const uB = 1 - uA;
+    cb.get(a[0], a[2], 'curb').quad(a, b, c, d, [uA, v0, uB, v0, uB, v1, uA, v1], white);
+  };
+
   // Cross-section cap (end face) at sample i between d0..d1, heights h0..h1.
   const cap = (key, i, d0, d1, h0, h1, facingForward, color) => {
     const a = P(i, d0, h0);
@@ -195,12 +210,16 @@ export function buildRoad(track, mats, occ) {
         const dIn = side * HW;
         const dTop0 = side * (HW + PARAPET_IN);
         const dTop1 = side * CROSS.parapetOuter;
+        // the inner face: a painted kerb band at the foot, concrete above
+        const dMid = side * (HW + (PARAPET_IN * CURB_H) / PARAPET_H);
         if (side < 0) {
-          slope('plain', i, dTop0, PARAPET_H, dIn, 0, COL.parapetBand);
+          band(i, dMid, CURB_H, dIn, 0);
+          slope('plain', i, dTop0, PARAPET_H, dMid, CURB_H, COL.parapetBand);
           flat('plain', i, dTop1, dTop0, PARAPET_H, 'unit', COL.parapet);
           wall('plain', i, dTop1, bottom, PARAPET_H, false, COL.wall, 'unit');
         } else {
-          slope('plain', i, dIn, 0, dTop0, PARAPET_H, COL.parapetBand);
+          band(i, dIn, 0, dMid, CURB_H);
+          slope('plain', i, dMid, CURB_H, dTop0, PARAPET_H, COL.parapetBand);
           flat('plain', i, dTop0, dTop1, PARAPET_H, 'unit', COL.parapet);
           wall('plain', i, dTop1, bottom, PARAPET_H, true, COL.wall, 'unit');
         }

@@ -51,11 +51,21 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   speed / acceleration / grip and its own rear slogan.
 - **CPU rivals** (Raju, Pappu, Bunty…) that follow a racing line, brake for corners,
   overtake, grab nitro, and honk at you. Easy / Normal / Hard.
-- **Track**: a 2 km figure-8 with the flyover crossing over the start straight,
-  four metro stations you drive under (Cyber City, Sikanderpur, IFFCO Chowk,
-  M.G. Road), company signage on office towers, temples, trees, neon chevrons,
-  direction gantries and bazaar fairy lights.
-- **Sunset** and **Night** modes; 1, 3 or 5 laps; best lap saved in the browser.
+- **Three tracks**, one picked at random for every race (all three come round
+  before any repeats), each with its own minimap:
+  - **Cyber City Circuit**: a 2 km figure-8 with the flyover crossing over the
+    start straight, the DLF Gateway Tower and WeWork on the start boulevard,
+    four metro stations you drive under (Cyber City, Sikanderpur, IFFCO Chowk,
+    M.G. Road), temples and the old Gurgaon bazaar.
+  - **NH-48 Expressway**: up one service road of the Delhi–Gurgaon highway, over
+    all its lanes on a U-turn flyover, back down the other side through the toll
+    plaza, and over again at the far end.
+  - **Mahipalpur Junction**: Aerocity's hotel boulevard, a green-belt sweeper,
+    a long elevated NH-48 arc that passes over the start straight, then down
+    into the lanes of Mahipalpur village.
+- Company signage on office towers, trees, neon chevrons, direction gantries and
+  fairy lights.
+- **Sunset** and **Night** modes; 1, 3 or 5 laps; best lap per track saved in the browser.
 - **Monsoon rain**: about one visit in three starts with a shower (a banner
   announces it), or switch it on from the menu's Weather row. Wet roads mirror
   tail lights and neon, tyres throw spray, grip drops a little, and thunder
@@ -72,8 +82,9 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
 ```
 src/
   Game.js            game loop, states (menu → countdown → race → results)
-  track/             layout (control points, zones, stations), Track queries, road mesh
-  world/             city builders: buildings, metro, temples, vegetation, props, signs, sky
+  track/             layouts/ (one file per track + the TRACKS list), Track queries, road mesh
+  world/             city builders: buildings, landmarks, expressway, metro, temples,
+                     vegetation, props, lamp light pools, signs, sky
   vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers
   race/Pickups.js    nitro canisters
   fx/                post-processing, particles, rain, speed ring
@@ -81,12 +92,16 @@ src/
   ui/hud.js          HUD, minimap, results helpers
 ```
 
-To change the circuit, edit the control points in `src/track/layout.js`; the road,
-city, metro and AI racing line are all regenerated from it.
+Each track is a layout in `src/track/layouts/` (control points, elevation keys,
+zones, landmarks and roadside dressing); the road, city, flyover piers, lamps and
+AI racing line are all generated from it. The city is rebuilt whenever a race
+switches track. To add a track, write a layout and add it to
+`src/track/layouts/index.js`.
 
 ## Dev helpers
 
 - `?view=track&s=300` — static camera at 300 m along the track (also `view=auto`, `view=top`, `view=free`).
+- `?track=cyber` / `nh48` / `mahipalpur` — always race that track.
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
   random weather roll. `?dpr=1` — force the render resolution scale.
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.

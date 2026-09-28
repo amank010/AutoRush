@@ -10,46 +10,100 @@ import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
 import { buildMetro } from './metro.js';
 import { buildTemples } from './temples.js';
 import { buildBuildings } from './buildings.js';
+import { buildLandmarks } from './landmarks.js';
 import { buildVegetation } from './vegetation.js';
+import { buildHighway } from './highway.js';
+import { Clearance } from './clearance.js';
 import { setAutoSelfLight } from '../vehicles/autoModel.js';
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 
 /**
- * Owns everything static in the city plus the lighting rig.
- * Built step by step so the loading bar can advance.
+ * Owns everything static in the city plus the lighting rig. Shared pieces
+ * (materials, sky, lights, sign atlas, ground) are built once by init();
+ * the track-specific city goes into its own group via buildTrack(), which
+ * disposes the previous track's city first, so races can switch tracks.
  */
 export class World {
-  constructor(scene, track) {
+  constructor(scene) {
     this.scene = scene;
-    this.track = track;
-    this.animated = []; // objects with update(dt, t, camera)
+    this.track = null;
+    this.animated = []; // track objects with update(dt, t, camera)
     this.time = 0;
     this.raining = false;
     this.lightning = 0; // 0..1 flash level, read by the game for PostFX
     this.onThunder = null; // (delaySeconds, strength) => void
     this.lightningTimer = 6;
+    this.content = null;
   }
 
-  async build(onProgress = () => {}) {
-    const { scene, track } = this;
-    this.occ = new Occupancy();
-    const add = (o) => o && scene.add(o);
+  /** Shared resources, built once per page load. */
+  async init(onProgress = () => {}) {
     const steps = [
       ['Painting textures', () => (this.mats = createMaterials())],
       ['Lighting the sky', () => this._buildSkyAndLights()],
       ['Printing signboards', () => this._buildSigns()],
+      ['Laying the ground', () => this._buildGround()],
+    ];
+    await this._run(steps, onProgress);
+    // materials that outlive a track (never disposed with a city)
+    this.shared = new Set();
+    for (const m of [...Object.values(this.mats), ...Object.values(this.signMats)]) if (m?.isMaterial) this.shared.add(m);
+  }
+
+  /** Build the city around a track, replacing whatever was there. */
+  async buildTrack(track, onProgress = () => {}) {
+    this.disposeTrack();
+    this.track = track;
+    this.occ = new Occupancy();
+    this.clear = new Clearance(); // what is built overhead, for tall props
+    this.animated = [];
+    this.treeRequests = [];
+    this.diyas = [];
+    this.landmarks = [];
+    this.brandPlacements = [];
+    this.metroPath = null;
+    this.glowMaterials = [];
+    this.chevronMat = null;
+    this.noPier = null;
+    this.highwayY = null;
+    const content = (this.content = new THREE.Group());
+    content.name = 'city:' + track.layout.id;
+    this.scene.add(content);
+    const add = (o) => o && content.add(o);
+    const L = track.layout;
+    const steps = [
       ['Laying the roads', () => {
-        this._buildGround();
         add(buildRoad(track, this.mats, this.occ));
+        this.clear.markTrack(track);
       }],
-      ['Pouring the flyover', () => add(buildPropsPhase1(this))],
-      ['Running the metro', () => add(buildMetro(this))],
+      ['Paving the expressway', () => add(buildHighway(this))],
+      ['Pouring the flyovers', () => add(buildPropsPhase1(this))],
+      ['Running the metro', () => L.metro && add(buildMetro(this))],
       ['Blessing the temples', () => add(buildTemples(this))],
-      ['Building Cyber City', () => add(buildBuildings(this))],
+      ['Raising the landmarks', () => add(buildLandmarks(this))],
+      ['Building ' + L.short, () => add(buildBuildings(this))],
       ['Planting neem trees', () => add(buildVegetation(this))],
       ['Switching on streetlights', () => add(buildPropsPhase2(this))],
     ];
+    await this._run(steps, onProgress);
+    if (this.presetName) this.applyPreset(this.presetName);
+  }
+
+  /** Free the current city's GPU buffers (shared materials are kept). */
+  disposeTrack() {
+    if (!this.content) return;
+    this.content.traverse((o) => {
+      o.geometry?.dispose();
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) if (!this.shared.has(m)) m.dispose();
+    });
+    this.scene.remove(this.content);
+    this.content = null;
+    this.animated = [];
+  }
+
+  async _run(steps, onProgress) {
     const timings = [];
     for (let i = 0; i < steps.length; i++) {
       onProgress(i / steps.length, steps[i][0]);
@@ -70,6 +124,8 @@ export class World {
       neon: new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.45, color: new THREE.Color(2, 2, 2) }),
       board: new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1, 1, 1) }),
       toon: new THREE.MeshToonMaterial({ map: tex, gradientMap: RAMP_SOFT }),
+      // lit lettering with no board behind it (cut out by alpha)
+      cut: new THREE.MeshToonMaterial({ map: tex, gradientMap: RAMP_SOFT, alphaTest: 0.5 }),
     };
   }
 

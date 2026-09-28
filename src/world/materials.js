@@ -90,8 +90,11 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1 } 
         bw /= (bw.x + bw.y + bw.z);
         vec3 bp = vWPos * 0.14;
         float brush = texture2D(uBrush, bp.zy).r * bw.x + texture2D(uBrush, bp.xz).r * bw.y + texture2D(uBrush, bp.xy).r * bw.z;
-        float fine = texture2D(uBrush, bp.xz * 3.1 + bp.y * 1.7).r;
-        diffuseColor.rgb *= 1.0 + clamp((brush - 0.5) * 0.7 + (fine - 0.5) * 0.25, -0.3, 0.3) * uPaint;
+        // fine grain in the surface's own plane, slightly blurred so it
+        // reads as paint texture rather than long grain lines
+        vec2 fp = bw.y > 0.5 ? bp.xz : (bw.x > bw.z ? bp.zy : bp.xy);
+        float fine = texture2D(uBrush, fp * 2.9 + 0.37, 1.0).r;
+        diffuseColor.rgb *= 1.0 + clamp((brush - 0.5) * 0.7 + (fine - 0.5) * 0.2, -0.3, 0.3) * uPaint;
         // painters shift hue as well as value: warm and cool strokes
         float hueN = texture2D(uBrush, bp.zx * 0.37 + bp.y * 0.21 + 0.5).r;
         vec3 tint = mix(vec3(1.07, 0.98, 0.9), vec3(0.9, 0.97, 1.09), smoothstep(0.35, 0.65, hueN));
@@ -99,8 +102,10 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1 } 
         float vert = 1.0 - smoothstep(0.35, 0.7, abs(wn.y));
         // grime at the foot of walls, and rain stains running down them
         float g0 = (1.0 - smoothstep(0.0, 2.6, vWPos.y + (brush - 0.5) * 1.6)) * vert;
-        float streak = texture2D(uBrush, vec2((vWPos.x + vWPos.z) * 0.35, vWPos.y * 0.012)).r;
-        float stains = smoothstep(0.52, 0.72, streak) * vert * 0.35;
+        // rain stains: broad soft washes running down the walls (a blurred
+        // mip keeps them from turning into thin plank-like lines)
+        float streak = texture2D(uBrush, vec2((vWPos.x + vWPos.z) * 0.08, vWPos.y * 0.01), 2.5).r;
+        float stains = smoothstep(0.5, 0.66, streak) * vert * 0.26;
         diffuseColor.rgb *= 1.0 - (g0 * 0.32 + stains) * uGrime;
         // monsoon: everything a little darker, flat ground much darker
         float flatG = smoothstep(0.55, 0.9, wn.y);
@@ -178,6 +183,7 @@ export function createMaterials() {
     glowSprite: new THREE.SpriteMaterial({ map: tex.glow, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
     lightPool: new THREE.MeshBasicMaterial({
       map: tex.blob,
+      vertexColors: true, // pools fade to black where there is nothing to light
       color: new THREE.Color(1, 0.72, 0.4),
       transparent: true,
       opacity: 0.35,

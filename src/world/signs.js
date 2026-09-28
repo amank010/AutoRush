@@ -93,6 +93,27 @@ export function addSignQuad(builder, item, cx, cy, cz, w, h, ry, color = null, b
   }
 }
 
+/**
+ * A sign bent along a curve (round towers, curved flyover fascias). pts are
+ * the sign's centre line from the viewer's left to right, each {x, y, z}
+ * with y the centre height there; the atlas item is spread along it by
+ * arc length, h is the sign's height.
+ */
+export function addCurvedSign(builder, item, pts, h, color = null) {
+  const [u0, v0, u1, v1] = item.uv;
+  const c = color || new THREE.Color(1, 1, 1);
+  const cum = [0];
+  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z));
+  const L = cum[cum.length - 1] || 1;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const a = pts[k];
+    const b = pts[k + 1];
+    const ua = u0 + ((u1 - u0) * cum[k]) / L;
+    const ub = u0 + ((u1 - u0) * cum[k + 1]) / L;
+    builder.quad([a.x, a.y - h / 2, a.z], [b.x, b.y - h / 2, b.z], [b.x, b.y + h / 2, b.z], [a.x, a.y + h / 2, a.z], [ua, v0, ub, v0, ub, v1, ua, v1], c);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------
@@ -165,6 +186,26 @@ function boardText(lines, { bg = '#1d4fa8', fg = '#ffffff', border = '#ffffff', 
 function arrowGlyph(ctx, x, y, s, dir) {
   ctx.save();
   ctx.translate(x, y);
+  if (dir === 'uturn') {
+    // up the right, over the top, back down the left with a head
+    ctx.lineWidth = s * 0.42;
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.beginPath();
+    ctx.moveTo(s * 0.45, s);
+    ctx.lineTo(s * 0.45, -s * 0.2);
+    ctx.arc(0, -s * 0.2, s * 0.45, 0, Math.PI, true);
+    ctx.lineTo(-s * 0.45, s * 0.35);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.45, s);
+    ctx.lineTo(-s * 0.9, s * 0.3);
+    ctx.lineTo(0, s * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
   ctx.rotate({ up: 0, right: Math.PI / 2, left: -Math.PI / 2, upright: Math.PI / 4, upleft: -Math.PI / 4 }[dir] || 0);
   ctx.beginPath();
   ctx.moveTo(0, -s);
@@ -410,6 +451,30 @@ export const ROAD_SIGNS = {
     { dir: 'up', en: 'Cyber City Flyover', hi: 'साइबर सिटी फ्लाईओवर' },
     { dir: 'upleft', en: 'Udyog Vihar', hi: 'उद्योग विहार' },
   ],
+  rs_uturn: [
+    { dir: 'uturn', en: 'U-Turn Flyover', hi: 'यू-टर्न फ्लाईओवर' },
+    { dir: 'up', en: 'Rajokri', hi: 'रजोकरी' },
+  ],
+  rs_mahipalpur: [
+    { dir: 'left', en: 'Mahipalpur', hi: 'महिपालपुर' },
+    { dir: 'up', en: 'Vasant Kunj', hi: 'वसंत कुंज' },
+  ],
+};
+
+// green national-highway signs for the NH-48 tracks
+export const NH_SIGNS = {
+  rs_airport: [
+    { dir: 'up', en: 'IGI Airport', hi: 'हवाई अड्डा' },
+    { dir: 'upleft', en: 'Delhi', hi: 'दिल्ली' },
+  ],
+  rs_gurugram: [
+    { dir: 'up', en: 'Gurugram', hi: 'गुरुग्राम' },
+    { dir: 'upright', en: 'Cyber City', hi: 'साइबर सिटी' },
+  ],
+  rs_jaipur: [
+    { dir: 'up', en: 'Jaipur', hi: 'जयपुर' },
+    { dir: 'upleft', en: 'Manesar', hi: 'मानेसर' },
+  ],
 };
 
 export const NH_SIGN = [
@@ -425,12 +490,47 @@ export const SLOGANS = [
 ];
 
 /** Register every sign the city uses. */
+/** DLF wordmark on a white panel (tower crowns and pillars). */
+function dlfLogo(ctx, w, h) {
+  ctx.fillStyle = '#f7f5f0';
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const s = fitFont(ctx, 'DLF', w * 0.62, h * 0.62, 900, SANS);
+  ctx.font = `900 ${s}px ${SANS}`;
+  ctx.fillStyle = '#1d2d5c';
+  ctx.fillText('DLF', w * 0.46, h * 0.52);
+  // small red wedge after the letters, like the brand mark
+  const x = w * 0.46 + ctx.measureText('DLF').width / 2 + w * 0.03;
+  ctx.fillStyle = '#d32330';
+  ctx.beginPath();
+  ctx.moveTo(x, h * 0.72);
+  ctx.lineTo(x + h * 0.26, h * 0.72);
+  ctx.lineTo(x + h * 0.13, h * 0.34);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/** Brushed-steel lowercase lettering, cut out (drawn on transparent). */
+function weworkLetters(ctx, w, h) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const s = fitFont(ctx, 'wework', w * 0.9, h * 0.8, 800, SANS);
+  ctx.font = `800 ${s}px ${SANS}`;
+  const g = ctx.createLinearGradient(0, h * 0.2, 0, h * 0.8);
+  g.addColorStop(0, '#6c7078');
+  g.addColorStop(1, '#3a3d44');
+  ctx.fillStyle = g;
+  ctx.fillText('wework', w / 2, h * 0.5);
+}
+
 export function registerSigns(atlas) {
   for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
   for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
   SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
   for (const [key, rows] of Object.entries(ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
   atlas.add('rs_nh48', 640, 320, directionSign(NH_SIGN, '#0f7a3c'));
+  for (const [key, rows] of Object.entries(NH_SIGNS)) atlas.add(key, 640, 320, directionSign(rows, '#0f7a3c'));
   for (const s of SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
   atlas.add('speed40', 256, 256, speedLimit(40));
   atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
@@ -442,6 +542,9 @@ export function registerSigns(atlas) {
   atlas.add('temple_sheetla', 768, 176, boardText(['श्री शीतला माता मंदिर', { text: 'SHRI SHEETLA MATA MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
   atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
   atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
+  atlas.add('dlf_logo', 512, 224, dlfLogo);
+  atlas.add('wework', 1024, 240, weworkLetters);
+  atlas.add('toll_name', 1536, 176, boardText([{ text: 'KHERKI DAULA TOLL PLAZA  •  NH-48', scale: 0.62 }, { text: 'खेड़की दौला टोल प्लाज़ा', scale: 0.7 }], { bg: '#1d7a44', fg: '#ffffff', border: '#ffffff', radius: 8 }));
   atlas.add('banner_start', 1536, 200, (ctx, w, h) => {
     const sq = h / 4;
     for (let i = 0; i < w / sq; i++) {
@@ -467,6 +570,8 @@ export function registerSigns(atlas) {
     ctx.fillText('GURUGRAM GRAND PRIX', w / 2, h * 0.54);
   });
   atlas.add('banner_flyover', 1536, 200, neonText('CYBER CITY FLYOVER', { color: '#7ff3ff', weight: 900 }));
+  atlas.add('banner_uturn', 1536, 200, neonText('RAJOKRI U-TURN FLYOVER', { color: '#7ff3ff', weight: 900 }));
+  atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
   atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
 
   // Billboards (fictional ads)

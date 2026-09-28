@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
-import { addSignQuad, BRANDS, MALLS, SHOPS } from './signs.js';
+import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 
 const C = (h) => new THREE.Color(h);
@@ -33,13 +33,34 @@ export function buildBuildings(world) {
   const L2W = (x, z, ry, lx, lz) => [x + lx * Math.cos(ry) + lz * Math.sin(ry), z - lx * Math.sin(ry) + lz * Math.cos(ry)];
 
   world.brandPlacements = [];
-  function brandSign(key, x, y, z, ry, maxW, faceOffset) {
+  /**
+   * Lit company lettering, top edge at height y, faceOffset in front of
+   * (x, z) along ry. With wrap, it bends round a cylinder of radius
+   * faceOffset centred on (x, z) instead of standing flat.
+   */
+  function brandSign(key, x, y, z, ry, maxW, faceOffset, wrap = false) {
     const item = atlas.get(key);
     const w = Math.min(maxW, 30);
     const h = w / item.aspect;
-    const [px, pz] = [x + Math.sin(ry) * faceOffset, z + Math.cos(ry) * faceOffset];
-    world.brandPlacements.push({ key, x: Math.round(px), y: Math.round(y), z: Math.round(pz), w: Math.round(w) });
-    addSignQuad(cb.get(px, pz, 'signNeon'), item, px, y - h / 2, pz, w, h, ry);
+    const fx = Math.sin(ry);
+    const fz = Math.cos(ry);
+    const [px, pz] = [x + fx * faceOffset, z + fz * faceOffset];
+    world.brandPlacements.push({ key, x: Math.round(px), y: Math.round(y), z: Math.round(pz), w: Math.round(w), ry: +ry.toFixed(3), wrap });
+    if (!wrap) {
+      addSignQuad(cb.get(px, pz, 'signNeon'), item, px, y - h / 2, pz, w, h, ry);
+      return;
+    }
+    // viewer's right is (fz, -fx); sweep the arc from their left to right
+    const n = Math.max(6, Math.ceil(w / 2));
+    const half = w / 2 / faceOffset;
+    const pts = [];
+    for (let k = 0; k <= n; k++) {
+      const a = -half + (2 * half * k) / n;
+      const dx = fx * Math.cos(a) + fz * Math.sin(a);
+      const dz = fz * Math.cos(a) - fx * Math.sin(a);
+      pts.push({ x: x + dx * faceOffset, y: y - h / 2, z: z + dz * faceOffset });
+    }
+    addCurvedSign(cb.get(px, pz, 'signNeon'), item, pts, h);
   }
 
   function nextBrand() {
@@ -77,13 +98,18 @@ export function buildBuildings(world) {
     cb.get(lx, lz, 'emissive').box(lx, podH * 0.28, lz, w * 0.6, podH * 0.3, 0.1, ry, C('#ffd9a0').multiplyScalar(0.75));
     const tw = w - 2;
     const td = d - 2;
-    let top = h;
+    // brand signs go on the part of the tower that reaches the top, below
+    // the roof line all the way across (never floating above a low corner)
+    const signs = { hw: tw / 2, hd: td / 2, roofL: h, roofR: h };
     if (variant < 0.18) {
-      // DLF-Gateway-like slanted crown
+      // DLF-Gateway-like slanted crown (a glazed slope)
       const slant = range(8, 16);
       const flip = rnd() < 0.5 ? -1 : 1;
-      cb.get(x, z, 'glass').slantBox(x, podH, z, tw, td, flip > 0 ? h - podH - slant : h - podH, flip > 0 ? h - podH : h - podH - slant, ry, tint, tile, off, C('#dfe6ee'));
-      top = h - slant * 0.5;
+      const hL = flip > 0 ? h - slant : h;
+      const hR = flip > 0 ? h : h - slant;
+      cb.get(x, z, 'glass').slantBox(x, podH, z, tw, td, hL - podH, hR - podH, ry, tint, tile, off, tint.clone().lerp(C('#ffffff'), 0.2));
+      signs.roofL = hL;
+      signs.roofR = hR;
     } else if (variant < 0.32) {
       // stepped tower
       const h1 = podH + (h - podH) * 0.6;
@@ -91,6 +117,8 @@ export function buildBuildings(world) {
       cb.get(x, z, 'glass').box(x, (h1 + h) / 2, z, tw * 0.7, h - h1, td * 0.75, ry, tint, { faces: '+x-x+z-z', tile, uvOff: off });
       cb.get(x, z, 'plain').box(x, h1 + 0.2, z, tw, 0.4, td, ry, C('#dfe6ee'), { faces: '+y+x-x+z-z' });
       cb.get(x, z, 'plain').box(x, h + 0.3, z, tw * 0.7, 0.6, td * 0.75, ry, C('#dfe6ee'), { faces: '+y+x-x+z-z' });
+      signs.hw = tw * 0.35;
+      signs.hd = td * 0.375;
     } else if (variant < 0.42 && Math.min(w, d) > 22) {
       // cylindrical tower (DLF Infinity style) on the podium
       const r = Math.min(tw, td) / 2;
@@ -104,7 +132,7 @@ export function buildBuildings(world) {
       if (brand) {
         // sign on the side facing oncoming racers
         const face = ry + (incomingSide > 0 ? Math.PI / 2 : -Math.PI / 2);
-        brandSign(brand, x, h - 2, z, face, r * 1.5, r + 0.6);
+        brandSign(brand, x, h - 2, z, face, r * 1.5, r * 1.03 + 0.15, true);
       }
       return;
     } else {
@@ -123,13 +151,23 @@ export function buildBuildings(world) {
       }
     }
     if (brand) {
-      const side = incomingSide > 0 ? tw / 2 : -tw / 2;
+      const { hw, hd, roofL, roofR } = signs;
+      const roofAt = (lx) => roofL + ((roofR - roofL) * (lx + hw)) / (2 * hw);
+      const side = incomingSide > 0 ? hw : -hw;
       const [sx, sz] = L2W(x, z, ry, side, 0);
       const face = ry + (incomingSide > 0 ? Math.PI / 2 : -Math.PI / 2);
-      brandSign(brand, sx, top - 2.5, sz, face, td * 0.9, 0.35);
-      // same brand on the crown, facing the road
-      const [fx, fz] = L2W(x, z, ry, 0, td / 2);
-      brandSign(brand, fx, top - 2.5, fz, ry, tw * 0.85, 0.35);
+      brandSign(brand, sx, roofAt(side) - 2.5, sz, face, hd * 1.8, 0.35);
+      // same brand on the crown, facing the road: centred toward the high
+      // side of a slanted roof, and narrowed until it clears the podium
+      const aspect = atlas.get(brand).aspect;
+      const cx0 = roofR > roofL ? hw * 0.35 : roofR < roofL ? -hw * 0.35 : 0;
+      let fw = Math.min(hw * 1.7, 2 * (hw - Math.abs(cx0)) * 0.95, 30);
+      const topAt = (w) => Math.min(roofAt(cx0 - w / 2), roofAt(cx0 + w / 2)) - 2.5;
+      while (fw > 6 && topAt(fw) - fw / aspect < podH + 1) fw *= 0.85;
+      if (topAt(fw) - fw / aspect >= podH + 1) {
+        const [fx, fz] = L2W(x, z, ry, cx0, hd);
+        brandSign(brand, fx, topAt(fw), fz, ry, fw, 0.35);
+      }
     }
   }
 
@@ -214,8 +252,7 @@ export function buildBuildings(world) {
 
   // ------------------------------------------------------- roadside rows
   const fr = {};
-  function roadsideRow(zoneName, side, opts) {
-    const zone = track.zones.find((z) => z.name === zoneName);
+  function roadsideRow(zone, side, opts) {
     let len = zone.s1 - zone.s0;
     if (len < 0) len += track.length;
     let s = opts.startPad || 0;
@@ -301,26 +338,103 @@ export function buildBuildings(world) {
     return golfSpec(r);
   };
 
+  // NH-48: car showrooms, hotels and warehouses set well back behind trees
+  const expresswaySpec = (r) => {
+    const t = r();
+    if (t < 0.3) {
+      const w = 40 + r() * 22;
+      const d = 26 + r() * 10;
+      const h = 12 + r() * 6;
+      return { w, d, build: (x, z, ry) => mall(x, z, ry, w, d, h) };
+    }
+    if (t < 0.55) {
+      const w = 26 + r() * 16;
+      const d = 20 + r() * 12;
+      const h = 9 + r() * 8;
+      return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+    }
+    if (t < 0.85) {
+      const w = 24 + r() * 12;
+      const d = 20 + r() * 10;
+      const h = 30 + r() * 40;
+      return { w, d, build: (x, z, ry, inc) => glassTower(x, z, ry, w, d, h, inc) };
+    }
+    return golfSpec(r);
+  };
+  // Aerocity: hotel towers along the boulevard
+  const aerocitySpec = (r) => {
+    if (r() < 0.25) {
+      const w = 22 + r() * 10;
+      const d = 18 + r() * 8;
+      const h = 14 + r() * 10;
+      return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+    }
+    const w = 26 + r() * 14;
+    const d = 20 + r() * 10;
+    const h = 28 + r() * 34;
+    return { w, d, build: (x, z, ry, inc) => glassTower(x, z, ry, w, d, h, inc) };
+  };
+  // beside an elevated highway: mostly trees, some sheds and a hotel or two
+  const highwayEdgeSpec = (r) => {
+    const t = r();
+    if (t < 0.45) return null;
+    if (t < 0.85) {
+      const w = 26 + r() * 20;
+      const d = 18 + r() * 10;
+      const h = 7 + r() * 7;
+      return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+    }
+    const w = 22 + r() * 8;
+    const d = 18 + r() * 8;
+    const h = 24 + r() * 20;
+    return { w, d, build: (x, z, ry, inc) => glassTower(x, z, ry, w, d, h, inc) };
+  };
+  // the green belt: the odd farmhouse wall among the trees
+  const greenbeltSpec = (r) => {
+    if (r() < 0.7) return null;
+    const w = 14 + r() * 10;
+    const d = 12 + r() * 8;
+    const h = 5 + r() * 5;
+    return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+  };
+
   // reserve landmark spots before the rows so rows flow around them
   if (world.reserved) for (const rsv of world.reserved) occ.markRect(rsv.x, rsv.z, rsv.w, rsv.d, rsv.ry, 3);
 
-  for (const side of [-1, 1]) {
-    roadsideRow('cyber', side, { spec: cyberSpec, setback: 4, gap: (r) => 3 + r() * 6 });
-    roadsideRow('golf', side, { spec: golfSpec, setback: 4, gap: (r) => 4 + r() * 8 });
-    roadsideRow('mgroad', side, { spec: mgSpec, setback: 3, gap: (r) => 2 + r() * 6 });
-    roadsideRow('flyover', side, { spec: flyoverSpec, setback: 6, gap: (r) => 4 + r() * 10 });
-    roadsideRow('bazaar', side, { spec: bazaarSpec, setback: 0.3, gap: () => 0.2 });
+  // [zone kind, row options] in placement order (the order drives the city's
+  // random sequence, so new kinds only ever go after the ones before them)
+  const ROWS = [
+    ['cyber', { spec: cyberSpec, setback: 4, gap: (r) => 3 + r() * 6 }],
+    ['golf', { spec: golfSpec, setback: 4, gap: (r) => 4 + r() * 8 }],
+    ['mgroad', { spec: mgSpec, setback: 3, gap: (r) => 2 + r() * 6 }],
+    ['flyover', { spec: flyoverSpec, setback: 6, gap: (r) => 4 + r() * 10 }],
+    ['bazaar', { spec: bazaarSpec, setback: 0.3, gap: () => 0.2 }],
+    ['expressway', { spec: expresswaySpec, setback: 9, gap: (r) => 10 + r() * 22 }],
+    ['aerocity', { spec: aerocitySpec, setback: 7, gap: (r) => 6 + r() * 12 }],
+    ['greenbelt', { spec: greenbeltSpec, setback: 10, gap: (r) => 10 + r() * 20 }],
+    ['highwayEdge', { spec: highwayEdgeSpec, setback: 14, gap: (r) => 8 + r() * 18 }],
     // second row behind the first for depth
-    roadsideRow('cyber', side, { spec: cyberSpec, setback: 44, gap: (r) => 6 + r() * 10 });
-    roadsideRow('golf', side, { spec: golfSpec, setback: 40, gap: (r) => 6 + r() * 10 });
-    roadsideRow('bazaar', side, { spec: bazaarSpec, setback: 16, gap: () => 1.5 });
+    ['cyber', { spec: cyberSpec, setback: 44, gap: (r) => 6 + r() * 10 }],
+    ['golf', { spec: golfSpec, setback: 40, gap: (r) => 6 + r() * 10 }],
+    ['bazaar', { spec: bazaarSpec, setback: 16, gap: () => 1.5 }],
+    ['expressway', { spec: expresswaySpec, setback: 60, gap: (r) => 14 + r() * 26 }],
+    ['aerocity', { spec: aerocitySpec, setback: 46, gap: (r) => 8 + r() * 14 }],
+  ];
+  for (const side of [-1, 1]) {
+    for (const [kind, opts] of ROWS) {
+      for (const zone of track.zones) if ((zone.kind || zone.name) === kind) roadsideRow(zone, side, opts);
+    }
   }
 
   // ----------------------------------------------------- background fill
-  const bb = { minX: -620, maxX: 700, minZ: -560, maxZ: 660 };
+  const bb = track.layout.cityBounds;
+  const fill = track.layout.cityFill || {};
+  const empty = 1 - (fill.density ?? 0.75); // share of plots left open (parks, fields)
+  const towerMix = fill.towers ?? 0.35; // residential towers
+  const glassMix = towerMix + (fill.glass ?? 0.25); // glass offices; the rest low-rise
   for (let gz = bb.minZ; gz < bb.maxZ; gz += 34) {
     for (let gx = bb.minX; gx < bb.maxX; gx += 34) {
-      if (rnd() < 0.25) continue;
+      if (rnd() < empty) continue;
       const x = gx + range(-6, 6);
       const z = gz + range(-6, 6);
       // find which neighbourhood we're in (nearest track sample)
@@ -329,11 +443,15 @@ export function buildBuildings(world) {
       const ry = (Math.floor(rnd() * 4) * Math.PI) / 2 + range(-0.05, 0.05);
       if (!occ.rectFree(x, z, w, d, ry, 2)) continue;
       const nearest = track._globalNearest(x, z);
-      const zone = track.zones[track.zoneIndex[nearest]].name;
+      const zn = track.zones[track.zoneIndex[nearest]];
+      const zone = zn.kind || zn.name;
       const t = rnd();
+      // the green belt stays mostly trees; the highway edge mostly low
+      if ((zone === 'greenbelt' || zone === 'highwayEdge') && t < 0.8) continue;
+      if ((zone === 'expressway' || zone === 'uturn') && t < 0.3) continue;
       if (zone === 'bazaar' && t < 0.7) lowrise(x, z, ry, w * 0.7, d * 0.7, 6 + rnd() * 9);
-      else if (t < 0.35) residentialTower(x, z, ry, w, d, 30 + rnd() * 50);
-      else if (t < 0.6) glassTower(x, z, ry, w + 6, d + 6, 30 + rnd() * 60, 1, rnd() < 0.3);
+      else if (t < towerMix) residentialTower(x, z, ry, w, d, 30 + rnd() * 50);
+      else if (t < glassMix) glassTower(x, z, ry, w + 6, d + 6, 30 + rnd() * 60, 1, rnd() < 0.3);
       else lowrise(x, z, ry, w, d, 8 + rnd() * 18);
       occ.markRect(x, z, w + 2, d + 2, ry, 3);
     }

@@ -73,6 +73,11 @@ const compositeFrag = /* glsl */ `
   uniform vec2 focus;
   uniform float wet;
   uniform float lightning;
+  uniform mat4 proj;
+  uniform mat4 invProj;
+  uniform mat4 viewMat;
+  uniform mat4 camWorld;
+  uniform sampler2D tNoise;
   varying vec2 vUv;
 
   float invZ(float d) {
@@ -81,6 +86,107 @@ const compositeFrag = /* glsl */ `
   }
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+
+  vec3 viewPos(vec2 uv, float d) {
+    vec4 v = invProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    return v.xyz / v.w;
+  }
+
+  vec2 toUv(vec3 v) {
+    vec4 c = proj * vec4(v, 1.0);
+    return c.xy / c.w * 0.5 + 0.5;
+  }
+
+  bool onScreen(vec2 p) { return p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0; }
+
+  /**
+   * Wet ground is a rippled horizontal mirror. Trace the mirrored view ray
+   * through the depth buffer so every light reflects below the spot where it
+   * stands (not straight down the screen), then stretch the glow toward the
+   * viewer the way lights streak on real wet asphalt.
+   */
+  vec3 wetReflection(vec2 uv, float d0, float mask) {
+    vec3 P = viewPos(uv, d0);
+    vec3 Pw = (camWorld * vec4(P, 1.0)).xyz;
+    // rain-rippled water film: wobble the mirror normal, anchored in the world
+    // (coarse mips blur the brush strokes into soft swells; explicit LOD
+    // because this runs in a branch, where derivatives are undefined)
+    vec2 np = Pw.xz * 0.16 + vec2(time * 0.04, time * 0.07);
+    vec2 rip = vec2(textureLod(tNoise, np, 3.0).r, textureLod(tNoise, np.yx * 1.3 + 0.37, 3.0).r) - 0.5;
+    rip += (vec2(textureLod(tNoise, np * 3.1 - time * 0.05, 2.0).r, textureLod(tNoise, np.yx * 2.7 + 0.61, 2.0).r) - 0.5) * 0.5;
+    vec3 nW = normalize(vec3(rip.x * 0.07, 1.0, rip.y * 0.035));
+    vec3 N = normalize(mat3(viewMat) * nW);
+    vec3 V = normalize(P);
+    vec3 R = reflect(V, N);
+    if (dot(R, N) < 0.02) return vec3(0.0);
+
+    float jit = hash(uv * resolution + fract(time) * 7.0);
+    float dist0 = -P.z;
+    float stepLen = 0.35 + dist0 * 0.012;
+    float t = stepLen * (0.5 + jit);
+    float tPrev = 0.0;
+    vec2 hit = vec2(-1.0);
+    bool sky = false;
+    for (int i = 0; i < 28; i++) {
+      vec3 Q = P + R * t;
+      if (-Q.z < cameraNear) break;
+      vec2 s = toUv(Q);
+      if (!onScreen(s)) break;
+      float sd = texture2D(tDepth, s).x;
+      if (sd >= 0.99999) {
+        // ray reached open sky: reflect it (skyline silhouettes included)
+        if (i > 1) { hit = s; sky = true; }
+        break;
+      }
+      float diff = -Q.z - 1.0 / invZ(sd);
+      if (diff > 0.0 && diff < 0.6 + stepLen * 2.0) {
+        // refine between the last miss and this hit
+        float a = tPrev, b = t;
+        for (int k = 0; k < 5; k++) {
+          float m = 0.5 * (a + b);
+          vec3 Qm = P + R * m;
+          vec2 sm = toUv(Qm);
+          if (-Qm.z - 1.0 / invZ(texture2D(tDepth, sm).x) > 0.0) b = m;
+          else a = m;
+        }
+        hit = toUv(P + R * b);
+        break;
+      }
+      tPrev = t;
+      t += stepLen;
+      stepLen *= 1.2;
+    }
+    if (hit.x < 0.0) return vec3(0.0);
+
+    // Fresnel: grazing wet asphalt is nearly a mirror, looking down it is not
+    float cosV = clamp(dot(-V, N), 0.0, 1.0);
+    float F = 0.05 + 0.95 * pow(1.0 - cosV, 5.0);
+    // fade reflections that come from the edges of the frame
+    float edge = smoothstep(0.0, 0.06, hit.x) * smoothstep(1.0, 0.94, hit.x) * smoothstep(1.0, 0.9, hit.y);
+
+    // screen direction of "world up" at this pixel: sampling above the hit
+    // stretches the reflection toward the viewer
+    vec2 upDir = toUv(P + normalize(mat3(viewMat) * vec3(0.0, 1.0, 0.0)) * 0.5) - uv;
+    upDir = normalize(vec2(upDir.x * resolution.x / resolution.y, upDir.y));
+    upDir.x *= resolution.y / resolution.x;
+    float streak = 0.1 * clamp(9.0 / dist0, 0.35, 1.0);
+
+    vec3 mirror = texture2D(tScene, hit).rgb * 0.5;
+    mirror += texture2D(tScene, hit + upDir * streak * 0.08).rgb * 0.3;
+    mirror += texture2D(tScene, hit + upDir * streak * 0.18).rgb * 0.2;
+    vec3 glow = vec3(0.0);
+    float wsum = 0.0;
+    for (int k = 0; k < 7; k++) {
+      float f = float(k) / 6.0;
+      float o = mix(-0.12, 1.0, f) * streak;
+      float w = 1.0 - f * 0.75;
+      glow += texture2D(tBloom, hit + upDir * o).rgb * w;
+      wsum += w;
+    }
+    glow /= wsum;
+    vec3 refl = mirror * F * (sky ? 0.3 : 0.7) + glow * (0.35 + 1.4 * F);
+    return refl * edge * mask;
+  }
 
   vec3 aces(vec3 x) {
     const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
@@ -134,23 +240,10 @@ const compositeFrag = /* glsl */ `
       col *= 1.0 - e * outlineStrength;
     }
 
-    // ---- wet road: lights smear into long vertical reflections. Wet ground
-    // writes (1 - wetness) to alpha; everything else writes 1.
+    // ---- wet road: mirror reflections traced through the depth buffer. Wet
+    // ground writes (1 - wetness) to alpha; everything else writes 1.
     float wetMask = (1.0 - texture2D(tScene, uv).a) * wet;
-    if (wetMask > 0.003) {
-      vec3 refl = vec3(0.0);
-      float ws = 0.0;
-      float jit = hash(uv * resolution);
-      for (int i = 0; i < 16; i++) {
-        float t = (float(i) + jit) / 16.0;
-        vec2 suv = uv + vec2((hash(uv * 400.0 + t) - 0.5) * 0.004, 0.008 + t * t * 0.42);
-        if (suv.y > 0.998) break;
-        float w = 1.0 - t * 0.8;
-        refl += texture2D(tBloom, suv).rgb * w;
-        ws += w;
-      }
-      col += refl / max(ws, 0.001) * wetMask * 2.2;
-    }
+    if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask);
 
     // ---- bloom + exposure + tone map
     col += texture2D(tBloom, uv).rgb * bloomStrength;
@@ -276,6 +369,11 @@ export class PostFX {
         focus: { value: new THREE.Vector2(0.5, 0.55) },
         wet: { value: 0 },
         lightning: { value: 0 },
+        proj: { value: new THREE.Matrix4() },
+        invProj: { value: new THREE.Matrix4() },
+        viewMat: { value: new THREE.Matrix4() },
+        camWorld: { value: new THREE.Matrix4() },
+        tNoise: { value: null },
       },
       vertexShader: quadVert,
       fragmentShader: compositeFrag,
@@ -284,6 +382,7 @@ export class PostFX {
     });
     this.quad = new FullScreenQuad(this.downMat);
     this.time = 0;
+    this.noiseTexture = null; // tiling greyscale noise for the wet-road ripples
   }
 
   setSize(w, h, pixelRatio) {
@@ -362,6 +461,11 @@ export class PostFX {
     cu.flash.value = p.flash;
     cu.wet.value = p.wet;
     cu.lightning.value = p.lightning;
+    cu.proj.value.copy(camera.projectionMatrix);
+    cu.invProj.value.copy(camera.projectionMatrixInverse);
+    cu.viewMat.value.copy(camera.matrixWorldInverse);
+    cu.camWorld.value.copy(camera.matrixWorld);
+    cu.tNoise.value = this.noiseTexture;
     cu.focus.value.copy(p.focus);
     cu.time.value = this.time;
     q.material = this.compMat;

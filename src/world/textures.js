@@ -113,12 +113,43 @@ export function roadTexture({ lanes = true, worn = false, seed = 1 } = {}) {
     }
   }
 
-  // repaired patches & cracks
+  // repaired patches: roughly cut, painted with soft brushed edges
   for (let i = 0; i < (worn ? 9 : 4); i++) {
-    ctx.fillStyle = `rgba(${worn ? '35,34,40' : '28,30,40'},${0.35 + rnd() * 0.3})`;
     const pw = 30 + rnd() * 90;
     const ph = 30 + rnd() * 140;
-    ctx.fillRect(rnd() * (W - pw), rnd() * (H - ph), pw, ph);
+    const cx = pw / 2 + rnd() * (W - pw);
+    const cy = ph / 2 + rnd() * (H - ph);
+    const outline = () => {
+      ctx.beginPath();
+      const n = 12;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + rnd() * 0.2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        // squarish (cut) shape with wobbly edges
+        const px = Math.sign(ca) * Math.pow(Math.abs(ca), 0.5) * (pw / 2) * (0.88 + rnd() * 0.18);
+        const py = Math.sign(sa) * Math.pow(Math.abs(sa), 0.5) * (ph / 2) * (0.88 + rnd() * 0.18);
+        if (k === 0) ctx.moveTo(cx + px, cy + py);
+        else ctx.lineTo(cx + px, cy + py);
+      }
+      ctx.closePath();
+    };
+    const tone = worn ? '35,34,40' : '28,30,40';
+    ctx.lineJoin = 'round';
+    outline();
+    ctx.fillStyle = `rgba(${tone},${0.16 + rnd() * 0.12})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${tone},0.14)`;
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    // a slightly lighter sealed seam round the edge
+    ctx.strokeStyle = 'rgba(120,120,140,0.12)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.save();
+    outline();
+    ctx.clip();
+    strokes(ctx, W, H, rnd, [`rgba(${tone},0.12)`, 'rgba(110,110,130,0.06)'], 40, 22, 6, Math.PI / 2, 0.4);
+    ctx.restore();
   }
   ctx.strokeStyle = 'rgba(15,15,20,0.5)';
   ctx.lineWidth = 1.5;

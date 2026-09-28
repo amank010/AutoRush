@@ -46,6 +46,12 @@ export class HUD {
     this.root.classList.toggle('hidden', !on);
   }
 
+  /** Point the HUD at another track (redraws the minimap). */
+  setTrack(track) {
+    this.track = track;
+    this._buildMinimap();
+  }
+
   setupRace(vehicles, player, laps) {
     this.vehicles = vehicles;
     this.player = player;
@@ -169,10 +175,16 @@ export class HUD {
     const S = c.width;
     this.mapDpr = dpr;
     const pad = 16 * dpr;
-    const scale = (S - pad * 2) / Math.max(maxX - minX, maxZ - minZ);
-    const ox = pad + (S - pad * 2 - (maxX - minX) * scale) / 2;
-    const oz = pad + (S - pad * 2 - (maxZ - minZ) * scale) / 2;
-    this.map = { toX: (x) => ox + (x - minX) * scale, toY: (z) => oz + (z - minZ) * scale };
+    // a long thin track (NH-48's two parallel roads) is stretched across so
+    // its sides stay apart on the map
+    const w = maxX - minX, h = maxZ - minZ;
+    const MAX_ASPECT = 2.2;
+    const kx = h > w * MAX_ASPECT ? h / (w * MAX_ASPECT) : 1;
+    const kz = w > h * MAX_ASPECT ? w / (h * MAX_ASPECT) : 1;
+    const scale = (S - pad * 2) / Math.max(w * kx, h * kz);
+    const ox = pad + (S - pad * 2 - w * kx * scale) / 2;
+    const oz = pad + (S - pad * 2 - h * kz * scale) / 2;
+    this.map = { toX: (x) => ox + (x - minX) * kx * scale, toY: (z) => oz + (z - minZ) * kz * scale, kx, kz };
     const base = document.createElement('canvas');
     base.width = S;
     base.height = S;
@@ -201,16 +213,15 @@ export class HUD {
     };
     path(0, tr.N, '#1b1233', 11);
     path(0, tr.N, '#fff4e8', 6);
-    // flyover in orange (drawn last so it sits "above" the crossing)
-    let f0 = -1;
-    let f1 = -1;
+    // flyovers in orange (drawn last so they sit "above" any crossing)
+    const runs = [];
     for (let i = 0; i < tr.N; i++) {
-      if (tr.y[i] > 0.3) {
-        if (f0 < 0) f0 = i;
-        f1 = i;
-      }
+      if (tr.y[i] <= 0.3) continue;
+      const last = runs[runs.length - 1];
+      if (last && last[1] === i - 1) last[1] = i;
+      else runs.push([i, i]);
     }
-    if (f0 >= 0) {
+    for (const [f0, f1] of runs) {
       path(f0 - 2, f1 + 2, '#1b1233', 13);
       path(f0 - 2, f1 + 2, '#ff8a3d', 7);
     }
@@ -243,7 +254,8 @@ export class HUD {
     const y = this.map.toY(p.pos.z);
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(-p.heading + Math.PI);
+    // heading as drawn on the (possibly stretched) map
+    ctx.rotate(Math.PI - Math.atan2(Math.sin(p.heading) * this.map.kx, Math.cos(p.heading) * this.map.kz));
     ctx.scale(k, k);
     ctx.fillStyle = '#ff3b4f';
     ctx.strokeStyle = '#fff';

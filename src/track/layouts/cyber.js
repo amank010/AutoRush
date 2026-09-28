@@ -1,10 +1,14 @@
-// Track layout for "Auto Rush: Gurugram Grand Prix".
+// Cyber City circuit: the original "Auto Rush: Gurugram Grand Prix" track.
 // Coordinates are metres: +X = east, +Z = south. The route is a figure-8:
 // the Cyber City start straight runs east, loops clockwise through
 // Golf Course Road and MG Road, climbs the flyover heading north (crossing
 // OVER the start straight), then loops anticlockwise through old Gurgaon.
 
-export const LAYOUT = {
+export const CYBER_CITY = {
+  id: 'cyber',
+  name: 'CYBER CITY CIRCUIT',
+  short: 'Cyber City',
+  tagline: 'DLF towers, the Rapid Metro and old Gurgaon bazaar',
   halfWidth: 7, // drivable half-width of the carriageway (m)
   sampleSpacing: 1.0,
   scale: 0.9, // uniform scale applied to the control points below
@@ -93,6 +97,66 @@ export const LAYOUT = {
     from: [1, 72], // just east of the flyover crossing
     to: [14, 5],
     extendEnd: 700, // metres of straight viaduct beyond `to`
+  },
+
+  // Hand-placed landmarks (control point + metres, side +1 = driver's right).
+  landmarks: {
+    // DLF Gateway Tower, leaning over the start straight before the flyover
+    gateway: { at: [0, 87], side: 1, setback: 24, clearBefore: 50 },
+    // WeWork's white sweep opposite it, the slanted DLF tower behind
+    wework: { at: [0, 66], side: -1, setback: 8 },
+  },
+
+  // Area the background city fills (the original hand-tuned rectangle).
+  cityBounds: { minX: -620, maxX: 700, minZ: -560, maxZ: 660 },
+
+  // Nitro canister spots: [arc length s, lateral d]. Spread over the lap and
+  // mostly on straights, so boosting is a choice.
+  nitroSpots: [
+    [70, -3.5], [70, 3.5], [250, 0], [360, 3.5], [560, -3.2], [600, 3.2], [800, 0], [900, -3.5], [900, 3.5],
+    [1110, 0], [1260, -3.2], [1320, 3.2], [1420, 0], [1600, -3], [1760, 3], [1960, 0],
+  ],
+
+  // Roadside dressing, all placed by control point + metres.
+  decor: {
+    // "CYBER CITY FLYOVER" lettering on the bridge fascia over the start straight
+    flyoverBanners: [{ between: [19, 20], key: 'banner_flyover' }],
+    hoardings: [
+      { cp: 1, off: 20, side: -1, key: 'bb_autorush' },
+      { cp: 3, off: 30, side: 1, key: 'bb_realestate' },
+      { cp: 7, off: 40, side: -1, key: 'bb_bollywood' },
+      { cp: 12, off: 10, side: -1, key: 'bb_samosa' },
+      { cp: 17, off: 20, side: -1, key: 'bb_namaste' },
+      { cp: 24, off: 5, side: -1, key: 'bb_chai' },
+      { cp: 31, off: 10, side: 1, key: 'bb_realestate' },
+      { cp: 21, off: 20, side: 1, key: 'bb_autorush' },
+    ],
+    gantries: [
+      { cp: 3, off: -40, signs: ['rs_cyber', 'rs_nh48'] },
+      { cp: 8, off: 0, signs: ['rs_sikanderpur'] },
+      { cp: 12, off: 0, signs: ['rs_mg'] },
+      { cp: 19, off: -25, signs: ['rs_flyover', 'rs_nh48'] },
+      { cp: 25, off: 20, signs: ['rs_sadar'] },
+    ],
+    slogans: [
+      { cp: 1, off: -30, key: 'sl_speed' },
+      { cp: 6, off: 20, key: 'sl_lane' },
+      { cp: 14, off: -10, key: 'sl_horn' },
+      { cp: 24, off: 20, key: 'sl_slow' },
+      { cp: 30, off: 15, key: 'sl_speed' },
+    ],
+    speedSigns: [[4, -20], [10, -30], [15, -25], [22, 10], [28, -10], [32, -15]],
+    // Sheetla Mata Mandir on the inside of the old-town loop
+    temple: { cp: 25, off: 10, side: -1, setback: 17 },
+    shrines: [
+      { cp: 27, off: 12, side: 1, kind: 'hanuman' },
+      { cp: 30, off: 8, side: -1, kind: 'shiv' },
+      { cp: 23, off: 5, side: 1, kind: 'hanuman' },
+      { cp: 7, off: 30, side: -1, kind: 'hanuman' },
+      { cp: 18, off: -40, side: 1, kind: 'shiv' },
+      { cp: 13, off: -18, side: -1, kind: 'shiv' },
+      { cp: 32, off: 6, side: 1, kind: 'hanuman' },
+    ],
   },
 
   // Stations straddle the road at these positions (control point + metres).

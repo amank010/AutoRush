@@ -172,6 +172,7 @@ export function buildTemples(world) {
   const cb = new ChunkedBuilder(200);
   const diyas = [];
   world.treeRequests = world.treeRequests || [];
+  world.landmarks = world.landmarks || [];
   const fr = {};
   const place = (s, side, dist) => {
     track.frameAt(s, fr);
@@ -182,28 +183,20 @@ export function buildTemples(world) {
     return { x, z, ry, fr: { ...fr } };
   };
 
-  // Main temple on the inside of the old-town loop
-  {
-    const s = track.cpS[25] + 10;
-    const p = place(s, -1, CROSS.walkEnd + 17);
+  const decor = track.layout.decor || {};
+  // Main temple (Sheetla Mata Mandir on the Cyber City old-town loop)
+  if (decor.temple) {
+    const t = decor.temple;
+    const s = track.cpS[t.cp] + t.off;
+    const p = place(s, t.side, CROSS.walkEnd + t.setback);
     bigTemple(cb, atlas, p.x, p.z, p.ry, diyas);
     occ.markRect(p.x, p.z, 36, 32, p.ry, 3);
     world.treeRequests.push({ x: p.x + Math.cos(p.ry) * 22, z: p.z - Math.sin(p.ry) * 22, type: 'peepal' });
     world.treeRequests.push({ x: p.x - Math.cos(p.ry) * 22, z: p.z + Math.sin(p.ry) * 22, type: 'peepal' });
-    world.landmarks = world.landmarks || [];
-    world.landmarks.push({ name: 'Sheetla Mata Mandir', x: p.x, z: p.z });
+    world.landmarks.push({ name: t.name || 'Sheetla Mata Mandir', x: p.x, z: p.z });
   }
   // Roadside shrines
-  const shrines = [
-    { cp: 27, off: 12, side: 1, kind: 'hanuman' },
-    { cp: 30, off: 8, side: -1, kind: 'shiv' },
-    { cp: 23, off: 5, side: 1, kind: 'hanuman' },
-    { cp: 7, off: 30, side: -1, kind: 'hanuman' },
-    { cp: 18, off: -40, side: 1, kind: 'shiv' },
-    { cp: 13, off: -18, side: -1, kind: 'shiv' },
-    { cp: 32, off: 6, side: 1, kind: 'hanuman' },
-  ];
-  for (const sh of shrines) {
+  for (const sh of decor.shrines || []) {
     const s = track.cpS[sh.cp] + sh.off;
     const i = track.indexAt(s);
     let dist = CROSS.walkEnd + 3;

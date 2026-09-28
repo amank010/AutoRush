@@ -139,8 +139,9 @@ export function buildMetro(world) {
       side(sd * 2.3, bot, sd * (HALF - 0.2), top - 0.6, sd > 0, COL.concreteDark);
     }
     down(-2.3, 2.3, bot, COL.concreteDark);
-    // keep buildings out from under the viaduct
+    // keep buildings out from under the viaduct, and tall props clear of it
     occ.markCircle(a.x, a.z, 6, 2);
+    world.clear.markRect((a.x + b.x) / 2, (a.z + b.z) / 2, HALF * 2 + 0.6, a.distanceTo(b) + 0.5, Math.atan2(tan.x, tan.z), bot, top + 6.5);
   }
   // terminus buffer block
   {
@@ -184,6 +185,8 @@ export function buildMetro(world) {
     const mc = new THREE.Matrix4().compose(new THREE.Vector3(P.x, colH, P.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
     cb.get(P.x, P.z, 'plain').addGeometry(pierCap, mc, COL.concrete);
     occ.markCircle(P.x, P.z, 3, 2);
+    world.clear.markRect(P.x, P.z, 2.6, 2.6, ry, -1, colH);
+    world.clear.markRect(P.x, P.z, 7.6, 2.6, ry, colH, METRO_H);
   }
 
   // ------------------------------------------- catenary masts and wires
@@ -268,6 +271,7 @@ function buildStation(world, cb, s, st) {
     );
     cb.get(x, z, 'plain').addGeometry(roof, m, C('#f2efe9'));
     occ.markRect(x, z, 22, 68, ry, 2);
+    world.clear.markRect(x, z, 21, 66, ry, H - 3.1, H + 8.2);
   }
   // concourse spanning the whole road
   const d0 = -CROSS.walkEnd - 1;
@@ -285,37 +289,18 @@ function buildStation(world, cb, s, st) {
     // lit window band on the faces the racers see
     cb.get(x, z, 'emissive').box(x, 10.0, z, width - 1, 0.8, 20.15, ry, C('#ffe2a8').multiplyScalar(1.2), { faces: '+z-z' });
     occ.markRect(x, z, width + 4, 24, ry, 2);
+    world.clear.markRect(x, z, width + 1, 21, ry, 6.2, 10.9);
   }
   // columns
   for (const d of [d0 + 1.2, off, d1 - 1.2]) {
     for (const al of [-8.5, 8.5]) {
       const [x, , z] = W(d, al);
       cb.get(x, z, 'plain').box(x, 3.15, z, 1.1, 6.3, 1.1, ry, COL.column);
+      world.clear.markRect(x, z, 1.5, 1.5, ry, -1, 6.3);
     }
   }
-  // staircases down to both footpaths
-  for (const d of [-CROSS.walkEnd + 1.6, CROSS.farWalkEnd - 1.6]) {
-    const a = new THREE.Vector3(...W(d, -10, 6.4));
-    const b = new THREE.Vector3(...W(d, -26, 0.3));
-    const dir = new THREE.Vector3().subVectors(b, a);
-    const len = dir.length();
-    const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
-    const m = new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1));
-    cb.get(mid.x, mid.z, 'plain').addGeometry(new THREE.BoxGeometry(2.4, 0.45, len), m, C('#b8b0a6'));
-    // thin side walls with a coloured handrail
-    for (const sx of [-1.25, 1.25]) {
-      const off = new THREE.Vector3(sx, 0.55, 0).applyQuaternion(q);
-      const wm = new THREE.Matrix4().compose(mid.clone().add(off), q, new THREE.Vector3(1, 1, 1));
-      cb.get(mid.x, mid.z, 'plain').addGeometry(new THREE.BoxGeometry(0.12, 1.0, len), wm, C('#d9d2c8'));
-      const rm = new THREE.Matrix4().compose(mid.clone().add(off).add(new THREE.Vector3(0, 0.55, 0)), q, new THREE.Vector3(1, 1, 1));
-      cb.get(mid.x, mid.z, 'plain').addGeometry(new THREE.BoxGeometry(0.16, 0.1, len), rm, trim);
-    }
-    // canopy over the stairs
-    const cm = new THREE.Matrix4().compose(mid.clone().add(new THREE.Vector3(0, 2.6, 0)), q, new THREE.Vector3(1, 1, 1));
-    cb.get(mid.x, mid.z, 'plain').addGeometry(new THREE.BoxGeometry(3.0, 0.12, len), cm, trim.clone().multiplyScalar(0.9));
-    occ.markRect(mid.x, mid.z, 4, len + 2, Math.atan2(dir.x, dir.z), 2);
-  }
+  // staircases up from both footpaths to the concourse
+  for (const d of [-CROSS.walkEnd + 1.7, CROSS.farWalkEnd - 1.7]) buildStairs(cb, occ, fr, d, -10, trim, world.clear);
   // name boards facing both directions
   const keyByName = { 'CYBER CITY': 'st_rapid_cyber', SIKANDERPUR: 'st_sikanderpur', 'IFFCO CHOWK': 'st_iffco', 'M.G. ROAD': 'st_mgroad' };
   const item = atlas.get(keyByName[st.name]);
@@ -334,6 +319,172 @@ function buildStation(world, cb, s, st) {
     const [x, , z] = W(off, -32.2);
     addSignQuad(cb.get(x, z, 'signBoard'), item, x, H + 3.2, z, 17, 17 / item.aspect, ry + Math.PI);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Station staircase: two flights of real steps with a half landing, solid
+// concrete balustrades from the soffit up to the handrail, a column under the
+// landing, a canopy on posts, and a lit doorway into the concourse.
+const STAIR = {
+  floor: 6.75, // concourse floor level
+  pave: 0.22, // footpath top (kerb height, roadMesh CURB_H)
+  width: 2.3, // clear width between the balustrades
+  wall: 0.2, // balustrade thickness
+  rail: 1.05, // handrail height above the step nosings
+  waist: 0.38, // slab thickness under the steps
+  tread: 0.29,
+  risers: 19, // per flight
+  topLanding: 1.7,
+  midLanding: 1.9,
+  foot: 1.2, // paved apron at the bottom
+  canopy: 2.75, // canopy height above the nosings
+};
+
+/**
+ * Walking-line profile of the staircase in (run, height): run 0 is the
+ * concourse face, increasing away from the station down to the footpath.
+ * Returns the stepped top outline, the smooth pitch line through the nosings
+ * (used for walls, rails and canopy), and the underside.
+ */
+function stairProfile() {
+  const S = STAIR;
+  const rise = (S.floor - S.pave) / (2 * S.risers);
+  const run = S.tread * S.risers;
+  const yMid = S.pave + rise * S.risers;
+  const z1 = S.topLanding; // top of flight 1
+  const z2 = z1 + run; // mid landing start
+  const z3 = z2 + S.midLanding; // flight 2 start
+  const z4 = z3 + run; // foot of the stairs
+  const zEnd = z4 + S.foot;
+  const top = [[0, S.floor], [z1, S.floor]];
+  const flight = (z0, y0) => {
+    for (let i = 0; i < S.risers; i++) {
+      top.push([z0 + i * S.tread, y0 - (i + 1) * rise]);
+      top.push([z0 + (i + 1) * S.tread, y0 - (i + 1) * rise]);
+    }
+  };
+  flight(z1, S.floor);
+  top.push([z3, yMid]);
+  flight(z3, yMid);
+  top.push([zEnd, S.pave]);
+  // pitch line through the nosings (flat along the landings)
+  const pitch = [[0, S.floor], [z1, S.floor], [z2, yMid], [z3, yMid], [z4, S.pave], [zEnd, S.pave]];
+  // underside: parallel to the pitch, meeting the ground under flight 2
+  const w = S.waist;
+  const slope = (S.floor - yMid) / run;
+  const zGround = z4 - (w - S.pave) / slope;
+  const under = [[zGround, 0], [z3, yMid - w], [z2, yMid - w], [z1, S.floor - w], [0, S.floor - w]];
+  return { top, pitch, under, z1, z2, z3, z4, zEnd, zGround, yMid, rise };
+}
+
+/** Extrude a (run, height) polygon across the stair width, x from x0 to x1. */
+function profileSlab(pts, x0, x1) {
+  const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: x1 - x0, bevelEnabled: false, curveSegments: 1 });
+  // shape x -> run (local +z), shape y -> height, extrusion -> across (local
+  // -x, so the matrix is a rotation and keeps the triangle winding)
+  g.applyMatrix4(new THREE.Matrix4().set(0, 0, -1, x1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1));
+  return g;
+}
+
+/** Vertex colours by facing: bright treads, mid risers/walls, dark soffits. */
+function shadeByNormal(g, up, side, down) {
+  const n = g.attributes.normal;
+  const col = new Float32Array(n.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < n.count; i++) {
+    const ny = n.getY(i);
+    c.copy(ny > 0.5 ? up : ny < -0.5 ? down : side);
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+function buildStairs(cb, occ, fr, d, along, trim, clear) {
+  const S = STAIR;
+  const P = stairProfile();
+  const hw = S.width / 2;
+  // local frame: +z runs away from the concourse face (opposite to the
+  // track tangent), x across the flight, y is world height
+  const ox = fr.x + fr.rx * d + fr.tx * along;
+  const oz = fr.z + fr.rz * d + fr.tz * along;
+  const ry = Math.atan2(-fr.tx, -fr.tz);
+  const M = new THREE.Matrix4().makeRotationY(ry).setPosition(ox, 0, oz);
+  const at = (lz) => [ox - fr.tx * lz, oz - fr.tz * lz];
+  const [mx, mz] = at(P.zEnd / 2);
+  const g = (key) => cb.get(mx, mz, key);
+  const WHITE = C('#ffffff');
+  const pitchAt = (z) => {
+    const p = P.pitch;
+    for (let i = 1; i < p.length; i++) {
+      if (z <= p[i][0]) return p[i - 1][1] + ((z - p[i - 1][0]) / (p[i][0] - p[i - 1][0] || 1)) * (p[i][1] - p[i - 1][1]);
+    }
+    return p[p.length - 1][1];
+  };
+
+  // steps + landings, solid down to the soffit
+  const body = [...P.top, [P.zEnd, 0], ...P.under];
+  g('plain').addGeometry(shadeByNormal(profileSlab(body, -hw, hw), C('#ddd5ca'), C('#bfb6aa'), C('#9d9489')), M, WHITE);
+
+  // balustrades: solid from the soffit to the handrail, both sides
+  const railTop = P.pitch.map(([z, y]) => [z, y + S.rail]);
+  const wallPts = [...railTop, [P.zEnd, 0], ...P.under];
+  const coping = [...railTop.map(([z, y]) => [z, y + 0.1]), ...railTop.slice().reverse().map(([z, y]) => [z, y - 0.02])];
+  for (const sx of [-1, 1]) {
+    const x0 = sx < 0 ? -hw - S.wall : hw;
+    g('plain').addGeometry(shadeByNormal(profileSlab(wallPts, x0, x0 + S.wall), C('#e6dfd4'), C('#d6cec3'), C('#a39a8f')), M, WHITE);
+    g('plain').addGeometry(profileSlab(coping, x0 - 0.03, x0 + S.wall + 0.03), M, trim);
+    // chunky end post at the foot
+    const ep = new THREE.Matrix4().makeTranslation(sx * (hw + S.wall / 2), (S.pave + S.rail + 0.25) / 2, P.zEnd - 0.2);
+    g('plain').addGeometry(new THREE.BoxGeometry(S.wall + 0.16, S.pave + S.rail + 0.25, 0.4), M.clone().multiply(ep), C('#d6cec3'));
+  }
+
+  // column under the half landing, and a footing under the top landing
+  {
+    const h = P.yMid - S.waist;
+    const cm = new THREE.Matrix4().makeTranslation(0, h / 2, (P.z2 + P.z3) / 2);
+    g('plain').addGeometry(new THREE.BoxGeometry(0.75, h, 0.75), M.clone().multiply(cm), C('#c9c0b4'));
+    const h2 = S.floor - S.waist;
+    const cm2 = new THREE.Matrix4().makeTranslation(0, h2 / 2, S.topLanding * 0.55);
+    g('plain').addGeometry(new THREE.BoxGeometry(0.75, h2, 0.75), M.clone().multiply(cm2), C('#c9c0b4'));
+  }
+
+  // canopy: follows the flights, carried on slim posts off the balustrades
+  {
+    const roofY = P.pitch.map(([z, y]) => [z, y + S.canopy]);
+    roofY[0][0] = -0.3;
+    roofY[roofY.length - 1][0] = P.zEnd + 0.5;
+    const t = 0.16;
+    const roof = [...roofY.map(([z, y]) => [z, y + t]), ...roofY.slice().reverse()];
+    const ow = hw + S.wall + 0.45;
+    g('plain').addGeometry(shadeByNormal(profileSlab(roof, -ow, ow), trim, trim.clone().multiplyScalar(0.8), C('#e9e4dc')), M, WHITE);
+    // light strip under the canopy edge
+    const strip = [...roofY.map(([z, y]) => [z, y + 0.005]), ...roofY.slice().reverse().map(([z, y]) => [z, y - 0.06])];
+    g('emissive').addGeometry(profileSlab(strip, -0.25, 0.25), M, C('#fff1d6').multiplyScalar(1.1));
+    for (let z = 0.6; z < P.zEnd; z += 3.2) {
+      const y0 = pitchAt(z) + S.rail + 0.08;
+      const h = S.canopy - S.rail - 0.08;
+      for (const sx of [-1, 1]) {
+        const pm = new THREE.Matrix4().makeTranslation(sx * (hw + S.wall / 2), y0 + h / 2, z);
+        g('plain').addGeometry(new THREE.BoxGeometry(0.1, h, 0.1), M.clone().multiply(pm), C('#5b6270'));
+      }
+    }
+  }
+
+  // doorway into the concourse at the top landing
+  {
+    const fm = new THREE.Matrix4().makeTranslation(0, S.floor + 1.3, -0.08);
+    g('plain').addGeometry(new THREE.BoxGeometry(S.width + 0.9, 2.6, 0.36), M.clone().multiply(fm), trim);
+    const dm = new THREE.Matrix4().makeTranslation(0, S.floor + 1.18, 0.12);
+    g('emissive').addGeometry(new THREE.BoxGeometry(S.width - 0.1, 2.3, 0.04), M.clone().multiply(dm), C('#ffe4b8').multiplyScalar(0.9));
+    // door mullion
+    const mm = new THREE.Matrix4().makeTranslation(0, S.floor + 1.18, 0.15);
+    g('plain').addGeometry(new THREE.BoxGeometry(0.08, 2.3, 0.04), M.clone().multiply(mm), C('#3a3f4a'));
+  }
+
+  occ.markRect(mx, mz, S.width + 2 * S.wall + 1.5, P.zEnd + 1.5, ry, 2);
+  clear.markRect(mx, mz, S.width + 2 * S.wall + 1.4, P.zEnd + 0.6, ry, -1, S.floor + S.canopy + 0.5);
 }
 
 // ---------------------------------------------------------------------------

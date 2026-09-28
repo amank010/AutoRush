@@ -1,22 +1,27 @@
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture } from '../world/textures.js';
 
-// Nitro canister spots: [arc length s, lateral d]. Spread over the lap and
-// mostly on straights, so boosting is a choice.
-const SPOTS = [
-  [70, -3.5], [70, 3.5],
-  [250, 0],
-  [360, 3.5],
-  [560, -3.2], [600, 3.2],
-  [800, 0],
-  [900, -3.5], [900, 3.5],
-  [1110, 0],
-  [1260, -3.2], [1320, 3.2],
-  [1420, 0],
-  [1600, -3],
-  [1760, 3],
-  [1960, 0],
-];
+/**
+ * Nitro canister spots for a track: the layout's hand-placed list, or one
+ * generated along its straights (never on the grid or a tight bend).
+ */
+function spotsFor(track) {
+  if (track.layout.nitroSpots) return track.layout.nitroSpots;
+  const spots = [];
+  const pattern = [[-3.5, 3.5], [0], [3.2], [-3.2], [0]];
+  let k = 0;
+  // one group roughly every 125 m (the hand-placed Cyber City lap has the
+  // same density), on straights or gentle bends only
+  for (let s = 80; s < track.length - 60; s += 10) {
+    let gentle = true;
+    for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
+    if (!gentle) continue;
+    for (const d of pattern[k % pattern.length]) spots.push([s, d]);
+    k++;
+    s += 115;
+  }
+  return spots;
+}
 
 function labelTexture() {
   const c = makeCanvas(256, 128);
@@ -43,6 +48,7 @@ export class NitroPickups {
     this.group.name = 'pickups';
     scene.add(this.group);
     this.items = [];
+    this.glowTexture = glowTexture;
     const tex = labelTexture();
     const bodyMat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.4, 1.4, 1.4) });
     const capMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#e8f6ff').multiplyScalar(1.3) });
@@ -68,8 +74,20 @@ export class NitroPickups {
     const valveGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.16, 8);
     const ringGeo = new THREE.RingGeometry(1.0, 1.25, 40);
     const beamGeo = new THREE.CylinderGeometry(0.6, 1.0, 5, 16, 1, true);
+    this.mats = { bodyMat, capMat, ringMat, beamMat, glowMat };
+    this.geos = { bodyGeo, capGeo, valveGeo, ringGeo, beamGeo };
+    this.setTrack(track);
+  }
+
+  /** Lay the canisters out along a (new) track. */
+  setTrack(track) {
+    this.track = track;
+    this.group.clear();
+    this.items = [];
+    const { bodyMat, capMat, ringMat, beamMat, glowMat } = this.mats;
+    const { bodyGeo, capGeo, valveGeo, ringGeo, beamGeo } = this.geos;
     const fr = {};
-    for (const [s, d] of SPOTS) {
+    for (const [s, d] of spotsFor(track)) {
       track.frameAt(s, fr);
       const root = new THREE.Group();
       root.position.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
@@ -108,10 +126,21 @@ export class NitroPickups {
     }
   }
 
-  /** Animate, and hand out nitro to anyone driving through. Returns pickups. */
-  update(dt, vehicles, time) {
+  /**
+   * Animate, and hand out nitro to anyone driving through. Returns pickups.
+   * The light beam hides while the camera is inside it (it would tint the
+   * whole screen cyan).
+   */
+  update(dt, vehicles, time, camera = null) {
     const events = [];
     for (const it of this.items) {
+      if (camera) {
+        const dx = camera.position.x - it.root.position.x;
+        const dz = camera.position.z - it.root.position.z;
+        const near = dx * dx + dz * dz < 2.4 * 2.4 && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
+        it.beam.visible = !near;
+        it.spin.children[1].visible = !near; // glow sprite
+      }
       if (!it.active) {
         it.timer -= dt;
         if (it.timer <= 0) {
