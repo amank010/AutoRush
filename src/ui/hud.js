@@ -6,6 +6,12 @@ export const ordinal = (n) => {
   const v = n % 100;
   return s[(v - 20) % 10] || s[v] || s[0];
 };
+/**
+ * Phones (either way up) and portrait tablets: the compact HUD. Must match the
+ * CSS media queries of the same name in styles.css.
+ */
+export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
+
 export function fmtTime(t) {
   if (!isFinite(t)) return '--:--';
   const m = Math.floor(t / 60);
@@ -38,12 +44,15 @@ export class HUD {
       minimap: $('minimap'),
     };
     this._v = new THREE.Vector3();
+    this._r = new THREE.Vector3();
+    this.compact = matchMedia(COMPACT_QUERY);
     this._buildMinimap();
     this.last = {};
   }
 
   show(on) {
     this.root.classList.toggle('hidden', !on);
+    document.body.classList.toggle('racing', on); // banners move clear of the gauges
   }
 
   /** Point the HUD at another track (redraws the minimap). */
@@ -52,7 +61,13 @@ export class HUD {
     this._buildMinimap();
   }
 
+  /** Forget cached sizes (after a resize, the CSS may have changed them). */
+  resized() {
+    this._lw = this._lh = 0;
+  }
+
   setupRace(vehicles, player, laps) {
+    this.resized();
     this.vehicles = vehicles;
     this.player = player;
     this.laps = laps;
@@ -69,6 +84,11 @@ export class HUD {
     this.el.posOf.textContent = '/' + vehicles.length;
     this.el.countdown.textContent = '';
     this.el.countdown.className = 'countdown';
+    // Showing the HUD again (display: none -> block) restarts every CSS
+    // animation in it, so the last race's final toast would replay here.
+    this.el.toast.textContent = '';
+    this.el.toast.className = 'toast';
+    for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
     this.last = {};
   }
@@ -132,16 +152,26 @@ export class HUD {
     this._set('time', this.el.time, fmtTime(race.time));
     this._set('best', this.el.best, fmtTime(p.bestLap));
 
-    // floating label beside the auto (projected)
-    const v = this._v.copy(p.pos).add(new THREE.Vector3(0, 2.2, 0));
-    v.project(camera);
-    const visible = v.z < 1;
-    if (visible) {
-      const x = (v.x * 0.5 + 0.5) * width - 175;
-      const y = (-v.y * 0.5 + 0.5) * height - 60;
-      this.el.label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-    }
-    this.el.label.style.opacity = visible ? '1' : '0';
+    // speed + position: on phones a fixed readout between the pedals (CSS);
+    // on bigger screens it floats just off the auto's left flank, measured
+    // from where that flank is on screen so it never drifts away from it
+    const lbl = this.el.label;
+    let visible = true;
+    if (!this.compact.matches) {
+      const r = this._r.setFromMatrixColumn(camera.matrixWorld, 0); // camera right
+      const v = this._v.copy(p.renderPos).addScaledVector(r, -1.05);
+      v.y += 1.25;
+      v.project(camera);
+      visible = v.z < 1;
+      if (visible) {
+        const lw = (this._lw ||= lbl.offsetWidth || 120);
+        const lh = (this._lh ||= lbl.offsetHeight || 110);
+        const x = Math.max(8, (v.x * 0.5 + 0.5) * width - lw - 10);
+        const y = Math.max(70, (-v.y * 0.5 + 0.5) * height - lh / 2);
+        lbl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      }
+    } else if (lbl.style.transform) lbl.style.transform = '';
+    this._set('lblop', lbl.style, visible ? '1' : '0', 'opacity');
     this._set('clpos', this.el.clPos, String(pos));
     this._set('clspd', this.el.clSpd, String(Math.round(Math.abs(p.speed) * 3.6)));
 

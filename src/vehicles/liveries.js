@@ -1,4 +1,14 @@
-// Auto-rickshaw liveries. Stats are gentle multipliers so every choice is viable.
+/**
+ * Auto-rickshaw liveries, and each one's place in the garage economy.
+ *
+ * stats     base multipliers (speed, acceleration, grip). CPU rivals always
+ *           drive the base auto; only the player's own auto gets upgrades.
+ * maxStats  the same auto with all five upgrade levels in every stat.
+ * price     points to unlock (0: owned from the start).
+ * upgrade   cost of the first level of each stat; each further level costs
+ *           `growth` times the one before, so every auto upgrades at its own
+ *           rate — the premium autos are dearer to tune but go further.
+ */
 export const LIVERIES = [
   {
     id: 'classic',
@@ -13,6 +23,10 @@ export const LIVERIES = [
     slogan: 'KEEP DISTANCE',
     plate: 'HR 26 CN 4207',
     stats: { topSpeed: 1.0, accel: 1.0, handling: 1.0 },
+    maxStats: { topSpeed: 1.08, accel: 1.12, handling: 1.1 },
+    tier: 'STARTER',
+    price: 0,
+    upgrade: { topSpeed: 300, accel: 250, handling: 200, growth: 1.45 },
   },
   {
     id: 'mumbai',
@@ -26,7 +40,11 @@ export const LIVERIES = [
     shirt: '#8a95a6',
     slogan: 'HORN OK PLEASE',
     plate: 'MH 02 AB 1987',
-    stats: { topSpeed: 0.98, accel: 1.07, handling: 1.0 },
+    stats: { topSpeed: 0.98, accel: 1.06, handling: 0.99 },
+    maxStats: { topSpeed: 1.06, accel: 1.17, handling: 1.08 },
+    tier: 'STARTER',
+    price: 0,
+    upgrade: { topSpeed: 320, accel: 220, handling: 240, growth: 1.45 },
   },
   {
     id: 'pink',
@@ -40,7 +58,11 @@ export const LIVERIES = [
     shirt: '#f1e3c8',
     slogan: 'माँ का आशीर्वाद',
     plate: 'HR 55 PK 0508',
-    stats: { topSpeed: 0.97, accel: 1.02, handling: 1.09 },
+    stats: { topSpeed: 0.99, accel: 1.03, handling: 1.09 },
+    maxStats: { topSpeed: 1.08, accel: 1.14, handling: 1.21 },
+    tier: 'STREET',
+    price: 2500,
+    upgrade: { topSpeed: 400, accel: 350, handling: 280, growth: 1.5 },
   },
   {
     id: 'electric',
@@ -54,7 +76,11 @@ export const LIVERIES = [
     shirt: '#d8dde6',
     slogan: 'ZERO POLLUTION',
     plate: 'DL 1R EV 2030',
-    stats: { topSpeed: 0.95, accel: 1.12, handling: 1.03 },
+    stats: { topSpeed: 1.01, accel: 1.13, handling: 1.04 },
+    maxStats: { topSpeed: 1.11, accel: 1.28, handling: 1.16 },
+    tier: 'PRO',
+    price: 10000,
+    upgrade: { topSpeed: 600, accel: 450, handling: 500, growth: 1.55 },
   },
   {
     id: 'raja',
@@ -68,7 +94,11 @@ export const LIVERIES = [
     shirt: '#e9e2cf',
     slogan: 'बुरी नज़र वाले तेरा मुँह काला',
     plate: 'HR 26 RJ 0001',
-    stats: { topSpeed: 1.05, accel: 0.97, handling: 0.95 },
+    stats: { topSpeed: 1.07, accel: 1.0, handling: 0.97 },
+    maxStats: { topSpeed: 1.21, accel: 1.19, handling: 1.17 },
+    tier: 'LEGEND',
+    price: 15000,
+    upgrade: { topSpeed: 650, accel: 600, handling: 550, growth: 1.6 },
   },
   {
     id: 'neon',
@@ -82,7 +112,11 @@ export const LIVERIES = [
     shirt: '#2a2a3a',
     slogan: 'USE DIPPER AT NIGHT',
     plate: 'HR 26 NE 0N0N',
-    stats: { topSpeed: 1.02, accel: 1.02, handling: 0.97 },
+    stats: { topSpeed: 1.04, accel: 1.04, handling: 1.02 },
+    maxStats: { topSpeed: 1.15, accel: 1.19, handling: 1.14 },
+    tier: 'PRO',
+    price: 7000,
+    upgrade: { topSpeed: 520, accel: 450, handling: 420, growth: 1.55 },
   },
   {
     id: 'sunshine',
@@ -96,7 +130,11 @@ export const LIVERIES = [
     shirt: '#f0f0f0',
     slogan: 'जय माता दी',
     plate: 'TN 09 AU 7777',
-    stats: { topSpeed: 1.0, accel: 1.01, handling: 1.01 },
+    stats: { topSpeed: 1.0, accel: 1.0, handling: 1.02 },
+    maxStats: { topSpeed: 1.07, accel: 1.1, handling: 1.13 },
+    tier: 'STARTER',
+    price: 0,
+    upgrade: { topSpeed: 300, accel: 280, handling: 200, growth: 1.45 },
   },
   {
     id: 'tiger',
@@ -110,7 +148,11 @@ export const LIVERIES = [
     shirt: '#c9c2a8',
     slogan: 'SOUND HORN',
     plate: 'WB 04 TG 3131',
-    stats: { topSpeed: 1.03, accel: 0.99, handling: 0.98 },
+    stats: { topSpeed: 1.03, accel: 1.02, handling: 1.0 },
+    maxStats: { topSpeed: 1.14, accel: 1.16, handling: 1.13 },
+    tier: 'STREET',
+    price: 4500,
+    upgrade: { topSpeed: 450, accel: 380, handling: 380, growth: 1.5 },
   },
 ];
 

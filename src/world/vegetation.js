@@ -438,7 +438,18 @@ export function buildVegetation(world) {
   }
 
   const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry() };
-  // no tree may grow up through a flyover, the metro viaduct or a canopy
+  // Only the trunk spot was checked above, but a canopy spreads 2-3 m: a
+  // footpath tree beside a building (value 3 in the occupancy grid) would
+  // grow straight through its wall or overhang.
+  const hitsBuilding = (x, z, r) => {
+    for (let dz = -r; dz <= r; dz += 1) {
+      for (let dx = -r; dx <= r; dx += 1) {
+        if (dx * dx + dz * dz <= r * r && occ.get(x + dx, z + dz) === 3) return true;
+      }
+    }
+    return false;
+  };
+  // no tree may grow up through a flyover, the metro viaduct, a canopy or a building
   for (const [type, list] of Object.entries(lists)) {
     const g = geos[type];
     g.computeBoundingBox();
@@ -447,6 +458,7 @@ export function buildVegetation(world) {
     const radius = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4;
     lists[type] = list.filter((it) => {
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
+      if (type !== 'bush' && it.y < 0.5 && hitsBuilding(it.x, it.z, radius * it.s)) return false;
       return !world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s);
     });
   }

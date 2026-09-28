@@ -40,7 +40,29 @@ export class Vehicle {
     this.skill = 1; // AI speed multiplier (1 for the player)
     this.gripMul = 1;
     this.proj = { index: 0, s: 0, d: 0, y: 0 };
+    // Physics runs at a fixed 120 Hz but the screen refreshes at 60, 90, 120,
+    // 144 Hz… Drawing the raw physics pose makes the auto judder against the
+    // smoothly moving camera (a frame with no physics step, then one with two).
+    // So everything visual uses a pose blended between the last two steps.
+    this.renderPos = new THREE.Vector3();
+    this.renderHeading = 0;
+    this.prevPos = new THREE.Vector3();
+    this.prevHeading = 0;
     this.reset();
+  }
+
+  /** Blend the drawn pose between the previous and current physics step (alpha 0..1). */
+  interpolate(alpha) {
+    this.renderPos.lerpVectors(this.prevPos, this.pos, alpha);
+    this.renderHeading = wrapAngle(this.prevHeading + wrapAngle(this.heading - this.prevHeading) * alpha);
+  }
+
+  /** After a teleport: draw exactly the physics pose, with nothing to blend from. */
+  snapRender() {
+    this.prevPos.copy(this.pos);
+    this.prevHeading = this.heading;
+    this.renderPos.copy(this.pos);
+    this.renderHeading = this.heading;
   }
 
   reset() {
@@ -80,6 +102,7 @@ export class Vehicle {
     this.vx = this.vz = 0;
     this.track.project(this.pos.x, this.pos.z, -1, this.proj, fr.y);
     this.progress = this.track.deltaS(0, this.proj.s);
+    this.snapRender();
     this.syncModel(0);
   }
 
@@ -93,6 +116,8 @@ export class Vehicle {
     const st = this.stats;
     const c = this.controls;
     const tr = this.track;
+    this.prevPos.copy(this.pos);
+    this.prevHeading = this.heading;
 
     // ---- steering smoothing (keyboard -> analogue feel)
     const target = c.steer;
@@ -219,6 +244,7 @@ export class Vehicle {
     this.heading = fr.heading;
     this.vx = this.vz = 0;
     this.track.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
+    this.snapRender();
   }
 
   /** Visual update: pose, wheels, lean, lights. */
@@ -228,18 +254,19 @@ export class Vehicle {
     const i = this.proj.index;
     // visual slide angle when the tyres are past their grip
     this.drift = THREE.MathUtils.lerp(this.drift, THREE.MathUtils.clamp(-this.slip * 0.55, -0.4, 0.4), 1 - Math.exp(-dt * 6));
-    m.root.position.copy(this.pos);
+    m.root.position.copy(this.renderPos);
     // road bumps (the old-town road is rougher)
     const rough = tr.zones[tr.zoneIndex[i]].style === 'bazaar' ? 0.018 : 0.008;
     const t = performance.now() * 0.001;
     const spd = Math.abs(this.speed);
-    m.root.position.y += Math.sin(t * 23 + this.pos.x) * Math.sin(t * 17 + this.pos.z) * rough * Math.min(1, spd / 10);
+    m.root.position.y += Math.sin(t * 23 + this.renderPos.x) * Math.sin(t * 17 + this.renderPos.z) * rough * Math.min(1, spd / 10);
     // pitch from road slope + acceleration squat
-    const fwd = Math.sin(this.heading) * tr.tx[i] + Math.cos(this.heading) * tr.tz[i];
+    const h = this.renderHeading;
+    const fwd = Math.sin(h) * tr.tx[i] + Math.cos(h) * tr.tz[i];
     const slopePitch = Math.atan(tr.slope[i] * fwd);
     const squat = THREE.MathUtils.clamp(-this.longAccel * 0.004, -0.05, 0.05);
     this.pitch = THREE.MathUtils.lerp(this.pitch, squat, 1 - Math.exp(-dt * 6));
-    m.root.rotation.set(-(slopePitch + this.pitch), this.heading + this.drift, 0, 'YXZ');
+    m.root.rotation.set(-(slopePitch + this.pitch), h + this.drift, 0, 'YXZ');
 
     // body lean: autos lean out in corners, and can lift a wheel when pushed
     let targetRoll = THREE.MathUtils.clamp(-this.latAccel * 0.0055, -0.1, 0.1);

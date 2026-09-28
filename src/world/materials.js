@@ -10,6 +10,7 @@ import {
   shopFacade,
   glowTexture,
   blobTexture,
+  lampPoolTexture,
   checkerTexture,
   brushTexture,
 } from './textures.js';
@@ -152,6 +153,7 @@ export function createMaterials() {
     ground: groundTexture(),
     glow: glowTexture(),
     blob: blobTexture(),
+    lampPool: lampPoolTexture(),
     checker: checkerTexture(),
   };
   const glass = glassFacade();
@@ -181,14 +183,21 @@ export function createMaterials() {
     neonPink: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff3fae').multiplyScalar(2.2) }),
     emissiveVC: new THREE.MeshBasicMaterial({ vertexColors: true }),
     glowSprite: new THREE.SpriteMaterial({ map: tex.glow, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
+    // Lamplight on the ground. It multiplies what is already drawn there
+    // (out = dst * (1 + light)) the way real light scales a surface's own
+    // colour: asphalt keeps its grain and the lane paint glows, instead of an
+    // additive orange haze painted over the road. Strength: World.applyPreset.
     lightPool: new THREE.MeshBasicMaterial({
-      map: tex.blob,
+      map: tex.lampPool,
       vertexColors: true, // pools fade to black where there is nothing to light
-      color: new THREE.Color(1, 0.72, 0.4),
+      color: new THREE.Color(1, 0.84, 0.6),
       transparent: true,
-      opacity: 0.35,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.OneFactor,
       depthWrite: false,
+      fog: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,

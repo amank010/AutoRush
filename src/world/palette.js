@@ -23,6 +23,7 @@ export const PRESETS = {
     stars: 0.0,
     windowGlow: 0.9,
     lampGlow: 1.0,
+    lampPool: 0.3, // street light on the road: dst * (1 + lampPool * falloff)
     neon: 1.0,
     exposure: 1.0,
     autoSelfLight: 0.06,
@@ -52,6 +53,7 @@ export const PRESETS = {
     stars: 1.0,
     windowGlow: 1.8,
     lampGlow: 1.8,
+    lampPool: 24, // lamps outshine the night sky ~25x on the road
     neon: 1.7,
     exposure: 1.15,
     autoSelfLight: 0.3,
@@ -85,6 +87,7 @@ export const RAIN = {
     skyReflect: '#9a93a4',
     windowGlow: 1.3,
     lampGlow: 1.4,
+    lampPool: 3,
     overcast: 1,
   },
   night: {

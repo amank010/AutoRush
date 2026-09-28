@@ -14,14 +14,14 @@ import { inject } from '@vercel/analytics';
 // exactly the kind of thing portal QA flags.
 if (/(^|\.)autorush\.autos$|\.vercel\.app$/.test(location.hostname)) inject();
 
-// The CrazyGames SDK has to be ready before anything reads a saved best lap or
-// asks for an ad. It resolves instantly (and harmlessly) off-platform.
-CG.init().then(() => {
-  const game = new Game(document.getElementById('game'));
-  window.__game = game; // handy for debugging from the console
-  game.init().catch((err) => {
-    console.error(err);
-    const t = document.getElementById('loadText');
-    if (t) t.textContent = 'Something went wrong: ' + err.message;
-  });
+// The CrazyGames SDK has to be ready before anything reads a save or asks for
+// an ad, but not before the city starts building: the game waits on `sdkReady`
+// only when it needs it. It resolves instantly (and harmlessly) off-platform.
+const sdkReady = CG.init();
+const game = new Game(document.getElementById('game'), sdkReady);
+window.__game = game; // handy for debugging from the console
+game.init().catch((err) => {
+  console.error(err);
+  const t = document.getElementById('loadText');
+  if (t) t.textContent = 'Something went wrong: ' + err.message;
 });

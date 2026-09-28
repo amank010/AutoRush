@@ -7,8 +7,11 @@ const MASTER = 0.8;
  * impacts, UI sounds, city ambience and a light dhol + bass music loop.
  *
  * Browsers only let a page make sound after the visitor has interacted with
- * it, so the context is created at page load and resumed on the very first
- * click / tap / key press anywhere (see unlock()).
+ * it, so the context is resumed on the very first click / tap / key press
+ * anywhere (see unlock()). Creating an AudioContext is itself slow (100 ms,
+ * and whole seconds while macOS wakes Bluetooth headphones), so it is never
+ * created during loading: either the first gesture or the game's idle time
+ * after loading (init()) does it.
  */
 export class AudioEngine {
   constructor() {
@@ -29,20 +32,18 @@ export class AudioEngine {
   }
 
   /**
-   * Create the audio context now (it may start suspended) and resume it on
-   * the first user gesture. Safe to call before the game has loaded.
+   * Switch sound on at the first user gesture (creating the context then if
+   * the game has not yet). Cheap: safe to call before the game has loaded.
    */
   unlock() {
-    this.init();
-    if (!this.ctx) return;
     const events = ['pointerdown', 'pointerup', 'keydown', 'touchend', 'click'];
     const tryResume = () => {
-      if (this.ctx.state === 'running') {
+      this.init();
+      if (!this.ctx || this.ctx.state === 'running') {
         for (const e of events) window.removeEventListener(e, tryResume, true);
       } else this.ctx.resume().catch(() => {});
     };
     for (const e of events) window.addEventListener(e, tryResume, true);
-    tryResume(); // allowed straight away if the browser trusts this site
   }
 
   /** Pause all sound while the tab is hidden. */
@@ -346,6 +347,74 @@ export class AudioEngine {
   click() {
     if (!this.live) return;
     this._tone(1200, 'triangle', this.now, 0.06, 0.12);
+  }
+
+  // ---------------------------------------------------------------- rewards
+  /** Points earned mid-race: a bright "ting-ting", with a third note for big ones. */
+  reward(big = false) {
+    if (!this.live) return;
+    const t = this.now;
+    const f = big ? 1320 : 1175;
+    this._tone(f, 'triangle', t, 0.12, 0.13);
+    this._tone(f * 1.5, 'triangle', t + 0.07, 0.22, 0.13);
+    if (big) this._tone(f * 2, 'sine', t + 0.14, 0.32, 0.1);
+  }
+
+  /** A shower of coins (daily bonus, points landing in the wallet). */
+  coins(n = 7) {
+    if (!this.live) return;
+    const t = this.now;
+    for (let i = 0; i < n; i++) {
+      const at = t + i * 0.055 + Math.random() * 0.02;
+      const f = 1900 + Math.random() * 900;
+      this._tone(f, 'triangle', at, 0.09, 0.08);
+      this._tone(f * 1.34, 'sine', at + 0.03, 0.14, 0.06);
+    }
+  }
+
+  /** One tick of a number counting up. */
+  tick() {
+    if (!this.live) return;
+    this._tone(2400, 'square', this.now, 0.025, 0.035);
+  }
+
+  /** Bought an upgrade: a wrench clank, a rising rev and a bright arpeggio. */
+  upgrade() {
+    if (!this.live) return;
+    const t = this.now;
+    this._noiseBurst(t, 0.08, 0.35, 'bandpass', 3200, 3);
+    this._tone(180, 'sawtooth', t + 0.04, 0.4, 0.1, this.sfx, 720);
+    const n = this._noiseBurst(t + 0.05, 0.45, 0.18, 'bandpass', 600, 1.2);
+    n.f.frequency.exponentialRampToValueAtTime(3500, t + 0.45);
+    [523, 659, 784, 1047, 1319].forEach((f, i) => this._tone(f, 'triangle', t + 0.2 + i * 0.065, 0.3, 0.16));
+  }
+
+  /** A new auto in the garage: a short fanfare with sparkle on top. */
+  unlock() {
+    if (!this.live) return;
+    const t = this.now;
+    [392, 523, 659, 784, 1047].forEach((f, i) => {
+      this._tone(f, 'square', t + i * 0.09, 0.28, 0.09);
+      this._tone(f / 2, 'triangle', t + i * 0.09, 0.3, 0.16);
+    });
+    for (let i = 0; i < 6; i++) this._tone(2600 + Math.random() * 1800, 'sine', t + 0.45 + i * 0.05, 0.2, 0.05);
+  }
+
+  /** Not enough points. */
+  denied() {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(170, 'square', t, 0.1, 0.1);
+    this._tone(125, 'square', t + 0.12, 0.18, 0.1);
+  }
+
+  /** A pop-up appearing. */
+  popup() {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(420, 'sine', t, 0.18, 0.22, this.sfx, 900);
+    this._tone(900, 'triangle', t + 0.12, 0.25, 0.12);
+    this._tone(1350, 'triangle', t + 0.2, 0.3, 0.08);
   }
 
   /**

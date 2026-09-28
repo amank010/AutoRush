@@ -179,7 +179,7 @@ export function buildHighway(world) {
   for (const [hx, hz] of lampHeads) lp.onSurface(hx, hz, world.highwayY);
   const pm = pools.toMesh(mats.lightPool, { receiveShadow: false });
   if (pm) {
-    pm.renderOrder = 2;
+    pm.renderOrder = -1; // first of the see-through things: it multiplies what is behind it
     group.add(pm);
   }
   const glow = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);

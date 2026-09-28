@@ -348,9 +348,12 @@ const STAIR = {
  */
 function stairProfile() {
   const S = STAIR;
-  const rise = (S.floor - S.pave) / (2 * S.risers);
+  // the bottom step and apron stand a few cm proud of the footpath: at exactly
+  // footpath height the two surfaces z-fight and flicker as the camera moves
+  const base = S.pave + 0.05; // (also clear of lamp pools, drawn 3 cm up)
+  const rise = (S.floor - base) / (2 * S.risers);
   const run = S.tread * S.risers;
-  const yMid = S.pave + rise * S.risers;
+  const yMid = base + rise * S.risers;
   const z1 = S.topLanding; // top of flight 1
   const z2 = z1 + run; // mid landing start
   const z3 = z2 + S.midLanding; // flight 2 start
@@ -366,13 +369,13 @@ function stairProfile() {
   flight(z1, S.floor);
   top.push([z3, yMid]);
   flight(z3, yMid);
-  top.push([zEnd, S.pave]);
+  top.push([zEnd, base]);
   // pitch line through the nosings (flat along the landings)
-  const pitch = [[0, S.floor], [z1, S.floor], [z2, yMid], [z3, yMid], [z4, S.pave], [zEnd, S.pave]];
+  const pitch = [[0, S.floor], [z1, S.floor], [z2, yMid], [z3, yMid], [z4, base], [zEnd, base]];
   // underside: parallel to the pitch, meeting the ground under flight 2
   const w = S.waist;
   const slope = (S.floor - yMid) / run;
-  const zGround = z4 - (w - S.pave) / slope;
+  const zGround = z4 - (w - base) / slope;
   const under = [[zGround, 0], [z3, yMid - w], [z2, yMid - w], [z1, S.floor - w], [0, S.floor - w]];
   return { top, pitch, under, z1, z2, z3, z4, zEnd, zGround, yMid, rise };
 }

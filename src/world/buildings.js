@@ -94,6 +94,8 @@ export function buildBuildings(world) {
     // entrance canopy + lit lobby strip
     const [cx, cz] = L2W(x, z, ry, 0, d / 2 + 1.2);
     cb.get(cx, cz, 'plain').box(cx, podH * 0.55, cz, w * 0.5, 0.35, 2.4, ry, C('#e8e2da'));
+    // it juts out over the footpath at tree-canopy height: keep trees out of it
+    world.clear.markRect(cx, cz, w * 0.5 + 0.6, 3, ry, podH * 0.55 - 0.3, podH * 0.55 + 0.3);
     const [lx, lz] = L2W(x, z, ry, 0, d / 2 + 0.05);
     cb.get(lx, lz, 'emissive').box(lx, podH * 0.28, lz, w * 0.6, podH * 0.3, 0.1, ry, C('#ffd9a0').multiplyScalar(0.75));
     const tw = w - 2;
@@ -197,9 +199,13 @@ export function buildBuildings(world) {
     cb.get(x, z, 'plain').box(x, h - 3, z, w + 1, 6, d + 1, ry, C(band), { faces: '+x-x+z-z+y' });
     const [cx, cz] = L2W(x, z, ry, 0, d / 2 + 3);
     cb.get(cx, cz, 'plain').box(cx, 5.5, cz, w * 0.6, 0.5, 6, ry, C('#eeeeee'));
+    // the drop-off canopy reaches 6 m over the footpath: no tree or lamp may
+    // grow up through it or its posts
+    world.clear.markRect(cx, cz, w * 0.6 + 0.8, 6.6, ry, 5.0, 6.0);
     for (const px of [-w * 0.28, w * 0.28]) {
       const [qx, qz] = L2W(x, z, ry, px, d / 2 + 5.5);
       cb.get(qx, qz, 'plain').box(qx, 2.75, qz, 0.5, 5.5, 0.5, ry, C('#dddddd'));
+      world.clear.markRect(qx, qz, 1, 1, ry, -1, 5.5);
     }
     const m = MALLS[mallIdx % MALLS.length];
     mallIdx++;

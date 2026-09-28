@@ -15,6 +15,10 @@ import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine } from './core/audio.js';
 import { CG } from './core/crazygames.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
+import { PointsHUD, fmtPts } from './ui/points.js';
+import { GarageUI } from './ui/garage.js';
+import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
+import { RaceRewards } from './progress/RaceRewards.js';
 import { mulberry32 } from './world/textures.js';
 import { WORLD_FX } from './world/materials.js';
 
@@ -22,8 +26,16 @@ const ICONS = {
   rain: '<svg viewBox="0 0 24 24"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/></svg>',
   music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
   road: '<svg viewBox="0 0 24 24"><path d="M9 3 6 21M15 3l3 18"/><path d="M12 5v3M12 11v3M12 17v3"/></svg>',
+  unlock: '<svg viewBox="0 0 24 24"><rect class="fill" x="4.5" y="10.5" width="15" height="10.5" rx="2.4"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.7"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
+const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
+/** Points on the auto the garage's cards point at (model space, metres). */
+const PART_ANCHORS = {
+  handling: new THREE.Vector3(0, 0.3, 1.02), // front tyre (refined from the model below)
+  topSpeed: new THREE.Vector3(0, 0.62, -1.12), // engine, under the rear seat
+  accel: new THREE.Vector3(0.2, 0.26, -1.46), // exhaust
+};
 const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
 
 const $ = (id) => document.getElementById(id);
@@ -52,8 +64,10 @@ function store(key, value) {
 }
 
 export class Game {
-  constructor(canvas) {
+  /** sdkReady: the CrazyGames SDK's init promise (saves wait for it). */
+  constructor(canvas, sdkReady = Promise.resolve()) {
     this.canvas = canvas;
+    this.sdkReady = sdkReady;
     this.params = new URLSearchParams(location.search);
     this.state = 'loading';
     this.paused = false;
@@ -64,8 +78,9 @@ export class Game {
     const w = this.params.get('weather');
     this.startRain = w ? w === 'rain' : Math.random() < RAIN_CHANCE;
     this.notes = [];
-    // Audio exists from the start so the first click/key anywhere (even on the
-    // loading screen) switches sound on.
+    // The first click/key anywhere (even on the loading screen) switches
+    // sound on. The audio context itself is only created then, or once
+    // loading is over: creating one can stall the page (see AudioEngine).
     this.audio = new AudioEngine();
     this.audio.onUnlock = () => this._onSoundOn();
     this.audio.unlock();
@@ -79,9 +94,10 @@ export class Game {
   }
 
   async init() {
-    CG.loadingStart();
+    // everything that only waits on the network runs side by side
+    const sdk = this.sdkReady.then(() => CG.loadingStart());
     const autoModel = loadAutoModel(); // downloads while the city is built
-    await loadFonts();
+    const fonts = loadFonts();
     const renderer = (this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: false,
@@ -103,7 +119,9 @@ export class Game {
       loadFill.style.width = `${Math.round((from + p * (to - from)) * 100)}%`;
       loadText.textContent = label + '…';
     };
+    await fonts; // signboards are lettered in the game fonts
     await this.world.init(progress(0, 0.25));
+    await sdk; // saves live in the SDK's data module
     // the garage shows the track raced last (a race then picks one at random)
     const saved = store('settings') || {};
     const forced = this.params.get('track');
@@ -111,9 +129,14 @@ export class Game {
     this.track = new Track(TRACKS[this.trackIdx]);
     await this.world.buildTrack(this.track, progress(0.25, 0.9));
 
+    // ---- progress: points, owned autos, upgrades, streaks
+    this.profile = new Profile(store);
+    const savedLivery = Math.min(LIVERIES.length - 1, saved.livery ?? 0);
+
     // ---- settings
     this.settings = {
-      livery: Math.min(LIVERIES.length - 1, saved.livery ?? 0),
+      // an auto browsed in the garage but never unlocked can't be raced
+      livery: this.profile.owns(LIVERIES[savedLivery].id) ? savedLivery : 0,
       laps: saved.laps ?? 3,
       difficulty: saved.difficulty ?? 'normal',
       time: this.params.get('time') || saved.time || 'sunset',
@@ -133,18 +156,27 @@ export class Game {
     this.racing = new RacingData(this.track);
     const glowTexture = this.world.mats.tex.glow;
     const shadowMaterial = this.world.mats.shadowBlob;
-    this.vehicles = LIVERIES.map((lv, i) => {
+    this.vehicles = [];
+    for (const [i, lv] of LIVERIES.entries()) {
       const model = buildAuto(lv, { glowTexture, shadowMaterial, passengers: [0, 1, 2, 0, 1, 2, 1, 0][i], seed: i, cap: i % 3 === 1 });
       this.scene.add(model.root);
-      return new Vehicle({ track: this.track, model, livery: lv, name: lv.name });
-    });
+      this.vehicles.push(new Vehicle({ track: this.track, model, livery: lv, name: lv.name }));
+      loadFill.style.width = `${Math.round(90 + (6 * (i + 1)) / LIVERIES.length)}%`;
+      if (i % 2) await new Promise((r) => setTimeout(r)); // let the loading screen paint
+    }
     this.particles = new Particles(this.scene);
     this.pickups = new NitroPickups(this.scene, this.track, glowTexture);
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
+    this.chase.aspect = this.camera.aspect;
     this.input = new Input();
     this.input.onAction = (a) => this.onAction(a);
     this.hud = new HUD(this.track);
+    this.pointsHud = new PointsHUD();
+    this.garage = new GarageUI(this.profile, {
+      onUpgrade: (key) => this._onUpgraded(key),
+      onDenied: () => this.audio.denied(),
+    });
     this.ai = new Map();
 
     // player's headlight beam
@@ -158,16 +190,45 @@ export class Game {
       this.audio.setHidden(document.hidden);
     });
     this.resize();
-    loadFill.style.width = '100%';
     this.enterMenu();
     if (this.params.get('view')) $('menu').classList.add('hidden'); // clean debug shots
-    // warm up shaders so the first race frame doesn't hitch
-    this.renderer.compile(this.scene, this.camera);
+    loadText.textContent = 'Warming up the engine…';
+    loadFill.style.width = '96%';
+    await this._warmUp();
+    loadFill.style.width = '100%';
     $('loading').classList.add('hidden');
     CG.loadingStop();
-    if (this.world.raining) this._rainNote('MONSOON SHOWER!', 'It’s raining in Gurugram — roads are slippery');
     this.last = performance.now();
-    this.renderer.setAnimationLoop(() => this.frame());
+    this.renderer.setAnimationLoop((t) => this.frame(t));
+    this.booted = true;
+    this._maybeDaily();
+    // the weather banner waits until the daily bonus (if any) is claimed
+    this.bootRainNote = this.world.raining;
+    if ($('daily').classList.contains('hidden')) this._bootNotes();
+  }
+
+  _bootNotes() {
+    if (!this.bootRainNote) return;
+    this.bootRainNote = false;
+    this._rainNote('MONSOON SHOWER!', 'It’s raining in Gurugram — roads are slippery');
+  }
+
+  /**
+   * Compile every shader without blocking the page (the GPU driver links them
+   * in the background), then draw one frame behind the loading screen so the
+   * shadow and post-processing programs exist too. Without this the first
+   * visible frames stall for several hundred milliseconds.
+   */
+  async _warmUp() {
+    this.update(1 / 60); // pose the camera for the current screen
+    await this.post.compileAsync(this.scene, this.camera);
+    this.post.render(this.scene, this.camera, 1 / 60);
+    await new Promise((r) => requestAnimationFrame(() => r()));
+  }
+
+  /** Show the "click for sound" hint in the garage until sound is on. */
+  _soundHint() {
+    $('soundHint').classList.toggle('hidden', this.audio.live || this.state !== 'menu');
   }
 
   // ------------------------------------------------------------------ UI
@@ -204,6 +265,28 @@ export class Game {
     $('quitBtn').addEventListener('click', () => this.enterMenu());
     $('againBtn').addEventListener('click', () => this.startRace());
     $('menuBtn').addEventListener('click', () => this.enterMenu());
+    // garage, unlocks and rewards
+    $('upgradeBtn').addEventListener('click', () => this.openGarage());
+    $('unlockBtn').addEventListener('click', () => this.unlockSelected());
+    $('garageBtn').addEventListener('click', () => this.openGarage());
+    $('garBack').addEventListener('click', () => this.enterMenu());
+    $('garRace').addEventListener('click', () => this.startRace());
+    $('upPopLater').addEventListener('click', () => {
+      this.audio.click();
+      $('upPop').classList.add('hidden');
+    });
+    $('upPopGo').addEventListener('click', () => {
+      const unlock = $('upPopGo').dataset.unlock;
+      if (unlock) {
+        this.settings.livery = LIVERIES.findIndex((lv) => lv.id === unlock);
+        this.enterMenu();
+      } else this.openGarage();
+    });
+    $('dailyClaim').addEventListener('click', () => this._claimDaily());
+    // after the finish line a tap (or Enter) jumps straight to the leaderboard
+    window.addEventListener('pointerdown', (e) => {
+      if (this.state === 'finished' && !e.target.closest('button')) this._showResults();
+    });
   }
 
   _saveSettings() {
@@ -253,7 +336,8 @@ export class Game {
     this.pickups.setTrack(this.track);
     this.hud.setTrack(this.track);
     this._saveSettings();
-    this.renderer.compile(this.scene, this.camera);
+    loadText.textContent = 'Warming up the engine…';
+    await this.post.compileAsync(this.scene, this.camera);
     el.classList.add('hidden');
   }
 
@@ -312,6 +396,12 @@ export class Game {
   }
 
   _bestText() {
+    const lv = LIVERIES[this.settings.livery];
+    if (!this.profile.owns(lv.id)) {
+      const need = lv.price - this.profile.points;
+      $('bestLap').textContent = need > 0 ? `Earn ${fmtPts(need)} more points to unlock ${lv.name}` : `Unlock ${lv.name} for ${fmtPts(lv.price)} points!`;
+      return;
+    }
     // records per track, for the tracks raced so far
     const bests = TRACKS.map((t) => [t.short, store(`bestLap.${t.id}`) ?? (t.id === 'cyber' ? store('bestLap') : null)]).filter(([, b]) => b);
     const tips = [
@@ -329,17 +419,81 @@ export class Game {
 
   _showLivery() {
     const lv = LIVERIES[this.settings.livery];
+    const pr = this.profile;
+    const owned = pr.owns(lv.id);
     $('autoName').textContent = lv.name;
     $('autoTag').textContent = lv.tagline;
-    const bar = (label, v) => `<span>${label}</span><div class="stat-bar"><i style="width:${Math.round(((v - 0.85) / 0.3) * 100)}%"></i></div>`;
-    $('autoStats').innerHTML = bar('SPEED', lv.stats.topSpeed) + bar('ACCEL', lv.stats.accel) + bar('GRIP', lv.stats.handling);
+    const tier = $('autoTier');
+    tier.textContent = lv.tier;
+    tier.className = 'tier ' + lv.tier;
+    $('autoCount').textContent = `${this.settings.livery + 1} / ${LIVERIES.length}`;
+    // stat bars: the auto's base in the gradient, the player's upgrades in yellow
+    const pct = (v) => Math.max(4, Math.round(((v - 0.85) / 0.45) * 100));
+    $('autoStats').innerHTML = STATS.map(({ key, label }) => {
+      const base = pct(lv.stats[key]);
+      const up = owned ? pct(pr.statAt(lv.id, key)) - base : 0;
+      return `<span>${label}</span><div class="stat-bar"><i style="width:${base}%"></i>${up > 0 ? `<b style="width:${up}%"></b>` : ''}</div>`;
+    }).join('');
+    $('autoCard').classList.toggle('locked', !owned);
+    $('upgradeBtn').classList.toggle('has-dot', owned && pr.affordableUpgrades(lv.id).length > 0);
+    $('startBtn').classList.toggle('hidden', !owned);
+    const unlock = $('unlockBtn');
+    unlock.classList.toggle('hidden', owned);
+    if (!owned) {
+      $('lockText').textContent = fmtPts(lv.price);
+      $('unlockPrice').textContent = fmtPts(lv.price);
+      unlock.classList.toggle('cant', pr.points < lv.price);
+    }
+    this._refreshWallet();
+  }
+
+  /** Points, win streak and daily streak in the garage's top corner. */
+  _refreshWallet(bump = false) {
+    const pr = this.profile;
+    $('walletPts').textContent = fmtPts(pr.points);
+    $('walletStreak').textContent = `${pr.winStreak % STREAK_WINS}/${STREAK_WINS}`;
+    const today = dayNumber();
+    const alive = pr.dailyDay === today || pr.dailyDay === today - 1;
+    $('walletDaily').textContent = `DAY ${alive ? pr.dailyStreak : 0}`;
+    if (bump) {
+      const chip = $('walletPts').parentElement;
+      chip.classList.remove('bump');
+      void chip.offsetWidth;
+      chip.classList.add('bump');
+    }
+  }
+
+  /** The unlock button under a locked auto. */
+  unlockSelected() {
+    const lv = LIVERIES[this.settings.livery];
+    this.audio.init();
+    if (this.profile.owns(lv.id)) return;
+    if (!this.profile.unlock(lv.id)) {
+      this.audio.denied();
+      const b = $('unlockBtn');
+      b.classList.remove('shake');
+      void b.offsetWidth;
+      b.classList.add('shake');
+      $('bestLap').textContent = `Earn ${fmtPts(lv.price - this.profile.points)} more points to unlock ${lv.name}`;
+      return;
+    }
+    this.audio.unlock();
+    this._saveSettings();
+    this._showLivery();
+    this._refreshWallet(true);
+    this.clearNotes(); // the player's own news goes first, not behind a weather banner
+    this.notify({ icon: 'unlock', title: 'AUTO UNLOCKED!', text: `${lv.name} is yours — upgrade it in the garage`, duration: 3 });
+    const v = this.vehicles[this.settings.livery];
+    this.particles.burst(v.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), new THREE.Color(2.2, 1.7, 0.4), 60);
+    this.showroomHop = 1;
   }
 
   cycleLivery(dir) {
     const n = LIVERIES.length;
     this.settings.livery = (this.settings.livery + dir + n) % n;
-    this._saveSettings();
+    if (this.profile.owns(LIVERIES[this.settings.livery].id)) this._saveSettings();
     this._showLivery();
+    this._bestText();
     this._arrangeShowroom();
     this.audio.init();
     this.audio.horn(0.6);
@@ -351,17 +505,19 @@ export class Game {
     this.state = 'menu';
     this.paused = false;
     this.autopilot = null;
-    ['pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
+    ['pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    this.garage.close();
     $('menu').classList.remove('hidden');
     this.hud.show(false);
     this.audio.startMusic('menu');
     this.audio.silenceEngines();
-    $('soundHint').classList.toggle('hidden', this.audio.live || !this.audio.ctx);
+    this._soundHint();
     this.particles.clear();
     this.speedRing.mesh.visible = false;
     this._showLivery();
     this._bestText();
     this._arrangeShowroom();
+    if (this.booted) this._maybeDaily();
     this.post.params.speedBlur = 0;
     this.post.params.speedLines = 0;
     this.post.params.aberration = 0;
@@ -400,6 +556,12 @@ export class Game {
   async startRace() {
     if (this.adPending) return;
     this.audio.init();
+    if (!this.profile.owns(LIVERIES[this.settings.livery].id)) {
+      // a locked auto was left selected in the garage: nudge the unlock button
+      if (this.state !== 'menu') this.enterMenu();
+      this.unlockSelected();
+      return;
+    }
     this.audio.click();
     this.adPending = true; // also guards against double clicks while a track loads
     if (this.racesPlayed) {
@@ -410,8 +572,9 @@ export class Game {
       });
     }
     // every race is on a random track (restart keeps the current one)
-    const idx = this.state === 'menu' || this.state === 'results' ? this.pickTrack() : this.trackIdx;
-    ['menu', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
+    const idx = this.state === 'menu' || this.state === 'results' || this.state === 'garage' ? this.pickTrack() : this.trackIdx;
+    ['menu', 'pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    this.garage.close();
     await this.loadTrack(idx);
     this.lastRaceTrack = idx;
     this.adPending = false;
@@ -429,11 +592,13 @@ export class Game {
     others.forEach((v, i) => {
       v.name = names[i];
       v.isPlayer = false;
+      v.stats = v.livery.stats; // rivals always race the stock auto
       this.ai.set(v, new AIDriver(v, this.track, this.racing, rnd, s.difficulty));
     });
     this.autopilot = null;
     this.player.name = 'You';
     this.player.isPlayer = true;
+    this.player.stats = this.profile.statsFor(this.player.livery.id); // with the player's upgrades
     this.player.skill = 1;
     this.player.gripMul = 1;
     // grid: player 6th, CPUs fill the rest
@@ -467,14 +632,26 @@ export class Game {
     this.finishOrbit = 0;
     this.hud.setupRace(this.vehicles, this.player, this.laps);
     this.hud.show(true);
+    this.pointsHud.reset();
+    this.rewards = new RaceRewards({
+      laps: this.laps,
+      difficulty: s.difficulty,
+      onReward: (r) => {
+        this.pointsHud.add(r);
+        this.audio.reward(r.points >= 100 || r.kind === 'overtake' && r.label !== 'OVERTAKE');
+      },
+    });
+    this.rewards.start(this.vehicles, this.player);
     this.chase.snap(this.player);
     this.introT = 0;
+    this._soundHint(); // the garage hint has no place over the race
     const song = this.audio.startMusic('race');
     const layout = TRACKS[this.trackIdx];
     this.clearNotes();
     this.notify({ icon: 'road', title: layout.name, text: layout.tagline, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
-    if (song) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
+    // on a phone the track banner is enough during the countdown
+    if (song && !this.hud.compact.matches) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
   }
 
   togglePause(force) {
@@ -483,6 +660,7 @@ export class Game {
     if (next === this.paused) return;
     this.paused = next;
     $('pause').classList.toggle('hidden', !this.paused);
+    $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
     if (this.paused) {
       CG.gameplayStop();
       this.audio.silenceEngines();
@@ -502,7 +680,12 @@ export class Game {
       return;
     }
     if (this.state === 'menu') {
-      if (a === 'enter') this.startRace();
+      if (a === 'enter' && $('daily').classList.contains('hidden')) this.startRace();
+      return;
+    }
+    if (this.state === 'garage') {
+      if (a === 'pause') this.enterMenu();
+      else if (a === 'enter') this.startRace();
       return;
     }
     if (a === 'pause') {
@@ -526,6 +709,8 @@ export class Game {
       this.chase.snap(this.player);
     } else if (a === 'enter' && this.state === 'results') {
       this.startRace();
+    } else if (a === 'enter' && this.state === 'finished') {
+      this._showResults();
     }
   }
 
@@ -540,14 +725,20 @@ export class Game {
     this.canvas.style.height = h + 'px';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.chase) this.chase.aspect = w / h;
     this.post.setSize(w, h, this.pixelRatio);
     this.particles?.setViewport(h * this.pixelRatio, this.camera.fov);
+    this.hud?.resized();
   }
 
   // ----------------------------------------------------------------- loop
-  frame() {
-    const now = performance.now();
-    const dt = Math.min((now - this.last) / 1000, 0.05);
+  /**
+   * One display frame. `now` is the requestAnimationFrame timestamp (the time
+   * the frame is presented, so it ticks evenly); tools that drive the game on
+   * their own clock call frame() without it.
+   */
+  frame(now = performance.now()) {
+    const dt = Math.max(0, Math.min((now - this.last) / 1000, 0.05));
     this.last = now;
     this._adaptQuality(dt);
     if (!this.paused) this.update(dt);
@@ -570,13 +761,17 @@ export class Game {
   update(dt) {
     this.time += dt;
     if (this.params.get('view')) {
+      if (this.camera.view?.enabled) this.camera.clearViewOffset();
       const focus = this.debugCamera(this.time);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
       return;
     }
     if (this.state === 'loading') return;
+    // the showroom shifts the projection; everything else wants it centred
+    if (this.state !== 'menu' && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
     if (this.state === 'menu') this.updateMenu(dt);
+    else if (this.state === 'garage') this.updateGarage(dt);
     else this.updateRace(dt);
     this.audio.ambience(dt, this.state === 'race');
   }
@@ -586,18 +781,8 @@ export class Game {
     this.showroomAngle += dt * 0.18;
     const a = v.heading + this.showroomAngle;
     const cam = this.camera;
-    cam.position.set(v.pos.x + Math.sin(a) * 6.2, v.pos.y + 1.7, v.pos.z + Math.cos(a) * 6.2);
-    // aim a little left of the auto so it sits right of the menu panel
-    const fx = v.pos.x - cam.position.x;
-    const fz = v.pos.z - cam.position.z;
-    const len = Math.hypot(fx, fz) || 1;
-    const rx = -fz / len;
-    const rz = fx / len;
-    cam.lookAt(v.pos.x - rx * 1.6, v.pos.y + 1.0, v.pos.z - rz * 1.6);
-    if (cam.fov !== 50) {
-      cam.fov = 50;
-      cam.updateProjectionMatrix();
-    }
+    this._frameAuto(v, a, 50, this._menuRegion());
+    this._showroomPose(v, dt);
     for (const veh of this.vehicles) veh.syncModel(dt);
     this.world.update(dt, cam, v.pos);
     this.pickups.update(dt, [], this.time, this.camera);
@@ -635,6 +820,7 @@ export class Game {
           p.vz += Math.cos(p.heading) * 6;
           this.hud.toast('PERFECT START!', 'nitro');
           this.audio.nitroBurst();
+          this.rewards.perfectStart();
         }
       }
     } else {
@@ -679,6 +865,9 @@ export class Game {
       steps++;
     }
     if (steps >= 8) this.acc = 0; // don't try to catch up after a long stall
+    // draw every auto part-way between its last two physics steps
+    const alpha = this.acc / STEP;
+    for (const v of this.vehicles) v.interpolate(alpha);
 
     // ---- laps & finishing
     const L = this.track.length;
@@ -704,9 +893,16 @@ export class Game {
       return b.progress - a.progress;
     });
 
+    // ---- rewards: overtakes, the full-throttle kilometre
+    if (this.state === 'race') {
+      this.rewards.update(dt, p.controls.throttle > 0 || p.nitroActive, p.controls.brake > 0 && p.speed > 1);
+      this.pointsHud.update(dt, this.rewards.throttleFrac);
+    }
+
     // ---- pickups
     for (const ev of this.pickups.update(dt, this.vehicles, this.time, this.camera)) {
       if (ev.vehicle === p) {
+        if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
         this.hud.toast('+ N₂O', 'nitro');
         this.post.params.flash = 0.2;
@@ -719,11 +915,13 @@ export class Game {
       if (h.imp < 2) continue;
       this.particles.sparks(h.at, Math.min(14, Math.round(h.imp)));
       if (h.a === p || h.b === p) {
+        if (h.imp > 5) this.rewards.scratch();
         this.audio.hit(h.imp);
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
       }
     }
     if (p.wallImpact > 3) {
+      if (p.wallImpact > 4.5) this.rewards.scratch();
       this.audio.hit(p.wallImpact * 0.8);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
     }
@@ -775,18 +973,20 @@ export class Game {
       this.introT += dt / 3.0;
       const t = THREE.MathUtils.smootherstep(Math.min(1, this.introT), 0, 1);
       this.chase.update(dt, p, 0, false);
-      const f = new THREE.Vector3(Math.sin(p.heading), 0, Math.cos(p.heading));
+      const f = new THREE.Vector3(Math.sin(p.renderHeading), 0, Math.cos(p.renderHeading));
       const r = new THREE.Vector3(-f.z, 0, f.x);
-      const start = p.pos.clone().addScaledVector(f, 9).addScaledVector(r, -3.5).add(new THREE.Vector3(0, 1.3, 0));
+      const k = this.width / this.height < 0.8 ? 1.7 : 1;
+      const start = p.renderPos.clone().addScaledVector(f, 9 * k).addScaledVector(r, -3.5 * k).add(new THREE.Vector3(0, 1.3 * k, 0));
       const chasePos = this.camera.position.clone();
       this.camera.position.lerpVectors(start, chasePos, t);
-      const look = p.pos.clone().add(new THREE.Vector3(0, 1.1, 0)).lerp(this.chase.look, t);
+      const look = p.renderPos.clone().add(new THREE.Vector3(0, 1.1, 0)).lerp(this.chase.look, t);
       this.camera.lookAt(look);
     } else if (this.state === 'finished' || this.state === 'results') {
       this.finishOrbit += dt * 0.35;
-      const a = p.heading + Math.PI * 0.75 + this.finishOrbit;
-      this.camera.position.set(p.pos.x + Math.sin(a) * 7, p.pos.y + 2.4, p.pos.z + Math.cos(a) * 7);
-      this.camera.lookAt(p.pos.x, p.pos.y + 1.0, p.pos.z);
+      const a = p.renderHeading + Math.PI * 0.75 + this.finishOrbit;
+      const rp = p.renderPos;
+      this.camera.position.set(rp.x + Math.sin(a) * 7, rp.y + 2.4, rp.z + Math.cos(a) * 7);
+      this.camera.lookAt(rp.x, rp.y + 1.0, rp.z);
     } else {
       this.chase.update(dt, p, speedRatio, p.nitroActive);
     }
@@ -828,7 +1028,7 @@ export class Game {
       });
 
     // ---- world + HUD
-    this.world.update(dt, this.camera, p.pos);
+    this.world.update(dt, this.camera, p.renderPos);
     if (this.state !== 'results') {
       this.hud.update(dt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings });
     }
@@ -846,7 +1046,8 @@ export class Game {
     }
     if (this.state === 'finished') {
       this.finishTimer += dt;
-      if (this.finishTimer > 3) this._showResults();
+      // a moment to see the WINNER / 4TH! pop, then the leaderboard
+      if (this.finishTimer > 1.5) this._showResults();
     }
   }
 
@@ -858,8 +1059,13 @@ export class Game {
     if (!best || lapTime < best) {
       store(this._bestKey('lap'), lapTime);
       msg = `NEW BEST LAP ${fmtTime(lapTime)}`;
-      if (best) CG.happytime(); // only once there was a time to beat
+      if (best) {
+        CG.happytime(); // only once there was a time to beat
+        this.rewards.bestLap();
+      }
     }
+    // leading the pack over the line (the finish itself pays more)
+    if (p.lapsDone < this.laps && this.race.standings[0] === p) this.rewards.lapLeader();
     if (p.lapsDone === this.laps - 1) msg = 'FINAL LAP!';
     if (p.lapsDone < this.laps) this.hud.toast(msg);
   }
@@ -893,15 +1099,320 @@ export class Game {
     $('resultSub').textContent = pos === 1 ? 'Gurugram ka asli Auto Raja!' : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
     const table = $('resultsTable');
     table.innerHTML =
-      '<tr style="opacity:.7;font-size:18px"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
+      '<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
       rows
         .map(
+          // phones list only the podium and you ("extra" rows are hidden there)
           ({ v, t }, i) =>
-            `<tr class="${v === this.player ? 'me' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${v === this.player ? 'You' : v.name}<small style="opacity:.6"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td></tr>`
+            (i === pos - 1 && pos > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td></tr>' : '') +
+            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${v === this.player ? 'You' : v.name}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td></tr>`
         )
         .join('');
     $('results').classList.remove('hidden');
     this.audio.stopMusic();
+    this._showRewards(pos);
+  }
+
+  // ------------------------------------------------------------- rewards
+  /** Bank the race's points and itemise them on the results screen. */
+  _showRewards(pos) {
+    const pr = this.profile;
+    const before = pr.points;
+    const streak = pr.recordRace(pos);
+    const sum = this.rewards.finish(pos, streak);
+    pr.add(sum.total);
+    const list = $('rwList');
+    list.innerHTML = '';
+    sum.lines.forEach((l, i) => {
+      const li = document.createElement('li');
+      li.style.setProperty('--i', i);
+      if (l.kind === 'streak') li.className = 'streak';
+      const name = document.createElement('span');
+      name.textContent = l.label;
+      if (l.count > 1 && l.kind !== 'streak') {
+        const small = document.createElement('small');
+        small.textContent = '×' + l.count;
+        name.appendChild(small);
+      }
+      const val = document.createElement('b');
+      val.textContent = '+' + fmtPts(l.points);
+      li.append(name, val);
+      list.appendChild(li);
+    });
+    const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[sum.difficulty] || '';
+    $('rwMult').textContent = sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
+    const n = streak.streak % STREAK_WINS || (streak.streak ? STREAK_WINS : 0);
+    $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
+    $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
+
+    // count the total up, then the balance, then offer an upgrade
+    const total = $('rwTotal');
+    const bal = $('rwBalance');
+    total.textContent = '0';
+    bal.textContent = fmtPts(before);
+    const startAt = performance.now() + sum.lines.length * 110 + 250;
+    const dur = 1100;
+    let lastTick = 0;
+    const token = (this.rewardAnim = {});
+    const step = (now) => {
+      if (this.rewardAnim !== token || this.state !== 'results') return;
+      const t = Math.min(1, Math.max(0, (now - startAt) / dur));
+      const e = 1 - (1 - t) ** 3;
+      total.textContent = fmtPts(sum.total * e);
+      bal.textContent = fmtPts(before + sum.total * e);
+      if (t > 0 && t < 1 && now - lastTick > 70) {
+        lastTick = now;
+        this.audio.tick();
+      }
+      if (t < 1) requestAnimationFrame(step);
+      else {
+        if (sum.total > 0) this.audio.coins(5);
+        setTimeout(() => this.rewardAnim === token && this.state === 'results' && this._offerUpgrade(), 900);
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** After a race: pop up the upgrades (or the new auto) the player can now afford. */
+  _offerUpgrade() {
+    const pr = this.profile;
+    const lv = this.player.livery;
+    const ups = pr.affordableUpgrades(lv.id);
+    const unlock = pr.affordableUnlock();
+    if (!ups.length && !unlock) return;
+    const go = $('upPopGo');
+    const stats = $('upPopStats');
+    if (ups.length) {
+      $('upPopTitle').textContent = 'UPGRADE READY!';
+      $('upPopText').textContent = `Your ${lv.name} can get faster` + (unlock ? ` — and ${unlock.name} is ready to unlock` : '');
+      go.textContent = 'UPGRADE NOW';
+      delete go.dataset.unlock;
+      stats.hidden = false;
+      stats.innerHTML = STATS.map(({ key, label, part }, i) => {
+        const n = pr.level(lv.id, key);
+        const cost = pr.upgradeCost(lv.id, key);
+        const ok = ups.includes(key);
+        const price = cost == null ? 'MAXED' : `<svg class="coin"><use href="#i-coin"/></svg>${fmtPts(cost)}`;
+        return `<div class="ups${ok ? ' ok' : ''}" style="--i:${i}"><div class="ups-icon"><svg><use href="#${ICON[key]}"/></svg></div><b>${label}</b><small>${part}</small><span>LV ${n}${cost == null ? '' : ' → ' + (n + 1)}</span><span>${price}</span></div>`;
+      }).join('');
+    } else {
+      $('upPopTitle').textContent = 'NEW AUTO!';
+      $('upPopText').textContent = `You have enough points to unlock ${unlock.name} (${fmtPts(unlock.price)})`;
+      go.textContent = 'SEE IT';
+      go.dataset.unlock = unlock.id;
+      stats.hidden = true;
+    }
+    $('upPop').classList.remove('hidden');
+    this.audio.popup();
+  }
+
+  /** The daily bonus pop-up, once per calendar day. */
+  _maybeDaily() {
+    const offer = this.profile.dailyOffer();
+    if (!offer || this.params.get('view') || this.params.get('nodaily')) return;
+    const days = $('dailyDays');
+    days.innerHTML = DAILY.map((pts, i) => {
+      const d = i + 1;
+      const cls = d < offer.day ? 'done' : d === Math.min(offer.day, DAILY.length) ? 'today' : '';
+      return `<div class="dday ${cls}">DAY ${d}${d === DAILY.length ? '+' : ''}<svg class="coin"><use href="#i-coin"/></svg><b>${fmtPts(pts)}</b></div>`;
+    }).join('');
+    $('dailySub').textContent = offer.day > 1 ? `${offer.day}-day streak — come back tomorrow for more!` : 'Come back every day — the bonus grows!';
+    $('dailyAmt').textContent = fmtPts(offer.points);
+    $('daily').classList.remove('hidden');
+  }
+
+  _claimDaily() {
+    this.audio.init();
+    const offer = this.profile.claimDaily();
+    $('daily').classList.add('hidden');
+    if (!offer) return;
+    this._flyCoins($('dailyClaim'), $('walletPts').parentElement, () => {
+      this._refreshWallet(true);
+      this._showLivery();
+      this._bestText();
+    });
+    this.audio.coins(9);
+    setTimeout(() => this._bootNotes(), 1200);
+  }
+
+  /** A handful of coins flying from one element to another. */
+  _flyCoins(fromEl, toEl, done) {
+    const a = fromEl.getBoundingClientRect();
+    const b = toEl.getBoundingClientRect();
+    const x0 = a.left + a.width / 2 - 15;
+    const y0 = a.top + a.height / 2 - 15;
+    const n = 8;
+    for (let i = 0; i < n; i++) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      c.setAttribute('class', 'fly-coin');
+      c.innerHTML = '<use href="#i-coin"/>';
+      c.style.left = `${x0}px`;
+      c.style.top = `${y0}px`;
+      c.style.setProperty('--sx', `${(Math.random() - 0.5) * 140}px`);
+      c.style.setProperty('--sy', `${-40 - Math.random() * 80}px`);
+      c.style.setProperty('--dx', `${b.left + 18 - x0}px`);
+      c.style.setProperty('--dy', `${b.top + b.height / 2 - 15 - y0}px`);
+      c.style.setProperty('--d', `${i * 45}ms`);
+      c.addEventListener('animationend', () => c.remove(), { once: true });
+      document.body.appendChild(c);
+    }
+    setTimeout(done, 800 + n * 45);
+  }
+
+  // -------------------------------------------------------------- garage
+  /** The upgrade garage: the player's auto side-on, a card on each part. */
+  openGarage() {
+    const lv = LIVERIES[this.settings.livery];
+    if (!this.profile.owns(lv.id)) return;
+    this.audio.init();
+    this.audio.click();
+    this.state = 'garage';
+    this.paused = false;
+    this.autopilot = null;
+    CG.gameplayStop();
+    ['menu', 'pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    $('soundHint').classList.add('hidden');
+    this.clearNotes(); // banners would sit on the garage title
+    this.hud.show(false);
+    this.speedRing.mesh.visible = false;
+    this.audio.silenceEngines();
+    this.audio.startMusic('menu');
+    this.particles.clear();
+    this.post.params.speedBlur = this.post.params.speedLines = this.post.params.aberration = 0;
+    this._arrangeShowroom();
+    this.garageT = 0;
+    this.garage.open(lv);
+  }
+
+  updateGarage(dt) {
+    const v = this.vehicles[this.settings.livery];
+    this.garageT += dt;
+    // side-on from the auto's left (model +X), so its nose points to the left
+    // of the screen, with a slow sway so it doesn't look like a still
+    const a = v.heading + Math.PI / 2 - 0.3 + Math.sin(this.garageT * 0.35) * 0.1;
+    const cam = this.camera;
+    this._frameAuto(v, a, 46, this._garageRegion());
+    this._showroomPose(v, dt);
+    for (const veh of this.vehicles) veh.syncModel(dt);
+    this.world.update(dt, cam, v.pos);
+    this.pickups.update(dt, [], this.time, cam);
+    this.particles.update(dt);
+    // project each part for the leader lines
+    cam.updateMatrixWorld();
+    v.model.root.updateMatrixWorld(true);
+    const anchors = {};
+    for (const { key } of STATS) {
+      const w = this._partWorld(v, key, this._tmpA || (this._tmpA = new THREE.Vector3()));
+      w.project(cam);
+      anchors[key] = { x: (w.x * 0.5 + 0.5) * this.width, y: (-w.y * 0.5 + 0.5) * this.height, visible: w.z < 1 };
+    }
+    this.garage.layout(anchors);
+  }
+
+  // ------------------------------------------------------- showroom camera
+  /**
+   * Frame the auto inside a free region of the screen (CSS px rect, whatever
+   * the menu or garage UI leaves uncovered), on any screen shape: the camera
+   * backs off until the auto fits, then the projection is shifted
+   * (setViewOffset) so the auto sits in the middle of that region rather
+   * than the middle of the screen.
+   */
+  _frameAuto(v, yaw, fov, region) {
+    const cam = this.camera;
+    const W = this.width;
+    const H = this.height;
+    const rw = Math.max(80, region.r - region.l);
+    const rh = Math.max(80, region.b - region.t);
+    // the auto is ~3.2 m long and ~2.2 m tall seen three-quarter on
+    const pxPerM = Math.min((0.82 * rh) / 2.3, (0.86 * rw) / 3.4, H / 4.4);
+    const tanH = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    const D = THREE.MathUtils.clamp(H / (pxPerM * 2 * tanH), 4.5, 18);
+    const cx = v.pos.x;
+    const cy = v.pos.y + 0.95;
+    const cz = v.pos.z;
+    cam.position.set(cx + Math.sin(yaw) * D, cy + 0.55 + D * 0.08, cz + Math.cos(yaw) * D);
+    cam.lookAt(cx, cy, cz);
+    if (cam.fov !== fov) cam.fov = fov;
+    const ox = W / 2 - (region.l + region.r) / 2;
+    const oy = H / 2 - (region.t + region.b) / 2;
+    cam.setViewOffset(W, H, ox, oy, W, H); // also updates the projection
+  }
+
+  /** Rect of an element (CSS px) or null when it is not laid out. */
+  _rect(id) {
+    const el = typeof id === 'string' ? $(id) : id;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  /** Screen space the garage menu leaves for the auto. */
+  _menuRegion() {
+    const W = this.width;
+    const H = this.height;
+    const panel = this._rect(document.querySelector('.menu-panel'));
+    const wallet = this._rect(document.querySelector('.wallet-bar'));
+    if (this.width / this.height < 0.8) {
+      // portrait: between the logo and the auto card
+      const logo = this._rect(document.querySelector('.menu-panel .logo'));
+      const garage = this._rect(document.querySelector('.menu-panel .garage'));
+      return { l: 0, r: W, t: logo ? logo.bottom - 6 : H * 0.2, b: garage ? garage.top + 10 : H * 0.5 };
+    }
+    // landscape: to the right of the panel, under the wallet, above the keys card
+    const keys = this._rect(document.querySelector('.controls-card'));
+    return { l: panel ? panel.right : W * 0.4, r: W, t: wallet ? wallet.bottom + 10 : 60, b: keys ? keys.top - 4 : H - 20 };
+  }
+
+  /** Screen space the upgrade cards leave for the auto. */
+  _garageRegion() {
+    const W = this.width;
+    const H = this.height;
+    const top = this._rect(document.querySelector('.gar-top'));
+    const t = top ? top.bottom + 8 : 70;
+    const cards = [...document.querySelectorAll('.up-card')].map((c) => this._rect(c)).filter(Boolean);
+    if (this.width / this.height < 0.8) {
+      const b = cards.length ? Math.min(...cards.map((r) => r.top)) - 34 : H * 0.5;
+      return { l: 0, r: W, t: t + 26, b }; // room above for the part names
+    }
+    const bottom = this._rect(document.querySelector('.gar-bottom'));
+    const left = cards.filter((r) => r.left < W / 2);
+    const right = cards.filter((r) => r.left >= W / 2);
+    return {
+      l: left.length ? Math.max(...left.map((r) => r.right)) + 10 : 0,
+      r: right.length ? Math.min(...right.map((r) => r.left)) - 10 : W,
+      t,
+      b: bottom ? bottom.top - 6 : H - 60,
+    };
+  }
+
+  /** World position of the part a garage card points at. */
+  _partWorld(v, key, out) {
+    const m = v.model;
+    if (key === 'handling') return m.frontWheel.getWorldPosition(out);
+    return v.localToWorld(PART_ANCHORS[key], out);
+  }
+
+  /** A little hop after an upgrade or unlock (showroom only). */
+  _showroomPose(v, dt) {
+    if (!this.showroomHop) return;
+    this.showroomHop = Math.max(0, this.showroomHop - dt * 2.2);
+    const h = this.showroomHop;
+    v.pos.y = v.track.frameAt(9).y + Math.sin((1 - h) * Math.PI) * 0.35 * h;
+    v.renderPos.copy(v.pos);
+  }
+
+  _onUpgraded(key) {
+    const v = this.vehicles[this.settings.livery];
+    this.audio.upgrade();
+    this.showroomHop = 1;
+    const at = this._partWorld(v, key, new THREE.Vector3());
+    const col = { topSpeed: new THREE.Color(2.2, 0.9, 0.4), accel: new THREE.Color(0.4, 1.6, 2.2), handling: new THREE.Color(0.5, 2.2, 0.8) }[key];
+    this.particles.burst(at, col, 50);
+    this.particles.sparks(at, 10);
+    const sc = at.clone().project(this.camera);
+    const label = STATS.find((st) => st.key === key).label;
+    this.garage.pop(`${label} UP!`, (sc.x * 0.5 + 0.5) * this.width, (-sc.y * 0.5 + 0.5) * this.height - 20);
+    if (this.profile.level(v.livery.id, key) === MAX_LEVEL) this.notify({ icon: 'unlock', title: `${label} MAXED!`, text: `${v.livery.name} is fully tuned in ${label.toLowerCase()}`, duration: 2.6 });
   }
 
   // ------------------------------------------------------------ debug

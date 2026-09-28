@@ -47,8 +47,10 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
 ## What's in the game
 
 - **8 autos, 8 liveries** — Dilli Classic, Mumbai Kaali-Peeli, Pink Rani, Bijli Blue,
-  Raja Red, Neon Tuk, Chennai Sunshine, Bengal Tiger — each with slightly different
-  speed / acceleration / grip and its own rear slogan.
+  Raja Red, Neon Tuk, Chennai Sunshine, Bengal Tiger — each with its own speed /
+  acceleration / grip and rear slogan. Three (Dilli Classic, Mumbai Kaali-Peeli,
+  Chennai Sunshine) are yours from the start; the better ones are unlocked with points.
+- **Points, upgrades and streaks** (see below).
 - **CPU rivals** (Raju, Pappu, Bunty…) that follow a racing line, brake for corners,
   overtake, grab nitro, and honk at you. Easy / Normal / Hard.
 - **Three tracks**, one picked at random for every race (all three come round
@@ -77,11 +79,44 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   grain and weathering on the whole city, bloom, speed lines during nitro, and a
   synthesised auto engine that shifts through its gears.
 
+## Points and upgrades
+
+Points ("Rush points") are earned during a race and shown live under the minimap;
+they are banked only when you cross the finish line (quitting mid-race pays nothing).
+
+| Earned for | Points |
+| --- | --- |
+| Overtaking a rival (each rival once per lap) | 50, +25 per extra pass chained within 3.5 s |
+| 1 km at full throttle (accelerator held; a lift under 0.3 s is forgiven, braking resets) | 100 |
+| Finishing position (3 laps; ×0.5 for 1 lap, ×1.5 for 5) | 500 / 300 / 200 / 120 / 80 / 60 / 40 / 20 |
+| No scratch (no hard wall or rival hits, scales with laps) | 150 |
+| Beating your lap record on a track | 100 |
+| Leading a lap | 50 |
+| Perfect start | 50 |
+| N₂O canister | 10 |
+| 3 wins in a row (and every 3rd after) | 750 |
+
+Rival difficulty multiplies everything: Easy ×0.8, Normal ×1, Hard ×1.5. A daily
+bonus pops up on the first visit each day and grows with the streak
+(100 → 150 → 200 → 300 → 400 → 500 → 1,000 on day 7 and after); missing a day starts it over.
+
+Spend points in the **Upgrade garage** (the UPGRADE button on the auto card, or
+the pop-up after a race when something is affordable): five levels each of Speed
+(engine), Accel (exhaust) and Grip (tyres). Every auto has its own upgrade
+prices and price growth per level, and premium autos go further when fully
+tuned. CPU rivals always race the stock autos. Locked autos cost 2,500 (Pink Rani)
+up to 15,000 (Raja Red).
+
+The economy lives in `src/vehicles/liveries.js` (prices, stats, upgrade costs),
+`src/progress/Profile.js` (wallet, unlocks, levels, streaks — saved through the
+CrazyGames data module / localStorage) and `src/progress/RaceRewards.js`
+(what pays what during a race).
+
 ## Project layout
 
 ```
 src/
-  Game.js            game loop, states (menu → countdown → race → results)
+  Game.js            game loop, states (menu / garage → countdown → race → results)
   track/             layouts/ (one file per track + the TRACKS list), Track queries, road mesh
   world/             city builders: buildings, landmarks, expressway, metro, temples,
                      vegetation, props, lamp light pools, signs, sky
@@ -89,7 +124,8 @@ src/
   race/Pickups.js    nitro canisters
   fx/                post-processing, particles, rain, speed ring
   core/              input, chase camera, audio + music tracks, geometry builder
-  ui/hud.js          HUD, minimap, results helpers
+  progress/          player profile (points, unlocks, upgrades, streaks) and race rewards
+  ui/                hud.js (HUD, minimap), points.js (in-race points), garage.js (upgrade garage)
 ```
 
 Each track is a layout in `src/track/layouts/` (control points, elevation keys,
@@ -102,6 +138,7 @@ switches track. To add a track, write a layout and add it to
 
 - `?view=track&s=300` — static camera at 300 m along the track (also `view=auto`, `view=top`, `view=free`).
 - `?track=cyber` / `nh48` / `mahipalpur` — always race that track.
+- `?nodaily=1` — don't show the daily bonus pop-up.
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
   random weather roll. `?dpr=1` — force the render resolution scale.
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.

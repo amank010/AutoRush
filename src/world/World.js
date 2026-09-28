@@ -201,7 +201,8 @@ export class World {
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
     m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
-    m.lightPool.opacity = 0.2 * p.lampGlow;
+    // barely there at sunset, a warm pool under every lamp at night
+    m.lightPool.color.setRGB(1, 0.84, 0.6).multiplyScalar(p.lampPool ?? 0.3);
     m.emissiveVC.color.setScalar(0.8 + 0.25 * p.neon);
     this.signMats.neon.color.setScalar(1.3 + 0.6 * p.neon);
     this.signMats.board.color.setScalar(0.85 + 0.2 * p.neon);
@@ -210,17 +211,28 @@ export class World {
     setAutoSelfLight(p.autoSelfLight ?? 0.06);
   }
 
-  /** Keep the shadow frustum centred on the action, snapped to texels. */
+  /**
+   * Keep the shadow frustum centred on the action, snapped to whole shadow-map
+   * texels. The snapping has to happen in the light's own frame: the sun is
+   * low and at an angle, so rounding world X/Z does not line up with the
+   * shadow map's pixel grid and every shadow edge crawls as the auto moves.
+   */
   update(dt, camera, focus) {
     this.time += dt;
     this.sky.update(dt, camera);
     const sun = this.sun;
     const target = focus || camera.position;
     const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
-    const tx = Math.round(target.x / texel) * texel;
-    const tz = Math.round(target.z / texel) * texel;
-    sun.target.position.set(tx, 0, tz);
-    sun.position.set(tx + this.lightDir.x * 300, this.lightDir.y * 300, tz + this.lightDir.z * 300);
+    // the shadow camera's basis, exactly as lookAt() builds it (up = +Y)
+    const z = this.lightDir;
+    const x = _lx.set(z.z, 0, -z.x).normalize();
+    const y = _ly.crossVectors(z, x);
+    const u = Math.round((target.x * x.x + target.z * x.z) / texel) * texel;
+    const v = Math.round((target.x * y.x + target.z * y.z) / texel) * texel;
+    const w = target.x * z.x + target.z * z.z;
+    const c = _lc.set(0, 0, 0).addScaledVector(x, u).addScaledVector(y, v).addScaledVector(z, w);
+    sun.target.position.copy(c);
+    sun.position.copy(c).addScaledVector(z, 300);
     for (const a of this.animated) a.update(dt, this.time, camera);
     // weather: roads soak up / dry out gradually, rain eases in and out
     const wet = this.raining ? 1 : 0;
@@ -240,3 +252,7 @@ export class World {
     }
   }
 }
+
+const _lx = new THREE.Vector3();
+const _ly = new THREE.Vector3();
+const _lc = new THREE.Vector3();

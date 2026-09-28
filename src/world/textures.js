@@ -587,6 +587,34 @@ export function blobTexture() {
 }
 
 /**
+ * Footprint of a street lamp on the ground: the cos³/r² falloff of a lamp a
+ * few metres up (bright under the head, fading smoothly), taken to zero at
+ * the edge of the pool mesh. Stored in RGB (light amount), alpha unused.
+ */
+export function lampPoolTexture() {
+  const S = 128;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const H = 0.62; // lamp height relative to the pool radius
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const x = (i + 0.5) / S - 0.5;
+      const y = (j + 0.5) / S - 0.5;
+      const r = Math.hypot(x, y) * 2; // 0 centre .. 1 edge
+      const falloff = Math.pow((H * H) / (H * H + r * r), 1.5);
+      const edge = Math.min(1, Math.max(0, (1 - r) / 0.3));
+      const v = Math.round(255 * falloff * edge * edge * (3 - 2 * edge));
+      const k = (j * S + i) * 4;
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = v;
+      img.data[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvasTexture(c, { repeat: false, srgb: false });
+}
+
+/**
  * Grey painterly brush-stroke tile (mean ~0.5, seamless). Sampled in world
  * space by the world shader to give every surface a hand-painted grain.
  */

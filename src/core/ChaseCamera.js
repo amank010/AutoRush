@@ -7,6 +7,9 @@ const MODES = [
   { name: 'Roof', dist: 2.3, height: 2.7, lookH: 1.9, lookAhead: 14, fov: 68 },
 ];
 
+const MIN_ASPECT = 1.3; // narrower screens keep this aspect's horizontal view
+const MAX_FOV = 96;
+
 export class ChaseCamera {
   constructor(camera) {
     this.camera = camera;
@@ -16,6 +19,7 @@ export class ChaseCamera {
     this.yaw = 0;
     this.shake = 0;
     this.fov = 62;
+    this.aspect = 16 / 9;
     this.roll = 0;
     this._t = new THREE.Vector3();
     this.initialized = false;
@@ -38,8 +42,10 @@ export class ChaseCamera {
   update(dt, vehicle, speedRatio, boosting) {
     const m = MODES[this.mode];
     const cam = this.camera;
-    const p = vehicle.pos;
-    const h = vehicle.heading + vehicle.drift * 0.5;
+    // follow the drawn (interpolated) pose, not the raw physics one, or the
+    // auto and the camera step out of phase and the auto judders on screen
+    const p = vehicle.renderPos;
+    const h = vehicle.renderHeading + vehicle.drift * 0.5;
     if (!this.initialized) {
       this.yaw = h;
     } else {
@@ -56,8 +62,8 @@ export class ChaseCamera {
       // never sink below the road the auto is on
       this.pos.y = Math.max(this.pos.y, p.y + 1.0);
     }
-    const fx = Math.sin(vehicle.heading);
-    const fz = Math.cos(vehicle.heading);
+    const fx = Math.sin(vehicle.renderHeading);
+    const fz = Math.cos(vehicle.renderHeading);
     const lookTarget = new THREE.Vector3(p.x + fx * m.lookAhead, p.y + m.lookH, p.z + fz * m.lookAhead);
     if (!this.initialized) this.look.copy(lookTarget);
     else this.look.lerp(lookTarget, 1 - Math.exp(-dt * 12));
@@ -78,8 +84,13 @@ export class ChaseCamera {
     this.roll += (targetRoll - this.roll) * (1 - Math.exp(-dt * 4));
     cam.rotateZ(this.roll);
 
-    // speed FOV
-    const targetFov = m.fov + speedRatio * 6 + (boosting ? 8 : 0);
+    // speed FOV. On a portrait screen the vertical FOV opens up so the view
+    // stays as wide as on a landscape one (up to a limit before it warps).
+    let targetFov = m.fov + speedRatio * 6 + (boosting ? 8 : 0);
+    if (this.aspect < MIN_ASPECT) {
+      const t = Math.tan(THREE.MathUtils.degToRad(targetFov / 2)) * (MIN_ASPECT / this.aspect);
+      targetFov = Math.min(MAX_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(t)));
+    }
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-dt * 4));
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;

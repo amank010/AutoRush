@@ -400,6 +400,21 @@ export class PostFX {
     this.compMat.uniforms.pixelRatio.value = Math.max(1, pixelRatio);
   }
 
+  /**
+   * Compile the scene's shaders in the background (parallel shader compile).
+   * three.js keys programs on the render target (colour space, tone mapping),
+   * and the scene is drawn into rtScene, so it must be compiled against that:
+   * programs compiled for the screen would never be used.
+   */
+  compileAsync(scene, camera) {
+    const r = this.renderer;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(this.enabled ? this.rtScene : null);
+    const done = r.compileAsync(scene, camera); // compiles synchronously, then waits for the driver
+    r.setRenderTarget(prev);
+    return done;
+  }
+
   render(scene, camera, dt) {
     const r = this.renderer;
     this.time += dt;

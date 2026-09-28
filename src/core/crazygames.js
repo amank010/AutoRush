@@ -1,11 +1,13 @@
 /**
  * CrazyGames HTML5 SDK v3 — https://docs.crazygames.com/sdk/
  *
- * The SDK is loaded from their CDN by a plain <script> tag in index.html, so it
- * may simply not be there: self-hosted builds on autorush.autos, an offline
- * `npm run dev`, an ad blocker eating the request. Every call below therefore
- * degrades to a no-op instead of throwing, and `init()` never blocks the game
- * for more than a moment.
+ * The SDK is loaded from their CDN by an async <script id="cg-sdk"> in
+ * index.html, so it may simply not be there: self-hosted builds on
+ * autorush.autos, an offline `npm run dev`, an ad blocker eating the request.
+ * Every call below therefore degrades to a no-op instead of throwing, and
+ * `init()` never blocks the game for more than a moment. The game builds its
+ * city while init() is still running and only waits for it before reading
+ * saves.
  *
  * `environment` is 'crazygames' on the platform itself, 'local' on localhost
  * and 'disabled' on any other domain. Ads only ever run in the first case; the
@@ -15,6 +17,17 @@
 const INIT_TIMEOUT = 4000; // don't let a blocked CDN hold up the loading screen
 
 const sdk = () => window.CrazyGames?.SDK;
+
+/** Resolve once the async SDK <script> has loaded or failed (or timed out). */
+function scriptLoaded() {
+  const el = document.getElementById('cg-sdk');
+  if (sdk() || !el) return Promise.resolve();
+  return new Promise((resolve) => {
+    el.addEventListener('load', resolve, { once: true });
+    el.addEventListener('error', resolve, { once: true });
+    setTimeout(resolve, INIT_TIMEOUT);
+  });
+}
 
 /** Run an SDK call, swallowing anything the SDK throws at us. */
 function call(fn, fallback) {
@@ -38,6 +51,7 @@ export const CG = {
   },
 
   async init() {
+    await scriptLoaded();
     const s = sdk();
     if (!s) return;
     try {

@@ -426,7 +426,7 @@ export function buildPropsPhase2(world) {
   }, new Set(['plain']));
   group.add(wires);
   const poolMesh = pools.toMesh(mats.lightPool, { receiveShadow: false });
-  poolMesh.renderOrder = 2;
+  poolMesh.renderOrder = -1; // first of the see-through things: it multiplies what is behind it
   group.add(poolMesh);
   group.add(makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow));
   if (fairyPos.length) group.add(makeGlowPoints(fairyPos, fairyCol, 0.55, mats.tex.glow));
