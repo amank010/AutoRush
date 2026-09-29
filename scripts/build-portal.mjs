@@ -60,7 +60,7 @@ strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS, GOOGLE_TAG]);
 
 // Belt and braces: nothing in the shipped build may mention the ad network.
 const shipped = globSync(join(out, '**/*.{html,js,css}')).map((f) => readFileSync(f, 'utf8')).join('');
-if (/googlesyndication|adsbygoogle|pub-9020731041350452|googletagmanager|AW-18482582946/.test(shipped)) {
+if (/googlesyndication|adsbygoogle|pub-9020731041350452|googletagmanager|AW-18482582946|G-RT7XD3ME29/.test(shipped)) {
   throw new Error('ad code still in the portal build');
 }
 

@@ -9,7 +9,9 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="page.css" />
     <meta name="google-adsense-account" content="ca-pub-9020731041350452" />
-    <!-- google-tag:start — Google Ads (AW-18482582946), conversion measurement.
+    <!-- google-tag:start — the one Google tag, with two destinations:
+         Google Ads (AW-18482582946) for conversion measurement and
+         Google Analytics (G-RT7XD3ME29) for how the game is played.
          Consent Mode defaults come first, as it requires: in the EEA, the UK
          and Switzerland nothing is stored until the consent message reports a
          choice. scripts/build-portal.mjs cuts this block out of the
@@ -29,6 +31,7 @@
       });
       gtag('js', new Date());
       gtag('config', 'AW-18482582946');
+      gtag('config', 'G-RT7XD3ME29');
     </script>
     <script async src="https://www.googletagmanager.com/gtag/js?id=AW-18482582946"></script>
     <!-- google-tag:end -->
@@ -146,9 +149,24 @@
       </p>
 
       <h2>Analytics</h2>
+      <p>Two things measure how this site is used:</p>
+      <ul>
+        <li>
+          <strong>Vercel Analytics</strong> counts page views. It sets no cookies and
+          does not build a profile of you or follow you to other sites.
+        </li>
+        <li>
+          <strong>Google Analytics</strong> records how the game is played — that a
+          race was started or finished, which settings were picked, how long a visit
+          lasted — so we can see which parts of the game people get stuck on. It does
+          set cookies on your device, and it is covered by the same consent choice
+          described above: in the European Economic Area, the UK and Switzerland
+          nothing is stored for it until you have made that choice.
+        </li>
+      </ul>
       <p>
-        We use Vercel Analytics to count page views. It is cookie-free and does not
-        build a profile of you or follow you to other sites.
+        Neither one tells us who you are, and neither is sold or passed on to anyone
+        beyond the service providing it.
       </p>
 
       <h2>Playing on a games portal</h2>
