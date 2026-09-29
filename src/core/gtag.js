@@ -32,7 +32,7 @@ const AW_ID = 'AW-18482582946';
 export const CONVERSIONS = {
   // Pressing START RACE. Frequent enough to give bidding something to learn
   // from early on — worth having as a secondary conversion.
-  raceStart: { event: 'race_start', label: '' },
+  raceStart: { event: 'race_start', label: 'Jvw2CJb21IodEKKrl-1E' },
   // Finishing one. Far rarer, and the only event that really separates a
   // player from someone who bounced: this is the primary conversion.
   raceFinished: { event: 'race_finished', label: 'qCSYCOf2zIodEKKrl-1E' },
