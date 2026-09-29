@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>About Auto Rush — A Browser Racing Game Set in Gurugram</title>
+    <meta name="description" content="What Auto Rush is, what is in it, how it is built with Three.js and WebGL2, and who makes it." />
+    <link rel="canonical" href="https://autorush.autos/about.html" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="page.css" />
+    <meta name="google-adsense-account" content="ca-pub-9020731041350452" />
+    <!-- google-tag:start — Google Ads (AW-18482582946), conversion measurement.
+         Consent Mode defaults come first, as it requires: in the EEA, the UK
+         and Switzerland nothing is stored until the consent message reports a
+         choice. scripts/build-portal.mjs cuts this block out of the
+         CrazyGames and itch builds. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag('consent', 'default', {
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+        analytics_storage: 'denied',
+        region: ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IS','IE','IT','LV','LI','LT','LU','MT','NL','NO','PL','PT','RO','SK','SI','ES','SE','GB','CH'],
+        wait_for_update: 500,
+      });
+      gtag('js', new Date());
+      gtag('config', 'AW-18482582946');
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=AW-18482582946"></script>
+    <!-- google-tag:end -->
+    <script
+      async
+      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-9020731041350452"
+      crossorigin="anonymous"
+    ></script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="index.html">AUTO <span>RUSH</span> <small>Gurugram Grand Prix</small></a>
+        <nav class="site" aria-label="Site">
+        <a href="index.html">Play</a>
+        <a href="how-to-play.html">How to play</a>
+        <a href="autos.html">The autos</a>
+        <a href="about.html">About</a>
+        <a href="contact.html">Contact</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <h1>About Auto Rush</h1>
+      <p class="lede">
+        A free browser racing game about the most under-rated vehicle on Indian
+        roads — and about Gurugram, which is a stranger place to race through than
+        any circuit anyone could invent.
+      </p>
+
+      <h2>The idea</h2>
+      <p>
+        Racing games are full of supercars. Very few of them are about the vehicle
+        most people in India actually travel in. Auto Rush puts eight
+        auto-rickshaws on a start grid and takes them around a stylised lap of
+        Gurugram: the glass towers of Cyber City, the Rapid Metro and Yellow Line
+        stations, a flyover you get properly airborne over if you are brave, and
+        the narrow, cluttered run through old Sadar Bazaar.
+      </p>
+      <p>
+        It is meant to be funny before it is meant to be serious. The autos have
+        slogans painted on the back, the horn is mapped to its own key because of
+        course it is, and winning gets you called Gurugram ka asli Auto Raja.
+        Underneath, though, the handling is real: three wheels, a high centre of
+        gravity, and a back end that will step out if you ask it to brake and turn
+        at the same time.
+      </p>
+
+      <h2>What's in it</h2>
+      <ul>
+        <li>A full race against seven CPU rivals, on Easy, Normal or Hard.</li>
+        <li>Eight autos to unlock, each with fifteen upgrade levels.</li>
+        <li>Sunset and night, clear and wet — four quite different-feeling races.</li>
+        <li>
+          Online races for up to eight friends, joined with a four-digit PIN. No
+          account, no install, works across phones and laptops.
+        </li>
+        <li>A points economy, win streaks and a daily bonus.</li>
+      </ul>
+
+      <aside class="ad" data-slot="" data-name="about-mid">
+        <span>Advertisement</span>
+        <ins class="adsbygoogle" style="display:block" data-ad-format="auto" data-full-width-responsive="true"></ins>
+      </aside>
+
+      <h2>How it's built</h2>
+      <p>
+        Auto Rush is a web game, written in JavaScript and rendered with
+        <a href="https://threejs.org/" target="_blank" rel="noopener">Three.js</a>
+        on WebGL2. There is no engine licence, no plugin and no download: the whole
+        thing is a page. The city, the crowd and the traffic are generated at load
+        time rather than shipped as a huge asset bundle, which is why it starts in
+        a few seconds on a normal connection.
+      </p>
+      <p>
+        Online races run through a small Python relay server. It keeps rooms in
+        memory only — no database, no accounts — and forgets a room entirely once
+        the last player leaves.
+      </p>
+      <p>
+        It is built to run on a mid-range phone as well as a desktop, so it adapts
+        its own detail level and switches to touch controls automatically.
+      </p>
+
+      <h2>Where else you can play it</h2>
+      <p>
+        Auto Rush is also published on games portals such as CrazyGames and
+        itch.io. Those versions are the same game, but the platform's own account
+        system, saves and advertising apply there instead of this site's.
+      </p>
+
+      <h2>Who made it</h2>
+      <p>
+        Auto Rush is made by Aman Singh, an independent developer in India. It is
+        free to play and will stay that way. If you have found a bug, want a track
+        added, or just want to tell me the Raja Red is impossible to drive — the
+        <a href="contact.html">contact page</a> is the place.
+      </p>
+
+      <a class="play" href="index.html">Play Auto Rush ›</a>
+
+    </main>
+
+    <footer class="site wrap">
+      <nav aria-label="Footer">
+        <a href="index.html">Play</a>
+        <a href="how-to-play.html">How to play</a>
+        <a href="autos.html">The autos</a>
+        <a href="about.html">About</a>
+        <a href="contact.html">Contact</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </nav>
+      <p>Auto Rush: Gurugram Grand Prix — a free browser racing game. Made in India by Aman Singh.</p>
+    </footer>
+
+    <script src="page.js"></script>
+  </body>
+</html>

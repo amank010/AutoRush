@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   base: './',
+  // AUTORUSH_ADS=off (scripts/build-portal.mjs) compiles the AdSense helper
+  // away entirely, so the CrazyGames / itch zip has no ad code in it at all —
+  // not even unreachable strings a reviewer might grep for.
+  define: { __ADS__: JSON.stringify(process.env.AUTORUSH_ADS !== 'off') },
   build: {
     // three.js alone is ~600 kB; one chunk is fine for a game
     chunkSizeWarningLimit: 1000,

@@ -22,6 +22,12 @@ npm run dev        # opens on http://localhost:5173
 (`npm run preview` serves the build locally). Best in a recent Chrome, Edge,
 Safari or Firefox with WebGL2.
 
+`npm run build:portal` builds the zip for CrazyGames and itch.io instead. It
+is the same game with everything that belongs only to autorush.autos taken
+out — the AdSense code, `ads.txt`, and the written pages linked from the menu
+— because those portals run their own advertising and forbid anyone else's.
+Use it, not `npm run build`, for a portal submission.
+
 For multiplayer, also run the race server (Python 3.11+, see
 [server/README.md](server/README.md)):
 

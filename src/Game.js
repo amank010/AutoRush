@@ -14,6 +14,8 @@ import { Input } from './core/input.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine } from './core/audio.js';
 import { CG } from './core/crazygames.js';
+import { SLOTS, showAd, ownSite } from './core/ads.js';
+import { track, conversion } from './core/gtag.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { PointsHUD, fmtPts } from './ui/points.js';
 import { GarageUI } from './ui/garage.js';
@@ -654,6 +656,7 @@ export class Game {
     await this.loadTrack(idx);
     this.lastRaceTrack = idx;
     this.adPending = false;
+    track('race_start', { laps: this.laps, difficulty: this.settings.difficulty });
     this._beginRace();
   }
 
@@ -1237,6 +1240,9 @@ export class Game {
     $('resultTitle').textContent = pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     $('resultSub').textContent = pos === 1 ? 'Gurugram ka asli Auto Raja!' : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
     $('results').classList.remove('hidden');
+    showAd($('resultsAd'), SLOTS.results);
+    // Google Ads: finishing a race is the thing worth paying for a click over.
+    conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
       this.net.phrase = pos === 1 ? 'Gurugram ka asli Auto Raja!' : 'Your friends were quicker — rematch!';

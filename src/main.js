@@ -7,12 +7,17 @@ import '@fontsource/baloo-2/800.css';
 import './styles.css';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
+import { ownSite } from './core/ads.js';
 import { inject } from '@vercel/analytics';
 
 // Only on our own Vercel deployment: everywhere else (CrazyGames' CDN, itch,
 // a local build) the script 404s and puts an error in the console, which is
 // exactly the kind of thing portal QA flags.
 if (/(^|\.)autorush\.autos$|\.vercel\.app$/.test(location.hostname)) inject();
+
+// The About / Privacy / Terms pages only exist on autorush.autos; on a portal
+// build the menu's footer links would 404, so they are dropped there.
+if (!ownSite()) document.getElementById('siteLinks')?.remove();
 
 // The CrazyGames SDK has to be ready before anything reads a save or asks for
 // an ad, but not before the city starts building: the game waits on `sdkReady`

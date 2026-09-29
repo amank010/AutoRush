@@ -4735,3 +4735,77 @@ body.touch .pin-actions .pill-btn:first-child::after {
 body.touch .pin-actions .pill-btn:last-child::after {
   inset: -3px -4px -10px;
 }
+
+/* ============================================================== site & ads
+   Only ever visible on autorush.autos (main.js drops the links, ads.js
+   refuses to fill the slot anywhere else). */
+
+/* Footer links under the menu: the pages a search engine — or an AdSense
+   reviewer — can actually read. */
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 16px;
+  margin-top: -8px;
+  padding-bottom: calc(2px + env(safe-area-inset-bottom));
+  font-family: var(--hud);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+.site-links a {
+  color: var(--cream);
+  opacity: 0.45;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.site-links a:hover,
+.site-links a:focus-visible {
+  opacity: 0.95;
+  border-bottom-color: currentColor;
+}
+
+/* The results-screen ad. It sits below the panel with a wide gap, so the
+   nearest thing a thumb can miss is empty space rather than an advert — an
+   accidental click is worth nothing to an advertiser and a lot of trouble to
+   us. The screen centres its panel on a row; stacking it puts the ad under
+   the panel rather than beside it. (#upPop is position: fixed, so it is not
+   part of this flow.) */
+#results {
+  flex-direction: column;
+  padding: 12px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ad-slot {
+  width: min(728px, calc(100% - 32px));
+  margin: 22px auto 0;
+  padding-top: 4px;
+  text-align: center;
+}
+.ad-slot .ad-label {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--hud);
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.4;
+}
+.ad-slot ins {
+  min-height: 90px;
+}
+
+@media (max-height: 700px), (max-width: 560px) {
+  /* A phone in landscape has no vertical room to spare: the buttons come
+     first, so the ad only shows where it fits without pushing them off. */
+  .ad-slot {
+    margin-top: 14px;
+  }
+}
+
+@media (max-height: 520px) {
+  #resultsAd {
+    display: none !important;
+  }
+}

@@ -15,6 +15,35 @@
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
 
+    <!-- Google AdSense site verification. The ad script itself is only
+         loaded on autorush.autos, by src/core/ads.js — the CrazyGames and
+         itch builds must not carry third-party ads. -->
+    <meta name="google-adsense-account" content="ca-pub-9020731041350452" />
+
+    <!-- google-tag:start — Google Ads (AW-18482582946), conversion measurement.
+         Consent Mode defaults come first, as it requires: in the EEA, the UK
+         and Switzerland nothing is stored until the consent message reports a
+         choice. scripts/build-portal.mjs cuts this block out of the
+         CrazyGames and itch builds. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag('consent', 'default', {
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+        analytics_storage: 'denied',
+        region: ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IS','IE','IT','LV','LI','LT','LU','MT','NL','NO','PL','PT','RO','SK','SI','ES','SE','GB','CH'],
+        wait_for_update: 500,
+      });
+      gtag('js', new Date());
+      gtag('config', 'AW-18482582946');
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=AW-18482582946"></script>
+    <!-- google-tag:end -->
+
     <!-- Link previews (WhatsApp, X, Slack, Discord, Facebook…) -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Auto Rush" />
@@ -221,6 +250,17 @@
           <button class="btn mp-btn hidden" id="mpBtn"><svg><use href="#i-friends" /></svg><span><span class="long">PLAY WITH </span>FRIENDS</span></button>
         </div>
         <div class="best" id="bestLap"></div>
+
+        <!-- Crawlable pages about the game. Dropped on the CrazyGames and
+             itch builds, where they would only 404. -->
+        <nav class="site-links" id="siteLinks" aria-label="About this site">
+          <a href="how-to-play.html">How to play</a>
+          <a href="autos.html">The autos</a>
+          <a href="about.html">About</a>
+          <a href="contact.html">Contact</a>
+          <a href="privacy.html">Privacy</a>
+          <a href="terms.html">Terms</a>
+        </nav>
       </div>
 
       <!-- Points wallet and streaks -->
@@ -406,6 +446,14 @@
           <button class="btn" id="mpQuitBtn">Leave room</button>
         </div>
       </div>
+
+      <!-- Sponsored slot, shown only on autorush.autos once the race is over.
+           Kept outside the panel and below every button so a mis-tap on
+           "RACE AGAIN" can never land on the ad. -->
+      <aside class="ad-slot hidden" id="resultsAd" aria-label="Advertisement">
+        <span class="ad-label">Advertisement</span>
+        <ins class="adsbygoogle" style="display:block" data-ad-format="horizontal" data-full-width-responsive="true"></ins>
+      </aside>
 
       <!-- After a race: an upgrade (or a new auto) is affordable -->
       <div class="modal hidden" id="upPop" role="dialog" aria-labelledby="upPopTitle">

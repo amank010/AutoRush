@@ -1,4 +1,11 @@
 User-agent: *
 Allow: /
 
+# AdSense and Ad Exchange crawlers need to read every page they may serve on.
+User-agent: Mediapartners-Google
+Allow: /
+
+User-agent: AdsBot-Google
+Allow: /
+
 Sitemap: https://autorush.autos/sitemap.xml
