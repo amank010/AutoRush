@@ -20,14 +20,22 @@ import { ownSite } from './ads.js';
 const AW_ID = 'AW-18482582946';
 
 /**
- * Conversion labels from Google Ads › Goals › Conversions. Each is the part
- * after the slash in the snippet Google shows you (`AW-…/AbCd_1234`). Empty
- * means the conversion action has not been created yet: the event is still
- * sent as an ordinary event, but nothing is claimed as a conversion, so this
- * file is safe to ship before the Google Ads account is set up.
+ * The two things worth telling Google Ads about, with the conversion label
+ * for each from Google Ads › Goals › Conversions — the part after the slash
+ * in the snippet it shows you (`AW-…/AbCd_1234`).
+ *
+ * An empty label means that conversion action does not exist yet: the event
+ * is still sent as a plain event, so nothing breaks and the labels can be
+ * filled in later without touching the call sites. Event names are
+ * snake_case, as Google's reports expect.
  */
 export const CONVERSIONS = {
-  raceFinished: '', // someone actually finished a race — the signal worth bidding on
+  // Pressing START RACE. Frequent enough to give bidding something to learn
+  // from early on — worth having as a secondary conversion.
+  raceStart: { event: 'race_start', label: '' },
+  // Finishing one. Far rarer, and the only event that really separates a
+  // player from someone who bounced: this is the primary conversion.
+  raceFinished: { event: 'race_finished', label: '' },
 };
 
 function gtag() {
@@ -46,13 +54,12 @@ export function track(name, params) {
 }
 
 /**
- * Report one of CONVERSIONS. Does nothing until that label is filled in, so
- * the call sites can go in now and the labels follow whenever the conversion
- * actions are created.
+ * Report one of CONVERSIONS. Without a label it goes out as a plain event —
+ * still visible in the reports, just not counted as a conversion.
  */
 export function conversion(key, params) {
   if (!__ADS__ || !live()) return;
-  const label = CONVERSIONS[key];
-  if (!label) return track(key, params); // still useful as a plain event
-  gtag('event', 'conversion', { send_to: `${AW_ID}/${label}`, ...params });
+  const { event, label } = CONVERSIONS[key];
+  track(event, params);
+  if (label) gtag('event', 'conversion', { send_to: `${AW_ID}/${label}`, ...params });
 }
