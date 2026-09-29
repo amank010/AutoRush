@@ -35,7 +35,7 @@ export const CONVERSIONS = {
   raceStart: { event: 'race_start', label: '' },
   // Finishing one. Far rarer, and the only event that really separates a
   // player from someone who bounced: this is the primary conversion.
-  raceFinished: { event: 'race_finished', label: '' },
+  raceFinished: { event: 'race_finished', label: 'qCSYCOf2zIodEKKrl-1E' },
 };
 
 function gtag() {
