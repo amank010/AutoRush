@@ -1997,7 +1997,9 @@ svg.coin {
 #garage {
   display: block;
   pointer-events: none;
-  background: radial-gradient(ellipse at 50% 55%, rgba(18, 10, 36, 0) 40%, rgba(18, 10, 36, 0.55) 100%);
+  background:
+    linear-gradient(rgba(18, 10, 36, 0.8), rgba(18, 10, 36, 0.55) 110px, rgba(18, 10, 36, 0) 200px),
+    radial-gradient(ellipse at 50% 55%, rgba(18, 10, 36, 0) 40%, rgba(18, 10, 36, 0.55) 100%);
 }
 #garage.hidden {
   display: none !important;
@@ -4585,4 +4587,151 @@ body.mp .sp-only {
   .pin-digits {
     font-size: 52px;
   }
+}
+
+/* ---- short desktop frames (itch.io's 960×600, CrazyGames' ~1175×610): the
+   results screen fits without cutting off the title or the buttons */
+@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+  .results-panel {
+    padding: 14px 24px 16px;
+    gap: 8px;
+  }
+  .results-panel h2 {
+    font-size: 50px;
+  }
+  .results-panel .result-sub {
+    font-size: 20px;
+    margin-top: -4px;
+  }
+  .results-table {
+    font-size: 20px;
+  }
+  .results-table td {
+    padding: 3px 8px 0;
+  }
+  .results-table td:first-child {
+    font-size: 24px;
+    width: 40px;
+  }
+  .rw-title {
+    font-size: 24px;
+  }
+  .rw-list li {
+    font-size: 18px;
+  }
+  .rw-total {
+    font-size: 26px;
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .rw-balance {
+    font-size: 18px;
+    margin-top: 6px;
+  }
+  .results-panel .row {
+    margin-top: 2px;
+  }
+  .results-panel .big-btn {
+    font-size: 30px;
+    padding: 10px 18px 7px;
+  }
+  .results-panel .btn {
+    font-size: 22px;
+    padding: 10px 16px 6px;
+  }
+}
+
+/* desktop frames: the tip / best-laps line wraps to two lines instead of
+   being cut off (phones sideways keep one line: they have no height to spare) */
+@media (max-height: 880px) and (min-height: 521px) and (min-width: 801px) {
+  .best {
+    font-size: 17px;
+    line-height: 1.2;
+    white-space: normal;
+    text-overflow: clip;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
+/* short frames: the key hints under the pedals stay on screen */
+@media (max-height: 520px) {
+  .hud-btn .key-hint {
+    bottom: -13px;
+    font-size: 13px;
+  }
+}
+
+/* the smallest phones sideways (640×320): START RACE in view without scrolling */
+@media (max-height: 340px) and (min-aspect-ratio: 4/5) {
+  .menu-panel {
+    gap: 4px;
+    padding-top: 4px;
+  }
+  .logo.small .logo-main {
+    font-size: 28px;
+  }
+  /* the steering zone is too short here to share with the N2O button */
+  .hud-btn.nitro {
+    left: 116px;
+    bottom: 23px;
+    width: 66px;
+    height: 66px;
+  }
+  .lobby-help {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .room-opts {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* ---- touch screens: small controls get a bigger, invisible tap area (the
+   compact layouts have no room to draw them bigger). Segment buttons sit side
+   by side, so theirs only grows up and down; the segments stop clipping so it
+   can reach past the frame, and the end buttons round their own corners. */
+body.touch .seg {
+  overflow: visible;
+}
+body.touch .seg button:first-child {
+  border-top-left-radius: inherit;
+  border-bottom-left-radius: inherit;
+}
+body.touch .seg button:last-child {
+  border-top-right-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+body.touch :where(.seg button, .pill-btn, .btn, .arrow, .uc-buy, .privacy-link) {
+  position: relative;
+}
+body.touch :where(.seg button, .pill-btn, .btn, .arrow, .uc-buy, .privacy-link)::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px;
+}
+body.touch .seg button::after {
+  inset: -9px 0;
+}
+body.touch .pill-btn::after,
+body.touch .privacy-link::after {
+  inset: -10px -4px;
+}
+body.touch .arrow::after {
+  inset: -9px;
+  border-radius: 50%;
+}
+/* COPY LINK over SHARE, a few px apart: a little taller, and their tap areas
+   grow outwards rather than into each other */
+body.touch .pin-actions .pill-btn {
+  padding-top: 9px;
+  padding-bottom: 6px;
+}
+body.touch .pin-actions .pill-btn:first-child::after {
+  inset: -10px -4px -3px;
+}
+body.touch .pin-actions .pill-btn:last-child::after {
+  inset: -3px -4px -10px;
 }

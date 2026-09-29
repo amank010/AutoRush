@@ -41,9 +41,11 @@ RACE_CAP_MS_PER_LAP = 240_000  # hard stop for a race nobody finishes
 MIN_LAP_S = 15.0  # no lap of any track is faster than this, even flat out on nitro
 FINISH_SLACK_S = 3.0  # a reported finish time must be this close to the server's clock
 OFFLINE_GRACE_MS = 120_000  # a dropped connection keeps its seat this long (long enough to go and share the PIN)
+RACE_OFFLINE_MS = 15_000  # a racer offline this long mid-race no longer holds up everybody else's results
 HOST_AWAY_MS = 10_000  # an offline host hands the room to someone who is there
 MAX_NAME = 20  # CrazyGames usernames are 6-20 characters
 STATE_FIELDS = 16  # numbers in one pose update
+STATE_LIMIT = 1e6  # no pose field but the time stamp (d[0]) is ever this big
 
 
 def now_ms() -> float:
@@ -131,6 +133,7 @@ class Room:
         self.track_bag: list[str] = []
         self.last_track = ""
         self.touched = now
+        self.owner_ip = ""  # the address that opened it (see Lobby.MAX_ROOMS_PER_IP)
 
     # ------------------------------------------------------------ messaging
     def snapshot(self) -> dict:
@@ -348,6 +351,8 @@ class Room:
             return
         if not all(type(x) in (int, float) for x in d):
             return
+        if any(abs(x) > STATE_LIMIT for x in d[1:]):
+            return  # nothing a real browser sends: don't pass it on
         if len(d) > 12:
             player.progress = float(d[12])
         self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
@@ -448,7 +453,12 @@ class Room:
         if not race or self.phase == "lobby":
             return
         racers = self._racers()
-        still = [p for p in racers if p.status == "racing" and p.pid in self.players]
+        # offline for a while mid-race: counts as out (the seat is still kept)
+        still = [
+            p
+            for p in racers
+            if p.status == "racing" and p.pid in self.players and (p.online or now - p.offline_since < RACE_OFFLINE_MS)
+        ]
         timed_out = False
         if self.phase == "racing":
             if race["first_finish"] and now - race["first_finish"] > FINISH_GRACE_MS:
@@ -492,10 +502,15 @@ class Lobby:
 
     FAIL_WINDOW_MS = 60_000
     MAX_FAILS = 12  # wrong PINs per address per minute
+    # one script must not be able to fill the server with rooms; generous,
+    # since a school or a mobile network can put many players on one address
+    MAX_CREATES = 10  # new rooms per address per minute
+    MAX_ROOMS_PER_IP = 20  # rooms opened from one address that are still open
 
     def __init__(self) -> None:
         self.rooms: dict[str, Room] = {}
         self.fails: dict[str, deque] = {}
+        self.creates: dict[str, deque] = {}
 
     def _new_pin(self) -> str:
         lo, hi = 10 ** (PIN_DIGITS - 1), 10**PIN_DIGITS - 1
@@ -522,11 +537,22 @@ class Lobby:
         if msg.get("v") != PROTOCOL:
             raise GameError("version", "The game has been updated — refresh the page to play online")
 
-    def create(self, msg: dict, conn: Conn, now: float) -> tuple[Room, Player]:
+    def _limit_creates(self, ip: str, now: float) -> None:
+        q = self.creates.setdefault(ip, deque())
+        while q and now - q[0] > self.FAIL_WINDOW_MS:
+            q.popleft()
+        open_here = sum(1 for r in self.rooms.values() if r.owner_ip == ip)
+        if len(q) >= self.MAX_CREATES or open_here >= self.MAX_ROOMS_PER_IP:
+            raise GameError("slow_down", "Too many new rooms from your network — wait a minute and try again")
+
+    def create(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
         self._check_version(msg)
+        self._limit_creates(ip, now)
         if len(self.rooms) >= MAX_ROOMS:
             raise GameError("busy", "The server is full right now — try again in a minute")
         room = Room(self._new_pin(), now)
+        room.owner_ip = ip
+        self.creates[ip].append(now)
         self.rooms[room.pin] = room
         player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now)
         room.welcome(player)
@@ -561,11 +587,12 @@ class Lobby:
         for pin, room in list(self.rooms.items()):
             if not room.tick(now):
                 del self.rooms[pin]
-        for ip, q in list(self.fails.items()):
-            while q and now - q[0] > self.FAIL_WINDOW_MS:
-                q.popleft()
-            if not q:
-                del self.fails[ip]
+        for book in (self.fails, self.creates):
+            for ip, q in list(book.items()):
+                while q and now - q[0] > self.FAIL_WINDOW_MS:
+                    q.popleft()
+                if not q:
+                    del book[ip]
 
     def stats(self) -> dict:
         return {

@@ -75,7 +75,7 @@
       </li>
       <li>
         Your IP address is briefly used server-side to limit how fast one visitor can guess
-        room PINs. It is not logged permanently or linked to anything else.
+        room PINs or open new rooms. It is not logged permanently or linked to anything else.
       </li>
       <li>
         Rooms, race settings and results live only in the server's memory while people are
@@ -95,6 +95,17 @@
     <h2>Questions</h2>
     <p>Reach the developer through the game's page on whichever site you're playing on.</p>
 
-    <a class="back" href="javascript:history.back()">‹ Back to the game</a>
+    <a class="back" id="back" href="./">‹ Back to the game</a>
+    <script>
+      // The game opens this page in a new tab, and is still open in the tab
+      // it came from: close this one. Reached some other way, go back (or to
+      // the game, if the browser won't close the tab).
+      document.getElementById('back').addEventListener('click', (e) => {
+        e.preventDefault();
+        if (history.length > 1) return history.back();
+        window.close();
+        setTimeout(() => location.assign('./'), 300);
+      });
+    </script>
   </body>
 </html>

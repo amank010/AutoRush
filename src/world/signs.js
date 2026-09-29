@@ -377,35 +377,37 @@ function chevronBoard(color = '#ff3fae') {
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
+// Every company and mall here is made up: real trademarks on in-game signs
+// get games rejected by portal review.
 export const BRANDS = [
-  { key: 'wework', text: 'WeWork', color: '#ffffff', family: SANS, weight: 800 },
-  { key: 'mckinsey', text: 'McKinsey & Company', color: '#ffffff', family: SERIF, weight: 700 },
-  { key: 'airtel', text: 'airtel', color: '#ff2a2a', family: SANS, weight: 800 },
-  { key: 'google', text: 'Google', letterColors: ['#4285f4', '#ea4335', '#fbbc05', '#4285f4', '#34a853', '#ea4335'], family: SANS, weight: 600 },
-  { key: 'accenture', text: 'accenture', color: '#b45bff', family: SANS, weight: 700 },
-  { key: 'deloitte', text: 'Deloitte.', color: '#86e05a', family: SANS, weight: 800 },
-  { key: 'kpmg', text: 'KPMG', color: '#3b7bff', family: SANS, weight: 900 },
-  { key: 'ey', text: 'EY', color: '#ffe600', family: SANS, weight: 900 },
-  { key: 'amex', text: 'AMERICAN EXPRESS', color: '#6fb6ff', family: SANS, weight: 800 },
-  { key: 'genpact', text: 'Genpact', color: '#ff8a3d', family: SANS, weight: 700 },
-  { key: 'microsoft', text: 'Microsoft', color: '#e8e8e8', family: SANS, weight: 600 },
-  { key: 'samsung', text: 'SAMSUNG', color: '#4f7bff', family: SANS, weight: 900 },
-  { key: 'zomato', text: 'zomato', color: '#ff4057', family: SANS, weight: 900, italic: true },
-  { key: 'makemytrip', text: 'MakeMyTrip', color: '#ff5a4f', family: SANS, weight: 800 },
-  { key: 'oyo', text: 'OYO', color: '#ff2a2a', family: SANS, weight: 900 },
-  { key: 'bcg', text: 'BCG', color: '#3ddc84', family: SERIF, weight: 700 },
-  { key: 'nagarro', text: 'nagarro', color: '#3ee0c0', family: SANS, weight: 700 },
-  { key: 'uber', text: 'Uber', color: '#ffffff', family: SANS, weight: 700 },
-  { key: 'dlf', text: 'DLF CYBER CITY', color: '#ffd27a', family: SANS, weight: 800 },
-  { key: 'cyberhub', text: 'CYBER HUB', color: '#ff4fd8', family: SANS, weight: 900 },
-  { key: 'ibm', text: 'IBM', color: '#5aa8ff', family: SANS, weight: 900 },
-  { key: 'pepsico', text: 'PepsiCo', color: '#4aa3ff', family: SANS, weight: 800 },
+  { key: 'coworkadda', text: 'CoWork Adda', color: '#ffffff', family: SANS, weight: 800 },
+  { key: 'jugaadco', text: 'Jugaad & Company', color: '#ffffff', family: SERIF, weight: 700 },
+  { key: 'signalwala', text: 'signalwala', color: '#ff2a2a', family: SANS, weight: 800 },
+  { key: 'khojo', text: 'Khojo', letterColors: ['#ff5a8a', '#ffd23f', '#3ee0c0', '#7c8cff', '#ff8a3d'], family: SANS, weight: 600 },
+  { key: 'consultopia', text: 'consultopia', color: '#b45bff', family: SANS, weight: 700 },
+  { key: 'hisaab', text: 'Hisaab-Kitaab.', color: '#86e05a', family: SANS, weight: 800 },
+  { key: 'taxo', text: 'TAXO', color: '#3b7bff', family: SANS, weight: 900 },
+  { key: 'oye', text: 'OYE', color: '#ffe600', family: SANS, weight: 900 },
+  { key: 'desiexpress', text: 'DESI EXPRESS', color: '#6fb6ff', family: SANS, weight: 800 },
+  { key: 'codekarma', text: 'CodeKarma', color: '#ff8a3d', family: SANS, weight: 700 },
+  { key: 'bytebazaar', text: 'Byte Bazaar', color: '#e8e8e8', family: SANS, weight: 600 },
+  { key: 'samosatech', text: 'SAMOSA TECH', color: '#4f7bff', family: SANS, weight: 900 },
+  { key: 'tiffinwala', text: 'tiffinwala', color: '#ff4057', family: SANS, weight: 900, italic: true },
+  { key: 'ghoomo', text: 'Ghoomo', color: '#ff5a4f', family: SANS, weight: 800 },
+  { key: 'sojao', text: 'SOJAO', color: '#ff2a2a', family: SANS, weight: 900 },
+  { key: 'addaadvisors', text: 'Adda Advisors', color: '#3ddc84', family: SERIF, weight: 700 },
+  { key: 'nazaara', text: 'nazaara', color: '#3ee0c0', family: SANS, weight: 700 },
+  { key: 'riderani', text: 'RideRani', color: '#ffffff', family: SANS, weight: 700 },
+  { key: 'cybercity', text: 'CYBER CITY', color: '#ffd27a', family: SANS, weight: 800 },
+  { key: 'cyberadda', text: 'CYBER ADDA', color: '#ff4fd8', family: SANS, weight: 900 },
+  { key: 'qubit', text: 'QUBIT', color: '#5aa8ff', family: SANS, weight: 900 },
+  { key: 'nimbusoda', text: 'Nimbu Soda Co.', color: '#4aa3ff', family: SANS, weight: 800 },
 ];
 
 export const MALLS = [
-  { key: 'mall_mgf', text: 'MGF METROPOLITAN', color: '#ffcf5a' },
-  { key: 'mall_sahara', text: 'SAHARA MALL', color: '#ff6b9a' },
-  { key: 'mall_ambience', text: 'AMBIENCE MALL', color: '#7ff3ff' },
+  { key: 'mall_metro', text: 'METRO PLAZA', color: '#ffcf5a' },
+  { key: 'mall_sitara', text: 'SITARA MALL', color: '#ff6b9a' },
+  { key: 'mall_ambar', text: 'AMBAR MALL', color: '#7ff3ff' },
   { key: 'mall_city', text: 'CITY CENTRE', color: '#b9ff5a' },
 ];
 
@@ -489,41 +491,37 @@ export const SLOGANS = [
   { key: 'sl_slow', text: 'DRIVE SLOW, LIVE LONG' },
 ];
 
-/** Register every sign the city uses. */
-/** DLF wordmark on a white panel (tower crowns and pillars). */
-function dlfLogo(ctx, w, h) {
+/** A (made-up) developer's wordmark on a white panel (tower crowns and pillars). */
+function towerLogo(ctx, w, h) {
   ctx.fillStyle = '#f7f5f0';
   ctx.fillRect(0, 0, w, h);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const s = fitFont(ctx, 'DLF', w * 0.62, h * 0.62, 900, SANS);
+  const s = fitFont(ctx, 'GGN', w * 0.6, h * 0.62, 900, SANS);
   ctx.font = `900 ${s}px ${SANS}`;
   ctx.fillStyle = '#1d2d5c';
-  ctx.fillText('DLF', w * 0.46, h * 0.52);
-  // small red wedge after the letters, like the brand mark
-  const x = w * 0.46 + ctx.measureText('DLF').width / 2 + w * 0.03;
+  ctx.fillText('GGN', w * 0.44, h * 0.52);
+  // a little red tower after the letters
+  const x = w * 0.44 + ctx.measureText('GGN').width / 2 + w * 0.035;
   ctx.fillStyle = '#d32330';
-  ctx.beginPath();
-  ctx.moveTo(x, h * 0.72);
-  ctx.lineTo(x + h * 0.26, h * 0.72);
-  ctx.lineTo(x + h * 0.13, h * 0.34);
-  ctx.closePath();
-  ctx.fill();
+  ctx.fillRect(x, h * 0.3, h * 0.12, h * 0.42);
+  ctx.fillRect(x + h * 0.15, h * 0.44, h * 0.1, h * 0.28);
 }
 
 /** Brushed-steel lowercase lettering, cut out (drawn on transparent). */
-function weworkLetters(ctx, w, h) {
+function coworkLetters(ctx, w, h) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const s = fitFont(ctx, 'wework', w * 0.9, h * 0.8, 800, SANS);
+  const s = fitFont(ctx, 'cowork', w * 0.9, h * 0.8, 800, SANS);
   ctx.font = `800 ${s}px ${SANS}`;
   const g = ctx.createLinearGradient(0, h * 0.2, 0, h * 0.8);
   g.addColorStop(0, '#6c7078');
   g.addColorStop(1, '#3a3d44');
   ctx.fillStyle = g;
-  ctx.fillText('wework', w / 2, h * 0.5);
+  ctx.fillText('cowork', w / 2, h * 0.5);
 }
 
+/** Register every sign the city uses. */
 export function registerSigns(atlas) {
   for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
   for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
@@ -542,8 +540,8 @@ export function registerSigns(atlas) {
   atlas.add('temple_sheetla', 768, 176, boardText(['श्री शीतला माता मंदिर', { text: 'SHRI SHEETLA MATA MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
   atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
   atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
-  atlas.add('dlf_logo', 512, 224, dlfLogo);
-  atlas.add('wework', 1024, 240, weworkLetters);
+  atlas.add('tower_logo', 512, 224, towerLogo);
+  atlas.add('cowork', 1024, 240, coworkLetters);
   atlas.add('toll_name', 1536, 176, boardText([{ text: 'KHERKI DAULA TOLL PLAZA  •  NH-48', scale: 0.62 }, { text: 'खेड़की दौला टोल प्लाज़ा', scale: 0.7 }], { bg: '#1d7a44', fg: '#ffffff', border: '#ffffff', radius: 8 }));
   atlas.add('banner_start', 1536, 200, (ctx, w, h) => {
     const sq = h / 4;
@@ -655,7 +653,7 @@ export function registerSigns(atlas) {
     ctx.fillText('BOLLYWOOD NIGHTS', w / 2, h * 0.45);
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${h * 0.11}px ${SANS}`;
-    ctx.fillText('LIVE @ CYBER HUB  •  EVERY FRIDAY', w / 2, h * 0.7);
+    ctx.fillText('LIVE @ CYBER ADDA  •  EVERY FRIDAY', w / 2, h * 0.7);
   }));
   atlas.add('bb_autorush', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);

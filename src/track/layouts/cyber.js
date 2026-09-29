@@ -8,7 +8,7 @@ export const CYBER_CITY = {
   id: 'cyber',
   name: 'CYBER CITY CIRCUIT',
   short: 'Cyber City',
-  tagline: 'DLF towers, the Rapid Metro and old Gurgaon bazaar',
+  tagline: 'Glass towers, the Rapid Metro and old Gurgaon bazaar',
   halfWidth: 7, // drivable half-width of the carriageway (m)
   sampleSpacing: 1.0,
   scale: 0.9, // uniform scale applied to the control points below
@@ -65,12 +65,13 @@ export const CYBER_CITY = {
 
   // Elevation keys: { cp, off (metres along track from that control point), y }.
   // Values are blended with a C2 smootherstep between consecutive keys.
+  // ramps ~130-140 m long (peak grade ~13%, like the NH-48 flyovers)
   elevation: [
     { cp: 17, off: 0, y: 0 },
-    { cp: 18, off: 10, y: 0 },
+    { cp: 17, off: 40, y: 0 },
     { cp: 19, off: 0, y: 9.5 },
     { cp: 20, off: 0, y: 9.5 },
-    { cp: 21, off: 5, y: 0 },
+    { cp: 22, off: 0, y: 0 },
   ],
 
   // Themed zones (by control point, inclusive start / exclusive end).
@@ -104,7 +105,7 @@ export const CYBER_CITY = {
     // DLF Gateway Tower, leaning over the start straight before the flyover
     gateway: { at: [0, 87], side: 1, setback: 24, clearBefore: 50 },
     // WeWork's white sweep opposite it, the slanted DLF tower behind
-    wework: { at: [0, 66], side: -1, setback: 8 },
+    cowork: { at: [0, 66], side: -1, setback: 8 },
   },
 
   // Area the background city fills (the original hand-tuned rectangle).

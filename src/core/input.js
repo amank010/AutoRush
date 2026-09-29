@@ -18,11 +18,14 @@ export class Input {
       Space: 'nitro', ShiftLeft: 'nitro', ShiftRight: 'nitro', KeyN: 'nitro',
     };
     const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter' };
+    // in a portal's iframe these would scroll the page around the game
+    const scrollKeys = new Set(['PageUp', 'PageDown', 'Home', 'End']);
 
     // typing a name or a room PIN must not drive the auto (or honk, pause…)
     const typing = (e) => e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]');
     window.addEventListener('keydown', (e) => {
       if (typing(e)) return;
+      if (scrollKeys.has(e.code)) e.preventDefault();
       if (map[e.code]) {
         this.keys.add(map[e.code]);
         e.preventDefault();

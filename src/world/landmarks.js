@@ -20,7 +20,7 @@ export function buildLandmarks(world) {
   const cb = new ChunkedBuilder(200);
   const cfg = world.track.layout.landmarks || {};
   if (cfg.gateway) gatewayTower(world, cb, cfg.gateway);
-  if (cfg.wework) weworkBuilding(world, cb, cfg.wework);
+  if (cfg.cowork) coworkBuilding(world, cb, cfg.cowork);
   if (cfg.toll) tollPlaza(world, cb, cfg.toll);
   if (cfg.atc) controlTower(world, cb, cfg.atc);
   const group = new THREE.Group();
@@ -145,7 +145,7 @@ const kerbFor = (track, s, side) => (side > 0 && track.divided[track.indexAt(s)]
 /**
  * DLF Gateway Tower: a glass slab leaning out toward the road, its leading
  * edge a broad white pier running from the pavement to the crown with the
- * DLF logo near the top, a steel A-frame at its foot and a glass crown in a
+ * logo near the top, a steel A-frame at its foot and a glass crown in a
  * white lattice. Behind it, a wide glass block with an empty billboard
  * lattice on its roof (the right-hand side of the Cyber City photo).
  */
@@ -188,9 +188,9 @@ function gatewayTower(world, cb, cfg) {
     const ba = sx * (W / 2 - 0.9), bb = sx * (W / 2 + 0.45);
     box('plain', Math.min(ba, bb), Math.max(ba, bb), 0, H + 0.8, -D / 2 - 0.45, -D / 2 + 1.1, WHITE, { sh: lean });
   }
-  // DLF on the pier near the top, on both end faces
+  // the developer's logo on the pier near the top, on both end faces
   {
-    const item = atlas.get('dlf_logo');
+    const item = atlas.get('tower_logo');
     const zc = D / 2 - PIER / 2;
     const w = PIER - 0.8;
     for (const facing of [-1, 1]) f.endSign('signBoard', item, facing * (W / 2 + 0.92), facing, zc, H - 4.5, w, w / item.aspect, lean);
@@ -260,17 +260,17 @@ function gatewayTower(world, cb, cfg) {
     }
   }
   const [lx, , lz] = f.P(0, 0, 0);
-  world.landmarks.push({ name: 'DLF Gateway Tower', x: lx, z: lz });
+  world.landmarks.push({ name: 'Gateway Tower', x: lx, z: lz });
 }
 
 // ---------------------------------------------------------------------------
 /**
  * WeWork (DLF Forum): a white shell whose roof sweeps up in a quarter circle
  * from a low glass front on the road to a tall back, lettered on the end the
- * racers drive towards, with the DLF logo on a pillar at its tall corner.
+ * racers drive towards, with a developer's logo on a pillar at its tall corner.
  * Behind it the slanted DLF glass tower with a white fin.
  */
-function weworkBuilding(world, cb, cfg) {
+function coworkBuilding(world, cb, cfg) {
   const { track, atlas } = world;
   const side = cfg.side ?? -1;
   const s0 = track.cpS[cfg.at[0]] + cfg.at[1];
@@ -282,7 +282,7 @@ function weworkBuilding(world, cb, cfg) {
   const f = siteAt(world, cb, s0, side, kerbFor(track, s0, side) + setback + D / 2);
   const { box, P, quad, dir } = f;
   if (!f.free(0, 0, W + 6, D + 4)) {
-    console.warn('[landmarks] no room for WeWork');
+    console.warn('[landmarks] no room for the cowork forum');
     return;
   }
   const tile = FACADE_TILE.glass;
@@ -333,17 +333,17 @@ function weworkBuilding(world, cb, cfg) {
   }
   // lettering on both ends
   {
-    const item = atlas.get('wework');
+    const item = atlas.get('cowork');
     const zc = -D / 2 + D * 0.42;
     const yc = LOW + (H - LOW) * 0.52;
     const w = 17;
     for (const facing of [-1, 1]) f.endSign('signCut', item, facing * (W / 2 + 0.12), facing, zc, yc, w, w / item.aspect);
   }
-  // DLF logo pillar at the tall back corner, on the end the racers approach
+  // logo pillar at the tall back corner, on the end the racers approach
   {
     const x0 = -W / 2 - 0.6, x1 = -W / 2 + 4.8;
     box('plain', x0, x1, 0, H + 5, -D / 2 - 0.6, -D / 2 + 4.8, shell);
-    const item = atlas.get('dlf_logo');
+    const item = atlas.get('tower_logo');
     f.endSign('signBoard', item, x0 - 0.05, -1, -D / 2 + 2.1, H + 2, 5, 5 / item.aspect);
   }
   f.mark(0, 0, W + 6, D + 4);
@@ -360,7 +360,7 @@ function weworkBuilding(world, cb, cfg) {
       // white fin on the incoming front corner, standing proud of the roof
       const fx0 = xc - w3 / 2 - 0.8, fx1 = xc - w3 / 2 + 2.2;
       box('plain', fx0, fx1, 0, h3 + 7, zc + d3 / 2 - 3, zc + d3 / 2 + 0.8, WHITE, { sh: slant });
-      const item = atlas.get('dlf_logo');
+      const item = atlas.get('tower_logo');
       f.endSign('signBoard', item, fx0 - 0.05, -1, zc + d3 / 2 - 1.1, h3 + 2.5, 3.6, 3.6 / item.aspect, slant);
       // lattice crown
       for (let i = 0; i <= 6; i++) {
@@ -372,7 +372,7 @@ function weworkBuilding(world, cb, cfg) {
     }
   }
   const [lx, , lz] = f.P(0, 0, 0);
-  world.landmarks.push({ name: 'WeWork', x: lx, z: lz });
+  world.landmarks.push({ name: 'Cowork Forum', x: lx, z: lz });
 }
 
 // ---------------------------------------------------------------------------

@@ -2,9 +2,13 @@ import * as THREE from 'three';
 
 const TWO_PI = Math.PI * 2;
 
+/**
+ * Angle into [-π, π]. One step for any size of input: a subtracting loop
+ * never ends for a huge value (1e20 - 2π === 1e20), and angles also arrive
+ * from other players' browsers.
+ */
 export function wrapAngle(a) {
-  while (a > Math.PI) a -= TWO_PI;
-  while (a < -Math.PI) a += TWO_PI;
+  if (a > Math.PI || a < -Math.PI) a -= TWO_PI * Math.floor((a + Math.PI) / TWO_PI);
   return a;
 }
 

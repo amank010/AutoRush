@@ -15,6 +15,15 @@
  */
 
 const INIT_TIMEOUT = 4000; // don't let a blocked CDN hold up the loading screen
+// On CrazyGames (and the SDK's local mode) the player's saves live in the SDK:
+// a slow connection is worth waiting for, or the game starts from an empty
+// profile. An ad blocker fails the script at once, so this only costs time
+// when the SDK really is on its way.
+const PLATFORM_TIMEOUT = 15000;
+const ON_PLATFORM = /(^|\.)crazygames\.[a-z.]+$|^(localhost|127\.0\.0\.1)$/;
+const initTimeout = () => (ON_PLATFORM.test(location.hostname) ? PLATFORM_TIMEOUT : INIT_TIMEOUT);
+const GAMEPLAY_GAP = 1100; // ms: the SDK refuses (and logs an error for) start/stop calls under 1 s apart
+const ROUTINE_AD_ERRORS = new Set(['adCooldown', 'unfilled', 'adsDisabled']); // no ad to show: not a bug
 /**
  * Our own sites and other portals, where the SDK never initialises: waiting
  * for it there only held up every page load by INIT_TIMEOUT. (Listed rather
@@ -32,7 +41,7 @@ function scriptLoaded() {
   return new Promise((resolve) => {
     el.addEventListener('load', resolve, { once: true });
     el.addEventListener('error', resolve, { once: true });
-    setTimeout(resolve, INIT_TIMEOUT);
+    setTimeout(resolve, initTimeout());
   });
 }
 
@@ -81,7 +90,7 @@ export const CG = {
       console.warn('[crazygames] init failed', err);
       return;
     }
-    await Promise.race([started, new Promise((r) => setTimeout(r, INIT_TIMEOUT))]);
+    await Promise.race([started, new Promise((r) => setTimeout(r, initTimeout()))]);
   },
 
   // ---------------------------------------------------------------- loading
@@ -97,16 +106,34 @@ export const CG = {
   // gameplayStart on every countdown / unpause, gameplayStop on every break
   // (pause, results, menu). The platform uses these to time its own ad breaks,
   // so they have to bracket actual driving and nothing else.
+  // A quick pause and unpause would be two calls within a second: the SDK
+  // only ever hears the state gameplay has settled in, at most once a second.
   gameplayStart() {
-    if (this._playing) return;
-    this._playing = true;
-    call((s) => s.game.gameplayStart());
+    this._setPlaying(true);
   },
 
   gameplayStop() {
-    if (!this._playing) return;
-    this._playing = false;
-    call((s) => s.game.gameplayStop());
+    this._setPlaying(false);
+  },
+
+  _setPlaying(on) {
+    this._want = on;
+    if (this._gameplayTimer) return; // the pending call sends the latest state
+    const wait = (this._gameplayAt ?? -Infinity) + GAMEPLAY_GAP - performance.now();
+    if (wait > 0) {
+      this._gameplayTimer = setTimeout(() => {
+        this._gameplayTimer = 0;
+        this._sendPlaying();
+      }, wait);
+    } else this._sendPlaying();
+  },
+
+  _sendPlaying() {
+    if (this._want === !!this._playing) return;
+    this._playing = this._want;
+    this._gameplayAt = performance.now();
+    if (this._playing) call((s) => s.game.gameplayStart());
+    else call((s) => s.game.gameplayStop());
   },
 
   /** Confetti on the CrazyGames page. Wins and new best laps only. */
@@ -206,8 +233,8 @@ export const CG = {
             adStarted: () => onStart?.(),
             adFinished: () => done(true),
             adError: (err) => {
-              // adCooldown / no fill are normal, not bugs
-              if (err?.code !== 'adCooldown') console.warn('[crazygames] ad', err);
+              // cooldown / no fill / ads off are normal, not bugs
+              if (!ROUTINE_AD_ERRORS.has(err?.code)) console.warn('[crazygames] ad', err);
               done(false);
             },
           });
@@ -226,9 +253,22 @@ export const CG = {
   // (Safari in particular) refuse localStorage there, which would silently
   // lose every best lap. The SDK's data module writes to the player's account
   // when they are logged in and falls back to localStorage when they are not.
+  /**
+   * Whether saves go through the SDK, decided the first time a save is
+   * touched and then kept for the session: an SDK that only finishes
+   * initialising later must not replace the player's real save with the
+   * empty profile this session had to start from.
+   */
+  _savesInSdk() {
+    this._saveViaSdk ??= !!(sdk() && this.ready);
+    return this._saveViaSdk;
+  },
+
   getItem(key) {
-    const viaSdk = call((s) => s.data.getItem(key), undefined);
-    if (viaSdk !== undefined) return viaSdk;
+    if (this._savesInSdk()) {
+      const viaSdk = call((s) => s.data.getItem(key), undefined);
+      if (viaSdk !== undefined) return viaSdk;
+    }
     try {
       return localStorage.getItem(key);
     } catch {
@@ -237,10 +277,12 @@ export const CG = {
   },
 
   setItem(key, value) {
-    const viaSdk = call((s) => {
-      s.data.setItem(key, value);
-      return true;
-    }, false);
+    const viaSdk =
+      this._savesInSdk() &&
+      call((s) => {
+        s.data.setItem(key, value);
+        return true;
+      }, false);
     if (viaSdk) return;
     try {
       localStorage.setItem(key, value);

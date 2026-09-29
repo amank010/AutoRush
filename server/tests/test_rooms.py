@@ -39,7 +39,7 @@ class FakeConn:
 def make_room(n=3, now=0.0):
     lobby = Lobby()
     conns = [FakeConn() for _ in range(n)]
-    room, host = lobby.create({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL}, conns[0], now)
+    room, host = lobby.create({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL}, conns[0], "9.9.9.9", now)
     players = [host]
     for i in range(1, n):
         _, p = lobby.join({"t": "join", "pin": room.pin, "name": f"P{i}", "livery": "mumbai", "v": PROTOCOL}, conns[i], "1.2.3.4", now)
@@ -306,3 +306,65 @@ def test_an_offline_host_hands_the_room_over():
     # coming back doesn't take it back
     lobby.resume({"t": "resume", "pin": room.pin, "pid": players[0].pid, "token": players[0].token, "v": PROTOCOL}, FakeConn(), "1.1.1.1", 20_000)
     assert room.host == players[1].pid and players[0].online
+
+
+def test_one_address_cannot_fill_the_server_with_rooms():
+    lobby = Lobby()
+    msg = {"t": "create", "name": "bot", "v": PROTOCOL}
+    for _ in range(Lobby.MAX_CREATES):
+        lobby.create(msg, FakeConn(), "6.6.6.6", 0)
+    with pytest.raises(GameError) as e:
+        lobby.create(msg, FakeConn(), "6.6.6.6", 10)
+    assert e.value.code == "slow_down"
+    lobby.create(msg, FakeConn(), "7.7.7.7", 10)  # somebody else is unaffected
+    # a minute later the rate allows more, up to the cap on open rooms
+    t = 0.0
+    while sum(1 for r in lobby.rooms.values() if r.owner_ip == "6.6.6.6") < Lobby.MAX_ROOMS_PER_IP:
+        t += Lobby.FAIL_WINDOW_MS + 1
+        lobby.tick(t)
+        for _ in range(min(Lobby.MAX_CREATES, Lobby.MAX_ROOMS_PER_IP - sum(1 for r in lobby.rooms.values() if r.owner_ip == "6.6.6.6"))):
+            lobby.create(msg, FakeConn(), "6.6.6.6", t)
+    t += Lobby.FAIL_WINDOW_MS + 1
+    with pytest.raises(GameError) as e:
+        lobby.create(msg, FakeConn(), "6.6.6.6", t)
+    assert e.value.code == "slow_down"
+    # once one of those rooms closes, the address may open another
+    room = next(r for r in lobby.rooms.values() if r.owner_ip == "6.6.6.6")
+    room.remove(next(iter(room.players.values())), t)
+    lobby.tick(t)
+    lobby.create(msg, FakeConn(), "6.6.6.6", t)
+
+
+def test_a_racer_who_drops_out_stops_holding_up_the_results():
+    from app.rooms import RACE_OFFLINE_MS
+
+    lobby, room, players, conns = make_room(2)
+    race_id, go_at = start_race(room, players, conns)
+    room.disconnect(players[1], go_at + 5_000)  # their phone lost signal
+    room.handle(players[0], {"t": "finish", "race": race_id, "time": 40.0, "best": 40.0}, go_at + 40_000)
+    assert room.phase == "lobby"  # offline for 35 s already: nobody waits for them
+    final = conns[0].last("results")
+    assert final["final"] and [r["status"] for r in final["rows"]] == ["finished", "dnf"]
+    assert players[1].pid in room.players  # the seat itself is still kept
+
+    # a short blip does not knock anybody out of the race
+    room.resume(players[1], FakeConn(), 99_000)  # back online before the next race
+    race_id, go_at = start_race(room, players, conns, now=100_000)
+    room.disconnect(players[1], go_at + 30_000)
+    room.handle(players[0], {"t": "finish", "race": race_id, "time": 35.0, "best": 35.0}, go_at + 35_000)
+    assert room.phase == "racing"
+    room.tick(go_at + 30_000 + RACE_OFFLINE_MS - 10)
+    assert room.phase == "racing"
+    room.tick(go_at + 30_000 + RACE_OFFLINE_MS + 10)
+    assert room.phase == "lobby"
+
+
+def test_absurd_pose_numbers_are_not_relayed():
+    lobby, room, players, conns = make_room(2)
+    race_id, go_at = start_race(room, players, conns)
+    before = len(conns[1].of("s"))
+    room.handle(players[0], {"t": "s", "d": [go_at, 1.0, 0.0, 2.0, 1e20, 0, 0, 0, 0, 0, 0, 0, 10, 0]}, go_at + 100)
+    room.handle(players[0], {"t": "s", "d": [go_at, 1e9, 0.0, 2.0, 0.5, 0, 0, 0, 0, 0, 0, 0, 10, 0]}, go_at + 150)
+    assert len(conns[1].of("s")) == before
+    room.handle(players[0], {"t": "s", "d": [go_at + 1e12, 1.0, 0.0, 2.0, 0.5, 3, 4, 5, 0.1, 0, 0, 1, 10, 0]}, go_at + 200)
+    assert len(conns[1].of("s")) == before + 1  # a big time stamp is fine (server clock, ms)

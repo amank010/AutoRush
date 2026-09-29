@@ -5,6 +5,11 @@ const MAX_AHEAD = 0.3; // s: never predict further than this past the last pose
 const SNAP_DIST = 12; // m: further off than this (a rescue, a lag spike), jump
 const FOLLOW = 9; // 1/s: how fast the drawn auto closes on the prediction
 const STALE = 2.5; // s without a pose: they have gone quiet (back in the room, offline)
+const MAX_SKEW = 10000; // ms: a pose stamped this far off the server clock is bogus
+const MAP_LIMIT = 5000; // m: every track fits well inside this
+const MAX_SPEED = 80; // m/s: nitro tops out near 50
+const MAX_YAW_RATE = 12; // rad/s: a rescue (R) turns the auto instantly; clamp that
+const clamp = THREE.MathUtils.clamp;
 
 /** Fields of a pose on the wire, in order (see Game._sendPose). */
 export const POSE = { t: 0, x: 1, y: 2, z: 3, heading: 4, vx: 5, vz: 6, speed: 7, yawRate: 8, steer: 9, slip: 10, flags: 11, progress: 12, laps: 13 };
@@ -31,9 +36,18 @@ export class RemoteDriver {
     this.longAccel = 0;
   }
 
-  /** A pose from the network (array, see POSE). Late or repeated ones are ignored. */
-  push(d) {
+  /**
+   * A pose from the network (array, see POSE), `now` the server clock (ms).
+   * Late or repeated ones are ignored, and so is anything a real browser
+   * could not have sent: the server relays other players' numbers untouched,
+   * so a broken or hostile client must not be able to wreck this one.
+   */
+  push(d, now) {
+    if (!Array.isArray(d) || d.length <= POSE.flags) return;
+    for (let i = 0; i < Math.min(d.length, POSE.laps + 1); i++) if (typeof d[i] !== 'number' || !Number.isFinite(d[i])) return;
     const t = d[POSE.t];
+    if (now != null && Math.abs(t - now) > MAX_SKEW) return;
+    if (Math.abs(d[POSE.x]) > MAP_LIMIT || Math.abs(d[POSE.z]) > MAP_LIMIT || Math.abs(d[POSE.y]) > 200) return;
     if (this.pose && t <= this.pose.t) return;
     const prev = this.pose;
     this.pose = {
@@ -41,16 +55,16 @@ export class RemoteDriver {
       x: d[POSE.x],
       y: d[POSE.y],
       z: d[POSE.z],
-      heading: d[POSE.heading],
-      vx: d[POSE.vx],
-      vz: d[POSE.vz],
-      speed: d[POSE.speed],
-      yawRate: d[POSE.yawRate],
-      steer: d[POSE.steer],
-      slip: d[POSE.slip],
+      heading: wrapAngle(d[POSE.heading]),
+      vx: clamp(d[POSE.vx], -MAX_SPEED, MAX_SPEED),
+      vz: clamp(d[POSE.vz], -MAX_SPEED, MAX_SPEED),
+      speed: clamp(d[POSE.speed], -MAX_SPEED, MAX_SPEED),
+      yawRate: clamp(d[POSE.yawRate], -MAX_YAW_RATE, MAX_YAW_RATE),
+      steer: clamp(d[POSE.steer], -1, 1),
+      slip: clamp(d[POSE.slip], -3, 3),
       flags: d[POSE.flags] | 0,
-      progress: d[POSE.progress],
-      laps: d[POSE.laps] | 0,
+      progress: clamp(d[POSE.progress] ?? 0, -1e6, 1e6),
+      laps: clamp(d[POSE.laps] | 0, 0, 99),
     };
     if (prev) this.longAccel = (this.pose.speed - prev.speed) / Math.max(0.02, (t - prev.t) / 1000);
   }
@@ -59,7 +73,14 @@ export class RemoteDriver {
   update(dt, now) {
     const v = this.v;
     const p = this.pose;
-    if (!p || v.gone) return;
+    if (v.gone) return;
+    if (!p) {
+      // not one usable pose yet (still loading, or sending nonsense): off the
+      // road after a while, rather than a parked obstacle on the grid
+      this.waitingSince ??= now;
+      v.absent = now - this.waitingSince > STALE * 1000;
+      return;
+    }
     const rawAge = (now - p.t) / 1000;
     // a quiet auto is taken off the road rather than left as a parked obstacle
     v.absent = rawAge > STALE;

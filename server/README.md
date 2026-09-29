@@ -23,7 +23,12 @@ The server is a referee and a relay, not a physics engine:
   server clock.
 - Dropped connections keep their seat for 2 minutes and resume it (same
   player, same place in the race); a page reload in a room takes the seat
-  back too. An offline host hands the room to someone who is there.
+  back too. An offline host hands the room to someone who is there. A racer
+  offline for 15 s mid-race no longer holds up everybody else's results
+  (they are DNF if they don't make it back in time).
+- Poses are relayed untouched apart from dropping absurd numbers; every
+  browser also validates what it receives (`RemoteDriver.push`), so one
+  broken or hostile client can't wreck the others.
 
 Protocol (JSON over one WebSocket, `/ws`):
 
@@ -141,6 +146,8 @@ lobby size to min 2, max 8.
 ## Limits
 
 8 racers per room, 4,000 rooms, 2 KB per message, 60 messages/s per
-client, 12 wrong PINs per address per minute. One instance comfortably
+client, 12 wrong PINs per address per minute, 10 new rooms per address per
+minute and 20 open rooms per address (generous, since schools and mobile
+networks put many players behind one address). One instance comfortably
 handles hundreds of simultaneous racers; beyond that, rooms would need
 sharding by PIN across instances.

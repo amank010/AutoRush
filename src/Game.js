@@ -135,6 +135,7 @@ export class Game {
     };
     await fonts; // signboards are lettered in the game fonts
     await this.world.init(progress(0, 0.25));
+    loadText.textContent = 'Loading your progress…'; // (only seen while the SDK is slow)
     await sdk; // saves live in the SDK's data module
     // the portal can ask for silence (its own mute button / settings)
     CG.onSettings((st) => this.audio.setPlatformMuted(!!st.muteAudio));
@@ -872,6 +873,7 @@ export class Game {
     if (this.params.get('view')) {
       if (this.camera.view?.enabled) this.camera.clearViewOffset();
       const focus = this.debugCamera(this.time);
+      this.pickups.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
       return;
@@ -1009,7 +1011,7 @@ export class Game {
     }
 
     // ---- pickups
-    for (const ev of this.pickups.update(dt, this.vehicles, this.time, this.camera)) {
+    for (const ev of this.pickups.update(dt, this.vehicles, this.time)) {
       if (ev.vehicle === p) {
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
@@ -1100,6 +1102,7 @@ export class Game {
       this.chase.update(dt, p, speedRatio, p.nitroActive);
     }
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
+    this.pickups.hideNear(this.camera);
     // never let a rival's auto fill the lens when the camera passes through it
     for (const v of this.vehicles) {
       if (v === p) continue;
@@ -1611,7 +1614,7 @@ export class Game {
       .on('go', (m) => {
         if (this.net?.id === m.race) this.net.goAt = m.at;
       })
-      .on('state', (pid, d) => this.net?.drivers.get(pid)?.push(d))
+      .on('state', (pid, d) => this.net?.drivers.get(pid)?.push(d, this.mp.serverNow()))
       .on('horn', (pid) => {
         const v = this.net?.byPid.get(pid);
         if (v && !v.absent && this.state !== 'results') this._rivalHorn(v);
@@ -1920,12 +1923,14 @@ export class Game {
     const net = this.net;
     const p = this.player;
     const final = !!net.results?.final;
-    const racing = this.race.standings.filter((v) => !v.finished && !v.gone && !v.dnf).length;
+    // a racer whose poses stopped (connection lost) isn't counted as still racing
+    const racing = this.race.standings.filter((v) => !v.finished && !v.gone && !v.dnf && !v.absent).length;
     $('resultSub').textContent = final || !racing ? net.phrase || '' : `${racing} still racing…`;
     const status = (v) => {
       if (v.finished) return fmtTime(v.finishTime);
       if (v.gone) return 'LEFT';
       if (final || v.dnf) return 'DNF';
+      if (v.absent) return 'OFFLINE';
       return `LAP ${Math.min(this.laps, v.lapsDone + 1)}/${this.laps}`;
     };
     const rows = this.race.standings;

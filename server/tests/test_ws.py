@@ -174,3 +174,15 @@ def test_allowed_origins_take_wildcards(monkeypatch):
     assert not main.origin_allowed("https://crazygames.com.evil.com")
     monkeypatch.setattr(main, "allowed_origins", set())
     assert main.origin_allowed("https://anything.example")
+
+
+def test_a_flood_is_closed_with_its_code(client):
+    from starlette.websockets import WebSocketDisconnect
+
+    with client.websocket_connect("/ws") as ws:
+        for _ in range(int(main.BURST) + main.FLOOD_DROPS + 50):
+            ws.send_text('{"t":"ping","c":1}')
+        with pytest.raises(WebSocketDisconnect) as e:
+            for _ in range(1000):
+                ws.receive_json()
+        assert e.value.code == 1008  # policy violation, not a dropped socket

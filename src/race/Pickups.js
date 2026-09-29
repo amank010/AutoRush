@@ -127,20 +127,25 @@ export class NitroPickups {
   }
 
   /**
-   * Animate, and hand out nitro to anyone driving through. Returns pickups.
-   * The light beam hides while the camera is inside it (it would tint the
-   * whole screen cyan).
+   * The light beam and glow hide while the camera is inside them (they would
+   * tint the whole screen cyan). Call once the camera has been placed for
+   * the frame, or it lags a frame behind at speed.
    */
+  hideNear(camera) {
+    for (const it of this.items) {
+      const dx = camera.position.x - it.root.position.x;
+      const dz = camera.position.z - it.root.position.z;
+      const near = dx * dx + dz * dz < 2.4 * 2.4 && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
+      it.beam.visible = !near;
+      it.spin.children[1].visible = !near; // glow sprite
+    }
+  }
+
+  /** Animate, and hand out nitro to anyone driving through. Returns pickups. */
   update(dt, vehicles, time, camera = null) {
     const events = [];
+    if (camera) this.hideNear(camera);
     for (const it of this.items) {
-      if (camera) {
-        const dx = camera.position.x - it.root.position.x;
-        const dz = camera.position.z - it.root.position.z;
-        const near = dx * dx + dz * dz < 2.4 * 2.4 && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
-        it.beam.visible = !near;
-        it.spin.children[1].visible = !near; // glow sprite
-      }
       if (!it.active) {
         it.timer -= dt;
         if (it.timer <= 0) {

@@ -201,7 +201,7 @@ async def ws_endpoint(ws: WebSocket):
             try:
                 if player is None:
                     if t == "create":
-                        room, player = lobby.create(msg, conn, now)
+                        room, player = lobby.create(msg, conn, ip, now)
                     elif t == "join":
                         room, player = lobby.join(msg, conn, ip, now)
                     elif t == "resume":
@@ -225,6 +225,9 @@ async def ws_endpoint(ws: WebSocket):
         if room is not None and player is not None and room.players.get(player.pid) is player and player.conn is conn:
             room.disconnect(player, now_ms())
         conn.close()
+        # let the writer flush what is queued and send the close code (1008,
+        # 1009, 4002…): returning first would drop the socket without either
+        await asyncio.wait({conn.writer}, timeout=2.0)
 
 
 # Optional: serve the built game from the same service (single deployment).
