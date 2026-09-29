@@ -3946,6 +3946,20 @@ body.mp .sp-only {
   text-align: center;
   opacity: 0.65;
 }
+.privacy-link {
+  display: block;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: 0.03em;
+  opacity: 0.55;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  margin-top: -4px;
+}
+.privacy-link:hover {
+  opacity: 0.85;
+}
 
 /* ---- the room */
 .room-col {
@@ -4287,6 +4301,9 @@ body.mp .sp-only {
   .lobby-help {
     font-size: 13px;
   }
+  .privacy-link {
+    font-size: 11px;
+  }
   .or {
     font-size: 13px;
   }
@@ -4451,6 +4468,9 @@ body.mp .sp-only {
   }
   .lobby-help {
     font-size: calc(13 * var(--u));
+  }
+  .privacy-link {
+    font-size: calc(11 * var(--u));
   }
   .or {
     font-size: calc(13 * var(--u));
