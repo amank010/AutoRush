@@ -4809,3 +4809,127 @@ body.touch .pin-actions .pill-btn:last-child::after {
     display: none !important;
   }
 }
+
+/* ============================================================ touch controls
+   Phones and tablets, upright or sideways: STEER ◀ ▶ sit together at the
+   bottom left, BRAKE / GAS / N2O at the bottom right, one thumb each side.
+   Everything is a multiple of --tb, which follows the screen (about 74px on a
+   390x844 phone, 82px on a 844x390 one, 112px on an iPad), so the pads keep
+   their proportions everywhere. Scoped to body.touch: mouse and keyboard
+   players keep the layout they had. */
+body.touch {
+  --tb: clamp(56px, min(19vw, 21vh), 112px);
+  --tgap: calc(var(--tb) * 0.14);
+  --tedge-x: calc(var(--tb) * 0.2);
+  --tedge-y: calc(var(--tb) * 0.18);
+}
+body.touch .steer-zone,
+body.touch .hud-btn.brake,
+body.touch .hud-btn.gas,
+body.touch .hud-btn.nitro {
+  --s: var(--tb);
+  top: auto;
+  width: var(--s);
+  height: var(--s);
+  bottom: calc(var(--tedge-y) + env(safe-area-inset-bottom));
+}
+/* left thumb: steering */
+body.touch .steer-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: calc(var(--s) * 0.065) solid var(--cream);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.05));
+  box-shadow: 0 calc(var(--s) * 0.04) 0 rgba(27, 18, 51, 0.55);
+  opacity: 0.9;
+  transition: transform 0.08s ease, filter 0.1s ease;
+}
+body.touch .steer-zone.pressed {
+  transform: scale(0.92);
+  filter: brightness(1.25) drop-shadow(0 0 16px rgba(255, 138, 61, 0.9));
+}
+body.touch .steer-zone::before {
+  /* a finger-sized hit area a little larger than the drawn button */
+  content: '';
+  position: absolute;
+  inset: calc(var(--s) * -0.1);
+  border-radius: 50%;
+}
+body.touch .steer-zone::after {
+  content: '';
+  width: 56%;
+  height: 56%;
+  background: linear-gradient(180deg, #ffb36b, #ff4f8b);
+  clip-path: polygon(0 32%, 50% 0, 100% 32%, 100% 58%, 50% 26%, 0 58%, 0 74%, 50% 42%, 100% 74%, 100% 100%, 50% 68%, 0 100%);
+  transform: rotate(-90deg);
+}
+body.touch .steer-zone.right::after {
+  transform: rotate(90deg);
+}
+body.touch .steer-zone.left {
+  left: calc(var(--tedge-x) + env(safe-area-inset-left));
+  right: auto;
+}
+body.touch .steer-zone.right {
+  left: calc(var(--tedge-x) + var(--tb) + var(--tgap) + env(safe-area-inset-left));
+  right: auto;
+}
+/* right thumb: GAS in the corner, BRAKE beside it, N2O above it */
+body.touch .hud-btn.brake,
+body.touch .hud-btn.gas {
+  border-width: calc(var(--s) * 0.06);
+}
+body.touch .hud-btn.gas {
+  --s: calc(var(--tb) * 1.15);
+  right: calc(var(--tedge-x) + env(safe-area-inset-right));
+  left: auto;
+}
+body.touch .hud-btn.brake {
+  --s: calc(var(--tb) * 0.95);
+  right: calc(var(--tedge-x) + var(--tb) * 1.15 + var(--tgap) + env(safe-area-inset-right));
+  left: auto;
+}
+body.touch .hud-btn.nitro {
+  --s: calc(var(--tb) * 0.9);
+  right: calc(var(--tedge-x) + var(--tb) * 0.125 + env(safe-area-inset-right));
+  left: auto;
+  bottom: calc(var(--tedge-y) + var(--tb) * 1.15 + var(--tgap) + env(safe-area-inset-bottom));
+}
+body.touch .hud-btn .chev {
+  width: 56%;
+  height: 56%;
+}
+body.touch .hud-btn.nitro .nitro-icon {
+  width: 59%;
+  height: 59%;
+  border-width: calc(var(--s) * 0.035);
+}
+body.touch .hud-btn.nitro .nitro-icon span {
+  font-size: calc(var(--s) * 0.28);
+}
+body.touch .hud-btn.nitro .nitro-icon sub {
+  font-size: calc(var(--s) * 0.16);
+}
+/* narrow upright phones: the gap between the two pads is too small for the
+   speed readout, so it sits just above them instead */
+@media (max-width: 640px) and (max-aspect-ratio: 4/5) {
+  body.touch .car-label {
+    bottom: calc(var(--tedge-y) + var(--tb) + 6px + env(safe-area-inset-bottom));
+  }
+}
+/* phones sideways: the points box hangs under the minimap at the right, so
+   the pads are a little smaller to keep N2O clear of it */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  body.touch {
+    --tb: clamp(56px, min(19vw, 18vh), 112px);
+  }
+}
+/* the shortest sideways phones: no room to stack N2O over GAS, so it joins
+   BRAKE and GAS along the bottom */
+@media (max-height: 380px) and (min-aspect-ratio: 4/5) {
+  body.touch .hud-btn.nitro {
+    right: calc(var(--tedge-x) + var(--tb) * 2.1 + var(--tgap) * 2 + env(safe-area-inset-right));
+    bottom: calc(var(--tedge-y) + env(safe-area-inset-bottom));
+  }
+}

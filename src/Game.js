@@ -122,7 +122,10 @@ export class Game {
     }));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, +(this.params.get('dpr') || 1.5));
+    // phones and tablets have 2-3x screens held close to the eye: at 1.5x the
+    // 3D looks soft next to the HTML HUD, which the browser draws at full density
+    const dprCap = matchMedia('(pointer: coarse)').matches ? 2 : 1.5;
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, +(this.params.get('dpr') || dprCap));
     this.pixelRatio = this.maxPixelRatio;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
@@ -851,22 +854,39 @@ export class Game {
    * their own clock call frame() without it.
    */
   frame(now = performance.now()) {
-    const dt = Math.max(0, Math.min((now - this.last) / 1000, 0.05));
+    const raw = Math.max(0, (now - this.last) / 1000);
+    const dt = Math.min(raw, 0.05);
     this.last = now;
-    this._adaptQuality(dt);
+    this._adaptQuality(raw);
     if (!this.paused) this.update(dt);
     this.post.params.wet = WORLD_FX.uWet.value;
     this.post.params.lightning = this.world.lightning;
     this.post.render(this.scene, this.camera, dt);
   }
 
-  /** Step the resolution down if the GPU can't keep up. */
-  _adaptQuality(dt) {
-    this.ft = (this.ft ?? 0.016) * 0.97 + dt * 0.03;
-    this.qTimer = (this.qTimer ?? 0) + dt;
-    if (this.qTimer > 3 && this.ft > 0.022 && this.pixelRatio > 1) {
+  /**
+   * Step the resolution down if the GPU can't keep up, and keep each step only
+   * if it made frames faster. A phone held at 30 fps by low-power mode or
+   * battery saver is slow at any resolution; dropping pixels there only blurs
+   * the game, so that step is undone and the resolution left alone.
+   */
+  _adaptQuality(raw) {
+    if (this.qDone) return;
+    // capped, so one long hitch (a track build, a tab switch) barely moves the mean
+    this.qSum = (this.qSum ?? 0) + Math.min(raw, 0.25);
+    this.qN = (this.qN ?? 0) + 1;
+    if (this.qSum < 3) return;
+    const ft = this.qSum / this.qN; // mean frame time over the last 3 s
+    this.qSum = this.qN = 0;
+    const trial = this.qTrial;
+    this.qTrial = null;
+    if (trial && ft > trial.ft * 0.9) {
+      this.pixelRatio = trial.from;
+      this.qDone = true;
+      this.resize();
+    } else if (ft > 0.022 && this.pixelRatio > 1) {
+      this.qTrial = { from: this.pixelRatio, ft };
       this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);
-      this.qTimer = 0;
       this.resize();
     }
   }

@@ -41,6 +41,8 @@ export class HUD {
       nitroBtn: $('nitroBtn'),
       gasBtn: $('gasBtn'),
       brakeBtn: $('brakeBtn'),
+      steerL: $('steerL'),
+      steerR: $('steerR'),
       countdown: $('countdown'),
       toast: $('toast'),
       wrong: $('wrongWay'),
@@ -204,6 +206,8 @@ export class HUD {
     this.el.nitroBtn.classList.toggle('pressed', p.nitroActive);
     this.el.gasBtn.classList.toggle('pressed', input.throttle > 0);
     this.el.brakeBtn.classList.toggle('pressed', input.brake > 0);
+    this.el.steerL.classList.toggle('pressed', input.left);
+    this.el.steerR.classList.toggle('pressed', input.right);
 
     this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
     this._drawMinimap();
