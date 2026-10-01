@@ -3,7 +3,7 @@ import { Jukebox, credit } from './music.js';
 const MASTER = 0.8;
 // music bus levels; the menu was always the quieter mix, with no engines to sit under
 const MUSIC_RACE = 1.0;
-const MUSIC_MENU = 0.54;
+const MUSIC_MENU = 0.42;
 
 /**
  * Procedural audio: auto-rickshaw engines, horn, nitro, impacts, UI sounds and
