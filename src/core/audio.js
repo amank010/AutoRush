@@ -97,6 +97,18 @@ export class AudioEngine {
     this.master = ctx.createGain();
     this.master.gain.value = 0;
     this.master.connect(this.comp).connect(ctx.destination);
+    // everything heard in the world goes through one low-pass, wide open
+    // except in a slow-motion crash (see slowMo); the cinematic hits skip it
+    this.world = ctx.createGain();
+    this.duck = ctx.createBiquadFilter();
+    this.duck.type = 'lowpass';
+    this.duck.frequency.value = ctx.sampleRate / 2;
+    this.duck.Q.value = 0;
+    this.world.connect(this.duck).connect(this.master);
+    this.cine = ctx.createGain();
+    this.cine.gain.value = 0.9;
+    this.cine.connect(this.master);
+    this.warp = 1; // engine pitch in slow motion
     this.sfx = this._bus(0.9);
     this.engines = this._bus(0.55);
     this.music = this._bus(0.28);
@@ -155,7 +167,7 @@ export class AudioEngine {
   _bus(v) {
     const g = this.ctx.createGain();
     g.gain.value = v;
-    g.connect(this.master);
+    g.connect(this.world);
     return g;
   }
 
@@ -401,8 +413,12 @@ export class AudioEngine {
     [523, 659, 784, 1047, 1319].forEach((f, i) => this._tone(f, 'triangle', t + 0.2 + i * 0.065, 0.3, 0.16));
   }
 
-  /** A new auto in the garage: a short fanfare with sparkle on top. */
-  unlock() {
+  /**
+   * A new auto in the garage: a short fanfare with sparkle on top. (Not
+   * called unlock(): that name is the first-gesture sound switch above, and a
+   * second method of the same name silently replaced it.)
+   */
+  unlockFanfare() {
     if (!this.live) return;
     const t = this.now;
     [392, 523, 659, 784, 1047].forEach((f, i) => {
@@ -491,6 +507,145 @@ export class AudioEngine {
     }
   }
 
+  // ---------------------------------------------------------------- crashes
+  /**
+   * An auto flipped by a hit: a crunch of panels, a metal clank, glass and a
+   * low boom. strength ~ closing speed (m/s); vol/pan place it in the world.
+   */
+  crash(strength = 10, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.02) return;
+    const t = this.now;
+    const k = Math.min(1, strength / 14) * vol;
+    const out = this._panned(pan, this.sfx);
+    this._noiseBurst(t, 0.5, 0.9 * k + 0.15 * vol, 'lowpass', 1300, 0.8, out);
+    this._noiseBurst(t + 0.01, 0.22, 0.5 * k, 'bandpass', 2400, 1.4, out);
+    this._tone(95, 'sine', t, 0.7, 0.9 * k, out, 38);
+    // clank: a few inharmonic metal partials
+    for (const [f, d] of [[187, 0.5], [311, 0.42], [523, 0.35], [847, 0.28], [1290, 0.2]]) this._tone(f * (0.95 + Math.random() * 0.1), 'triangle', t + 0.005, d, 0.16 * k, out);
+    this._glass(t + 0.03, 0.55 * k, out);
+  }
+
+  /** The tumbling wreck landing again (smaller crunch, no glass). */
+  thud(strength = 5, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.03) return;
+    const t = this.now;
+    const k = Math.min(1, strength / 9) * vol;
+    const out = this._panned(pan, this.sfx);
+    this._noiseBurst(t, 0.3, 0.55 * k, 'lowpass', 700, 0.8, out);
+    this._tone(70, 'sine', t, 0.35, 0.6 * k, out, 40);
+    this._tone(260 + Math.random() * 120, 'triangle', t, 0.18, 0.08 * k, out);
+  }
+
+  _glass(t0, vol, bus) {
+    for (let i = 0; i < 14; i++) {
+      const at = t0 + Math.random() * 0.45 * (i / 14);
+      this._tone(2800 + Math.random() * 4200, 'sine', at, 0.06 + Math.random() * 0.12, vol * (0.06 + Math.random() * 0.08), bus);
+    }
+    this._noiseBurst(t0, 0.35, vol * 0.35, 'highpass', 5200, 0.7, bus);
+  }
+
+  _panned(pan, bus) {
+    if (!pan) return bus;
+    const p = this.ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    p.connect(bus);
+    return p;
+  }
+
+  /** A big hall reverb for the slow-motion hits (built the first time). */
+  _verb() {
+    if (this.verbIn) return this.verbIn;
+    const ctx = this.ctx;
+    const len = Math.floor(ctx.sampleRate * 2.6);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    this.verbIn = ctx.createGain();
+    this.verbIn.gain.value = 0.6;
+    this.verbIn.connect(conv).connect(this.cine);
+    return this.verbIn;
+  }
+
+  /** The first big crash of a race: a cinematic "braam" and sub drop. */
+  cineHit() {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const verb = this._verb();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2400, t);
+    lp.frequency.exponentialRampToValueAtTime(220, t + 2.4);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.32, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.8);
+    lp.connect(g);
+    g.connect(this.cine);
+    g.connect(verb);
+    for (const f of [55, 55.6, 82.4, 110.3, 164.8]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(f * 0.94, t + 2.6);
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + 2.9);
+    }
+    this._tone(62, 'sine', t, 1.8, 0.9, this.cine, 26);
+    this._noiseBurst(t, 1.2, 0.35, 'lowpass', 500, 0.7, verb);
+    this._glass(t + 0.05, 0.5, verb);
+  }
+
+  /** "Dhak… dhak": a slowed heartbeat under the slow motion. */
+  heartbeat() {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(58, 'sine', t, 0.28, 0.55, this.cine, 34);
+    this._tone(52, 'sine', t + 0.24, 0.32, 0.4, this.cine, 30);
+  }
+
+  /** Time snapping back to normal speed. */
+  whoosh() {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.6;
+    f.frequency.setValueAtTime(260, t);
+    f.frequency.exponentialRampToValueAtTime(3800, t + 0.7);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.9, t + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+    src.connect(f).connect(g).connect(this.cine);
+    src.start(t, Math.random());
+    src.stop(t + 1);
+  }
+
+  /**
+   * Slow motion: muffle the world (music, engines, ambience) and pitch the
+   * engines down; amount 0 = normal, 1 = full slow motion.
+   */
+  slowMo(amount) {
+    const was = this.slow ?? 0;
+    if (!this.ready || amount === was || (amount > 0 && amount < 1 && Math.abs(amount - was) < 0.01)) return;
+    this.slow = amount;
+    const t = this.now;
+    const ny = this.ctx.sampleRate / 2;
+    const f = amount > 0.001 ? Math.min(ny, 650 * Math.pow(ny / 650, 1 - amount)) : ny;
+    this.duck.frequency.setTargetAtTime(f, t, 0.05);
+    this.world.gain.setTargetAtTime(1 - amount * 0.35, t, 0.05);
+    this.warp = 1 - amount * 0.45;
+  }
+
   // ------------------------------------------------------------ weather
   /** Rain on the road and canopy: a soft pink-noise bed plus droplet ticks. */
   setRain(level) {
@@ -529,6 +684,7 @@ class EngineVoice {
   constructor(audio, vol, panned) {
     const ctx = audio.ctx;
     this.ctx = ctx;
+    this.audio = audio;
     this.baseVol = vol;
     this.osc = ctx.createOscillator();
     this.osc.type = 'sawtooth';
@@ -588,7 +744,7 @@ class EngineVoice {
 
   set(rpm, load, volume = 1, pan = 0) {
     const t = this.ctx.currentTime;
-    const f = 24 + rpm * 70;
+    const f = (24 + rpm * 70) * this.audio.warp;
     this.osc.frequency.setTargetAtTime(f, t, 0.03);
     this.osc2.frequency.setTargetAtTime(f * 1.5, t, 0.03);
     this.sub.frequency.setTargetAtTime(f * 0.5, t, 0.03);

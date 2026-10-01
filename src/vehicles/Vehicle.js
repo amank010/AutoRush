@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { wrapAngle } from '../track/Track.js';
+import { COM } from './CrashBody.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, ~165 with nitro.
 export const PHYS = {
@@ -53,12 +54,19 @@ export class Vehicle {
 
   /** Blend the drawn pose between the previous and current physics step (alpha 0..1). */
   interpolate(alpha) {
+    if (this.crash) {
+      this.crash.interpolate(alpha);
+      this.renderPos.set(this.crash.renderPos.x, this.crash.renderPos.y - COM.y, this.crash.renderPos.z);
+      this.renderHeading = this.heading;
+      return;
+    }
     this.renderPos.lerpVectors(this.prevPos, this.pos, alpha);
     this.renderHeading = wrapAngle(this.prevHeading + wrapAngle(this.heading - this.prevHeading) * alpha);
   }
 
   /** After a teleport: draw exactly the physics pose, with nothing to blend from. */
   snapRender() {
+    if (this.crash) this.crash.interpolate(1);
     this.prevPos.copy(this.pos);
     this.prevHeading = this.heading;
     this.renderPos.copy(this.pos);
@@ -92,6 +100,7 @@ export class Vehicle {
     this.wrongWay = 0;
     this.visualSteer = 0;
     this.frozen = false;
+    this.endCrash();
     // online only: left the race / not heard from lately / out of time
     this.gone = false;
     this.absent = false;
@@ -239,8 +248,35 @@ export class Vehicle {
     else this.wrongWay = Math.max(0, this.wrongWay - dt * 2);
   }
 
+  /**
+   * Flipped by a hit (see CrashBody): the body tumbles until it rights
+   * itself, and nothing else drives the auto meanwhile.
+   */
+  startCrash(body) {
+    this.crash = body;
+    this.nitroActive = false;
+    this.controls.throttle = this.controls.brake = this.controls.steer = 0;
+    this.controls.nitro = false;
+  }
+
+  /** Back on its wheels (or the race was reset): ordinary driving again. */
+  endCrash() {
+    const body = this.crash;
+    this.crash = null;
+    const blob = this.model.blob;
+    if (blob && !blob.matrixAutoUpdate) blob.matrixAutoUpdate = true;
+    if (!body) return;
+    this.vx = this.vz = 0;
+    this.speed = 0;
+    this.steerSmooth = 0;
+    this.roll = this.rollVel = this.pitch = 0;
+    this.wrongWay = 0;
+    this.snapRender();
+  }
+
   /** Put the vehicle back on the racing line (R key / stuck). */
   rescue() {
+    if (this.crash) return; // still tumbling: it gets up by itself
     const s = this.proj.s;
     const fr = this.track.frameAt(s);
     const d = THREE.MathUtils.clamp(this.proj.d, -3, 3);
@@ -253,6 +289,7 @@ export class Vehicle {
 
   /** Visual update: pose, wheels, lean, lights. */
   syncModel(dt) {
+    if (this.crash) return this._syncCrash(dt);
     const m = this.model;
     const tr = this.track;
     const i = this.proj.index;
@@ -300,6 +337,36 @@ export class Vehicle {
     for (const g of m.tailGlows) g.material.opacity = braking ? 1 : 0.5;
   }
 
+  /** The tumbling body's pose; its shadow stays flat on the road below. */
+  _syncCrash(dt) {
+    const m = this.model;
+    const c = this.crash;
+    c.renderOrigin(m.root.position);
+    m.root.quaternion.copy(c.renderQ);
+    m.pivot.rotation.z = 0;
+    m.pivot.position.x = 0;
+    m.chassis.position.x = 0;
+    // free wheels keep spinning down; the front fork flops about
+    this.wheelSpin += c.grounded ? 0 : dt * 14;
+    for (const w of m.rearWheels) w.rotation.x = this.wheelSpin;
+    m.frontWheel.rotation.x = this.wheelSpin * 1.1;
+    this.visualSteer = Math.sin(c.t * 11) * 0.45 * Math.max(0, 1 - c.t / 3);
+    m.front.rotation.y = this.visualSteer;
+    m.handle.rotation.y = this.visualSteer * 0.9;
+    m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(1.6);
+    const blob = m.blob;
+    if (blob) {
+      const rp = c.renderPos;
+      const gy = c.groundY(rp.x, rp.z);
+      const lift = Math.max(0, rp.y - COM.y - gy);
+      const k = Math.max(0.35, 1 - lift * 0.25);
+      m.root.updateMatrix();
+      _crashM.compose(_crashP.set(rp.x, gy + 0.03, rp.z), _crashQ.setFromEuler(_crashE.set(-Math.PI / 2, 0, -this.heading, 'YXZ')), _crashS.set(k, k, 1));
+      blob.matrix.copy(m.root.matrix).invert().multiply(_crashM);
+      blob.matrixAutoUpdate = false;
+    }
+  }
+
   /** World position of a point given in the model's local frame. */
   localToWorld(local, out) {
     return out.copy(local).applyMatrix4(this.model.root.matrixWorld);
@@ -307,11 +374,18 @@ export class Vehicle {
 }
 
 const _fr = {};
+const _crashM = new THREE.Matrix4();
+const _crashP = new THREE.Vector3();
+const _crashQ = new THREE.Quaternion();
+const _crashE = new THREE.Euler();
+const _crashS = new THREE.Vector3();
 
 /**
  * Circle-based collisions between vehicles (two circles each). In an online
  * race a friend's auto (`remote`) is only ever moved by their own browser,
  * so here it is an immovable body and the local auto takes the whole push.
+ * So is a tumbling wreck (`crash`): its flight is the same in every browser,
+ * so nothing bumping into it may change it.
  */
 export function collideVehicles(vehicles, onHit) {
   const P = PHYS;
@@ -319,12 +393,14 @@ export function collideVehicles(vehicles, onHit) {
   for (let a = 0; a < n; a++) {
     const A = vehicles[a];
     if (A.absent) continue;
+    const fixedA = A.remote || !!A.crash;
     for (let b = a + 1; b < n; b++) {
       const B = vehicles[b];
-      if (B.absent || (A.remote && B.remote)) continue;
+      const fixedB = B.remote || !!B.crash;
+      if (B.absent || (fixedA && fixedB)) continue;
       if (Math.abs(A.pos.y - B.pos.y) > 2) continue;
-      const wa = A.remote ? 0 : B.remote ? 1 : 0.5; // share of the push
-      const wb = B.remote ? 0 : A.remote ? 1 : 0.5;
+      const wa = fixedA ? 0 : fixedB ? 1 : 0.5; // share of the push
+      const wb = fixedB ? 0 : fixedA ? 1 : 0.5;
       const dx0 = B.pos.x - A.pos.x;
       const dz0 = B.pos.z - A.pos.z;
       if (dx0 * dx0 + dz0 * dz0 > 16) continue;

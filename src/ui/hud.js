@@ -27,7 +27,6 @@ export class HUD {
     this.track = track;
     this.root = $('hud');
     this.el = {
-      dots: $('progressDots'),
       posNum: $('posNum'),
       posSuffix: $('posSuffix'),
       posOf: $('posOf'),
@@ -78,16 +77,6 @@ export class HUD {
     this.vehicles = vehicles;
     this.player = player;
     this.laps = laps;
-    this.el.dots.innerHTML = '';
-    this.dotEls = new Map();
-    for (const v of vehicles) {
-      const d = document.createElement('div');
-      d.className = 'pdot' + (v === player ? ' me' : '');
-      if (v !== player) d.style.background = v.livery.body;
-      d.title = v.name;
-      this.el.dots.appendChild(d);
-      this.dotEls.set(v, d);
-    }
     this.el.posOf.textContent = '/' + vehicles.length;
     this.el.countdown.textContent = '';
     this.el.countdown.className = 'countdown';
@@ -155,19 +144,6 @@ export class HUD {
 
   update(dt, { race, camera, input, width, height, standings }) {
     const p = this.player;
-    const L = this.track.length;
-    const total = this.laps * L;
-    // progress bar
-    for (const v of this.vehicles) {
-      const f = THREE.MathUtils.clamp(v.progress / total, 0, 1);
-      const el = this.dotEls.get(v);
-      const pct = v.gone ? 'gone' : (f * 100).toFixed(2) + '%';
-      if (el._pct !== pct) {
-        if (v.gone) el.style.display = 'none';
-        else el.style.left = pct;
-        el._pct = pct;
-      }
-    }
     const pos = standings.indexOf(p) + 1;
     this._set('pos', this.el.posNum, String(pos));
     this._set('suf', this.el.posSuffix, ordinal(pos));

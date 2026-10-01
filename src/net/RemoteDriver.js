@@ -73,7 +73,9 @@ export class RemoteDriver {
   update(dt, now) {
     const v = this.v;
     const p = this.pose;
-    if (v.gone) return;
+    // gone, or tumbling after a takedown (every browser plays the same flip;
+    // the poses take over again once the auto is back on its wheels)
+    if (v.gone || v.crash) return;
     if (!p) {
       // not one usable pose yet (still loading, or sending nonsense): off the
       // road after a while, rather than a parked obstacle on the grid

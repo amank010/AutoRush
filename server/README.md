@@ -40,14 +40,15 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `loaded {race}` | track built; the lights wait for everyone (25 s max) |
 | `s {d: [...]}` | a pose, relayed as is |
 | `horn`, `finish {race, time, best}`, `retire`, `leave` | race |
+| `crash {p, d}` | I flipped racer `p`'s auto: `d` = [server time, its starting state (13 numbers), closing speed]; one every 0.4 s at most |
 
 | Server → client | |
 | --- | --- |
-| `welcome {pid, token, room}`, `room {room}`, `err {code, msg}` | lobby state |
+| `welcome {pid, token, room, features}`, `room {room}`, `err {code, msg}` | lobby state (`features`: extras this server relays, e.g. `crash`; clients only send what is listed) |
 | `pong {c, s}` | server clock |
 | `prepare {race, track, laps, time, weather, grid, players}` | build this track |
 | `go {race, at}` | green light at server time `at` |
-| `s {p, d}`, `horn {p}`, `fin {p, time, place}`, `left {p, reason}` | during the race |
+| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip) |
 | `results {rows, final}`, `kicked` | after |
 
 The rules and limits are in `app/rooms.py`; the socket handling (send

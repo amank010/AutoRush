@@ -368,3 +368,68 @@ def test_absurd_pose_numbers_are_not_relayed():
     assert len(conns[1].of("s")) == before
     room.handle(players[0], {"t": "s", "d": [go_at + 1e12, 1.0, 0.0, 2.0, 0.5, 3, 4, 5, 0.1, 0, 0, 1, 10, 0]}, go_at + 200)
     assert len(conns[1].of("s")) == before + 1  # a big time stamp is fine (server clock, ms)
+
+
+def crash_msg(victim, at, closing=11.5):
+    # [time, COM x y z, quaternion x y z w, velocity x y z, spin x y z, closing speed]
+    return {"t": "crash", "p": victim, "d": [at, 10.0, 0.9, -4.0, 0, 0.38, 0, 0.92, 18.0, 4.2, 6.0, 1.9, -0.4, 5.1, closing]}
+
+
+def test_welcome_lists_the_crash_relay():
+    lobby, room, players, conns = make_room(2)
+    assert "crash" in conns[0].last("welcome")["features"]
+    assert "crash" in conns[1].last("welcome")["features"]
+
+
+def test_a_takedown_is_relayed_to_the_whole_race_but_the_sender():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 5000
+    room.handle(players[0], crash_msg(players[1].pid, t), t)
+    for c in conns[1:]:
+        got = c.last("crash")
+        assert got == {"t": "crash", "p": players[1].pid, "by": players[0].pid, "d": crash_msg(players[1].pid, t)["d"]}
+    assert conns[0].last("crash") is None
+
+
+def test_takedowns_need_a_race_a_real_victim_and_sane_numbers():
+    lobby, room, players, conns = make_room(3)
+    victim = players[1].pid
+    room.handle(players[0], crash_msg(victim, 10), 10)  # still in the lobby
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    bad = [
+        crash_msg(players[0].pid, t),  # yourself
+        crash_msg("p99", t),  # nobody
+        {"t": "crash", "p": victim, "d": [t, 1, 2]},  # too short
+        {"t": "crash", "p": victim, "d": crash_msg(victim, t)["d"] + [1]},  # too long
+        {"t": "crash", "p": victim, "d": [t] + ["x"] * 14},  # not numbers
+        {"t": "crash", "p": victim, "d": [t, 1e20] + [0] * 13},  # absurd
+        {"t": "crash", "p": victim, "d": [t, True] + [0] * 13},  # booleans aren't numbers
+        {"t": "crash", "p": 3, "d": crash_msg(victim, t)["d"]},  # pid not a string
+    ]
+    for i, msg in enumerate(bad):
+        room.handle(players[0], msg, t + i * 1000)
+    assert all(c.last("crash") is None for c in conns)
+
+
+def test_takedowns_are_rate_limited_per_racer():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    room.handle(players[0], crash_msg(players[1].pid, t), t)
+    room.handle(players[0], crash_msg(players[2].pid, t + 100), t + 100)  # too soon
+    assert len(conns[1].of("crash")) == 1
+    room.handle(players[0], crash_msg(players[2].pid, t + 500), t + 500)
+    assert len(conns[1].of("crash")) == 2
+    # a different racer has their own allowance
+    room.handle(players[2], crash_msg(players[1].pid, t + 510), t + 510)
+    assert len(conns[1].of("crash")) == 3
+
+
+def test_a_finished_or_retired_racer_cannot_flip_anyone():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    room.handle(players[0], {"t": "retire"}, go_at + 1000)
+    room.handle(players[0], crash_msg(players[1].pid, go_at + 2000), go_at + 2000)
+    assert conns[1].last("crash") is None

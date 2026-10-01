@@ -361,12 +361,6 @@
 
     <!-- In-race HUD -->
     <div id="hud" class="hidden">
-      <div class="progress">
-        <div class="progress-line"></div>
-        <div class="progress-cap start"></div>
-        <div class="progress-cap end"></div>
-        <div class="progress-dots" id="progressDots"></div>
-      </div>
       <button class="pause-btn" id="pauseBtn" aria-label="Pause"><i></i><i></i></button>
 
       <div class="race-info">
@@ -406,6 +400,12 @@
       <div id="countdown" class="countdown"></div>
       <div id="toast" class="toast"></div>
       <div id="wrongWay" class="wrong-way hidden">WRONG WAY!</div>
+    </div>
+
+    <!-- Takedown cut scene: letterbox bars and the crash's sound word -->
+    <div id="cine" class="hidden" aria-hidden="true">
+      <i class="cine-bar top"></i><i class="cine-bar bot"></i>
+      <div class="cine-word" id="cineWord"></div>
     </div>
 
     <!-- Pause -->

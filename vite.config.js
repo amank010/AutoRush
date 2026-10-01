@@ -8,7 +8,7 @@ export default defineConfig({
   define: { __ADS__: JSON.stringify(process.env.AUTORUSH_ADS !== 'off') },
   build: {
     // three.js alone is ~600 kB; one chunk is fine for a game
-    chunkSizeWarningLimit: 1000,
+    chunkSizeWarningLimit: 1200,
   },
   server: {
     // multiplayer in development: the race server (server/, port 8000)

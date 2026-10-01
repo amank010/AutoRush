@@ -67,6 +67,14 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
 - **Points, upgrades and streaks** (see below).
 - **CPU rivals** (Raju, Pappu, Bunty…) that follow a racing line, brake for corners,
   overtake, grab nitro, and honk at you. Easy / Normal / Hard.
+- **Takedowns**: ram an auto from behind at speed (75+ km/h, closing faster than
+  ~23 km/h, nitro or not) and it flips: real tumbling physics, painted body panels,
+  glass and parts flying, a fireball, black smoke and road dust. A few seconds
+  later the driver heaves it back onto its wheels and races on. The first
+  takedown of a race plays in slow motion, with the camera swinging round the
+  flipping auto from behind to the front as everyone swerves past and your auto
+  bursts out of the smoke; later ones are the crash alone. Online the flip
+  happens in every friend's game (no slow motion: nobody's race can pause).
 - **Three tracks**, one picked at random for every race (all three come round
   before any repeats), each with its own minimap:
   - **Cyber City Circuit**: a 2 km figure-8 with the flyover crossing over the
@@ -159,9 +167,11 @@ src/
   track/             layouts/ (one file per track + the TRACKS list), Track queries, road mesh
   world/             city builders: buildings, landmarks, expressway, metro, temples,
                      vegetation, props, lamp light pools, signs, sky
-  vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers
+  vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers,
+                     CrashBody.js (a flipped auto's rigid-body tumble)
   race/Pickups.js    nitro canisters
-  fx/                post-processing, particles, rain, speed ring
+  race/Crashes.js    takedowns: when a hit flips an auto, its effects, the slow-motion cut scene
+  fx/                post-processing, particles, rain, speed ring, crash debris
   core/              input, chase camera, audio + music tracks, geometry builder
   progress/          player profile (points, unlocks, upgrades, streaks) and race rewards
   net/               multiplayer: Multiplayer.js (connection, clock sync, room),

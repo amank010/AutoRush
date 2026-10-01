@@ -10,6 +10,7 @@ import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
+import { Crashes } from './race/Crashes.js';
 import { Input } from './core/input.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine } from './core/audio.js';
@@ -188,6 +189,7 @@ export class Game {
     }
     this.vehicles = this.fleet; // the autos taking part in whatever is on screen
     this.particles = new Particles(this.scene);
+    this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
     this.pickups = new NitroPickups(this.scene, this.track, this.world.mats.tex.glow);
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
@@ -273,8 +275,9 @@ export class Game {
    */
   async _warmUp() {
     this.update(1 / 60); // pose the camera for the current screen
-    await this.post.compileAsync(this.scene, this.camera);
-    this.post.render(this.scene, this.camera, 1 / 60);
+    await this.crashes.debris.precompile(() => this.post.compileAsync(this.scene, this.camera));
+    // one frame with the (empty) crash debris drawn builds its shadow shaders too
+    this.crashes.debris.precompile(() => this.post.render(this.scene, this.camera, 1 / 60));
     await new Promise((r) => requestAnimationFrame(() => r()));
   }
 
@@ -397,7 +400,7 @@ export class Game {
     this.hud.setTrack(this.track);
     this._saveSettings();
     loadText.textContent = 'Warming up the engine…';
-    await this.post.compileAsync(this.scene, this.camera);
+    await this.crashes.debris.precompile(() => this.post.compileAsync(this.scene, this.camera));
     el.classList.add('hidden');
   }
 
@@ -545,7 +548,7 @@ export class Game {
       $('bestLap').textContent = `Earn ${fmtPts(lv.price - this.profile.points)} more points to unlock ${lv.name}`;
       return;
     }
-    this.audio.unlock();
+    this.audio.unlockFanfare();
     this._saveSettings();
     this._showLivery();
     this._refreshWallet(true);
@@ -593,6 +596,7 @@ export class Game {
     this.audio.startMusic('menu');
     this.audio.silenceEngines();
     this._soundHint();
+    this.crashes.reset();
     this.particles.clear();
     this.speedRing.mesh.visible = false;
     this._arrangeShowroom();
@@ -713,6 +717,7 @@ export class Game {
     this.headlight.target = this.headTarget;
 
     this.pickups.reset();
+    this.crashes.reset();
     this.particles.clear();
     this.laps = laps;
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
@@ -907,7 +912,7 @@ export class Game {
     if (!showroom && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
     if (showroom) this.updateMenu(dt);
     else if (this.state === 'garage') this.updateGarage(dt);
-    else this.updateRace(dt);
+    else this.updateRace(dt * this.crashes.timeScale, dt); // slow motion in a takedown
     this.audio.ambience(dt, this.state === 'race');
   }
 
@@ -925,7 +930,8 @@ export class Game {
     this.particles.update(dt);
   }
 
-  updateRace(dt) {
+  /** dt: game time (slowed in a takedown's cut scene); realDt: wall clock. */
+  updateRace(dt, realDt = dt) {
     const race = this.race;
     const p = this.player;
     const input = this.input;
@@ -967,9 +973,10 @@ export class Game {
     }
 
     // ---- controls
-    if (!this.autopilot) {
+    if (!this.autopilot && !this.crashes.pilot) {
       const wasNitro = p.nitroActive;
-      const live = !this.netMenu; // online the race goes on behind the menu: coast
+      // online the race goes on behind the menu: coast (and nobody drives a flipped auto)
+      const live = !this.netMenu && !p.crash;
       p.controls.throttle = live ? input.throttle : 0;
       p.controls.brake = live ? input.brake : 0;
       p.controls.steer = live ? input.steer : 0;
@@ -979,6 +986,7 @@ export class Game {
     const onHorn = (v) => this._rivalHorn(v);
     for (const ai of this.ai.values()) ai.update(dt, this.vehicles, p, onHorn);
     if (this.autopilot) this.autopilot.update(dt, this.vehicles, null);
+    this.crashes.drive(dt);
     if (this.net) {
       const now = this.mp.serverNow();
       for (const d of this.net.drivers.values()) d.update(dt, now);
@@ -989,7 +997,9 @@ export class Game {
     let steps = 0;
     const hits = [];
     while (this.acc >= STEP && steps < 8) {
-      for (const v of this.vehicles) if (!v.remote) v.step(STEP);
+      // a flipped auto tumbles in every browser (see CrashBody), even a friend's
+      for (const v of this.vehicles) if (v.crash) v.crash.step(STEP);
+      else if (!v.remote) v.step(STEP);
       collideVehicles(this.vehicles, (a, b, imp, at) => hits.push({ a, b, imp, at: at.clone() }));
       this.acc -= STEP;
       steps++;
@@ -998,6 +1008,7 @@ export class Game {
     // draw every auto part-way between its last two physics steps
     const alpha = this.acc / STEP;
     for (const v of this.vehicles) v.interpolate(alpha);
+    this.crashes.checkHits(hits);
 
     // ---- laps & finishing
     const L = this.track.length;
@@ -1039,6 +1050,7 @@ export class Game {
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
         this.hud.toast('+ N₂O', 'nitro');
+        this.post.params.flashColor.setRGB(1, 1, 1);
         this.post.params.flash = 0.2;
         this.particles.burst(ev.pos, new THREE.Color(0.3, 1.6, 2.2), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
@@ -1059,7 +1071,8 @@ export class Game {
       this.audio.hit(p.wallImpact * 0.8);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
     }
-    this.audio.setScrape(p.wallTimer > 0 && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0);
+    const scrape = p.wallTimer > 0 && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
+    this.audio.setScrape(Math.max(scrape, this.crashes.scrapeLevel * 0.45));
     const fr = {};
     for (const v of this.vehicles) {
       if (v.wallTimer > 0 && Math.abs(v.speed) > 6 && Math.random() < 0.7) {
@@ -1070,6 +1083,7 @@ export class Game {
       v.wallImpact = 0;
       v.hitImpact = 0;
     }
+    this.crashes.update(dt, realDt);
 
     // ---- per-vehicle visuals & particles
     const camPos = this.camera.position;
@@ -1122,8 +1136,9 @@ export class Game {
       this.camera.position.set(rp.x + Math.sin(a) * 7, rp.y + 2.4, rp.z + Math.cos(a) * 7);
       this.camera.lookAt(rp.x, rp.y + 1.0, rp.z);
     } else {
-      this.chase.update(dt, p, speedRatio, p.nitroActive);
+      this.chase.update(realDt, p, speedRatio, p.nitroActive);
     }
+    this.crashes.camera(realDt); // the takedown cut scene (or our own flip) takes over
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
     this.pickups.hideNear(this.camera);
     // never let a rival's auto fill the lens when the camera passes through it
@@ -1144,15 +1159,16 @@ export class Game {
     const pp = this.post.params;
     const racing = this.state === 'race';
     const boost = racing && p.nitroActive ? 1 : 0;
-    pp.speedBlur += (boost * 0.1 + (racing ? Math.max(0, speedRatio - 0.7) * 0.05 : 0) - pp.speedBlur) * Math.min(1, dt * 5);
-    pp.speedLines += (boost * 0.9 - pp.speedLines) * Math.min(1, dt * 6);
-    pp.aberration = pp.speedBlur * 0.08;
-    pp.flash = Math.max(0, pp.flash - dt * 1.6);
-    this.speedRing.update(dt, Math.abs(p.speed) / (PHYS.nitroTop * 0.92), p.nitroActive);
-    this.speedRing.mesh.visible = this.state === 'race' || this.state === 'countdown';
+    pp.speedBlur += (boost * 0.1 + (racing ? Math.max(0, speedRatio - 0.7) * 0.05 : 0) - pp.speedBlur) * Math.min(1, realDt * 5);
+    pp.speedLines += (boost * 0.9 - pp.speedLines) * Math.min(1, realDt * 6);
+    pp.aberration = Math.max(pp.speedBlur * 0.08, pp.aberration - realDt * 0.06);
+    pp.flash = Math.max(0, pp.flash - realDt * 1.6);
+    this.speedRing.update(realDt, Math.abs(p.speed) / (PHYS.nitroTop * 0.92), p.nitroActive);
+    this.speedRing.mesh.visible = (this.state === 'race' || this.state === 'countdown') && !p.crash;
+    this.crashes.afterPost();
 
     // ---- audio
-    this.audio.updatePlayer(dt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown');
+    this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown');
     this.audio.setNitro(p.nitroActive);
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.vehicles
@@ -1169,7 +1185,7 @@ export class Game {
     // ---- world + HUD
     this.world.update(dt, this.camera, p.renderPos);
     if (this.state !== 'results') {
-      this.hud.update(dt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings });
+      this.hud.update(realDt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings });
     }
 
     // ---- finish handling
@@ -1452,6 +1468,7 @@ export class Game {
     this.speedRing.mesh.visible = false;
     this.audio.silenceEngines();
     this.audio.startMusic('menu');
+    this.crashes.reset();
     this.particles.clear();
     this.post.params.speedBlur = this.post.params.speedLines = this.post.params.aberration = 0;
     this._arrangeShowroom();
@@ -1645,6 +1662,7 @@ export class Game {
         const v = this.net?.byPid.get(pid);
         if (v && !v.absent && this.state !== 'results') this._rivalHorn(v);
       })
+      .on('crash', (pid, by, d) => this.crashes.onNet(pid, by, d))
       .on('finish', (m) => this._onNetFinish(m))
       .on('results', (m) => this._onNetResults(m))
       .on('left', (pid, reason) => this._onNetLeft(pid, reason))

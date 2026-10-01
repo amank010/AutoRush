@@ -74,10 +74,13 @@ export class AIDriver {
     const tr = this.track;
     const data = this.data;
     const c = v.controls;
-    if (v.frozen) {
+    if (v.frozen || v.crash) {
       c.throttle = 0;
       c.brake = 0;
       c.steer = 0;
+      c.nitro = false;
+      this.stuckTime = 0;
+      this.nitroTimer = 0;
       return;
     }
     const s = v.proj.s;
@@ -93,18 +96,21 @@ export class AIDriver {
     const iAhead = tr.indexAt(s + look);
     let dTarget = data.line[iAhead] * (0.7 + 0.3 * this.aggression) + this.lanePref * 0.6;
 
-    // ---- avoid / overtake traffic ahead
+    // ---- avoid / overtake traffic ahead (a tumbling wreck: swerve early and wide)
     let followSpeed = Infinity;
     for (const o of vehicles) {
-      if (o === v || Math.abs(o.pos.y - v.pos.y) > 2) continue;
+      const wreck = !!o.crash;
+      if (o === v || o.absent || Math.abs(o.pos.y - v.pos.y) > (wreck ? 3 : 2)) continue;
       const gap = tr.deltaS(s, o.proj.s);
-      if (gap <= 0 || gap > 18) continue;
+      if (gap <= (wreck ? -2.5 : 0) || gap > (wreck ? 32 : 18)) continue;
       const lat = o.proj.d - v.proj.d;
-      if (Math.abs(lat) < 2.3) {
+      if (Math.abs(lat) < (wreck ? 3.4 : 2.3)) {
         // pick the side with more room
         const goLeft = o.proj.d > 0.5 ? true : o.proj.d < -0.5 ? false : this.lanePref < 0;
-        dTarget = o.proj.d + (goLeft ? -3.1 : 3.1);
-        if (gap < 7) followSpeed = Math.min(followSpeed, Math.max(0, o.speed) + gap * 0.6);
+        dTarget = o.proj.d + (goLeft ? -1 : 1) * (wreck ? 3.8 : 3.1);
+        if (!wreck && gap < 7) followSpeed = Math.min(followSpeed, Math.max(0, o.speed) + gap * 0.6);
+        // boxed in behind a wreck: brake rather than plough into it
+        if (wreck && gap < 9 && Math.abs(lat) < 1.9) followSpeed = Math.min(followSpeed, 9 + gap * 1.6);
       }
     }
     dTarget = THREE.MathUtils.clamp(dTarget, -tr.halfWidth + 1.3, tr.halfWidth - 1.3);

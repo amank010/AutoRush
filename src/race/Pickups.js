@@ -132,10 +132,11 @@ export class NitroPickups {
    * the frame, or it lags a frame behind at speed.
    */
   hideNear(camera) {
+    const r = this.hideRadius ?? 2.4; // wider while a cut scene's camera roams the road
     for (const it of this.items) {
       const dx = camera.position.x - it.root.position.x;
       const dz = camera.position.z - it.root.position.z;
-      const near = dx * dx + dz * dz < 2.4 * 2.4 && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
+      const near = dx * dx + dz * dz < r * r && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
       it.beam.visible = !near;
       it.spin.children[1].visible = !near; // glow sprite
     }

@@ -25,8 +25,42 @@ const frag = /* glsl */ `
 `;
 
 /** One pool of CPU-simulated point particles drawn in a single call. */
+/**
+ * Painted smoke and dust: each point is shaded like a little cel-shaded ball
+ * (three hard tone bands and a darker inked rim), and fades out as it nears
+ * the lens so a camera inside a cloud never gets a screen-filling blob.
+ */
+const puffVert = /* glsl */ `
+  attribute float size;
+  attribute vec4 rgba;
+  varying vec4 vColor;
+  uniform float scale;
+  void main() {
+    vColor = rgba;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    float z = max(0.1, -mv.z);
+    gl_PointSize = size * scale / z;
+    vColor.a *= smoothstep(1.2, 4.5, z - size * 0.5);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const puffFrag = /* glsl */ `
+  varying vec4 vColor;
+  void main() {
+    vec2 c = gl_PointCoord - 0.5;
+    float d = length(c) * 2.0;
+    if (d > 1.0) discard;
+    vec3 n = vec3(c.x * 2.0, -c.y * 2.0, sqrt(max(0.0, 1.0 - d * d)));
+    float l = dot(n, normalize(vec3(-0.35, 0.75, 0.55)));
+    float band = l > 0.42 ? 1.0 : (l > -0.05 ? 0.8 : 0.6);
+    float ink = mix(1.0, 0.62, smoothstep(0.8, 0.93, d));
+    float a = 1.0 - smoothstep(0.9, 1.0, d);
+    gl_FragColor = vec4(vColor.rgb * band * ink, vColor.a * a);
+  }
+`;
+
 class Pool {
-  constructor(scene, max, additive, softness) {
+  constructor(scene, max, additive, softness, shader = null) {
     this.max = max;
     this.count = 0;
     this.p = new Float32Array(max * 3);
@@ -47,8 +81,8 @@ class Pool {
     this.geo.setAttribute('rgba', this.colAttr);
     this.mat = new THREE.ShaderMaterial({
       uniforms: { scale: { value: 400 }, softness: { value: softness } },
-      vertexShader: vert,
-      fragmentShader: frag,
+      vertexShader: shader ? shader.vert : vert,
+      fragmentShader: shader ? shader.frag : frag,
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -139,12 +173,14 @@ export class Particles {
   constructor(scene) {
     this.smoke = new Pool(scene, 700, false, 0.05);
     this.glow = new Pool(scene, 900, true, 0.0);
+    this.puffs = new Pool(scene, 700, false, 0, { vert: puffVert, frag: puffFrag }); // crash smoke and dust
   }
 
   setViewport(heightPx, fovDeg) {
     const scale = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
     this.smoke.mat.uniforms.scale.value = scale;
     this.glow.mat.uniforms.scale.value = scale;
+    this.puffs.mat.uniforms.scale.value = scale;
   }
 
   /** Two-stroke exhaust puff. */
@@ -192,13 +228,46 @@ export class Particles {
     this.smoke.spawn(p.x, p.y, p.z, vel.x * 0.35 + (r() - 0.5) * 1.2, 0.6 + r() * 0.9, vel.z * 0.35 + (r() - 0.5) * 1.2, 0.3 + r() * 0.25, 0.25, 0.95, c, c + 0.02, c + 0.06, 0.14, 1.6, 2.5);
   }
 
+  // ------------------------------------------------------------ crashes
+  /** Thick smoke rolling off a wreck (dark = burning engine, else grey). */
+  smokePuff(p, vel, dark = true) {
+    const r = Math.random;
+    // (linear colour: 0.03 is near black on screen, 0.2 a mid grey)
+    const g = dark ? 0.025 + r() * 0.03 : 0.16 + r() * 0.08;
+    this.puffs.spawn(p.x + (r() - 0.5) * 0.5, p.y, p.z + (r() - 0.5) * 0.5, vel.x * 0.3 + (r() - 0.5) * 0.8, 1.1 + r() * 1.3, vel.z * 0.3 + (r() - 0.5) * 0.8, 2.2 + r() * 1.6, 0.9 + r() * 0.5, 2.8 + r() * 1.6, g, g * 0.94, g * 1.08, dark ? 0.92 : 0.7, 0.9, -0.25);
+  }
+
+  /** A ring of road dust kicked out sideways from a heavy landing. */
+  dustCloud(p, n = 16, power = 1) {
+    const r = Math.random;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + r() * 0.4;
+      const sp = (2.5 + r() * 4) * power;
+      const c = 0.3 + r() * 0.08;
+      this.puffs.spawn(p.x + Math.cos(a) * 0.5, p.y + 0.15 + r() * 0.3, p.z + Math.sin(a) * 0.5, Math.cos(a) * sp, 0.4 + r() * 1.1, Math.sin(a) * sp, 1.3 + r() * 1.2, 0.6, 2.4 + r() * 1.6 * power, c, c * 0.8, c * 0.62, 0.72, 2.2, -0.05);
+    }
+  }
+
+  /** The flash of the impact: a hot fireball, sparks and a gout of black smoke. */
+  fireball(p, vel, power = 1) {
+    const r = Math.random;
+    for (let k = 0; k < 10 * power; k++) {
+      const hot = r() < 0.3;
+      this.glow.spawn(p.x + (r() - 0.5) * 0.6, p.y + r() * 0.5, p.z + (r() - 0.5) * 0.6, vel.x * 0.4 + (r() - 0.5) * 5, 1 + r() * 3, vel.z * 0.4 + (r() - 0.5) * 5, 0.18 + r() * 0.22, 0.9 + r() * 0.8, 0.2, hot ? 1.8 : 1.6, hot ? 1.1 : 0.55, hot ? 0.35 : 0.12, 0.9, 3.5, -1);
+    }
+    for (let k = 0; k < 14 * power; k++) this.smokePuff(p, vel, true);
+    this.sparks(p, Math.round(26 * power));
+  }
+
   update(dt) {
     this.smoke.update(dt);
     this.glow.update(dt);
+    this.puffs.update(dt);
   }
 
   clear() {
     this.smoke.clear();
     this.glow.clear();
+    this.puffs.clear();
   }
 }

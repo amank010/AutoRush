@@ -990,8 +990,9 @@ export function buildAuto(livery, opts = {}) {
   }
 
   // contact shadow blob (always under the auto)
+  let blob = null;
   if (opts.shadowMaterial) {
-    const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 3.3), opts.shadowMaterial);
+    blob = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 3.3), opts.shadowMaterial);
     blob.rotation.x = -Math.PI / 2;
     blob.position.y = 0.03;
     blob.renderOrder = 1;
@@ -1008,6 +1009,7 @@ export function buildAuto(livery, opts = {}) {
     handle,
     tailMat,
     tailGlows,
+    blob,
     headGlow: headGlows[0] || null,
     headGlows,
     lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, 0.96),

@@ -46,6 +46,9 @@ HOST_AWAY_MS = 10_000  # an offline host hands the room to someone who is there
 MAX_NAME = 20  # CrazyGames usernames are 6-20 characters
 STATE_FIELDS = 16  # numbers in one pose update
 STATE_LIMIT = 1e6  # no pose field but the time stamp (d[0]) is ever this big
+CRASH_FIELDS = 15  # a takedown: [time, the flipped auto's starting state (13), closing speed]
+CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
+FEATURES = ("crash",)  # relayed beyond the original protocol; clients only send what is listed
 
 
 def now_ms() -> float:
@@ -104,6 +107,7 @@ class Player:
         self.finish_time: float | None = None
         self.best_lap: float | None = None
         self.progress = 0.0
+        self.last_crash = -1e12
 
     def send(self, text: str) -> None:
         if self.conn is not None and self.online:
@@ -177,7 +181,7 @@ class Room:
         return player
 
     def welcome(self, player: Player) -> None:
-        player.send(dumps({"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot()}))
+        player.send(dumps({"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot(), "features": list(FEATURES)}))
         # someone rejoining after the race ended still gets to see how it went
         if self.last_results and player.pid in {r["pid"] for r in self.last_results["rows"]}:
             player.send(dumps(self.last_results))
@@ -225,6 +229,8 @@ class Room:
         elif t == "horn":
             if player.in_race and self.phase == "racing":
                 self.broadcast({"t": "horn", "p": player.pid}, exclude=player, racers_only=True)
+        elif t == "crash":
+            self._relay_crash(player, msg.get("p"), msg.get("d"), now)
         elif t == "livery":
             player.livery = clean_livery(msg.get("livery"))
             self.broadcast_room()
@@ -356,6 +362,22 @@ class Room:
         if len(d) > 12:
             player.progress = float(d[12])
         self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
+
+    def _relay_crash(self, player: Player, victim_pid: Any, d: Any, now: float) -> None:
+        """A racer rammed another's auto and flipped it: every browser plays the same flip."""
+        if not player.in_race or self.phase != "racing" or player.status != "racing":
+            return
+        victim = self.players.get(victim_pid) if isinstance(victim_pid, str) else None
+        if victim is None or victim is player or not victim.in_race:
+            return
+        if not isinstance(d, list) or len(d) != CRASH_FIELDS:
+            return
+        if not all(type(x) in (int, float) for x in d) or any(abs(x) > STATE_LIMIT for x in d[1:]):
+            return
+        if now - player.last_crash < CRASH_EVERY_MS:
+            return
+        player.last_crash = now
+        self.broadcast({"t": "crash", "p": victim.pid, "by": player.pid, "d": d}, exclude=player, racers_only=True)
 
     def _finish(self, player: Player, msg: dict, now: float) -> None:
         race = self.race

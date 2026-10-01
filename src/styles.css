@@ -398,6 +398,10 @@ body {
   transform: translate(-50%, -30px) scale(0.9);
   transition: opacity 0.25s, transform 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
+/* in a race, banners drop into the free strip along the top of the screen */
+body.racing .notify {
+  top: 18px;
+}
 .notify.show {
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
@@ -479,63 +483,6 @@ kbd {
   pointer-events: none;
   z-index: 5;
 }
-.progress {
-  position: absolute;
-  top: 26px;
-  left: 70px;
-  right: 130px;
-  height: 30px;
-}
-.progress-line {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 11px;
-  height: 8px;
-  border-radius: 5px;
-  background: linear-gradient(90deg, #c77dff 0%, #ff4f8b 40%, #ff8a3d 100%);
-  box-shadow: 0 0 0 2px rgba(255, 244, 232, 0.85), 0 3px 0 2px rgba(27, 18, 51, 0.45);
-}
-.progress-cap {
-  position: absolute;
-  top: 1px;
-  width: 26px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--cream);
-  box-shadow: 0 3px 0 rgba(27, 18, 51, 0.5);
-}
-.progress-cap.start {
-  left: -4px;
-}
-.progress-cap.end {
-  right: -4px;
-  border-radius: 50%;
-}
-.progress-dots {
-  position: absolute;
-  inset: 0 16px;
-}
-.pdot {
-  position: absolute;
-  top: 3px;
-  width: 24px;
-  height: 24px;
-  margin-left: -12px;
-  border-radius: 50%;
-  border: 3px solid var(--cream);
-  box-shadow: 0 2px 0 rgba(27, 18, 51, 0.5);
-  transition: left 0.15s linear;
-}
-.pdot.me {
-  width: 30px;
-  height: 30px;
-  top: 0;
-  margin-left: -15px;
-  background: #ff3b4f;
-  z-index: 3;
-  box-shadow: 0 0 0 3px var(--ink), 0 0 16px rgba(255, 59, 79, 0.8);
-}
 .pause-btn {
   pointer-events: auto;
   position: absolute;
@@ -562,7 +509,7 @@ kbd {
 }
 .race-info {
   position: absolute;
-  top: 74px;
+  top: 20px;
   left: 30px;
   font-family: var(--hud);
   text-shadow: 2px 2px 0 var(--ink);
@@ -968,10 +915,6 @@ body.touch .steer-zone {
   .controls-card {
     display: none;
   }
-  .progress {
-    left: 20px;
-    right: 90px;
-  }
   .ri-pos {
     font-size: 56px;
   }
@@ -1023,6 +966,87 @@ body.touch .steer-zone {
   100% {
     opacity: 0;
     transform: translate(-50%, -150%) rotate(var(--rot)) scale(0.95);
+  }
+}
+
+/* --------------------------------------------- takedown slow-motion cut scene */
+#hud {
+  transition: opacity 0.35s;
+}
+body.cine #hud,
+body.cine #notify {
+  opacity: 0;
+  transition-duration: 0.2s;
+}
+/* (an id: the body also gets the class "cine" while the cut scene plays) */
+#cine {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cine-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: min(11vh, 14vw);
+  background: #0b0716;
+  transform: scaleY(0);
+  animation: cineBar 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+.cine-bar.top {
+  top: 0;
+  transform-origin: top;
+  box-shadow: 0 3px 0 rgba(255, 79, 139, 0.55);
+}
+.cine-bar.bot {
+  bottom: 0;
+  transform-origin: bottom;
+  box-shadow: 0 -3px 0 rgba(255, 138, 61, 0.55);
+}
+@keyframes cineBar {
+  to {
+    transform: scaleY(1);
+  }
+}
+.cine-word {
+  position: absolute;
+  left: 50%;
+  top: 27%;
+  font-family: var(--display);
+  font-size: clamp(44px, 7.5vw, 104px);
+  letter-spacing: 0.04em;
+  color: var(--yellow);
+  -webkit-text-stroke: clamp(4px, 0.45vw, 7px) var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0.06em 0.06em 0 var(--ink), 0 0 0.5em rgba(255, 138, 61, 0.55);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(-7deg) scale(0.2);
+}
+.cine-word.pop {
+  animation: cineWord 1.8s cubic-bezier(0.2, 0.9, 0.25, 1.2) forwards;
+}
+@keyframes cineWord {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-7deg) scale(0.2);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-7deg) scale(1.2);
+  }
+  20% {
+    transform: translate(-50%, -50%) rotate(-7deg) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -54%) rotate(-6deg) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -62%) rotate(-5deg) scale(1.1);
   }
 }
 
@@ -1207,11 +1231,6 @@ body.touch .hud-btn .key-hint {
 /* in-race HUD on phones held sideways: smaller gauges and thumb buttons so
    nothing overlaps the road, the minimap or each other */
 @media (max-height: 520px) {
-  .progress {
-    top: 10px;
-    left: 56px;
-    right: 80px;
-  }
   .pause-btn {
     top: 6px;
     right: 16px;
@@ -1225,7 +1244,7 @@ body.touch .hud-btn .key-hint {
     border-width: 3px;
   }
   .race-info {
-    top: 44px;
+    top: 8px;
     left: 16px;
   }
   .ri-pos {
@@ -3072,34 +3091,6 @@ body.touch .hud-btn.nitro::before {
   }
 
   /* ---- race HUD: gauges along the top, pedals and nitro at the bottom */
-  .progress {
-    top: calc(calc(12 * var(--u)) + env(safe-area-inset-top));
-    left: calc(14 * var(--u));
-    right: calc(66 * var(--u));
-    height: calc(26 * var(--u));
-  }
-  .progress-line {
-    top: calc(10 * var(--u));
-    height: calc(6 * var(--u));
-  }
-  .progress-cap {
-    width: calc(20 * var(--u));
-    height: calc(22 * var(--u));
-    top: calc(2 * var(--u));
-  }
-  .pdot {
-    width: calc(18 * var(--u));
-    height: calc(18 * var(--u));
-    margin-left: calc(-9 * var(--u));
-    border-width: calc(2 * var(--u));
-    top: calc(4 * var(--u));
-  }
-  .pdot.me {
-    width: calc(24 * var(--u));
-    height: calc(24 * var(--u));
-    margin-left: calc(-12 * var(--u));
-    top: calc(1 * var(--u));
-  }
   .pause-btn {
     top: calc(calc(6 * var(--u)) + env(safe-area-inset-top));
     right: calc(10 * var(--u));
@@ -3113,7 +3104,7 @@ body.touch .hud-btn.nitro::before {
     border-width: calc(3 * var(--u));
   }
   .race-info {
-    top: calc(calc(50 * var(--u)) + env(safe-area-inset-top));
+    top: calc(calc(8 * var(--u)) + env(safe-area-inset-top));
     left: calc(12 * var(--u));
   }
   .ri-pos {
@@ -3484,6 +3475,9 @@ body.touch .hud-btn.nitro::before {
     padding: 6px 12px 4px 6px;
     gap: 8px;
     border-width: 2px;
+  }
+  body.racing .notify {
+    top: 6px;
   }
   .notify-icon {
     width: 32px;

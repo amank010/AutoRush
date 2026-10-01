@@ -55,6 +55,7 @@ export class Multiplayer {
     this.samples = [];
     this.handlers = {};
     this.pending = null;
+    this.features = new Set(); // what this server can do beyond the basics (from its welcome)
     // Leaving the page (a reload, a link, closing the tab) must drop the
     // socket: otherwise a page frozen in the back/forward cache keeps it
     // open and looks online. The server keeps the seat, so a reload or
@@ -158,6 +159,16 @@ export class Multiplayer {
 
   horn() {
     this._send({ t: 'horn' });
+  }
+
+  /** Does the server relay `name` (e.g. 'crash')? Older servers answer unknown messages with an error. */
+  supports(name) {
+    return this.features.has(name);
+  }
+
+  /** We flipped `pid`'s auto: d = [server time, …CrashBody.pack, closing speed]. */
+  crash(pid, d) {
+    if (this.supports('crash')) this._send({ t: 'crash', p: pid, d });
   }
 
   finish(race, time, best) {
@@ -338,6 +349,7 @@ export class Multiplayer {
       case 'welcome':
         this.me = m.pid;
         this.token = m.token;
+        this.features = new Set(Array.isArray(m.features) ? m.features : []);
         this._setRoom(m.room);
         this._saveSeat();
         this._setStatus('online');
@@ -361,6 +373,9 @@ export class Multiplayer {
         break;
       case 'horn':
         this._emit('horn', m.p);
+        break;
+      case 'crash':
+        this._emit('crash', m.p, m.by, m.d);
         break;
       case 'fin':
         this._emit('finish', m);

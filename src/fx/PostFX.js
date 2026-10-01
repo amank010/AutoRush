@@ -340,6 +340,7 @@ export class PostFX {
       contrast: 1.05,
       warm: 0.03,
       flash: 0,
+      flashColor: new THREE.Color(1, 1, 1),
       wet: 0,
       lightning: 0,
       focus: new THREE.Vector2(0.5, 0.55),
@@ -474,6 +475,7 @@ export class PostFX {
     cu.contrast.value = p.contrast;
     cu.warm.value = p.warm;
     cu.flash.value = p.flash;
+    cu.flashColor.value.copy(p.flashColor);
     cu.wet.value = p.wet;
     cu.lightning.value = p.lightning;
     cu.proj.value.copy(camera.projectionMatrix);
