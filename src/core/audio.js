@@ -1,10 +1,14 @@
-import { Kit, TRACKS } from './music.js';
+import { Jukebox, credit } from './music.js';
 
 const MASTER = 0.8;
+// music bus levels; the menu was always the quieter mix, with no engines to sit under
+const MUSIC_RACE = 1.0;
+const MUSIC_MENU = 0.54;
 
 /**
- * Procedural audio (no sample files): auto-rickshaw engines, horn, nitro,
- * impacts, UI sounds, city ambience and a light dhol + bass music loop.
+ * Procedural audio: auto-rickshaw engines, horn, nitro, impacts, UI sounds and
+ * city ambience are all synthesised (no sample files). Only the music is
+ * recorded: three CC BY songs, streamed and shuffled by the Jukebox.
  *
  * Browsers only let a page make sound after the visitor has interacted with
  * it, so the context is resumed on the very first click / tap / key press
@@ -20,6 +24,7 @@ export class AudioEngine {
     this.platformMuted = false;
     this.ready = false;
     this.onUnlock = null; // called once when sound is actually running
+    this.onSong = null; // a new song started by itself (the last one ended)
     try {
       this.muted = localStorage.getItem('autorush.muted') === '1';
     } catch {
@@ -51,6 +56,7 @@ export class AudioEngine {
     const events = ['pointerdown', 'pointerup', 'keydown', 'touchend', 'click'];
     const tryResume = () => {
       this.init();
+      this.jukebox?.prime(); // iOS: the music element may only start inside a gesture
       if (!this.ctx || this.ctx.state === 'running') {
         for (const e of events) window.removeEventListener(e, tryResume, true);
       } else this.ctx.resume().catch(() => {});
@@ -61,6 +67,7 @@ export class AudioEngine {
   /** Pause all sound while the tab is hidden. */
   setHidden(hidden) {
     if (!this.ctx || !this._started) return;
+    this.jukebox.hold(hidden);
     if (hidden) this.ctx.suspend().catch(() => {});
     else this.ctx.resume().catch(() => {});
   }
@@ -84,6 +91,8 @@ export class AudioEngine {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = (this.ctx = new AC());
+    this.jukebox = new Jukebox(ctx);
+    this.jukebox.onSong = (song) => this.onSong?.(credit(song));
     ctx.addEventListener('statechange', () => this._onRunning());
     queueMicrotask(() => this._onRunning());
   }
@@ -111,7 +120,8 @@ export class AudioEngine {
     this.warp = 1; // engine pitch in slow motion
     this.sfx = this._bus(0.9);
     this.engines = this._bus(0.55);
-    this.music = this._bus(0.28);
+    this.music = this._bus(0); // faded up by startMusic
+    this.jukebox.out.connect(this.music);
     this.ambient = this._bus(0.35);
 
     // white noise for short percussive bursts, pink / brown for the
@@ -459,52 +469,30 @@ export class AudioEngine {
 
   // ------------------------------------------------------------------ music
   /**
-   * 'menu': a laid-back cut of the dhol track for the garage.
-   * 'race': one of the three tracks, picked at random (never the same twice
-   * in a row). Returns the track name.
+   * 'menu': a random song, kept going while the player moves between the
+   * menu and the garage. 'race': a fresh random song for every race, or with
+   * reshuffle = false the same one carrying on (after a pause). Either way the
+   * next song follows when one ends. Returns the credit for "now playing".
    */
   startMusic(mode = 'race', reshuffle = true) {
     if (!this.ready) return null;
-    let idx = 0;
-    if (mode === 'race') {
-      if (reshuffle || this.raceTrack == null) {
-        const last = this.raceTrack ?? -1;
-        do idx = Math.floor(Math.random() * TRACKS.length);
-        while (idx === last && TRACKS.length > 1);
-        this.raceTrack = idx;
-      }
-      idx = this.raceTrack;
-    }
-    if (this.musicOn && this.musicMode === mode && this.trackIdx === idx) return TRACKS[idx].name;
-    this.stopMusic();
-    this.kit ||= new Kit(this);
+    const jb = this.jukebox;
+    const fresh = mode === 'race' ? reshuffle || !jb.song : !(this.musicOn && this.musicMode === mode);
     this.musicOn = true;
     this.musicMode = mode;
-    this.trackIdx = idx;
-    this.track = TRACKS[idx];
-    this.step = 0;
-    this.nextTime = this.now + 0.1;
-    this.stepDur = 60 / (mode === 'menu' ? 96 : this.track.bpm) / 4;
-    this.music.gain.cancelScheduledValues(this.now);
-    this.music.gain.setTargetAtTime(mode === 'menu' ? 0.24 : 0.3, this.now, 0.3);
-    this._timer = setInterval(() => this._schedule(), 50);
-    return this.track.name;
+    this.music.gain.setTargetAtTime(mode === 'menu' ? MUSIC_MENU : MUSIC_RACE, this.now, 0.3);
+    jb.play(fresh ? jb.pick() : undefined);
+    return credit(jb.song);
   }
 
   stopMusic() {
     this.musicOn = false;
-    clearInterval(this._timer);
+    this.jukebox?.stop();
   }
 
-  _schedule() {
-    if (!this.musicOn || !this.live) return;
-    // after a long stall (tab in background) don't try to catch up
-    if (this.nextTime < this.now - 0.2) this.nextTime = this.now + 0.05;
-    while (this.nextTime < this.now + 0.15) {
-      this.track.play(this.kit, this.step, this.nextTime, this.musicMode === 'menu');
-      this.nextTime += this.stepDur;
-      this.step = (this.step + 1) % 64;
-    }
+  /** "Cyberpunk — Alex Productions": the song playing, or paused, or last heard. */
+  get songCredit() {
+    return credit(this.jukebox?.song);
   }
 
   // ---------------------------------------------------------------- crashes

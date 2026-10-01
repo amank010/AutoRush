@@ -145,6 +145,11 @@
       <symbol id="i-up" viewBox="0 0 24 24">
         <path d="M12 4 4.5 12h4.8v8h5.4v-8h4.8z" fill="currentColor" />
       </symbol>
+      <symbol id="i-music" viewBox="0 0 24 24">
+        <path d="M9 18V5l11-2v13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+        <circle cx="6.5" cy="18" r="2.6" fill="currentColor" />
+        <circle cx="17.5" cy="16" r="2.6" fill="currentColor" />
+      </symbol>
     </svg>
 
     <noscript>
@@ -414,6 +419,8 @@
         <h2 id="pauseTitle">PAUSED</h2>
         <div class="pause-note"><svg class="coin"><use href="#i-coin" /></svg><span id="pausePts">0</span> points banked when you finish</div>
         <div class="pause-note mp-only">The race goes on while this menu is open!</div>
+        <!-- the soundtrack is CC BY: its credit has to be somewhere in the game -->
+        <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em>CC BY 3.0</em></div>
         <button class="big-btn" id="resumeBtn">RESUME</button>
         <button class="btn sp-only" id="restartBtn">Restart race</button>
         <button class="btn sp-only" id="quitBtn">Main menu</button>

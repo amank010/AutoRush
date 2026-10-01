@@ -100,6 +100,8 @@ export class Game {
     // loading is over: creating one can stall the page (see AudioEngine).
     this.audio = new AudioEngine();
     this.audio.onUnlock = () => this._onSoundOn();
+    // a song ended mid-race and the next one came on
+    this.audio.onSong = (song) => this.state === 'race' && !this.paused && this._nowPlaying(song);
     this.audio.unlock();
   }
 
@@ -750,8 +752,18 @@ export class Game {
     const friends = this.net ? ` — vs ${order.length - 1} friend${order.length > 2 ? 's' : ''}` : '';
     this.notify({ icon: 'road', title: layout.name, text: layout.tagline + friends, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
-    // on a phone the track banner is enough during the countdown
+    this._nowPlaying(song);
+  }
+
+  /** The song's credit; on a phone the track banner is enough (the pause menu credits it). */
+  _nowPlaying(song) {
     if (song && !this.hud.compact.matches) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
+  }
+
+  _pauseSong() {
+    const song = this.audio.songCredit;
+    $('pauseSong').textContent = song || '';
+    $('pauseSongRow').classList.toggle('hidden', !song);
   }
 
   togglePause(force) {
@@ -765,6 +777,7 @@ export class Game {
       $('pause').classList.toggle('hidden', !open);
       $('pauseTitle').textContent = 'RACE MENU';
       $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
+      this._pauseSong();
       return;
     }
     const next = force ?? !this.paused;
@@ -773,6 +786,7 @@ export class Game {
     $('pause').classList.toggle('hidden', !this.paused);
     $('pauseTitle').textContent = 'PAUSED';
     $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
+    this._pauseSong();
     if (this.paused) {
       CG.gameplayStop();
       this.audio.silenceEngines();

@@ -8,8 +8,9 @@ Bazaar with the Sheetla Mata Mandir.
 Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
 style 3D model, simplified to ~15k triangles and stored as a compressed glTF
 (`src/vehicles/models/auto-rickshaw.glb`, 220 KB); each livery repaints it in a
-cel shader. Everything else — the city, trees, signage, textures, music and sound
-effects — is generated in code.
+cel shader. Everything else — the city, trees, signage, textures and sound
+effects — is generated in code. The music is three Creative Commons tracks
+(see [Music credits](#music-credits)).
 
 ## Run it
 
@@ -94,9 +95,10 @@ before the IFFCO Chowk hairpin, and save nitro for the flyover straight.
   announces it), or switch it on from the menu's Weather row. Wet roads mirror
   tail lights and neon, tyres throw spray, grip drops a little, and thunder
   rolls in with the lightning.
-- **Three original soundtracks** — Dilli Dhol Express, Cyber City Nights and
-  Monsoon Tabla Groove — synthesised live in the browser (nothing to license);
-  each race picks one at random.
+- **Soundtrack**: three CC BY tracks (below), streamed from `public/music/` and
+  shuffled: every race starts a random song (never the one just heard) and the
+  next random one follows when it ends. Each is turned down to the level of the
+  synthesised music it replaced, so drops never rise over the engines.
 - Comic ink outlines, cel shading with painted highlights, a hand-painted brush
   grain and weathering on the whole city, bloom, speed lines during nitro, and a
   synthesised auto engine that shifts through its gears.
@@ -196,3 +198,15 @@ switches track. To add a track, write a layout and add it to
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
   random weather roll. `?dpr=1` — force the render resolution scale.
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.
+
+## Music credits
+
+All three songs are licensed under
+[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
+and re-encoded to 96 kbps AAC, otherwise unchanged. The game credits the
+current song in its "now playing" banner and on the pause screen; the full
+list ships with every build as `music/CREDITS.txt`.
+
+- "Cyberpunk" by [Alex Productions](https://www.youtube.com/channel/UCx0_M61F81Nfb-BRXE-SeVA). Music powered by [BreakingCopyright](https://youtu.be/cqvwXeU6rCA)
+- "Sound Architect" by [Glitch](https://soundcloud.com/glitch). Music powered by [BreakingCopyright](https://youtu.be/BlOa7tVJE0I)
+- "Neon Underworld" by [Punch Deck](https://www.youtube.com/channel/UC3M9CX5HWSw25k5QL3FkDEA). Music powered by [BreakingCopyright](https://youtu.be/kbx2guA73N8)

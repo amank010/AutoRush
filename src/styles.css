@@ -1714,6 +1714,24 @@ svg.coin {
   color: var(--yellow);
   font-weight: 700;
 }
+.pause-note.song-note {
+  margin-top: 0;
+  font-size: 17px;
+  opacity: 0.75;
+}
+.song-note svg {
+  width: 16px;
+  height: 16px;
+  margin-top: -2px;
+}
+.song-note span {
+  color: inherit;
+  font-weight: 600;
+}
+.song-note em {
+  font-style: normal;
+  opacity: 0.7;
+}
 
 /* ---- results: standings beside the rewards */
 .results-panel {
@@ -2529,6 +2547,9 @@ svg.coin {
   }
   .pause-note {
     font-size: 15px;
+  }
+  .pause-note.song-note {
+    font-size: 13px;
   }
   .results-body {
     grid-template-columns: minmax(0, 1.3fr) minmax(200px, 1fr);

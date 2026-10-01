@@ -1,311 +1,145 @@
 /**
- * In-game soundtrack: three original tracks, synthesised live with Web Audio
- * (no recordings, so nothing to license). Each track is a 4-bar, 16-step
- * pattern loop; the AudioEngine's scheduler calls track.play() one step ahead.
+ * In-game soundtrack: three Creative Commons tracks (CC BY 3.0, credits in
+ * public/music/CREDITS.txt), streamed from public/music/ and shuffled.
+ *
+ * The masters are mixed loud (about -10 LUFS), roughly 9 dB above the
+ * synthesised music this replaced. `gain` brings each song's loud sections
+ * (95th-percentile short-term loudness, ITU BS.1770) down to -17.6 LUFS, where
+ * the old tracks sat, so even a dubstep drop never rises over the engines.
  */
+export const SONGS = [
+  { title: 'Cyberpunk', artist: 'Alex Productions', file: 'music/alex-productions-cyberpunk.m4a', gain: 0.286 },
+  { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356 },
+  { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374 },
+];
 
-const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
+/** "Cyberpunk — Alex Productions" */
+export const credit = (song) => (song ? `${song.title} — ${song.artist}` : null);
 
-/** Drum + synth voices shared by every track, routed to the music bus. */
-export class Kit {
-  constructor(audio) {
-    this.a = audio;
-    const ctx = audio.ctx;
+const noop = () => {};
+
+/**
+ * Plays the songs one after another in random order through the Web Audio
+ * graph (so mute, the slow-motion muffle and ad-break silence apply to it).
+ *
+ * One <audio> element plays every song: iOS only lets an element start by
+ * itself once it has played inside a tap (see prime()). Streaming it rather
+ * than decoding whole songs keeps ~60 MB of PCM per song out of memory.
+ */
+export class Jukebox {
+  constructor(ctx) {
     this.ctx = ctx;
-    this.out = audio.music;
-    // a small hall: generated impulse response, sent from pads/leads
-    this.verb = ctx.createConvolver();
-    const len = Math.floor(ctx.sampleRate * 2.2);
-    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+    this.el = new Audio();
+    this.el.preload = 'auto';
+    this.out = ctx.createGain();
+    this.out.gain.value = 0;
+    ctx.createMediaElementSource(this.el).connect(this.out);
+    this.song = null; // the song being heard (or paused)
+    this.loaded = null; // the song in the element, once its src is set
+    this.queued = null; // loaded by prime(), not heard yet
+    this.want = false; // should be audible
+    this.hidden = false; // tab hidden / ad break
+    this.onSong = null; // a song started by itself (the last one ended)
+    this.fails = 0;
+    this.el.addEventListener('ended', () => {
+      if (this.want) this._advance();
+    });
+    // a file that won't load: move on, but give up once every song has failed
+    this.el.addEventListener('error', () => {
+      if (this.want && ++this.fails < SONGS.length) this._advance();
+    });
+    this.el.addEventListener('playing', () => (this.fails = 0));
+  }
+
+  /**
+   * Call from inside a user gesture. iOS Safari refuses play() outside one
+   * until the element has played inside one; music starts later, from the
+   * audio context's statechange, so the element is played and paused here.
+   * Harmless to repeat (a pointerdown on a touch screen isn't a gesture yet).
+   */
+  prime() {
+    if (this.want) return;
+    if (!this.loaded) this._load((this.queued = this.pick()));
+    this.el.play().catch(noop);
+    this.el.pause();
+  }
+
+  /** A random song, never the one just heard (or the one prime() loaded). */
+  pick() {
+    const q = this.queued;
+    this.queued = null;
+    if (q) return q;
+    const pool = SONGS.filter((s) => s !== this.song);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  /** Play `song` from its start, or carry on with the current one. */
+  play(song = this.song || this.pick()) {
+    clearTimeout(this.timer);
+    this.want = true;
+    this.song = song;
+    if (song === this.loaded) {
+      this._resume();
+      return;
     }
-    this.verb.buffer = ir;
-    this.send = ctx.createGain();
-    this.send.gain.value = 0.35;
-    this.send.connect(this.verb).connect(this.out);
-  }
-
-  _env(g, t, vol, a, d) {
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + a);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + a + d);
-  }
-
-  _osc(type, f, t, dur) {
-    const o = this.ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(f, t);
-    o.start(t);
-    o.stop(t + dur + 0.05);
-    return o;
-  }
-
-  _noise(t, dur) {
-    const s = this.ctx.createBufferSource();
-    s.buffer = this.a.noiseBuf;
-    s.start(t, Math.random() * 1.5);
-    s.stop(t + dur + 0.05);
-    return s;
-  }
-
-  _filter(type, f, q = 1) {
-    const b = this.ctx.createBiquadFilter();
-    b.type = type;
-    b.frequency.value = f;
-    b.Q.value = q;
-    return b;
-  }
-
-  _gain(v = 1) {
-    const g = this.ctx.createGain();
-    g.gain.value = v;
-    return g;
-  }
-
-  // ------------------------------------------------------------- drums
-  kick(t, vol = 0.8) {
-    const o = this._osc('sine', 150, t, 0.35);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
-    const g = this._gain();
-    this._env(g, t, vol, 0.004, 0.32);
-    o.connect(g).connect(this.out);
-  }
-
-  snare(t, vol = 0.4) {
-    const n = this._noise(t, 0.2);
-    const f = this._filter('bandpass', 1900, 0.8);
-    const g = this._gain();
-    this._env(g, t, vol, 0.002, 0.18);
-    n.connect(f).connect(g).connect(this.out);
-    g.connect(this.send);
-    const o = this._osc('triangle', 190, t, 0.1);
-    const go = this._gain();
-    this._env(go, t, vol * 0.6, 0.002, 0.08);
-    o.connect(go).connect(this.out);
-  }
-
-  clap(t, vol = 0.35) {
-    const f = this._filter('bandpass', 1300, 1.2);
-    const g = this._gain(0);
-    for (const dt of [0, 0.012, 0.026]) {
-      g.gain.setValueAtTime(vol, t + dt);
-      g.gain.exponentialRampToValueAtTime(0.02, t + dt + 0.01);
+    const go = () => {
+      this._load(song);
+      this._resume();
+    };
+    // fade out whatever is playing before cutting to the next song
+    if (this.el.paused) go();
+    else {
+      this._fade(0, 0.025);
+      this.timer = setTimeout(go, 120);
     }
-    g.gain.setValueAtTime(vol * 0.8, t + 0.036);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.2);
-    this._noise(t, 0.22).connect(f).connect(g).connect(this.out);
-    g.connect(this.send);
   }
 
-  hat(t, vol = 0.1, open = false) {
-    const g = this._gain();
-    this._env(g, t, vol, 0.001, open ? 0.16 : 0.035);
-    this._noise(t, open ? 0.2 : 0.06).connect(this._filter('highpass', 7200, 0.7)).connect(g).connect(this.out);
+  stop() {
+    clearTimeout(this.timer);
+    this.want = false;
+    this._fade(0, 0.04);
+    this.timer = setTimeout(() => this.el.pause(), 200);
   }
 
-  shaker(t, vol = 0.07) {
-    const g = this._gain();
-    this._env(g, t, vol, 0.012, 0.05);
-    this._noise(t, 0.08).connect(this._filter('bandpass', 5200, 1.5)).connect(g).connect(this.out);
+  /** Tab hidden or an ad playing: the context is suspended, so pause too. */
+  hold(hidden) {
+    this.hidden = hidden;
+    if (hidden) this.el.pause();
+    else if (this.want && this.song === this.loaded) this._resume();
   }
 
-  /** Dhol: bass "dha" and slapped treble "na". */
-  dha(t, vol = 0.55) {
-    const o = this._osc('sine', 95, t, 0.3);
-    o.frequency.exponentialRampToValueAtTime(55, t + 0.28);
-    const g = this._gain();
-    this._env(g, t, vol, 0.005, 0.28);
-    o.connect(g).connect(this.out);
+  _advance() {
+    const song = this.pick();
+    this.play(song);
+    this.onSong?.(song);
   }
 
-  na(t, vol = 0.3) {
-    const g = this._gain();
-    this._env(g, t, vol, 0.002, 0.11);
-    this._noise(t, 0.14).connect(this._filter('bandpass', 1800, 2)).connect(g).connect(this.out);
+  _load(song) {
+    this.loaded = song;
+    this.el.src = song.file; // also rewinds to 0
   }
 
-  /** Tabla: bayan "ge" with its pitch bend, dayan "na" / "tin" rings. */
-  ge(t, vol = 0.5) {
-    const o = this._osc('sine', 88, t, 0.45);
-    o.frequency.linearRampToValueAtTime(128, t + 0.12);
-    o.frequency.exponentialRampToValueAtTime(96, t + 0.4);
-    const g = this._gain();
-    this._env(g, t, vol, 0.004, 0.4);
-    o.connect(g).connect(this.out);
+  _resume() {
+    // a load that failed while nothing was playing (prime) gets another go,
+    // so that this time the error handler moves on to the next song
+    if (this.el.error) this._load(this.song);
+    if (!this.hidden) this.el.play().catch((e) => e.name === 'NotAllowedError' && this._retryOnGesture());
+    this._fade(this.song.gain, 0.08);
   }
 
-  tin(t, vol = 0.18, pitch = 880) {
-    const o = this._osc('sine', pitch, t, 0.3);
-    const o2 = this._osc('sine', pitch * 2.02, t, 0.2);
-    const g = this._gain();
-    this._env(g, t, vol, 0.002, 0.26);
-    o.connect(g);
-    o2.connect(this._gain(0.35)).connect(g);
-    g.connect(this.out);
-    const n = this._gain();
-    this._env(n, t, vol * 0.7, 0.001, 0.03);
-    this._noise(t, 0.05).connect(this._filter('bandpass', 3200, 2)).connect(n).connect(this.out);
+  /** Autoplay refused anyway (prime() didn't take): try again on the next tap or key. */
+  _retryOnGesture() {
+    if (this.retry) return;
+    const events = ['pointerup', 'touchend', 'keydown', 'click'];
+    this.retry = () => {
+      for (const e of events) window.removeEventListener(e, this.retry, true);
+      this.retry = null;
+      if (this.want && !this.hidden) this._resume();
+    };
+    for (const e of events) window.addEventListener(e, this.retry, true);
   }
 
-  // ------------------------------------------------------------ synths
-  bass(t, midi, dur, vol = 0.22, type = 'sawtooth', cutoff = 700) {
-    const o = this._osc(type, mtof(midi), t, dur);
-    o.detune.value = 4;
-    const f = this._filter('lowpass', cutoff * 2.2, 4);
-    f.frequency.setValueAtTime(cutoff * 2.2, t);
-    f.frequency.exponentialRampToValueAtTime(cutoff * 0.5, t + dur * 0.8);
-    const g = this._gain();
-    this._env(g, t, vol, 0.006, dur);
-    o.connect(f).connect(g).connect(this.out);
-  }
-
-  pad(t, midis, dur, vol = 0.05, cutoff = 1400) {
-    const f = this._filter('lowpass', cutoff, 0.7);
-    const g = this._gain(0.0001);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + dur * 0.35);
-    g.gain.setValueAtTime(vol, t + dur * 0.75);
-    g.gain.linearRampToValueAtTime(0.0001, t + dur);
-    for (const m of midis) {
-      for (const det of [-9, 8]) {
-        const o = this._osc('sawtooth', mtof(m), t, dur);
-        o.detune.value = det;
-        o.connect(f);
-      }
-    }
-    f.connect(g).connect(this.out);
-    g.connect(this.send);
-  }
-
-  pluck(t, midi, dur, vol = 0.08, type = 'square', bright = 3200) {
-    const o = this._osc(type, mtof(midi), t, dur);
-    const f = this._filter('lowpass', bright, 3);
-    f.frequency.setValueAtTime(bright, t);
-    f.frequency.exponentialRampToValueAtTime(320, t + dur);
-    const g = this._gain();
-    this._env(g, t, vol, 0.003, dur);
-    o.connect(f).connect(g).connect(this.out);
-    g.connect(this.send);
-  }
-
-  /** Singing lead with delayed vibrato; `bend` slides in from below (meend). */
-  lead(t, midi, dur, vol = 0.06, type = 'square', bend = 0) {
-    const f0 = mtof(midi);
-    const o = this._osc(type, bend ? mtof(midi - bend) : f0, t, dur);
-    if (bend) o.frequency.exponentialRampToValueAtTime(f0, t + Math.min(0.12, dur * 0.4));
-    const lfo = this._osc('sine', 5.5, t, dur);
-    const depth = this._gain(0);
-    depth.gain.setValueAtTime(0, t);
-    depth.gain.linearRampToValueAtTime(f0 * 0.012, t + dur * 0.6);
-    lfo.connect(depth).connect(o.frequency);
-    const f = this._filter('bandpass', f0 * 2.2, 0.9);
-    const g = this._gain(0.0001);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.03);
-    g.gain.setValueAtTime(vol, t + dur * 0.7);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    o.connect(f).connect(g).connect(this.out);
-    g.connect(this.send);
+  _fade(v, tc) {
+    this.out.gain.setTargetAtTime(v, this.ctx.currentTime, tc);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Tracks. play(kit, step 0..63, time, menu) schedules one 16th note.
-// ---------------------------------------------------------------------------
-
-/** 1. Dhol + bass in raag Bhairav with a shehnai-style lead. */
-const DHOL_EXPRESS = {
-  name: 'Dilli Dhol Express',
-  bpm: 112,
-  play(k, step, t, menu) {
-    const s = step % 16;
-    const bar = Math.floor(step / 16);
-    const sd = (60 / this.bpm) / 4;
-    if ([0, 6, 10].includes(s) || (bar === 3 && s === 14)) k.dha(t, menu ? 0.4 : 0.55);
-    if ([4, 12].includes(s)) k.na(t, menu ? 0.2 : 0.32);
-    if (!menu && [4, 12].includes(s)) k.clap(t, 0.16);
-    if (!menu && s % 2 === 1) k.hat(t, 0.07);
-    if ([3, 7, 11, 15].includes(s) && bar % 2) k.tin(t, 0.08, 520);
-    const scale = [0, 1, 4, 5, 7, 8, 11];
-    const pattern = [0, -1, 0, 2, -1, 3, 4, -1, 0, -1, 5, 4, 3, -1, 2, 1];
-    const root = [48, 48, 53, 46][bar];
-    const n = pattern[s];
-    if (n >= 0) k.bass(t, root + scale[n % 7] - 12, sd * 1.6, menu ? 0.15 : 0.2, 'sawtooth', 600);
-    if (s === 0 && !menu) k.pad(t, [root, root + 4, root + 7].map((m) => m + 12), sd * 16, 0.03, 1100);
-    if (bar % 2 === 1 && [0, 3, 6, 8, 11, 14].includes(s)) {
-      const lead = [7, 8, 11, 12, 11, 8][[0, 3, 6, 8, 11, 14].indexOf(s)];
-      k.lead(t, 60 + lead + 12, sd * 2.4, menu ? 0.07 : 0.055, menu ? 'triangle' : 'square', s === 0 ? 2 : 0);
-    }
-  },
-};
-
-/** 2. Synthwave for the glass towers: four-on-the-floor, pumping bass, arps. */
-const CYBER_NIGHTS = {
-  name: 'Cyber City Nights',
-  bpm: 118,
-  play(k, step, t) {
-    const s = step % 16;
-    const bar = Math.floor(step / 16);
-    const sd = (60 / this.bpm) / 4;
-    // Am - F - C - G
-    const chords = [
-      [57, 60, 64],
-      [53, 57, 60],
-      [48, 52, 55],
-      [55, 59, 62],
-    ];
-    const ch = chords[bar];
-    if (s % 4 === 0) k.kick(t, 0.75);
-    if (s === 4 || s === 12) {
-      k.snare(t, 0.3);
-      k.clap(t, 0.18);
-    }
-    k.hat(t, s % 4 === 2 ? 0.09 : 0.045, s % 4 === 2);
-    // offbeat octave bass
-    if (s % 2 === 1) k.bass(t, ch[0] - 24 + (s % 4 === 3 ? 12 : 0), sd * 0.9, 0.2, 'sawtooth', 900);
-    if (s === 0) k.pad(t, ch.map((m) => m + 12), sd * 16, 0.045, 1600);
-    // 16th-note arpeggio in bars 2 and 4, a hook in bars 1 and 3
-    if (bar % 2 === 1) {
-      const arp = [0, 1, 2, 1];
-      k.pluck(t, ch[arp[s % 4]] + 12 + (s >= 8 ? 12 : 0), sd * 0.9, 0.05, 'sawtooth', 4200);
-    } else {
-      const hook = { 0: 76, 3: 74, 6: 72, 8: 71, 10: 72, 14: 67 };
-      if (hook[s]) k.lead(t, hook[s] - (bar === 2 ? 5 : 0), sd * 2.6, 0.045, 'sawtooth');
-    }
-  },
-};
-
-/** 3. Rainy-season tabla groove with a sitar-like pluck and harmonium. */
-const MONSOON_TABLA = {
-  name: 'Monsoon Tabla Groove',
-  bpm: 96,
-  play(k, step, t) {
-    const s = step % 16;
-    const bar = Math.floor(step / 16);
-    const sd = (60 / this.bpm) / 4;
-    // teentaal-flavoured bol pattern: dha dhin dhin dha | dha dhin dhin dha | na tin tin na | te te dhin dha
-    if ([0, 6, 10].includes(s)) k.ge(t, 0.5);
-    if ([2, 4, 8, 14].includes(s)) k.tin(t, 0.14, 820);
-    if ([3, 7, 11, 13].includes(s)) k.tin(t, 0.09, 1040);
-    if (s % 2 === 1) k.shaker(t, 0.05);
-    if (s === 12) k.kick(t, 0.4);
-    // D dorian bass walking with the tabla
-    const bassNotes = [38, -1, -1, 38, -1, -1, 45, -1, 43, -1, -1, 41, -1, 40, -1, -1];
-    const off = [0, 0, -2, 3][bar];
-    if (bassNotes[s] > 0) k.bass(t, bassNotes[s] + off, sd * 2.2, 0.2, 'triangle', 500);
-    // harmonium drone
-    if (s === 0) k.pad(t, [62 + off, 69 + off, 74 + off], sd * 16, 0.035, 1200);
-    // sitar phrase with meend, answered on alternate bars
-    const phraseA = { 0: 74, 2: 76, 3: 77, 6: 76, 8: 74, 11: 72, 12: 74 };
-    const phraseB = { 0: 81, 3: 79, 4: 77, 6: 76, 10: 74, 12: 72, 14: 69 };
-    const ph = bar % 2 ? phraseB : phraseA;
-    if (ph[s]) {
-      k.pluck(t, ph[s] + off, sd * 3, 0.07, 'sawtooth', 5200);
-      if (s === 0) k.lead(t, ph[s] + off, sd * 4, 0.025, 'sawtooth', 2);
-    }
-  },
-};
-
-export const TRACKS = [DHOL_EXPRESS, CYBER_NIGHTS, MONSOON_TABLA];
