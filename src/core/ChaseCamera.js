@@ -80,7 +80,7 @@ export class ChaseCamera {
     );
     cam.lookAt(this.look);
     // lean into turns
-    const targetRoll = -vehicle.steerSmooth * 0.035 * Math.min(1, speedRatio * 1.5);
+    const targetRoll = -vehicle.steerSmooth * 0.06 * Math.min(1, speedRatio * 1.5);
     this.roll += (targetRoll - this.roll) * (1 - Math.exp(-dt * 4));
     cam.rotateZ(this.roll);
 
