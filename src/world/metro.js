@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
-import { RAMP_SOFT } from './materials.js';
+import { RAMP_SOFT, INSTANCED_DEPTH_PLAIN } from './materials.js';
 import { addSignQuad } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 
@@ -535,6 +535,7 @@ class Trains {
       for (const m of [t.meshBody, t.meshWin, t.meshStripe]) {
         m.frustumCulled = false;
         m.castShadow = m === t.meshBody;
+        m.customDepthMaterial = INSTANCED_DEPTH_PLAIN;
         this.group.add(m);
       }
       t.stopIdx = t.dir > 0 ? 1 : this.stops.length - 2;

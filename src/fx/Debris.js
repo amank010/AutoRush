@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RAMP_HARD } from '../world/materials.js';
+import { RAMP_HARD, INSTANCED_DEPTH } from '../world/materials.js';
 
 /**
  * Bits of a wrecked auto: painted body panels (in the auto's own livery),
@@ -92,6 +92,7 @@ class Kind {
     this.mesh.count = 0;
     this.mesh.frustumCulled = false; // the pieces move every frame: no stale bounds
     this.mesh.castShadow = name !== 'glass';
+    this.mesh.customDepthMaterial = INSTANCED_DEPTH;
     this.mesh.name = 'debris-' + name;
     scene.add(this.mesh);
     if (spec.outline) {

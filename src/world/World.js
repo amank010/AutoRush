@@ -17,6 +17,10 @@ import { Clearance } from './clearance.js';
 import { setAutoSelfLight } from '../vehicles/autoModel.js';
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
+/** FogExp2 has covered 99.6% of a surface at this many 1/density of view depth. */
+const FOG_HIDDEN = Math.sqrt(-Math.log(0.004));
+/** Shadow casters stay drawn out to here at least: a tower's evening shadow is long. */
+const SHADOW_REACH = 450;
 
 /**
  * Owns everything static in the city plus the lighting rig. Shared pieces
@@ -25,8 +29,12 @@ const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
  * disposes the previous track's city first, so races can switch tracks.
  */
 export class World {
-  constructor(scene) {
+  /** lite: phones and tablets (smaller shadow map, trees go low-poly sooner). */
+  constructor(scene, { lite = false } = {}) {
     this.scene = scene;
+    this.lite = lite;
+    this.lodNear = lite ? 70 : 120; // metres: trees further away than this are drawn low-poly
+    this.statics = []; // static meshes the fog can hide (see _cullFogged)
     this.track = null;
     this.animated = []; // track objects with update(dt, t, camera)
     this.time = 0;
@@ -87,7 +95,51 @@ export class World {
       ['Switching on streetlights', () => add(buildPropsPhase2(this))],
     ];
     await this._run(steps, onProgress);
+    this._collectStatics();
     if (this.presetName) this.applyPreset(this.presetName);
+  }
+
+  /**
+   * World-space bounds of every mesh in the city that never moves (built
+   * with matrixAutoUpdate off), for _cullFogged. Moving things (trains) and
+   * anything not fogged (it would show through) are left alone.
+   */
+  _collectStatics() {
+    this.content.updateMatrixWorld(true);
+    this.statics = [];
+    this.content.traverse((o) => {
+      if (!(o.isMesh || o.isLine || o.isPoints) || o.matrixAutoUpdate) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some((m) => m.fog === false)) return;
+      if (!o.boundingSphere && o.isInstancedMesh) o.computeBoundingSphere();
+      const local = o.isInstancedMesh ? o.boundingSphere : (o.geometry.boundingSphere || (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere));
+      if (!local) return;
+      const sph = local.clone().applyMatrix4(o.matrixWorld);
+      this.statics.push({ o, c: sph.center, r: sph.radius });
+    });
+  }
+
+  /** View depth (m) past which the fog has hidden everything. */
+  fogCut() {
+    return FOG_HIDDEN / this.scene.fog.density;
+  }
+
+  /**
+   * Don't draw static meshes that are entirely inside the fog. FogExp2 fades
+   * by view depth, so a mesh whose nearest point lies deeper than
+   * FOG_HIDDEN / density would come out as flat fog colour anyway; skipping
+   * it saves its draw calls (about a third of the city on a clear evening,
+   * most of it at night or in the rain, when the fog closes in).
+   */
+  _cullFogged(camera) {
+    const cut = this.fogCut();
+    const shadowCut = Math.max(cut, SHADOW_REACH);
+    const cp = _cp.setFromMatrixPosition(camera.matrixWorld);
+    const f = camera.getWorldDirection(_cf);
+    for (const s of this.statics) {
+      const depth = (s.c.x - cp.x) * f.x + (s.c.y - cp.y) * f.y + (s.c.z - cp.z) * f.z - s.r;
+      s.o.visible = depth < (s.o.castShadow ? shadowCut : cut);
+    }
   }
 
   /** Free the current city's GPU buffers (shared materials are kept). */
@@ -95,12 +147,14 @@ export class World {
     if (!this.content) return;
     this.content.traverse((o) => {
       o.geometry?.dispose();
+      for (const g of o.userData.geometries || []) g.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) if (!this.shared.has(m)) m.dispose();
     });
     this.scene.remove(this.content);
     this.content = null;
     this.animated = [];
+    this.statics = [];
   }
 
   async _run(steps, onProgress) {
@@ -136,7 +190,9 @@ export class World {
     scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 3);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    // a quarter of the texels on phones: softer shadow edges, a quarter the fill
+    const size = this.lite ? 1024 : 2048;
+    sun.shadow.mapSize.set(size, size);
     const sc = sun.shadow.camera;
     sc.left = -75;
     sc.right = 75;
@@ -233,6 +289,7 @@ export class World {
     const c = _lc.set(0, 0, 0).addScaledVector(x, u).addScaledVector(y, v).addScaledVector(z, w);
     sun.target.position.copy(c);
     sun.position.copy(c).addScaledVector(z, 300);
+    this._cullFogged(camera);
     for (const a of this.animated) a.update(dt, this.time, camera);
     // weather: roads soak up / dry out gradually, rain eases in and out
     const wet = this.raining ? 1 : 0;
@@ -253,6 +310,8 @@ export class World {
   }
 }
 
+const _cp = new THREE.Vector3();
+const _cf = new THREE.Vector3();
 const _lx = new THREE.Vector3();
 const _ly = new THREE.Vector3();
 const _lc = new THREE.Vector3();

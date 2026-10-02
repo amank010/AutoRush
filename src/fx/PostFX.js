@@ -122,12 +122,12 @@ const compositeFrag = /* glsl */ `
 
     float jit = hash(uv * resolution + fract(time) * 7.0);
     float dist0 = -P.z;
-    float stepLen = 0.35 + dist0 * 0.012;
+    float stepLen = (0.35 + dist0 * 0.012) * RAY_SCALE;
     float t = stepLen * (0.5 + jit);
     float tPrev = 0.0;
     vec2 hit = vec2(-1.0);
     bool sky = false;
-    for (int i = 0; i < 28; i++) {
+    for (int i = 0; i < RAY_STEPS; i++) {
       vec3 Q = P + R * t;
       if (-Q.z < cameraNear) break;
       vec2 s = toUv(Q);
@@ -142,7 +142,7 @@ const compositeFrag = /* glsl */ `
       if (diff > 0.0 && diff < 0.6 + stepLen * 2.0) {
         // refine between the last miss and this hit
         float a = tPrev, b = t;
-        for (int k = 0; k < 5; k++) {
+        for (int k = 0; k < RAY_REFINE; k++) {
           float m = 0.5 * (a + b);
           vec3 Qm = P + R * m;
           vec2 sm = toUv(Qm);
@@ -154,7 +154,7 @@ const compositeFrag = /* glsl */ `
       }
       tPrev = t;
       t += stepLen;
-      stepLen *= 1.2;
+      stepLen *= RAY_GROWTH;
     }
     if (hit.x < 0.0) return vec3(0.0);
 
@@ -176,8 +176,8 @@ const compositeFrag = /* glsl */ `
     mirror += texture2D(tScene, hit + upDir * streak * 0.18).rgb * 0.2;
     vec3 glow = vec3(0.0);
     float wsum = 0.0;
-    for (int k = 0; k < 7; k++) {
-      float f = float(k) / 6.0;
+    for (int k = 0; k < GLOW_TAPS; k++) {
+      float f = float(k) / float(GLOW_TAPS - 1);
       float o = mix(-0.12, 1.0, f) * streak;
       float w = 1.0 - f * 0.75;
       glow += texture2D(tBloom, hit + upDir * o).rgb * w;
@@ -208,8 +208,8 @@ const compositeFrag = /* glsl */ `
     if (blurAmt > 0.0005) {
       vec3 acc = vec3(0.0);
       float wsum = 0.0;
-      for (int i = 0; i < 10; i++) {
-        float t = float(i) / 9.0;
+      for (int i = 0; i < BLUR_TAPS; i++) {
+        float t = float(i) / float(BLUR_TAPS - 1);
         float w = 1.0 - t * 0.6;
         acc += texture2D(tScene, uv - dir * t * blurAmt).rgb * w;
         wsum += w;
@@ -281,16 +281,32 @@ const compositeFrag = /* glsl */ `
 `;
 
 /**
+ * Sample counts of the composite's loops. The light set (phones and tablets)
+ * traces the wet-road reflections in half the steps, each one longer, so the
+ * rays still reach the far streetlights; their edges are a little rougher.
+ */
+const TAPS = {
+  full: { RAY_STEPS: 28, RAY_REFINE: 5, RAY_GROWTH: '1.2', RAY_SCALE: '1.0', GLOW_TAPS: 7, BLUR_TAPS: 10 },
+  lite: { RAY_STEPS: 14, RAY_REFINE: 4, RAY_GROWTH: '1.44', RAY_SCALE: '1.3', GLOW_TAPS: 4, BLUR_TAPS: 6 },
+};
+
+/**
  * Custom render pipeline: HDR scene -> bloom mip chain -> composite with
  * ink outlines, speed blur/lines, ACES tone mapping and colour grading.
+ *
+ * lite (phones and tablets): no MSAA. Resolving a 4x multisampled HDR
+ * target and its depth every frame is the heaviest memory traffic in the
+ * frame for a tile-based mobile GPU, and on a 2x-density screen the jaggies
+ * it removes are hard to see. It also frees ~60 MB of GPU memory, which iOS
+ * counts against the tab.
  */
 export class PostFX {
-  constructor(renderer) {
+  constructor(renderer, { lite = false } = {}) {
     this.renderer = renderer;
     this.enabled = true;
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: lite ? 0 : 4,
       depthBuffer: true,
     });
     this.rtScene.depthTexture = new THREE.DepthTexture(4, 4, THREE.FloatType);
@@ -346,6 +362,7 @@ export class PostFX {
       focus: new THREE.Vector2(0.5, 0.55),
     };
     this.compMat = new THREE.ShaderMaterial({
+      defines: TAPS[lite ? 'lite' : 'full'],
       uniforms: {
         tScene: { value: this.rtScene.texture },
         tDepth: { value: this.rtScene.depthTexture },

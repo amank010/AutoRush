@@ -5,7 +5,7 @@ import { World } from './world/World.js';
 import { PostFX } from './fx/PostFX.js';
 import { Particles } from './fx/Particles.js';
 import { SpeedRing } from './fx/SpeedRing.js';
-import { buildAuto, loadAutoModel } from './vehicles/autoModel.js';
+import { buildAuto, loadAutoModel, setAutoDetail } from './vehicles/autoModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData } from './vehicles/AIDriver.js';
@@ -57,9 +57,11 @@ const STEP = 1 / 120;
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
 
 async function loadFonts() {
-  const specs = ['700 40px "Teko"', '600 40px "Teko"', '400 40px "Bangers"', '700 40px "Baloo 2"', '800 40px "Baloo 2"'];
+  // Hindi is only ever lettered in Baloo 2 (signs.js), so only Baloo 2's
+  // Devanagari files hold up the loading screen
+  const specs = [['700 40px "Teko"'], ['600 40px "Teko"'], ['400 40px "Bangers"'], ['700 40px "Baloo 2"', true], ['800 40px "Baloo 2"', true]];
   const timeout = new Promise((r) => setTimeout(r, 4000));
-  await Promise.race([Promise.all(specs.map((s) => document.fonts.load(s, 'AaZz09 हिन्दी').catch(() => null))), timeout]);
+  await Promise.race([Promise.all(specs.map(([s, hindi]) => document.fonts.load(s, hindi ? 'AaZz09 हिन्दी' : 'AaZz09').catch(() => null))), timeout]);
 }
 
 /**
@@ -125,16 +127,23 @@ export class Game {
     }));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Phones and tablets get the light renderer (?quality=lite|full to
+    // override): no MSAA, a smaller shadow map, cheaper rain reflections and
+    // low-poly trees from closer in. Their GPUs have a fraction of a laptop's
+    // memory bandwidth, and the frame had been sized for a laptop.
+    const coarse = matchMedia('(pointer: coarse)').matches;
+    const quality = this.params.get('quality');
+    this.lite = quality ? quality === 'lite' : coarse;
     // phones and tablets have 2-3x screens held close to the eye: at 1.5x the
     // 3D looks soft next to the HTML HUD, which the browser draws at full density
-    const dprCap = matchMedia('(pointer: coarse)').matches ? 2 : 1.5;
+    const dprCap = coarse ? 2 : 1.5;
     this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, +(this.params.get('dpr') || dprCap));
     this.pixelRatio = this.maxPixelRatio;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
-    this.post = new PostFX(renderer);
+    this.post = new PostFX(renderer, { lite: this.lite });
 
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, { lite: this.lite });
     const loadFill = $('loadFill');
     const loadText = $('loadText');
     const progress = (from, to) => (p, label) => {
@@ -252,6 +261,7 @@ export class Game {
       passengers: [0, 1, 2, 0, 1, 2, 1, 0][seed % 8],
       seed,
       cap: seed % 3 === 1,
+      lite: this.lite,
     };
     const model = buildAuto(lv, opts);
     this.scene.add(model.root);
@@ -874,13 +884,23 @@ export class Game {
    */
   frame(now = performance.now()) {
     const raw = Math.max(0, (now - this.last) / 1000);
-    const dt = Math.min(raw, 0.05);
+    // real time down to 15 fps (the physics' 8-step cap); a slow phone used to
+    // race in slow motion below 20 fps
+    const dt = Math.min(raw, 1 / 15);
     this.last = now;
     this._adaptQuality(raw);
     if (!this.paused) this.update(dt);
+    this._autoDetail();
     this.post.params.wet = WORLD_FX.uWet.value;
     this.post.params.lightning = this.world.lightning;
     this.post.render(this.scene, this.camera, dt);
+  }
+
+  /** Distant autos drop outlines, shadows and passengers (setAutoDetail). */
+  _autoDetail() {
+    if (!this.fleet) return;
+    const c = this.camera.position;
+    for (const v of this._allAutos()) setAutoDetail(v.model, v.model.root.position.distanceTo(c));
   }
 
   /**

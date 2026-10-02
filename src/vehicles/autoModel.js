@@ -254,7 +254,9 @@ function paintMaterial(livery) {
 
 /** Tinted glass with painted diagonal reflection streaks. */
 function glassMaterial() {
-  const m = new THREE.MeshBasicMaterial({ color: 0x9fc8e8, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide });
+  // one pass (see Rain.js): the panes are one faint tint, so the order
+  // they blend in barely shows, and the draw calls halve
+  const m = new THREE.MeshBasicMaterial({ color: 0x9fc8e8, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
@@ -872,9 +874,32 @@ function buildPeople(livery, opts) {
 // The auto
 // ---------------------------------------------------------------------------
 /**
+ * Detail levels by distance from the camera. An auto is ~22 draw calls, and
+ * most of them buy nothing far away:
+ *  1 (past INK_FAR): no ink outline shells. They are a centimetre or two
+ *    thick, under a pixel by then, and the post pass still inks the silhouette.
+ *  2 (past SHADOW_FAR): not drawn into the shadow map; the contact blob stays.
+ *  3 (past SMALL_FAR): no passengers or decals, a few pixels across by then.
+ */
+const INK_FAR = 35;
+const SHADOW_FAR = 60;
+const SMALL_FAR = 110;
+
+/** model: what buildAuto returned. dist: metres from the camera. */
+export function setAutoDetail(model, dist) {
+  const d = model.detail;
+  const level = dist > SMALL_FAR ? 3 : dist > SHADOW_FAR ? 2 : dist > INK_FAR ? 1 : 0;
+  if (level === d.level) return;
+  d.level = level;
+  for (const m of d.inks) m.visible = level < 1;
+  for (const m of d.casters) m.castShadow = level < 2;
+  for (const m of d.small) m.visible = level < 3;
+}
+
+/**
  * Build an auto-rickshaw (loadAutoModel() must have resolved). Returns handles
  * to the animated parts.
- * opts.passengers: 0..2, opts.cap: driver wears a cap
+ * opts.passengers: 0..2, opts.cap: driver wears a cap, opts.lite: fewer shadow draws
  */
 export function buildAuto(livery, opts = {}) {
   if (!template) throw new Error('buildAuto: call loadAutoModel() first');
@@ -889,11 +914,17 @@ export function buildAuto(livery, opts = {}) {
   root.add(pivot);
   pivot.add(chassis);
 
-  const bodyMesh = new THREE.Mesh(T.chassis, paint);
-  bodyMesh.castShadow = true;
+  // parts setAutoDetail() drops with distance
+  const inks = [];
+  const casters = [];
+  const small = [];
+  const ink = (m) => (inks.push(m), m);
+  const caster = (m) => ((m.castShadow = true), casters.push(m), m);
+
+  const bodyMesh = caster(new THREE.Mesh(T.chassis, paint));
   bodyMesh.receiveShadow = true;
   chassis.add(bodyMesh);
-  chassis.add(new THREE.Mesh(T.chassisInk, mats.outline));
+  chassis.add(ink(new THREE.Mesh(T.chassisInk, mats.outline)));
 
   const glass = new THREE.Mesh(T.glass, mats.glass);
   glass.renderOrder = 2;
@@ -921,13 +952,14 @@ export function buildAuto(livery, opts = {}) {
   const decal = new THREE.Mesh(T.decalGeo, decalMat);
   decal.renderOrder = 1;
   chassis.add(decal);
+  small.push(decal);
 
   // driver + passengers
   const people = buildPeople(livery, opts);
-  const peopleMesh = new THREE.Mesh(people.geo, mats.people);
-  peopleMesh.castShadow = true;
+  const peopleMesh = caster(new THREE.Mesh(people.geo, mats.people));
   chassis.add(peopleMesh);
-  chassis.add(new THREE.Mesh(people.ink, mats.outlineThin));
+  small.push(peopleMesh);
+  chassis.add(ink(new THREE.Mesh(people.ink, mats.outlineThin)));
 
   // ---- handlebar (rotates with steering)
   const handle = new THREE.Group();
@@ -939,9 +971,9 @@ export function buildAuto(livery, opts = {}) {
   const makeWheel = (w) => {
     const g = new THREE.Group();
     const m = new THREE.Mesh(w.geo, paint);
-    m.castShadow = true;
-    g.add(m);
-    g.add(new THREE.Mesh(w.ink, mats.outlineThin));
+    // opts.lite: the body's shadow and the contact blob cover the wheels'
+    g.add(opts.lite ? m : caster(m));
+    g.add(ink(new THREE.Mesh(w.ink, mats.outlineThin)));
     return g;
   };
   const rearWheels = [];
@@ -957,10 +989,8 @@ export function buildAuto(livery, opts = {}) {
   // ---- front assembly: fork, mudguard, wheel (yaws with steering)
   const front = new THREE.Group();
   front.position.copy(T.frontPivot);
-  const faMesh = new THREE.Mesh(T.front, paint);
-  faMesh.castShadow = true;
-  front.add(faMesh);
-  front.add(new THREE.Mesh(T.frontInk, mats.outlineThin));
+  front.add(caster(new THREE.Mesh(T.front, paint)));
+  front.add(ink(new THREE.Mesh(T.frontInk, mats.outlineThin)));
   const frontWheel = makeWheel(T.wheelF);
   front.add(frontWheel);
   chassis.add(front);
@@ -1014,6 +1044,7 @@ export function buildAuto(livery, opts = {}) {
     headGlows,
     lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, 0.96),
     exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
+    detail: { inks, casters, small, level: 0 },
     dispose() {
       decalTex.dispose();
       decalMat.dispose();

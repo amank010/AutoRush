@@ -123,6 +123,11 @@ export class Rain {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
+        // Without this, three.js draws a transparent double-sided mesh twice
+        // (back faces, then front) and flags the material for a shader
+        // re-check before each pass, every frame. Thin quads never overlap
+        // their own back faces, so one pass looks the same at half the cost.
+        forceSinglePass: true,
       })
     );
     this.streaks.frustumCulled = false;
@@ -150,6 +155,7 @@ export class Rain {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
+        forceSinglePass: true,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,

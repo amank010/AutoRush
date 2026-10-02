@@ -34,6 +34,16 @@ export const RAMP_HARD = gradientMap([0.32, 0.62, 1.0]); // vehicles: crisp comi
 export const RAMP_SOFT = gradientMap([0.3, 0.42, 0.58, 0.78, 1.0]); // world: painterly
 
 /**
+ * Shadow-map materials for instanced shadow casters (customDepthMaterial).
+ * three.js draws every other caster with one shared depth material, and each
+ * switch of that material between instanced and plain meshes sends it back
+ * through the shader lookup, allocating as it goes, several times a frame.
+ * Instance colours count as a switch too, hence two of them.
+ */
+export const INSTANCED_DEPTH = new THREE.MeshDepthMaterial(); // with instanceColor
+export const INSTANCED_DEPTH_PLAIN = new THREE.MeshDepthMaterial(); // without
+
+/**
  * Uniforms shared by every "painted" world material. World updates them
  * (wetness when it rains, the sky colour that wet ground reflects).
  */

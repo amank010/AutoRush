@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture } from '../world/textures.js';
 
+/** Canisters further than this from the camera aren't drawn (6 draw calls each). */
+const DRAW_DISTANCE = 220;
+
 /**
  * Nitro canister spots for a track: the layout's hand-placed list, or one
  * generated along its straights (never on the grid or a tight bend).
@@ -59,6 +62,7 @@ export class NitroPickups {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true, // additive: back/front order can't matter (see Rain.js)
     });
     const beamMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#3ee0ff').multiplyScalar(1.2),
@@ -67,6 +71,7 @@ export class NitroPickups {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
+      forceSinglePass: true, // additive: back/front order can't matter (see Rain.js)
     });
     const glowMat = new THREE.SpriteMaterial({ map: glowTexture, color: 0x46e8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 });
     const bodyGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.95, 20);
@@ -109,11 +114,15 @@ export class NitroPickups {
       ring.position.y = 0.06;
       const beam = new THREE.Mesh(beamGeo, beamMat);
       beam.position.y = 2.5;
-      root.add(spin, ring, beam);
+      // `show` is for distance culling only: root (collected) and spin (cut
+      // scenes) have their own visibility rules
+      const show = new THREE.Group();
+      show.add(spin, ring, beam);
+      root.add(show);
       this.group.add(root);
       const proj = { index: 0, s: 0, d: 0, y: 0 };
       track.project(root.position.x, root.position.z, -1, proj, fr.y);
-      this.items.push({ root, spin, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
+      this.items.push({ root, show, spin, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
     }
   }
 
@@ -128,14 +137,16 @@ export class NitroPickups {
 
   /**
    * The light beam and glow hide while the camera is inside them (they would
-   * tint the whole screen cyan). Call once the camera has been placed for
-   * the frame, or it lags a frame behind at speed.
+   * tint the whole screen cyan), and far-off canisters aren't drawn at all.
+   * Call once the camera has been placed for the frame, or it lags a frame
+   * behind at speed.
    */
   hideNear(camera) {
     const r = this.hideRadius ?? 2.4; // wider while a cut scene's camera roams the road
     for (const it of this.items) {
       const dx = camera.position.x - it.root.position.x;
       const dz = camera.position.z - it.root.position.z;
+      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE;
       const near = dx * dx + dz * dz < r * r && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
       it.beam.visible = !near;
       it.spin.children[1].visible = !near; // glow sprite

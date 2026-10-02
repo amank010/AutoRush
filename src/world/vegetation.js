@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
-import { RAMP_SOFT, paintWorld } from './materials.js';
+import { RAMP_SOFT, INSTANCED_DEPTH, paintWorld } from './materials.js';
 import { mulberry32 } from './textures.js';
 import { CROSS } from '../track/roadMesh.js';
 
@@ -119,19 +119,22 @@ function tube(points, r0, r1, radial, colA, colB, bandEvery = 1) {
   return g;
 }
 
-function trunkWithBranches(b, h, r0, r1, branches, bark) {
-  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0.05, h * 0.5, 0.03), new THREE.Vector3(0, h, 0)], r0, r1, 7, bark, bark), mat(0, 0, 0));
+function trunkWithBranches(b, h, r0, r1, branches, bark, lo = false) {
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0.05, h * 0.5, 0.03), new THREE.Vector3(0, h, 0)], r0, r1, lo ? 5 : 7, bark, bark), mat(0, 0, 0));
   for (const [dx, dz, len, up] of branches) {
     const a = new THREE.Vector3(0, h * 0.85, 0);
     const m = new THREE.Vector3(dx * len * 0.5, h * 0.85 + up * 0.55, dz * len * 0.5);
     const e = new THREE.Vector3(dx * len, h * 0.85 + up, dz * len);
-    b.addGeometry(tube([a, m, e], r1 * 0.8, r1 * 0.35, 5, bark, bark), mat(0, 0, 0));
+    b.addGeometry(tube(lo ? [a, e] : [a, m, e], r1 * 0.8, r1 * 0.35, lo ? 3 : 5, bark, bark), mat(0, 0, 0));
   }
 }
 
-function roundTree() {
+// Every tree comes in two versions: the full one, and (lo) a low-poly one
+// for the far distance, about a quarter of the triangles (see LOD below).
+
+function roundTree(lo = false) {
   const b = new GeoBuilder();
-  trunkWithBranches(b, 2.9, 0.26, 0.15, [[0.8, 0.3, 1.3, 1.3], [-0.6, 0.5, 1.2, 1.4], [0.1, -0.9, 1.2, 1.2]], '#6b4a32');
+  trunkWithBranches(b, 2.9, 0.26, 0.15, [[0.8, 0.3, 1.3, 1.3], [-0.6, 0.5, 1.2, 1.4], [0.1, -0.9, 1.2, 1.2]], '#6b4a32', lo);
   b.addGeometry(
     canopy(
       [
@@ -141,19 +144,21 @@ function roundTree() {
         [0.3, 5.7, -0.2, 1.35],
         [-0.4, 4.1, 1.2, 1.35],
       ],
-      { top: '#8cc152', bottom: '#2c5e25', seed: 3 }
+      { top: '#8cc152', bottom: '#2c5e25', seed: 3, detail: lo ? 0 : 1 }
     ),
     mat(0, 0, 0)
   );
   return b.toGeometry();
 }
 
-function peepalTree() {
+function peepalTree(lo = false) {
   const b = new GeoBuilder();
-  trunkWithBranches(b, 4.4, 0.8, 0.42, [[1, 0.4, 2.6, 1.8], [-0.9, -0.3, 2.5, 2.0], [0.2, 1, 2.3, 1.7], [-0.2, -1, 2.4, 1.6]], '#7a5a40');
+  trunkWithBranches(b, 4.4, 0.8, 0.42, [[1, 0.4, 2.6, 1.8], [-0.9, -0.3, 2.5, 2.0], [0.2, 1, 2.3, 1.7], [-0.2, -1, 2.4, 1.6]], '#7a5a40', lo);
   // sacred red and saffron threads around the trunk
-  b.addGeometry(new THREE.TorusGeometry(0.72, 0.05, 4, 16), mat(0, 1.2, 0, 1, 1, 1, Math.PI / 2), C('#d32f2f'));
-  b.addGeometry(new THREE.TorusGeometry(0.7, 0.05, 4, 16), mat(0, 1.45, 0, 1, 1, 1, Math.PI / 2), C('#ffb300'));
+  if (!lo) {
+    b.addGeometry(new THREE.TorusGeometry(0.72, 0.05, 4, 16), mat(0, 1.2, 0, 1, 1, 1, Math.PI / 2), C('#d32f2f'));
+    b.addGeometry(new THREE.TorusGeometry(0.7, 0.05, 4, 16), mat(0, 1.45, 0, 1, 1, 1, Math.PI / 2), C('#ffb300'));
+  }
   b.addGeometry(
     canopy(
       [
@@ -165,7 +170,7 @@ function peepalTree() {
         [1.2, 6.2, -2.5, 2.3],
         [-1.6, 8.6, 1.0, 2.1],
       ],
-      { top: '#7fb548', bottom: '#24521f', seed: 11 }
+      { top: '#7fb548', bottom: '#24521f', seed: 11, detail: lo ? 0 : 1 }
     ),
     mat(0, 0, 0)
   );
@@ -173,15 +178,15 @@ function peepalTree() {
 }
 
 /** Ashoka (Polyalthia longifolia): a slender flame of drooping foliage. */
-function ashokaTree() {
+function ashokaTree(lo = false) {
   const b = new GeoBuilder();
-  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 1.6, 0)], 0.14, 0.1, 6, '#5a4030', '#5a4030'), mat(0, 0, 0));
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 1.6, 0)], 0.14, 0.1, lo ? 4 : 6, '#5a4030', '#5a4030'), mat(0, 0, 0));
   // silhouette: rounded skirt near the ground, widest low down, pointed crown
   const profile = new THREE.SplineCurve(
     [[0, 0.15], [0.05, 0.78], [0.2, 1.0], [0.45, 0.84], [0.7, 0.55], [0.9, 0.22], [1, 0]].map(([t, r]) => new THREE.Vector2(t, r))
   );
-  const rows = 16;
-  const seg = 14;
+  const rows = lo ? 8 : 16;
+  const seg = lo ? 10 : 14; // the leaf ridges repeat 5 times around: keep seg a multiple of 5
   const y0 = 1.1;
   const y1 = 8.8;
   const pos = [];
@@ -198,7 +203,7 @@ function ashokaTree() {
       const a = (k / seg) * Math.PI * 2;
       const kk = k % seg;
       // clumps of drooping leaves: ridges that twist slightly down the column
-      const streak = Math.sin(kk * ((Math.PI * 2 * 5) / seg) - j * 0.6);
+      const streak = Math.sin(kk * ((Math.PI * 2 * 5) / seg) - j * (lo ? 1.2 : 0.6));
       const wob = 1 + 0.09 * streak + 0.06 * Math.sin(kk * ((Math.PI * 2 * 3) / seg) + j * 1.3);
       const r = 0.98 * pt.y * wob;
       pos.push(Math.cos(a) * r, y - (j === 1 ? 0.12 * (1 + streak) : 0), Math.sin(a) * r);
@@ -233,8 +238,8 @@ function ashokaTree() {
 }
 
 /** A drooping palm frond: V-folded leaf blade on an arched rachis, double sided. */
-function frond(b, base, yaw, length, lift, droop, width, colBase, colTip) {
-  const N = 7;
+function frond(b, base, yaw, length, lift, droop, width, colBase, colTip, lo = false) {
+  const N = lo ? 3 : 7;
   const dir = new THREE.Vector3(Math.cos(yaw), 0, Math.sin(yaw));
   const up = new THREE.Vector3(0, 1, 0);
   const spine = [];
@@ -298,42 +303,43 @@ function frond(b, base, yaw, length, lift, droop, width, colBase, colTip) {
   b.addGeometry(back, mat(0, 0, 0));
 }
 
-function palmTree() {
+function palmTree(lo = false) {
   const b = new GeoBuilder();
   const H = 7.4;
   const lean = 0.85;
   const pts = [];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
+  const rings = lo ? 6 : 12;
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
     pts.push(new THREE.Vector3(lean * Math.pow(t, 1.7), H * t, 0));
   }
   // flared base, ringed bark
-  b.addGeometry(tube(pts, 0.25, 0.17, 7, '#8a6a4a', '#6f5238', 1), mat(0, 0, 0));
+  b.addGeometry(tube(pts, 0.25, 0.17, lo ? 5 : 7, '#8a6a4a', '#6f5238', 1), mat(0, 0, 0));
   b.addGeometry(new THREE.CylinderGeometry(0.25, 0.36, 0.5, 7), mat(0, 0.1, 0), C('#6f5238'));
   const top = pts[pts.length - 1];
-  // crown shaft + coconuts
+  // crown shaft + coconuts (too small to see from the far distance)
   b.addGeometry(new THREE.CylinderGeometry(0.2, 0.26, 0.7, 7), mat(top.x, top.y - 0.1, 0), C('#5f6b2a'));
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < (lo ? 0 : 4); k++) {
     const a = (k / 4) * Math.PI * 2 + 0.4;
     b.addGeometry(new THREE.IcosahedronGeometry(0.15, 0), mat(top.x + Math.cos(a) * 0.28, top.y - 0.35 - (k % 2) * 0.08, Math.sin(a) * 0.28), C(k % 2 ? '#7a6a24' : '#5a6a22'));
   }
   const crown = new THREE.Vector3(top.x, top.y + 0.15, 0);
   // drooping outer fronds
-  const n = 10;
+  const n = lo ? 8 : 10;
   for (let k = 0; k < n; k++) {
     const yaw = (k / n) * Math.PI * 2 + (k % 2) * 0.18;
     const len = 3.3 + (k % 3) * 0.3;
-    frond(b, crown, yaw, len, 0.62, 1.05 + (k % 2) * 0.2, 0.5, k % 2 ? '#2e6a2a' : '#356f2c', k % 2 ? '#8fbf4f' : '#7db246');
+    frond(b, crown, yaw, len, 0.62, 1.05 + (k % 2) * 0.2, 0.5, k % 2 ? '#2e6a2a' : '#356f2c', k % 2 ? '#8fbf4f' : '#7db246', lo);
   }
   // young fronds reaching up from the centre
-  for (let k = 0; k < 3; k++) {
-    frond(b, crown, (k / 3) * Math.PI * 2 + 0.5, 2.2, 1.2, 0.75, 0.36, '#4a8a34', '#a4cc5a');
+  for (let k = 0; k < (lo ? 0 : 3); k++) {
+    frond(b, crown, (k / 3) * Math.PI * 2 + 0.5, 2.2, 1.2, 0.75, 0.36, '#4a8a34', '#a4cc5a', lo);
   }
   return b.toGeometry();
 }
 
 /** Bougainvillea shrub: a painted leafy mound with clumps of magenta bracts. */
-function bushGeometry() {
+function bushGeometry(lo = false) {
   const b = new GeoBuilder();
   const leaves = canopy(
     [
@@ -342,7 +348,7 @@ function bushGeometry() {
       [-0.48, 0.4, -0.1, 0.48],
       [0.05, 0.42, 0.45, 0.42],
     ],
-    { top: '#6fae45', bottom: '#1f4a22', seed: 21, amount: 0.22, bend: 0.7 }
+    { top: '#6fae45', bottom: '#1f4a22', seed: 21, amount: 0.22, bend: 0.7, detail: lo ? 0 : 1 }
   );
   leaves.scale(1, 0.85, 1);
   b.addGeometry(leaves, mat(0, 0, 0));
@@ -352,21 +358,113 @@ function bushGeometry() {
   const p = leaves.attributes.position;
   const n = leaves.attributes.normal;
   let placed = 0;
-  for (let tries = 0; tries < 400 && placed < 14; tries++) {
+  for (let tries = 0; tries < 400 && placed < (lo ? 8 : 14); tries++) {
     const i = Math.floor(rnd() * p.count);
     if (n.getY(i) < 0.05 || p.getY(i) < 0.3) continue;
     const s2 = 0.13 + rnd() * 0.09;
     const x = p.getX(i) + n.getX(i) * s2 * 0.35;
     const y = p.getY(i) + n.getY(i) * s2 * 0.35;
     const z = p.getZ(i) + n.getZ(i) * s2 * 0.35;
-    b.addGeometry(lumpy(1, 1, placed * 3.1, 0.3), mat(x, y, z, s2, s2 * 0.65, s2), C(pinks[placed % pinks.length]));
+    b.addGeometry(lumpy(1, lo ? 0 : 1, placed * 3.1, 0.3), mat(x, y, z, s2, s2 * 0.65, s2), C(pinks[placed % pinks.length]));
     placed++;
   }
   return b.toGeometry();
 }
 
+/** Trees whose shadows can land on screen are all within this of the camera. */
+const SHADOW_NEAR = 160;
+/** Re-pick the trees once the camera has moved this far (m) or turned this much (cos). */
+const REPICK_MOVE = 3;
+const REPICK_TURN = Math.cos(0.04);
+/** View-frustum slack, as a share of the distance, so a turn between re-picks shows no gap. */
+const MARGIN = 0.07;
+
 /**
- * Plants every tree and hedge as a handful of InstancedMeshes.
+ * One kind of tree, drawn as three InstancedMeshes: full detail within
+ * world.lodNear of the camera, low-poly out to SHADOW_NEAR (still casting
+ * shadows), and low-poly without shadows beyond that.
+ * Trees had been over half of all triangles drawn, shadow map included, and
+ * most of them were far away, behind the camera or lost in the fog. pick()
+ * refills the three meshes with just the trees that are in view (and not
+ * fogged out) or inside the shadow map's box, so every kind costs three draw
+ * calls (two in the shadow pass) however big the city is.
+ */
+class Grove {
+  constructor(items, geo, geoLo, material, castShadow, group) {
+    const n = items.length;
+    this.n = n;
+    this.matrices = new Float32Array(n * 16);
+    this.colors = new Float32Array(n * 3);
+    this.spheres = [];
+    geo.computeBoundingSphere();
+    const local = geo.boundingSphere;
+    this.meshes = [geo, geoLo, geoLo].map((g, i) => {
+      const im = new THREE.InstancedMesh(g, material, n);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+      im.count = 0;
+      im.visible = false;
+      im.frustumCulled = false; // pick() culls tree by tree
+      im.castShadow = castShadow && i < 2;
+      im.customDepthMaterial = INSTANCED_DEPTH;
+      im.receiveShadow = true;
+      group.add(im);
+      return im;
+    });
+    items.forEach(({ matrix, color }, k) => {
+      matrix.toArray(this.matrices, k * 16);
+      color.toArray(this.colors, k * 3);
+      this.spheres.push(local.clone().applyMatrix4(matrix));
+    });
+    this.castShadow = castShadow;
+  }
+
+  pick(cam, view, shadow, fogCut, lodNear, fwd) {
+    const counts = [0, 0, 0];
+    for (let k = 0; k < this.n; k++) {
+      const s = this.spheres[k];
+      const c = s.center;
+      const d = c.distanceTo(cam) - s.radius;
+      const depth = (c.x - cam.x) * fwd.x + (c.y - cam.y) * fwd.y + (c.z - cam.z) * fwd.z - s.radius;
+      _s.center.copy(c);
+      _s.radius = s.radius + MARGIN * Math.max(0, d) + 1;
+      const inView = depth < fogCut && view.intersectsSphere(_s);
+      const inShadow = this.castShadow && d < SHADOW_NEAR && shadow.intersectsSphere(s);
+      if (!inView && !inShadow) continue;
+      const level = d < lodNear ? 0 : d < SHADOW_NEAR ? 1 : 2;
+      const im = this.meshes[level];
+      const i = counts[level]++;
+      // copied by hand: subarray() views would be garbage, thousands a re-pick
+      const m = im.instanceMatrix.array;
+      for (let j = 0; j < 16; j++) m[i * 16 + j] = this.matrices[k * 16 + j];
+      const col = im.instanceColor.array;
+      for (let j = 0; j < 3; j++) col[i * 3 + j] = this.colors[k * 3 + j];
+    }
+    this.meshes.forEach((im, level) => {
+      im.count = counts[level];
+      im.visible = im.count > 0; // an empty instanced draw still costs a call
+      if (!im.count) return;
+      im.instanceMatrix.clearUpdateRanges();
+      im.instanceMatrix.addUpdateRange(0, im.count * 16);
+      im.instanceMatrix.needsUpdate = true;
+      im.instanceColor.clearUpdateRanges();
+      im.instanceColor.addUpdateRange(0, im.count * 3);
+      im.instanceColor.needsUpdate = true;
+    });
+  }
+}
+
+const _s = new THREE.Sphere();
+const _view = new THREE.Frustum();
+const _pm = new THREE.Matrix4();
+const _cam = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _lastCam = new THREE.Vector3();
+const _lastFwd = new THREE.Vector3();
+const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view offset
+
+/**
+ * Plants every tree and hedge (instanced; see Grove for how they are culled).
  */
 export function buildVegetation(world) {
   const { track, occ } = world;
@@ -438,6 +536,7 @@ export function buildVegetation(world) {
   }
 
   const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry() };
+  const geosLo = { round: roundTree(true), peepal: peepalTree(true), ashoka: ashokaTree(true), palm: palmTree(true), bush: bushGeometry(true) };
   // Only the trunk spot was checked above, but a canopy spreads 2-3 m: a
   // footpath tree beside a building (value 3 in the occupancy grid) would
   // grow straight through its wall or overhang.
@@ -465,32 +564,53 @@ export function buildVegetation(world) {
   const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.9, grime: 0, rim: 1.4 });
   const group = new THREE.Group();
   group.name = 'vegetation';
-  const tint = new THREE.Color();
+  const groves = [];
   for (const [type, list] of Object.entries(lists)) {
     if (!list.length) continue;
-    // split into spatial buckets so frustum culling still helps
-    const buckets = new Map();
-    for (const it of list) {
-      const key = `${Math.floor(it.x / 250)},${Math.floor(it.z / 250)}`;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(it);
-    }
-    for (const items of buckets.values()) {
-      const im = new THREE.InstancedMesh(geos[type], material, items.length);
-      items.forEach((it, idx) => {
-        M.compose(V.set(it.x, it.y, it.z), Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.r), S.set(it.s, it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25), it.s));
-        im.setMatrixAt(idx, M);
-        const h = type === 'bush' ? 0 : (it.t - 0.5) * 0.08;
-        tint.setHSL(0, 0, 1);
-        tint.offsetHSL(h, 0, (it.t - 0.5) * 0.12);
-        im.setColorAt(idx, tint);
-      });
-      im.castShadow = type !== 'bush';
-      im.receiveShadow = true;
-      im.computeBoundingSphere();
-      group.add(im);
-    }
+    const items = list.map((it) => {
+      const matrix = new THREE.Matrix4().compose(
+        new THREE.Vector3(it.x, it.y, it.z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.r),
+        new THREE.Vector3(it.s, it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25), it.s)
+      );
+      const h = type === 'bush' ? 0 : (it.t - 0.5) * 0.08;
+      const color = new THREE.Color().setHSL(0, 0, 1).offsetHSL(h, 0, (it.t - 0.5) * 0.12);
+      return { matrix, color };
+    });
+    groves.push(new Grove(items, geos[type], geosLo[type], material, type !== 'bush', group));
   }
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
+  // re-pick when the camera has moved or turned enough, its lens changed (a
+  // phone turned sideways, the garage's offset view) or the fog changed
+  let fog = -1;
+  const lens = [0, 0, 0, 0]; // LENS terms at the last re-pick
+  let stale = 0;
+  world.animated.push({
+    update(dt, t, camera) {
+      camera.getWorldPosition(_cam);
+      camera.getWorldDirection(_fwd);
+      const pe = camera.projectionMatrix.elements;
+      let zoomed = false;
+      for (let i = 0; i < 4; i++) if (Math.abs(pe[LENS[i]] - lens[i]) > 0.01) zoomed = true;
+      stale++;
+      const moved = _cam.distanceTo(_lastCam) > REPICK_MOVE || _fwd.dot(_lastFwd) < REPICK_TURN;
+      if (!moved && !zoomed && fog === world.scene.fog.density && stale < 30) return;
+      stale = 0;
+      for (let i = 0; i < 4; i++) lens[i] = pe[LENS[i]];
+      fog = world.scene.fog.density;
+      _lastCam.copy(_cam);
+      _lastFwd.copy(_fwd);
+      camera.updateMatrixWorld();
+      _view.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      // the shadow map's box, as World.update has just placed the sun
+      const sun = world.sun;
+      sun.updateMatrixWorld();
+      sun.target.updateMatrixWorld();
+      sun.shadow.updateMatrices(sun);
+      for (const g of groves) g.pick(_cam, _view, sun.shadow.getFrustum(), world.fogCut(), world.lodNear, _fwd);
+    },
+  });
+  // World.disposeTrack frees these with the city
+  group.userData.geometries = [...Object.values(geos), ...Object.values(geosLo)];
   return group;
 }
