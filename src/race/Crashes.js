@@ -172,8 +172,14 @@ export class Crashes {
       pp.aberration = Math.max(pp.aberration, 0.03);
     }
     g.audio.crash(closing, near.vol, near.pan);
-    if (striker === g.player || victim === g.player) g.chase.addShake(cine ? 1.2 : 0.9);
-    else g.chase.addShake(0.5 * near.vol);
+    const feel = g.state === 'race'; // through the controller (not after the finish)
+    if (striker === g.player || victim === g.player) {
+      g.chase.addShake(cine ? 1.2 : 0.9);
+      if (feel) g.haptics.pulse(1, 1, cine ? 650 : 450); // a takedown: both motors, flat out
+    } else {
+      g.chase.addShake(0.5 * near.vol);
+      if (feel && near.vol > 0.3) g.haptics.pulse(0.45 * near.vol, 0.3 * near.vol, 220); // a wreck right beside us
+    }
     if (!cine && near.vol > 0.2) g.hud.comic(WORDS[Math.floor(Math.random() * WORDS.length)], at, g.camera, g.width, g.height, '#ff8a3d');
   }
 
@@ -214,6 +220,7 @@ export class Crashes {
         }
         g.audio.thud(c.fxImpact, near.vol, near.pan);
         if (this.cine || v === g.player) g.chase.addShake(0.25 * k);
+        if (v === g.player && g.state === 'race') g.haptics.pulse(Math.min(1, k), Math.min(1, k * 0.6), 160); // our own auto, bouncing
       }
       // panels grinding along the road
       if (c.fxScrape > 2.5) {

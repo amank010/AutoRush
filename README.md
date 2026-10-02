@@ -54,7 +54,33 @@ starts on the first click, tap or key press anywhere (a hint shows until then).
 | M | Mute |
 | R | Put the auto back on the road |
 
+**Controller** (Xbox / PlayStation names; anything in the browser's standard layout works):
+
+| Xbox | PlayStation | Action |
+| --- | --- | --- |
+| RT or A | R2 or ✕ | Accelerate (analogue trigger) |
+| LT or B | L2 or ○ | Brake, then reverse |
+| Left stick or D-pad | same | Steer (analogue stick) |
+| X or RB | □ or R1 | Nitro |
+| LB | L1 | Horn |
+| Y | △ | Camera |
+| View | Create | Put the auto back on the road |
+| Menu | Options | Pause (settings, on the home screen) |
+
+In menus the D-pad / stick moves a focus ring between buttons, A selects, B goes
+back, LB / RB change auto. Code: `src/core/gamepad.js` (reading the pads),
+`src/ui/padnav.js` (menu focus), `Input.poll()`.
+
+Rumble (`src/core/haptics.js`, Gamepad API `dual-rumble`; Chrome and Edge): bumps and
+wall hits scaled by the impact, takedowns and flips at full strength, a held buzz
+while nitro burns or the auto grinds along a wall, countdown ticks, and a light tick
+on menu presses. Settings → Controller → Vibration: Off / Light / Full (saved).
+
 Touch devices get on-screen gas, brake and nitro buttons plus left/right steering zones.
+
+The gear on the home screen (and **Settings** in the pause menu) opens the settings:
+music and effects volume (0–100%, 80% is the mix as designed; saved with the other
+settings) and the controls for keyboard, controller and touch.
 
 Tips: press ↑ while the countdown shows **1** for a perfect-start boost, lift off
 before the IFFCO Chowk hairpin, and save nitro for the flyover straight.

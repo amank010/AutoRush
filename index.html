@@ -150,6 +150,41 @@
         <circle cx="6.5" cy="18" r="2.6" fill="currentColor" />
         <circle cx="17.5" cy="16" r="2.6" fill="currentColor" />
       </symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24">
+        <path fill="currentColor" fill-rule="evenodd" d="M10.3 2h3.4l.5 2.6c.7.3 1.3.6 1.9 1.1l2.5-.9 1.7 2.9-2 1.7a7.7 7.7 0 0 1 0 2.2l2 1.7-1.7 2.9-2.5-.9c-.6.5-1.2.8-1.9 1.1l-.5 2.6h-3.4l-.5-2.6c-.7-.3-1.3-.6-1.9-1.1l-2.5.9-1.7-2.9 2-1.7a7.7 7.7 0 0 1 0-2.2l-2-1.7 1.7-2.9 2.5.9c.6-.5 1.2-.8 1.9-1.1zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z" />
+      </symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24">
+        <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+        <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-pad" viewBox="0 0 24 24">
+        <path fill="currentColor" fill-rule="evenodd" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4zM7 9v1.5H5.5v1.6H7v1.5h1.6v-1.5h1.5v-1.6H8.6V9zm9.6.3a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm-2 2.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm4 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />
+      </symbol>
+      <symbol id="i-keys" viewBox="0 0 24 24">
+        <path fill="currentColor" fill-rule="evenodd" d="M3.5 6h17A1.5 1.5 0 0 1 22 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 16.5v-9A1.5 1.5 0 0 1 3.5 6zM5 9v2h2V9zm4 0v2h2V9zm4 0v2h2V9zm4 0v2h2V9zM7 13v2h10v-2z" />
+      </symbol>
+      <symbol id="i-touch" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M9.5 3.5a2 2 0 0 1 2 2V11l5.6 1.1a2.4 2.4 0 0 1 1.9 2.6l-.6 5.3a1.8 1.8 0 0 1-1.8 1.5H10a2 2 0 0 1-1.6-.8l-3.6-4.8a1.6 1.6 0 0 1 2.4-2.1l.3.3V5.5a2 2 0 0 1 2-2z" />
+      </symbol>
+      <symbol id="i-dpad" viewBox="0 0 24 24">
+        <path fill="currentColor" d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" />
+      </symbol>
+      <symbol id="i-stick" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.6" />
+        <circle cx="12" cy="12" r="4.4" fill="currentColor" />
+      </symbol>
+      <symbol id="i-ps-cross" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-ps-circle" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="2.8" />
+      </symbol>
+      <symbol id="i-ps-square" viewBox="0 0 24 24">
+        <rect x="5.8" y="5.8" width="12.4" height="12.4" rx="1" fill="none" stroke="currentColor" stroke-width="2.8" />
+      </symbol>
+      <symbol id="i-ps-tri" viewBox="0 0 24 24">
+        <path d="M12 4.8 19.4 18H4.6z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" />
+      </symbol>
     </svg>
 
     <noscript>
@@ -206,7 +241,7 @@
         </div>
 
         <div class="garage">
-          <button class="arrow" id="prevAuto" aria-label="Previous auto">‹</button>
+          <button class="arrow" id="prevAuto" aria-label="Previous auto" data-pad-prev>‹</button>
           <div class="auto-card" id="autoCard">
             <div class="auto-name" id="autoName">Dilli Classic</div>
             <div class="auto-tag" id="autoTag">The green-yellow CNG legend</div>
@@ -218,7 +253,7 @@
               <button class="pill-btn" id="upgradeBtn"><svg><use href="#i-wrench" /></svg>UPGRADE<i class="dot"></i></button>
             </div>
           </div>
-          <button class="arrow" id="nextAuto" aria-label="Next auto">›</button>
+          <button class="arrow" id="nextAuto" aria-label="Next auto" data-pad-next>›</button>
         </div>
 
         <div class="options">
@@ -276,15 +311,7 @@
         <div class="chip pts" title="Rush points"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
         <div class="chip streak" title="Win 3 races in a row for a bonus"><svg><use href="#i-trophy" /></svg><span id="walletStreak">0/3</span></div>
         <div class="chip daily" title="Daily streak"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
-      </div>
-
-      <div class="controls-card">
-        <div class="ctl"><kbd>↑</kbd><span>Accelerate</span></div>
-        <div class="ctl"><kbd>↓</kbd><span>Brake / Reverse</span></div>
-        <div class="ctl"><kbd>←</kbd><kbd>→</kbd><span>Steer</span></div>
-        <div class="ctl"><kbd>Space</kbd><span>Nitro (collect N₂O on the road)</span></div>
-        <div class="ctl"><kbd>H</kbd><span>Horn — pom pom!</span></div>
-        <div class="ctl"><kbd>C</kbd><span>Camera</span> <kbd>P</kbd><span>Pause</span> <kbd>M</kbd><span>Mute</span></div>
+        <button class="chip set-btn" id="settingsBtn" title="Settings: sound and controls" aria-label="Settings"><svg><use href="#i-gear" /></svg></button>
       </div>
     </div>
 
@@ -292,7 +319,7 @@
     <div id="lobby" class="screen hidden">
       <div class="lobby-panel">
         <div class="lobby-head">
-          <button class="btn back" id="lobbyBack">‹ Back</button>
+          <button class="btn back" id="lobbyBack" data-pad-back>‹ Back</button>
           <div class="lobby-title">
             <div class="gar-kicker">PLAY WITH FRIENDS</div>
             <div class="lobby-name">MULTIPLAYER</div>
@@ -333,9 +360,9 @@
           <div class="room-col">
           <div class="my-auto">
             <span class="opt-label">Your auto</span>
-            <button class="arrow" id="mpPrevAuto" aria-label="Previous auto">‹</button>
+            <button class="arrow" id="mpPrevAuto" aria-label="Previous auto" data-pad-prev>‹</button>
             <span class="my-auto-name" id="mpAuto">Dilli Classic</span>
-            <button class="arrow" id="mpNextAuto" aria-label="Next auto">›</button>
+            <button class="arrow" id="mpNextAuto" aria-label="Next auto" data-pad-next>›</button>
           </div>
           <div class="options room-opts" id="roomOpts">
             <div class="opt wide">
@@ -421,7 +448,8 @@
         <div class="pause-note mp-only">The race goes on while this menu is open!</div>
         <!-- the soundtrack is CC BY: its credit has to be somewhere in the game -->
         <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em>CC BY 3.0</em></div>
-        <button class="big-btn" id="resumeBtn">RESUME</button>
+        <button class="big-btn" id="resumeBtn" data-pad-back>RESUME</button>
+        <button class="btn" id="pauseSettingsBtn"><svg><use href="#i-gear" /></svg>Settings</button>
         <button class="btn sp-only" id="restartBtn">Restart race</button>
         <button class="btn sp-only" id="quitBtn">Main menu</button>
         <button class="btn mp-only" id="mpRetireBtn">Quit to the room</button>
@@ -474,7 +502,7 @@
           <div class="up-pop-stats" id="upPopStats"></div>
           <div class="row">
             <button class="big-btn small" id="upPopGo">UPGRADE NOW</button>
-            <button class="btn" id="upPopLater">Later</button>
+            <button class="btn" id="upPopLater" data-pad-back>Later</button>
           </div>
         </div>
       </div>
@@ -483,7 +511,7 @@
     <!-- Upgrade garage: the auto in the showroom with a card on each part -->
     <div id="garage" class="screen hidden">
       <div class="gar-top">
-        <button class="btn back" id="garBack" aria-label="Back to the menu">‹ Back</button>
+        <button class="btn back" id="garBack" aria-label="Back to the menu" data-pad-back>‹ Back</button>
         <div class="gar-title">
           <div class="gar-kicker">UPGRADE GARAGE</div>
           <div class="gar-name" id="garName">Dilli Classic</div>
@@ -504,6 +532,100 @@
         <div class="result-sub" id="dailySub">Play every day — the bonus grows!</div>
         <div class="daily-days" id="dailyDays"></div>
         <button class="big-btn" id="dailyClaim">CLAIM <svg class="coin"><use href="#i-coin" /></svg><span id="dailyAmt">100</span></button>
+      </div>
+    </div>
+
+    <!-- Settings (home screen gear, pause menu): sound levels, and the
+         controls for a keyboard, a controller and a touchscreen -->
+    <div id="settings" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+      <div class="panel set-panel">
+        <h2 id="setTitle">SETTINGS</h2>
+
+        <section class="set-sound" aria-label="Sound">
+          <div class="set-head">SOUND</div>
+          <div class="vol" data-vol="music">
+            <span class="vol-label"><svg><use href="#i-music" /></svg>Music</span>
+            <button class="vol-btn" data-delta="-1" aria-label="Music quieter">−</button>
+            <div class="vol-bar" aria-hidden="true"></div>
+            <button class="vol-btn" data-delta="1" aria-label="Music louder">+</button>
+            <output class="vol-num" aria-live="polite">80%</output>
+          </div>
+          <div class="vol" data-vol="sfx">
+            <span class="vol-label"><svg><use href="#i-sound" /></svg>Effects</span>
+            <button class="vol-btn" data-delta="-1" aria-label="Effects quieter">−</button>
+            <div class="vol-bar" aria-hidden="true"></div>
+            <button class="vol-btn" data-delta="1" aria-label="Effects louder">+</button>
+            <output class="vol-num" aria-live="polite">80%</output>
+          </div>
+          <p class="set-note">Effects: engines, horns, crashes and the city.</p>
+        </section>
+
+        <section class="set-controls" aria-label="Controls">
+          <div class="set-head">CONTROLS</div>
+          <div class="seg set-tabs" role="tablist">
+            <button data-tab="keys" role="tab"><svg><use href="#i-keys" /></svg>Keyboard</button><button data-tab="pad" role="tab"><svg><use href="#i-pad" /></svg>Controller</button><button data-tab="touch" role="tab"><svg><use href="#i-touch" /></svg>Touch</button>
+          </div>
+
+          <div class="set-tab" data-tab="keys" role="tabpanel">
+            <dl class="ctl-list">
+              <dt>Accelerate</dt><dd><kbd>↑</kbd> or <kbd>W</kbd></dd>
+              <dt>Brake / reverse</dt><dd><kbd>↓</kbd> or <kbd>S</kbd></dd>
+              <dt>Steer</dt><dd><kbd>←</kbd><kbd>→</kbd> or <kbd>A</kbd><kbd>D</kbd></dd>
+              <dt>Nitro</dt><dd><kbd>Space</kbd> <kbd>Shift</kbd> or <kbd>N</kbd></dd>
+              <dt>Horn</dt><dd><kbd>H</kbd></dd>
+              <dt>Camera</dt><dd><kbd>C</kbd></dd>
+              <dt>Back on the road</dt><dd><kbd>R</kbd></dd>
+              <dt>Pause</dt><dd><kbd>P</kbd> or <kbd>Esc</kbd></dd>
+              <dt>Mute</dt><dd><kbd>M</kbd></dd>
+              <dt>Start / next race</dt><dd><kbd>Enter</kbd></dd>
+            </dl>
+          </div>
+
+          <div class="set-tab hidden" data-tab="pad" role="tabpanel">
+            <div class="pad-status" id="padStatus"></div>
+            <div class="rumble-opt">
+              <span class="rumble-label">Vibration</span>
+              <div class="seg" id="rumbleSeg" role="radiogroup" aria-label="Controller vibration">
+                <button data-v="0" role="radio">Off</button><button data-v="0.5" role="radio">Light</button><button data-v="1" role="radio">Full</button>
+              </div>
+            </div>
+            <dl class="ctl-list pad-list">
+              <dt class="pad-head"></dt><dd class="pad-head">Xbox</dd><dd class="pad-head">PlayStation</dd>
+              <dt>Accelerate</dt><dd><b class="pb sh">RT</b> or <b class="pb xa">A</b></dd><dd><b class="pb sh">R2</b> or <b class="pb ps cross"><svg><use href="#i-ps-cross" /></svg></b></dd>
+              <dt>Brake / reverse</dt><dd><b class="pb sh">LT</b> or <b class="pb xb">B</b></dd><dd><b class="pb sh">L2</b> or <b class="pb ps circle"><svg><use href="#i-ps-circle" /></svg></b></dd>
+              <dt>Steer</dt><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>L</b> or <b class="pb sh"><svg><use href="#i-dpad" /></svg></b></dd><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>L</b> or <b class="pb sh"><svg><use href="#i-dpad" /></svg></b></dd>
+              <dt>Nitro</dt><dd><b class="pb xx">X</b> or <b class="pb sh">RB</b></dd><dd><b class="pb ps square"><svg><use href="#i-ps-square" /></svg></b> or <b class="pb sh">R1</b></dd>
+              <dt>Horn</dt><dd><b class="pb sh">LB</b></dd><dd><b class="pb sh">L1</b></dd>
+              <dt>Camera</dt><dd><b class="pb xy">Y</b></dd><dd><b class="pb ps tri"><svg><use href="#i-ps-tri" /></svg></b></dd>
+              <dt>Back on the road</dt><dd><b class="pb sh">View</b></dd><dd><b class="pb sh">Create</b></dd>
+              <dt>Pause</dt><dd><b class="pb sh">Menu</b></dd><dd><b class="pb sh">Options</b></dd>
+            </dl>
+            <p class="set-note">
+              In the menus: <b class="pb sh"><svg><use href="#i-dpad" /></svg></b> or the stick to move,
+              <b class="pb xa">A</b>/<b class="pb ps cross"><svg><use href="#i-ps-cross" /></svg></b> to choose,
+              <b class="pb xb">B</b>/<b class="pb ps circle"><svg><use href="#i-ps-circle" /></svg></b> to go back,
+              <b class="pb sh">LB</b><b class="pb sh">RB</b> to change auto.
+            </p>
+          </div>
+
+          <div class="set-tab hidden" data-tab="touch" role="tabpanel">
+            <div class="touch-map" aria-hidden="true">
+              <i class="tm-pause"></i>
+              <i class="tm-btn tm-left">◀</i><i class="tm-btn tm-right">▶</i>
+              <i class="tm-btn tm-nitro">N₂O</i><i class="tm-btn tm-brake">BRAKE</i><i class="tm-btn tm-gas">GAS</i>
+            </div>
+            <dl class="ctl-list">
+              <dt>Steer</dt><dd><b class="pb sh">◀</b><b class="pb sh">▶</b> bottom left</dd>
+              <dt>Accelerate</dt><dd><b class="pb sh">GAS</b> bottom right</dd>
+              <dt>Brake / reverse</dt><dd><b class="pb sh">BRAKE</b> beside GAS</dd>
+              <dt>Nitro</dt><dd><b class="pb sh">N₂O</b> above GAS, once it glows</dd>
+              <dt>Pause</dt><dd><b class="pb sh">❚❚</b> top right</dd>
+            </dl>
+            <p class="set-note">Hold your phone sideways to see more of the road.</p>
+          </div>
+        </section>
+
+        <button class="big-btn small" id="setDone" data-pad-back>DONE</button>
       </div>
     </div>
 

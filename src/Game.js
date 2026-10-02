@@ -12,8 +12,9 @@ import { AIDriver, RacingData } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Input } from './core/input.js';
+import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
-import { AudioEngine } from './core/audio.js';
+import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
 import { CG } from './core/crazygames.js';
 import { SLOTS, showAd, ownSite } from './core/ads.js';
 import { conversion } from './core/gtag.js';
@@ -21,6 +22,8 @@ import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { PointsHUD, fmtPts } from './ui/points.js';
 import { GarageUI } from './ui/garage.js';
 import { LobbyUI } from './ui/lobby.js';
+import { SettingsUI } from './ui/settings.js';
+import { PadNav } from './ui/padnav.js';
 import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
@@ -36,6 +39,7 @@ const ICONS = {
   unlock: '<svg viewBox="0 0 24 24"><rect class="fill" x="4.5" y="10.5" width="15" height="10.5" rx="2.4"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.7"/></svg>',
   flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path class="fill" d="M5 4h14l-3 4.5 3 4.5H5z"/></svg>',
   friends: '<svg viewBox="0 0 24 24"><circle class="fill" cx="9" cy="8" r="3.2"/><path class="fill" d="M3 19.5c.4-3.4 2.8-5.4 6-5.4s5.6 2 6 5.4z"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M18 14.4c1.8.7 2.8 2.4 3 5"/></svg>',
+  pad: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4z"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
 const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
@@ -175,7 +179,12 @@ export class Game {
       difficulty: saved.difficulty ?? 'normal',
       time: this.params.get('time') || saved.time || 'sunset',
       weather: this.startRain ? 'rain' : 'clear',
+      musicVol: saved.musicVol ?? VOL_DEFAULT,
+      sfxVol: saved.sfxVol ?? VOL_DEFAULT,
+      rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
     };
+    this.audio.setVolume('music', this.settings.musicVol);
+    this.audio.setVolume('sfx', this.settings.sfxVol);
     this.post.noiseTexture = WORLD_FX.uBrush.value;
     this.world.applyPreset(this.settings.time);
     this.world.setRain(this.settings.weather === 'rain', true);
@@ -207,6 +216,12 @@ export class Game {
     this.chase.aspect = this.camera.aspect;
     this.input = new Input();
     this.input.onAction = (a) => this.onAction(a);
+    this.input.onPadMenu = (cmd) => this._onPadMenu(cmd);
+    this.input.onPadScroll = (amount) => this.padNav.scroll(amount * 1.5);
+    this.input.pads.onChange = (pad, on) => this._padConnected(pad, on);
+    this.padNav = new PadNav();
+    this.haptics = new Haptics(this.input.pads);
+    this.haptics.scale = this.settings.rumble;
     this.hud = new HUD(this.track);
     this.pointsHud = new PointsHUD();
     this.garage = new GarageUI(this.profile, {
@@ -230,6 +245,7 @@ export class Game {
     this.instantRoom = !!this.mp && !this.pendingRoom && CG.isInstantMultiplayer;
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.haptics.stop();
       if (document.hidden && (this.state === 'race' || this.state === 'countdown')) this.togglePause(true);
       this.audio.setHidden(document.hidden);
     });
@@ -323,6 +339,26 @@ export class Game {
       });
     });
     refreshSeg();
+    // settings: the gear on the home screen, and the pause menu
+    this.settingsUI = new SettingsUI({
+      audio: this.audio,
+      pads: this.input.pads,
+      haptics: this.haptics,
+      onVolume: (kind, step) => {
+        s[kind === 'music' ? 'musicVol' : 'sfxVol'] = step;
+        this._saveSettings();
+      },
+      onRumble: (scale) => {
+        s.rumble = scale;
+        this._saveSettings();
+      },
+    });
+    $('settingsBtn').addEventListener('click', () => {
+      this.audio.init();
+      this.audio.click();
+      this.settingsUI.open();
+    });
+    $('pauseSettingsBtn').addEventListener('click', () => this.settingsUI.open());
     $('prevAuto').addEventListener('click', () => this.cycleLivery(-1));
     $('nextAuto').addEventListener('click', () => this.cycleLivery(1));
     $('startBtn').addEventListener('click', () => this.startRace());
@@ -799,6 +835,7 @@ export class Game {
     this._pauseSong();
     if (this.paused) {
       CG.gameplayStop();
+      this.haptics.stop();
       this.audio.silenceEngines();
       this.audio.stopMusic();
     } else {
@@ -813,6 +850,13 @@ export class Game {
       this.audio.init();
       this.audio.setMuted(!this.audio.muted);
       if (this.state === 'race') this.hud.toast(this.audio.muted ? 'SOUND OFF' : 'SOUND ON');
+      this.settingsUI.refresh();
+      return;
+    }
+    // the settings screen sits over everything: Esc / P closes it, and no
+    // other key reaches the game behind it (Enter would start a race)
+    if (this.settingsUI.isOpen) {
+      if (a === 'pause') this.settingsUI.close();
       return;
     }
     if (this.state === 'menu') {
@@ -840,6 +884,7 @@ export class Game {
     if (a === 'horn' && this.player) {
       this.audio.init();
       this.audio.horn(1);
+      if (this.state === 'race' || this.state === 'countdown') this.haptics.pulse(0, 0.3, 110);
       if (this.state === 'race' || this.state === 'countdown') {
         const at = this.player.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
         this.hud.comic('PAA PAA!', at, this.camera, this.width, this.height);
@@ -857,6 +902,57 @@ export class Game {
     } else if (a === 'enter' && this.state === 'finished') {
       this._showResults();
     }
+  }
+
+  /**
+   * A controller working the menus (Input.poll when not driving): the D-pad
+   * moves between buttons, A presses, B goes back, Start opens the settings
+   * (or closes the pause menu), LB / RB change auto or settings tab.
+   */
+  _onPadMenu(cmd) {
+    const nav = this.padNav;
+    const settings = this.settingsUI;
+    switch (cmd) {
+      case 'up':
+      case 'down':
+      case 'left':
+      case 'right':
+        nav.move(cmd);
+        break;
+      case 'select':
+        this.haptics.pulse(0, 0.2, 35); // a light tick under the thumb
+        // no menu on screen: the race is over and waiting for "next"
+        if (!nav.press()) this.onAction('enter');
+        break;
+      case 'back':
+        this.haptics.pulse(0, 0.2, 35);
+        if (settings.isOpen) settings.close();
+        else nav.pressMarked('back');
+        break;
+      case 'start':
+        if (settings.isOpen) settings.close();
+        else if (this.state === 'menu' && $('daily').classList.contains('hidden')) settings.open();
+        else if (this.paused || this.netMenu) this.togglePause(false);
+        else if (this.state === 'finished') this.onAction('enter');
+        break;
+      case 'prev':
+      case 'next':
+        if (settings.isOpen) settings.cycleTab(cmd === 'next' ? 1 : -1);
+        else nav.pressMarked(cmd);
+        break;
+    }
+  }
+
+  /** A controller came or went: say so, and keep the settings screen current. */
+  _padConnected(pad, on) {
+    this.settingsUI?.padStatus();
+    if (!this.booted) return;
+    const name = (pad.id || '').replace(/\s*\(.*$/, '').slice(0, 40) || 'Controller';
+    if (this.state === 'race' || this.state === 'countdown') {
+      this.hud.toast(on ? 'CONTROLLER CONNECTED' : 'CONTROLLER DISCONNECTED');
+      // lost mid-race: stop, rather than drive on with nobody steering
+      if (!on && !this.net) this.togglePause(true);
+    } else this.notify({ icon: 'pad', cls: 'pad', title: on ? 'CONTROLLER READY' : 'CONTROLLER UNPLUGGED', text: on ? name : 'Keyboard and touch still work' });
   }
 
   resize() {
@@ -889,7 +985,11 @@ export class Game {
     const dt = Math.min(raw, 1 / 15);
     this.last = now;
     this._adaptQuality(raw);
+    const driving = (this.state === 'race' || this.state === 'countdown') && !this.paused && !this.netMenu && !this.settingsUI.isOpen;
+    this.input.poll(raw, driving);
+    if (!driving) this.haptics.hold(0, 0);
     if (!this.paused) this.update(dt);
+    this.haptics.update();
     this._autoDetail();
     this.post.params.wet = WORLD_FX.uWet.value;
     this.post.params.lightning = this.world.lightning;
@@ -979,6 +1079,7 @@ export class Game {
         this.lastCount = n;
         this.hud.countdown(String(n));
         this.audio.beep(false);
+        this.haptics.pulse(0, 0.25, 60);
         if (n === 1) race.perfectWindow = true;
       }
       if (input.throttle && !race.perfectWindow) race.jumpedStart = true;
@@ -986,6 +1087,7 @@ export class Game {
         this.state = 'race';
         this.hud.countdown('चलो!', true);
         this.audio.beep(true);
+        this.haptics.pulse(0.45, 0.6, 200);
         for (const v of this.vehicles) {
           v.frozen = false;
           v.lapStart = 0;
@@ -996,6 +1098,7 @@ export class Game {
           p.vz += Math.cos(p.heading) * 6;
           this.hud.toast('PERFECT START!', 'nitro');
           this.audio.nitroBurst();
+          this.haptics.pulse(0.7, 0.9, 300);
           this.rewards.perfectStart();
         }
       }
@@ -1015,7 +1118,10 @@ export class Game {
       p.controls.brake = live ? input.brake : 0;
       p.controls.steer = live ? input.steer : 0;
       p.controls.nitro = live && input.nitro;
-      if (!wasNitro && p.controls.nitro && p.nitro > 0.05 && this.state === 'race') this.audio.nitroBurst();
+      if (!wasNitro && p.controls.nitro && p.nitro > 0.05 && this.state === 'race') {
+        this.audio.nitroBurst();
+        this.haptics.pulse(0.4, 0.55, 150); // the kick, then a buzz while it burns (below)
+      }
     }
     const onHorn = (v) => this._rivalHorn(v);
     for (const ai of this.ai.values()) ai.update(dt, this.vehicles, p, onHorn);
@@ -1083,6 +1189,7 @@ export class Game {
       if (ev.vehicle === p) {
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
+        this.haptics.pulse(0, 0.4, 70);
         this.hud.toast('+ N₂O', 'nitro');
         this.post.params.flashColor.setRGB(1, 1, 1);
         this.post.params.flash = 0.2;
@@ -1090,7 +1197,9 @@ export class Game {
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
     }
 
-    // ---- impacts
+    // ---- impacts (felt through the controller only while we are racing, not
+    // when the autopilot drives us home after the finish)
+    const feel = this.state === 'race' && !this.netMenu;
     for (const h of hits) {
       if (h.imp < 2) continue;
       this.particles.sparks(h.at, Math.min(14, Math.round(h.imp)));
@@ -1098,15 +1207,22 @@ export class Game {
         if (h.imp > 5) this.rewards.scratch();
         this.audio.hit(h.imp);
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
+        // a nudge is a tap, a side-swipe a thump (imp: closing speed, m/s)
+        if (feel) this.haptics.pulse(Math.min(1, h.imp / 12), Math.min(1, 0.2 + h.imp / 9), Math.min(320, 90 + h.imp * 16));
       }
     }
     if (p.wallImpact > 3) {
       if (p.wallImpact > 4.5) this.rewards.scratch();
       this.audio.hit(p.wallImpact * 0.8);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
+      if (feel) this.haptics.pulse(Math.min(1, p.wallImpact / 10), 0.6, Math.min(340, 120 + p.wallImpact * 18));
     }
     const scrape = p.wallTimer > 0 && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
-    this.audio.setScrape(Math.max(scrape, this.crashes.scrapeLevel * 0.45));
+    const grind = Math.max(scrape, this.crashes.scrapeLevel * 0.45);
+    this.audio.setScrape(grind);
+    // held rumble: grinding along a wall (or our own wreck sliding), nitro burning
+    const burning = p.nitroActive ? 1 : 0;
+    if (feel) this.haptics.hold(Math.max(grind * 0.5, burning * 0.15), Math.max(grind * 1.3, burning * 0.32));
     const fr = {};
     for (const v of this.vehicles) {
       if (v.wallTimer > 0 && Math.abs(v.speed) > 6 && Math.random() < 0.7) {

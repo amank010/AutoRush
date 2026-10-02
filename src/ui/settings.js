@@ -1,0 +1,134 @@
+import { VOL_STEPS } from '../core/audio.js';
+
+const $ = (id) => document.getElementById(id);
+const TABS = ['keys', 'pad', 'touch'];
+
+/**
+ * The settings screen (home screen gear, and the pause menu): music and
+ * effects volume, and how to drive with a keyboard, a controller or a
+ * touchscreen. It opens on the tab for whatever the player is using.
+ */
+export class SettingsUI {
+  /**
+   * audio: the AudioEngine. pads: Input's Gamepads. haptics: the rumble.
+   * onVolume(kind, step) / onRumble(scale): a setting changed (to be saved).
+   */
+  constructor({ audio, pads, haptics, onVolume, onRumble }) {
+    this.audio = audio;
+    this.pads = pads;
+    this.haptics = haptics;
+    this.onVolume = onVolume;
+    this.onRumble = onRumble;
+    this.root = $('settings');
+    this.returnFocus = null;
+
+    for (const row of this.root.querySelectorAll('.vol')) {
+      const kind = row.dataset.vol;
+      const bar = row.querySelector('.vol-bar');
+      for (let i = 0; i < VOL_STEPS; i++) {
+        const seg = document.createElement('i');
+        seg.style.setProperty('--k', i); // rises like a volume staircase
+        bar.append(seg);
+      }
+      row.querySelectorAll('.vol-btn').forEach((b) =>
+        b.addEventListener('click', () => this._setVolume(kind, this.audio.volume[kind] + +b.dataset.delta))
+      );
+      // tap or click along the bar to jump to a level
+      bar.addEventListener('pointerdown', (e) => {
+        const r = bar.getBoundingClientRect();
+        this._setVolume(kind, Math.ceil(((e.clientX - r.left) / r.width) * VOL_STEPS));
+      });
+    }
+    this.root.querySelectorAll('.set-tabs button').forEach((b) => b.addEventListener('click', () => this.showTab(b.dataset.tab)));
+    $('rumbleSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.haptics.scale = +b.dataset.v;
+      this.haptics.pulse(0.6, 0.8, 260); // feel the new strength (nothing at Off)
+      this.onRumble?.(this.haptics.scale);
+      this.refresh();
+    });
+    $('setDone').addEventListener('click', () => this.close());
+    // clicking the dimmed backdrop closes it too
+    this.root.addEventListener('pointerdown', (e) => e.target === this.root && this.close());
+  }
+
+  get isOpen() {
+    return !this.root.classList.contains('hidden');
+  }
+
+  open() {
+    this.returnFocus = document.activeElement;
+    this.root.classList.remove('hidden');
+    const touch = document.body.classList.contains('touch');
+    this.showTab(this.pads.count ? 'pad' : touch ? 'touch' : 'keys');
+    this.refresh();
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.root.classList.add('hidden');
+    // back to where the controller (or keyboard) was
+    if (this.returnFocus?.isConnected) this.returnFocus.focus({ preventScroll: true });
+    this.returnFocus = null;
+  }
+
+  showTab(tab) {
+    this.tab = tab;
+    this.root.querySelectorAll('.set-tabs button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.tab === tab);
+      b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+    });
+    this.root.querySelectorAll('.set-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.tab !== tab));
+    if (tab === 'pad') this.padStatus();
+  }
+
+  /** LB / RB: the tab to the left or right. */
+  cycleTab(dir) {
+    this.showTab(TABS[(TABS.indexOf(this.tab) + dir + TABS.length) % TABS.length]);
+  }
+
+  /** Whether a controller is connected, on the Controller tab. */
+  padStatus() {
+    const el = $('padStatus');
+    if (!el) return;
+    const n = this.pads.count;
+    el.classList.toggle('on', n > 0);
+    const name = this.pads.name.replace(/\s*\(.*$/, '') || 'controller';
+    el.textContent = !this.pads.supported
+      ? 'This browser can’t use controllers.'
+      : !n
+        ? 'No controller yet: connect one and press any button.'
+        : this.haptics.supported
+          ? `Connected: ${name} · vibration ready`
+          : `Connected: ${name} · this browser can’t make it vibrate (Chrome and Edge can)`;
+  }
+
+  refresh() {
+    $('rumbleSeg').querySelectorAll('button').forEach((b) => {
+      const on = +b.dataset.v === this.haptics.scale;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    for (const row of this.root.querySelectorAll('.vol')) {
+      const step = this.audio.volume[row.dataset.vol];
+      row.querySelectorAll('.vol-bar i').forEach((seg, i) => seg.classList.toggle('on', i < step));
+      const muted = this.audio.muted;
+      row.querySelector('.vol-num').textContent = muted ? 'MUTED' : `${step * 10}%`;
+      row.classList.toggle('muted', muted);
+      // dimmed, not disabled: a disabled button would drop the controller's focus
+      row.querySelector('[data-delta="-1"]').classList.toggle('dim', step <= 0);
+      row.querySelector('[data-delta="1"]').classList.toggle('dim', step >= VOL_STEPS);
+    }
+  }
+
+  _setVolume(kind, step) {
+    const a = this.audio;
+    a.init();
+    a.setVolume(kind, step);
+    if (a.muted && a.volume[kind] > 0) a.setMuted(false); // turning it up means "I want sound"
+    if (kind === 'sfx') a.click(); // hear the new level
+    this.onVolume?.(kind, a.volume[kind]);
+    this.refresh();
+  }
+}

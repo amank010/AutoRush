@@ -1,6 +1,9 @@
+import { Gamepads, PAD } from './gamepad.js';
+
 /**
- * Keyboard + touch input. Continuous controls are exposed as a state object;
- * one-shot actions (horn, camera, pause…) are delivered via onAction.
+ * Keyboard, touch and controller input. Continuous controls are exposed as a
+ * state object; one-shot actions (horn, camera, pause…) are delivered via
+ * onAction, and a controller working the menus via onPadMenu.
  */
 export class Input {
   constructor() {
@@ -8,7 +11,16 @@ export class Input {
     this.touch = { gas: false, brake: false, nitro: false, left: false, right: false };
     this.actions = [];
     this.onAction = null;
+    this.onPadMenu = null; // ('up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'start' | 'prev' | 'next')
+    this.onPadScroll = null; // (amount): right stick, in screens per second
     this.enabled = true;
+    this.pads = new Gamepads();
+    this.driving = false; // set by poll(): controllers drive rather than work the menus
+    // the controller focus ring only shows while a controller is in use
+    const notPad = () => document.body.classList.remove('pad-nav');
+    window.addEventListener('pointerdown', notPad, true);
+    window.addEventListener('mousemove', notPad, true);
+    window.addEventListener('keydown', notPad, true);
 
     const map = {
       ArrowUp: 'up', KeyW: 'up',
@@ -65,11 +77,44 @@ export class Input {
     if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
   }
 
+  /**
+   * Read the controllers, once a frame. driving: a race is on and not paused,
+   * so controllers steer and their buttons are race actions; otherwise they
+   * work the menus.
+   */
+  poll(dt, driving) {
+    const g = this.pads;
+    g.poll(dt);
+    this.driving = driving;
+    if (!g.count) return;
+    const hit = (b) => g.pressed.has(b);
+    if (driving) {
+      if (hit(PAD.LB) || hit(PAD.L3)) this.onAction?.('horn');
+      if (hit(PAD.Y)) this.onAction?.('camera');
+      if (hit(PAD.VIEW)) this.onAction?.('reset');
+      if (hit(PAD.MENU)) this.onAction?.('pause');
+      return;
+    }
+    const menu = (cmd) => this.onPadMenu?.(cmd);
+    if (g.scroll) this.onPadScroll?.(g.scroll * dt);
+    if (g.nav) menu(g.nav);
+    if (hit(PAD.A)) menu('select');
+    if (hit(PAD.B)) menu('back');
+    if (hit(PAD.MENU)) menu('start');
+    if (hit(PAD.LB)) menu('prev');
+    if (hit(PAD.RB)) menu('next');
+  }
+
+  /** Controller values, only while driving (A in a menu is not the throttle). */
+  get _pad() {
+    return this.driving ? this.pads : IDLE_PAD;
+  }
+
   get throttle() {
-    return this.keys.has('up') || this.touch.gas ? 1 : 0;
+    return Math.max(this.keys.has('up') || this.touch.gas ? 1 : 0, this._pad.throttle);
   }
   get brake() {
-    return this.keys.has('down') || this.touch.brake ? 1 : 0;
+    return Math.max(this.keys.has('down') || this.touch.brake ? 1 : 0, this._pad.brake);
   }
   get left() {
     return this.keys.has('left') || this.touch.left;
@@ -78,10 +123,13 @@ export class Input {
     return this.keys.has('right') || this.touch.right;
   }
   get nitro() {
-    return this.keys.has('nitro') || this.touch.nitro;
+    const pad = this._pad.held;
+    return this.keys.has('nitro') || this.touch.nitro || pad.has(PAD.X) || pad.has(PAD.RB);
   }
-  /** Raw steering target: -1 (left) .. +1 (right). */
+  /** Steering target: -1 (left) .. +1 (right); a controller's stick is analogue. */
   get steer() {
-    return (this.right ? 1 : 0) - (this.left ? 1 : 0);
+    return (this.right ? 1 : 0) - (this.left ? 1 : 0) || this._pad.steer;
   }
 }
+
+const IDLE_PAD = { throttle: 0, brake: 0, steer: 0, held: new Set() };

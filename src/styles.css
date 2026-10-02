@@ -445,25 +445,6 @@ body.racing .notify {
   letter-spacing: 0.04em;
   opacity: 0.92;
 }
-.controls-card {
-  pointer-events: auto;
-  position: absolute;
-  right: 22px;
-  bottom: 22px;
-  background: var(--panel);
-  border: 2px solid rgba(255, 244, 232, 0.55);
-  border-radius: 14px;
-  padding: 12px 16px 8px;
-  display: grid;
-  gap: 5px;
-  font-size: 19px;
-  letter-spacing: 0.04em;
-}
-.ctl {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 kbd {
   display: inline-block;
   min-width: 30px;
@@ -912,9 +893,6 @@ body.touch .steer-zone {
   .logo-main {
     font-size: 110px;
   }
-  .controls-card {
-    display: none;
-  }
   .ri-pos {
     font-size: 56px;
   }
@@ -1093,10 +1071,6 @@ body.cine #notify {
   }
 }
 
-/* touch screens never need the keyboard help */
-body.touch .controls-card {
-  display: none;
-}
 
 /* phones held sideways (and other very short screens): a compact garage that
    fits without scrolling, with START always in view */
@@ -2917,9 +2891,6 @@ body.touch .hud-btn.nitro::before {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .controls-card {
-    display: none;
   }
   .wallet-bar {
     top: calc(calc(10 * var(--u)) + env(safe-area-inset-top));
@@ -4947,4 +4918,488 @@ body.touch .hud-btn.nitro .nitro-icon sub {
     right: calc(var(--tedge-x) + var(--tb) * 2.1 + var(--tgap) * 2 + env(safe-area-inset-right));
     bottom: calc(var(--tedge-y) + env(safe-area-inset-bottom));
   }
+}
+
+/* ------------------------------------------------------------- settings */
+/* the gear at the end of the home screen's wallet chips: as wide as a chip is
+   tall (in em, so it follows the chips' font size on every screen) */
+.chip.set-btn {
+  align-self: stretch;
+  width: 1.64em;
+  justify-content: center;
+  padding: 0;
+  color: var(--cream);
+  cursor: pointer;
+}
+.chip.set-btn svg {
+  width: 1.05em;
+  height: 1.05em;
+  margin: 0;
+  transition: transform 0.3s ease;
+}
+.chip.set-btn:hover svg,
+.chip.set-btn:focus-visible svg {
+  transform: rotate(60deg);
+}
+#pauseSettingsBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+#pauseSettingsBtn svg {
+  width: 1em;
+  height: 1em;
+  margin-top: -0.2em;
+}
+
+#settings {
+  z-index: 30;
+  background: rgba(15, 8, 30, 0.62);
+  backdrop-filter: blur(3px);
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.panel.set-panel {
+  width: min(980px, 100%);
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y; /* the body blocks touch scrolling for the game */
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-areas: 'title title' 'sound controls' 'done controls';
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+  gap: 14px 30px;
+  padding: 22px 28px 26px;
+  animation: popIn 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.set-panel h2 {
+  grid-area: title;
+  font-size: 56px;
+}
+.set-sound {
+  grid-area: sound;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.set-controls {
+  grid-area: controls;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+#setDone {
+  grid-area: done;
+  align-self: end;
+  justify-self: stretch;
+}
+.set-head {
+  font: 600 20px/1 var(--hud);
+  letter-spacing: 0.22em;
+  color: var(--yellow);
+}
+.set-note {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  opacity: 0.8;
+}
+
+/* volume: − [▁▂▃▄▅▆▇█] + 80% */
+.vol {
+  display: grid;
+  grid-template-columns: 6.6em auto minmax(0, 1fr) auto 3.6em;
+  align-items: center;
+  gap: 8px;
+}
+.vol-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 600 22px/1 var(--hud);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.vol-label svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -4px;
+  color: var(--yellow);
+}
+.vol-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--cream);
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--cream);
+  font: 600 30px/1 var(--hud);
+  padding: 4px 0 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--ink);
+  transition: transform 0.08s ease;
+}
+.vol-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.vol-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.vol-btn.dim {
+  opacity: 0.4;
+}
+.vol-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+}
+.vol-bar i {
+  flex: 1;
+  height: calc(28% + var(--k) * 8%);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.vol-bar i.on {
+  background: linear-gradient(180deg, var(--yellow), var(--orange));
+}
+.vol.muted .vol-bar i.on {
+  background: rgba(255, 255, 255, 0.35);
+}
+.vol-num {
+  font: 600 22px/1 var(--hud);
+  letter-spacing: 0.04em;
+  text-align: right;
+}
+.vol.muted .vol-num {
+  color: var(--pink);
+}
+
+/* controls: tabs, then two- or three-column lists */
+.set-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 4px 5px;
+}
+.set-tabs svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -4px;
+}
+.ctl-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: 0.03em;
+}
+.ctl-list dt {
+  opacity: 0.85;
+}
+.ctl-list dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.ctl-list kbd {
+  min-width: 27px;
+  font-size: 17px;
+  padding: 4px 6px 1px;
+}
+.pad-list {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+}
+.ctl-list + .set-note {
+  margin-top: 4px;
+}
+.pad-head {
+  padding-top: 2px;
+  font: 600 15px/1 var(--hud);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--yellow);
+}
+.pad-status {
+  font-size: 18px;
+  padding: 7px 10px 4px;
+  border-radius: 10px;
+  border: 2px dashed rgba(255, 244, 232, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+}
+.pad-status.on {
+  border-style: solid;
+  border-color: var(--green);
+  color: var(--green);
+}
+.rumble-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.rumble-label {
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  opacity: 0.9;
+}
+.rumble-opt .seg {
+  max-width: 300px;
+}
+.rumble-opt .seg button {
+  padding: 7px 4px 3px;
+  font-size: 19px;
+}
+
+/* controller buttons, in each brand's colours */
+.pb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 28px;
+  height: 28px;
+  padding: 3px 0 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 244, 232, 0.75);
+  background: #2b2147;
+  color: #fff;
+  font: 700 17px/1 var(--hud);
+  vertical-align: middle;
+}
+.pb svg {
+  width: 17px;
+  height: 17px;
+  margin-top: -3px;
+}
+.pb.sh {
+  border-radius: 8px;
+  padding: 3px 7px 0;
+  background: rgba(255, 255, 255, 0.1);
+}
+.pb.xa {
+  background: #3fa64a;
+}
+.pb.xb {
+  background: #d9423b;
+}
+.pb.xx {
+  background: #2f7de1;
+}
+.pb.xy {
+  background: #e8b52c;
+  color: var(--ink);
+}
+.pb.ps {
+  padding: 0;
+  background: #17122a;
+}
+.pb.ps svg {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+}
+.pb.cross {
+  color: #8fb5ff;
+}
+.pb.circle {
+  color: #ff7a7a;
+}
+.pb.square {
+  color: #ff9ad5;
+}
+.pb.tri {
+  color: #5ee0b8;
+}
+.set-note .pb {
+  margin: 0 1px;
+}
+
+/* touch: where the buttons sit on a phone held sideways */
+.touch-map {
+  position: relative;
+  width: min(100%, 360px);
+  aspect-ratio: 2.1;
+  margin: 0 auto 4px;
+  border: 3px solid var(--cream);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 138, 61, 0.22), rgba(27, 18, 51, 0.7));
+  box-shadow: 4px 4px 0 rgba(255, 79, 139, 0.45);
+}
+.touch-map i {
+  position: absolute;
+  font-style: normal;
+}
+.tm-btn {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid var(--cream);
+  background: rgba(255, 255, 255, 0.16);
+  font: 700 13px/1 var(--hud);
+  letter-spacing: 0.04em;
+  padding-top: 2px;
+}
+.tm-left {
+  left: 5%;
+  bottom: 9%;
+  width: 15%;
+}
+.tm-right {
+  left: 22%;
+  bottom: 9%;
+  width: 15%;
+}
+.tm-gas {
+  right: 4%;
+  bottom: 8%;
+  width: 18%;
+  background: var(--grad);
+}
+.tm-brake {
+  right: 24%;
+  bottom: 8%;
+  width: 14%;
+  font-size: 11px;
+}
+.tm-nitro {
+  right: 6%;
+  bottom: 52%;
+  width: 14%;
+  background: linear-gradient(180deg, #46e8ff, #1b6fff);
+}
+.tm-pause {
+  right: 5%;
+  top: 10%;
+  width: 3.4%;
+  height: 13%;
+  border-left: 3px solid var(--cream);
+  border-right: 3px solid var(--cream);
+}
+
+/* one column on narrow screens (DONE last, after the controls) */
+@media (max-width: 760px) {
+  .panel.set-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'title' 'sound' 'controls' 'done';
+    grid-template-rows: none;
+    gap: 14px;
+    padding: 18px 16px 20px;
+  }
+  .set-panel h2 {
+    font-size: 44px;
+  }
+  .ctl-list {
+    font-size: 18px;
+    gap: 6px 10px;
+  }
+}
+@media (max-width: 400px) {
+  .vol {
+    grid-template-columns: 4.6em auto minmax(0, 1fr) auto 3.2em;
+    gap: 6px;
+  }
+  .vol-label {
+    font-size: 19px;
+  }
+  .vol-label svg {
+    display: none;
+  }
+  .set-tabs button {
+    font-size: 17px;
+  }
+  .set-tabs svg {
+    display: none;
+  }
+}
+/* phones held sideways: everything tighter, so it nearly fits without scrolling */
+@media (max-height: 520px) {
+  .panel.set-panel {
+    gap: 8px 22px;
+    padding: 12px 18px 14px;
+    border-width: 3px;
+  }
+  .set-panel h2 {
+    font-size: 34px;
+    -webkit-text-stroke-width: 2px;
+    text-shadow: 3px 3px 0 var(--pink);
+  }
+  .set-sound,
+  .set-controls {
+    gap: 7px;
+  }
+  .set-head {
+    font-size: 16px;
+  }
+  .pad-status {
+    font-size: 15px;
+    padding: 4px 8px 2px;
+  }
+  .vol-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 26px;
+  }
+  .vol-label,
+  .vol-num {
+    font-size: 19px;
+  }
+  .set-note {
+    font-size: 15px;
+  }
+  .ctl-list {
+    font-size: 16px;
+    gap: 3px 12px;
+  }
+  .ctl-list kbd {
+    font-size: 15px;
+    padding: 3px 5px 0;
+  }
+  .pb {
+    min-width: 24px;
+    height: 24px;
+    font-size: 15px;
+  }
+  .set-tabs button {
+    font-size: 17px;
+    padding: 7px 4px 3px;
+  }
+  .touch-map {
+    width: min(100%, 250px);
+  }
+  #setDone {
+    font-size: 26px;
+    padding: 9px 16px 6px;
+  }
+}
+
+/* -------------------------------------------------- controller focus ring */
+/* shown only while a controller is driving the menus (padnav.js) */
+body.pad-nav :is(button, a):focus {
+  outline: 4px solid var(--yellow);
+  outline-offset: 3px;
+}
+body.pad-nav .seg button:focus {
+  outline-offset: -5px; /* the segmented bar clips anything outside it */
+}
+body.pad-nav .big-btn:focus {
+  transform: translateY(-2px) scale(1.02);
 }

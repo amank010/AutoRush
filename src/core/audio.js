@@ -5,6 +5,12 @@ const MASTER = 0.8;
 const MUSIC_RACE = 1.0;
 const MUSIC_MENU = 0.42;
 
+/** The settings' volume steps run 0..VOL_STEPS; VOL_DEFAULT is the mix as designed. */
+export const VOL_STEPS = 10;
+export const VOL_DEFAULT = 8;
+/** Square law: each step sounds about as big as the last. 10 is ~+4 dB, 1 is -36 dB. */
+const volGain = (step) => (step / VOL_DEFAULT) ** 2;
+
 /**
  * Procedural audio: auto-rickshaw engines, horn, nitro, impacts, UI sounds and
  * city ambience are all synthesised (no sample files). Only the music is
@@ -25,6 +31,7 @@ export class AudioEngine {
     this.ready = false;
     this.onUnlock = null; // called once when sound is actually running
     this.onSong = null; // a new song started by itself (the last one ended)
+    this.volume = { music: VOL_DEFAULT, sfx: VOL_DEFAULT }; // settings steps
     try {
       this.muted = localStorage.getItem('autorush.muted') === '1';
     } catch {
@@ -114,15 +121,24 @@ export class AudioEngine {
     this.duck.frequency.value = ctx.sampleRate / 2;
     this.duck.Q.value = 0;
     this.world.connect(this.duck).connect(this.master);
+    // the player's volume settings: music, and everything else
+    this.musicVol = ctx.createGain();
+    this.musicVol.connect(this.world);
+    this.fxVol = ctx.createGain();
+    this.fxVol.connect(this.world);
+    this.cineVol = ctx.createGain();
+    this.cineVol.connect(this.master);
     this.cine = ctx.createGain();
     this.cine.gain.value = 0.9;
-    this.cine.connect(this.master);
+    this.cine.connect(this.cineVol);
     this.warp = 1; // engine pitch in slow motion
     this.sfx = this._bus(0.9);
     this.engines = this._bus(0.55);
-    this.music = this._bus(0); // faded up by startMusic
+    this.music = this._bus(0, this.musicVol); // faded up by startMusic
     this.jukebox.out.connect(this.music);
     this.ambient = this._bus(0.35);
+    for (const g of [this.musicVol, this.fxVol, this.cineVol]) g.gain.value = 0;
+    this._applyVolume();
 
     // white noise for short percussive bursts, pink / brown for the
     // continuous beds (white noise loops read as hiss)
@@ -174,10 +190,10 @@ export class AudioEngine {
     this.ready = true;
   }
 
-  _bus(v) {
+  _bus(v, out = this.fxVol) {
     const g = this.ctx.createGain();
     g.gain.value = v;
-    g.connect(this.world);
+    g.connect(out);
     return g;
   }
 
@@ -205,6 +221,21 @@ export class AudioEngine {
     src.connect(f).connect(g).connect(bus);
     src.start();
     return { src, filter: f, gain: g };
+  }
+
+  /** kind: 'music' | 'sfx'; step: 0..VOL_STEPS. Turning a volume up unmutes. */
+  setVolume(kind, step) {
+    this.volume[kind] = Math.max(0, Math.min(VOL_STEPS, Math.round(step)));
+    if (this.muted && step > 0) this.setMuted(false);
+    this._applyVolume();
+  }
+
+  _applyVolume() {
+    if (!this.musicVol) return;
+    const t = this.ctx.currentTime;
+    this.musicVol.gain.setTargetAtTime(volGain(this.volume.music), t, 0.03);
+    this.fxVol.gain.setTargetAtTime(volGain(this.volume.sfx), t, 0.03);
+    this.cineVol.gain.setTargetAtTime(volGain(this.volume.sfx), t, 0.03);
   }
 
   setMuted(m) {
