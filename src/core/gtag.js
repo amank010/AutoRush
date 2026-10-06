@@ -1,16 +1,17 @@
 /**
- * The Google tag (gtag.js) for Google Ads — AW-18482582946.
+ * Events for the Google tag: Google Analytics (G-RT7XD3ME29) everywhere the
+ * tag runs, and Google Ads conversions (AW-18482582946) on autorush.autos.
  *
- * This is the *advertising* side: it tells Google Ads whether the people who
- * clicked one of our ads went on to actually play, so the campaign can bid
- * for more of them. Nothing to do with AdSense (core/ads.js), which is the
- * money coming the other way; the two tags are unrelated and coexist fine.
+ * The Ads side tells Google Ads whether the people who clicked one of our ads
+ * went on to actually play, so the campaign can bid for more of them. Nothing
+ * to do with AdSense (core/ads.js), which is the money coming the other way.
  *
  * The tag itself sits in the <head> of index.html and of every written page,
  * where Google's own checks can see it; this module only reports events to
- * it. scripts/build-portal.mjs cuts the tag out of the CrazyGames and itch
- * builds, and __ADS__ compiles this file away with it — those platforms
- * measure their own traffic, and we are not there to advertise.
+ * it. scripts/build-portal.mjs cuts the tag down to Analytics alone for the
+ * CrazyGames and itch builds, and __ADS__ compiles the Ads conversions away
+ * there: we are not there to advertise, but we do want to see how portal
+ * players race (GA4: filter by hostname to tell the platforms apart).
  */
 
 /* global __ADS__ */ // replaced with a literal at build time (vite.config.js)
@@ -42,24 +43,25 @@ function gtag() {
   (window.dataLayer = window.dataLayer || []).push(arguments);
 }
 
-/** True once the tag in index.html has run — i.e. on autorush.autos. */
+/** True once the tag in <head> has run, anywhere but a local dev server. */
 function live() {
-  return ownSite() && Array.isArray(window.dataLayer);
+  return Array.isArray(window.dataLayer) && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
 }
 
-/** An ordinary event, for the Google Ads reports. */
+/** An ordinary event, for the Analytics (and, on our site, Google Ads) reports. */
 export function track(name, params) {
-  if (!__ADS__ || !live()) return;
+  if (!live()) return;
   gtag('event', name, params);
 }
 
 /**
- * Report one of CONVERSIONS. Without a label it goes out as a plain event —
- * still visible in the reports, just not counted as a conversion.
+ * Report one of CONVERSIONS: an Analytics event everywhere, and on our own
+ * site a Google Ads conversion too. Without a label it is only the plain
+ * event — still in the reports, just not counted as a conversion.
  */
 export function conversion(key, params) {
-  if (!__ADS__ || !live()) return;
+  if (!live()) return;
   const { event, label } = CONVERSIONS[key];
   track(event, params);
-  if (label) gtag('event', 'conversion', { send_to: `${AW_ID}/${label}`, ...params });
+  if (__ADS__ && label && ownSite()) gtag('event', 'conversion', { send_to: `${AW_ID}/${label}`, ...params });
 }

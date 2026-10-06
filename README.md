@@ -25,8 +25,10 @@ Safari or Firefox with WebGL2.
 
 `npm run build:portal` builds the zip for CrazyGames and itch.io instead. It
 is the same game with everything that belongs only to autorush.autos taken
-out — the AdSense code, `ads.txt`, and the written pages linked from the menu
-— because those portals run their own advertising and forbid anyone else's.
+out — the AdSense code, the Google Ads tag, `ads.txt`, and the written pages
+linked from the menu — because those portals run their own advertising and
+forbid anyone else's. Google Analytics stays, so GA4 shows portal plays and
+race events too (filter by hostname to separate them from the site).
 Use it, not `npm run build`, for a portal submission.
 
 For multiplayer, also run the race server (Python 3.11+, see

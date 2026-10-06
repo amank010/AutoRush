@@ -8,6 +8,10 @@
  * domain — but the files would still sit in the zip, and a portal reviewer
  * who greps a submission for `googlesyndication` should find nothing.
  *
+ * The Google tag stays, but as Google Analytics alone: the Google Ads
+ * destination goes (portal players are not our ad traffic), so GA4 reports
+ * portal plays next to the site's — filter by hostname to tell them apart.
+ *
  * privacy.html stays: the multiplayer lobby links to it on every platform.
  * Its site nav goes, since the pages it points at are gone.
  *
@@ -46,22 +50,54 @@ const SITE_NAV = /\s*<nav class="site"[\s\S]*?<\/nav>|\s*<nav aria-label="Footer
 const AD_SLOT = /\s*<aside class="ad-slot[\s\S]*?<\/aside>/g;
 const PAGE_JS = /\s*<script src="page\.js"><\/script>/g;
 const GOOGLE_TAG = /\s*<!-- google-tag:start[\s\S]*?google-tag:end -->/g;
+const GA_ID = 'G-RT7XD3ME29';
+
+/**
+ * The site's Google tag cut down to Analytics: the same Consent Mode defaults
+ * (copied from the original block, so the region list stays in one place),
+ * no Google Ads config, and gtag.js loaded for the Analytics ID.
+ */
+function analyticsOnly(html) {
+  const block = html.match(GOOGLE_TAG)?.[0];
+  if (!block) return html;
+  const consent = block.match(/gtag\('consent', 'default', \{[\s\S]*?\}\);/)?.[0];
+  if (!consent) throw new Error('no consent defaults in the Google tag');
+  const tag = `
+    <!-- google-tag:start — Google Analytics only (portal build: no Google Ads).
+         Consent Mode defaults come first, as it requires. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      ${consent}
+      gtag('js', new Date());
+      gtag('config', '${GA_ID}');
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
+    <!-- google-tag:end -->`;
+  return html.replace(GOOGLE_TAG, tag);
+}
 
 function strip(file, extra = []) {
   const path = join(out, file);
   if (!existsSync(path)) return;
-  let html = readFileSync(path, 'utf8');
+  let html = analyticsOnly(readFileSync(path, 'utf8'));
   for (const re of [ADSENSE_SCRIPT, ADSENSE_META, ...extra]) html = html.replace(re, '');
   writeFileSync(path, html);
 }
 
-strip('index.html', [AD_SLOT, GOOGLE_TAG]);
-strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS, GOOGLE_TAG]);
+strip('index.html', [AD_SLOT]);
+strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
-// Belt and braces: nothing in the shipped build may mention the ad network.
+// Belt and braces: nothing in the shipped build may mention an ad network,
+// and Analytics must have survived.
 const shipped = globSync(join(out, '**/*.{html,js,css}')).map((f) => readFileSync(f, 'utf8')).join('');
-if (/googlesyndication|adsbygoogle|pub-9020731041350452|googletagmanager|AW-18482582946|G-RT7XD3ME29/.test(shipped)) {
+if (/googlesyndication|adsbygoogle|pub-9020731041350452|AW-18482582946/.test(shipped)) {
   throw new Error('ad code still in the portal build');
 }
+if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
+  throw new Error('Google Analytics missing from the portal build');
+}
 
-console.log(`\nPortal build in ${out}/ — no ad code, no site-only pages.`);
+console.log(`\nPortal build in ${out}/ — Google Analytics only, no ad code, no site-only pages.`);
