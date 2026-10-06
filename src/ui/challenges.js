@@ -1,0 +1,73 @@
+import { fmtPts } from './points.js';
+
+const TIER = ['easy', 'medium', 'hard'];
+
+/**
+ * Daily challenge rows (Challenges.rows()) as list items: a tick or the
+ * tier's target, the text, progress and reward, and a progress bar.
+ * fresh: indexes completed by the race just finished (they flash).
+ * The texts come from the challenge pool, never from a player.
+ */
+export function chalRows(rows, { fresh = [], bars = true } = {}) {
+  return rows
+    .map(
+      (c, i) =>
+        `<li class="chal-row ${TIER[c.tier]}${c.done ? ' done' : ''}${fresh.includes(i) ? ' fresh' : ''}" style="--p:${(c.progress / c.goal).toFixed(3)};--i:${i}">` +
+        `<span class="chal-ic"><svg><use href="#i-${c.done ? 'check' : 'target'}"/></svg></span>` +
+        `<span class="chal-text">${c.text}</span>` +
+        (bars ? `<span class="chal-prog">${c.progress}/${c.goal}</span>` : '') +
+        `<span class="chal-pts"><svg class="coin"><use href="#i-coin"/></svg>${fmtPts(c.reward)}</span>` +
+        (bars ? '<span class="chal-bar"><i></i></span>' : '') +
+        '</li>'
+    )
+    .join('');
+}
+
+/** Three pips, one per challenge, filled when done. */
+export function chalDots(rows) {
+  return rows.map((c) => `<i class="${c.done ? 'on' : ''}"></i>`).join('');
+}
+
+/**
+ * "What the points are for": the next auto to unlock (or upgrade to buy),
+ * the balance against its price, and a bar. update() moves the balance on
+ * its own, so the results screen can count it up.
+ */
+export class GoalBar {
+  constructor(el) {
+    this.el = el;
+    el.innerHTML =
+      '<div class="goal-top"><span class="goal-kicker"></span><span class="goal-name"></span>' +
+      '<span class="goal-num"><svg class="coin"><use href="#i-coin"/></svg><b></b><small></small></span></div>' +
+      '<div class="goal-bar"><i></i></div>';
+    this.kicker = el.querySelector('.goal-kicker');
+    this.name = el.querySelector('.goal-name');
+    this.bal = el.querySelector('.goal-num b');
+    this.cost = el.querySelector('.goal-num small');
+    this.fill = el.querySelector('.goal-bar i');
+    this.goal = null;
+  }
+
+  /** goal: Profile.nextGoal() (null once everything is bought). */
+  set(goal, balance) {
+    this.goal = goal;
+    this.el.classList.toggle('none', !goal);
+    this.name.textContent = goal ? goal.name : '';
+    this.cost.textContent = goal ? ` / ${fmtPts(goal.cost)}` : '';
+    this.update(balance);
+  }
+
+  update(balance) {
+    const g = this.goal;
+    this.bal.textContent = fmtPts(balance);
+    if (!g) {
+      this.kicker.textContent = 'BALANCE';
+      return;
+    }
+    const ready = balance >= g.cost;
+    this.fill.style.width = `${(Math.min(1, balance / g.cost) * 100).toFixed(1)}%`;
+    this.el.classList.toggle('ready', ready);
+    const auto = g.kind === 'auto';
+    this.kicker.textContent = ready ? (auto ? 'READY TO UNLOCK' : 'UPGRADE READY') : auto ? 'NEXT AUTO' : 'NEXT UPGRADE';
+  }
+}

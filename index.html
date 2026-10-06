@@ -142,6 +142,17 @@
         <circle cx="16.6" cy="7.2" r="2.8" fill="currentColor" opacity="0.7" />
         <path d="M15.2 12.6c.5-.1 1-.2 1.5-.2 2.8 0 4.8 1.9 5.1 5h-4.4a7.6 7.6 0 0 0-2.2-4.8z" fill="currentColor" opacity="0.7" />
       </symbol>
+      <symbol id="i-target" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.8" fill="none" stroke="currentColor" stroke-width="2.4" />
+        <circle cx="12" cy="12" r="4.4" fill="none" stroke="currentColor" stroke-width="2.4" />
+        <circle cx="12" cy="12" r="1.6" fill="currentColor" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path d="M8 5.2v13.6a1 1 0 0 0 1.5.9l10.6-6.8a1 1 0 0 0 0-1.7L9.5 4.3a1 1 0 0 0-1.5.9z" fill="currentColor" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="M4.6 12.8 9.6 17.6 19.6 6.6" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
       <symbol id="i-up" viewBox="0 0 24 24">
         <path d="M12 4 4.5 12h4.8v8h5.4v-8h4.8z" fill="currentColor" />
       </symbol>
@@ -288,7 +299,7 @@
         </div>
 
         <div class="go-row">
-          <button class="big-btn" id="startBtn">START RACE <span class="hi">चलो!</span></button>
+          <button class="big-btn" id="startBtn"><span id="startLabel">START RACE</span> <span class="hi">चलो!</span></button>
           <button class="big-btn unlock hidden" id="unlockBtn">UNLOCK <svg class="coin"><use href="#i-coin" /></svg><span id="unlockPrice">0</span></button>
           <button class="btn mp-btn hidden" id="mpBtn"><svg><use href="#i-friends" /></svg><span><span class="long">PLAY WITH </span>FRIENDS</span></button>
         </div>
@@ -306,8 +317,18 @@
         </nav>
       </div>
 
+      <!-- Today's challenges and what the points are heading for (on phones:
+           the target chip in the wallet opens the same thing as a pop-up) -->
+      <div class="chal-card" id="chalCard">
+        <div class="chal-head"><svg><use href="#i-target" /></svg><span>DAILY CHALLENGES</span><span class="chal-reset" id="chalReset"></span></div>
+        <ul class="chal-list" id="chalList"></ul>
+        <div class="chal-sweep" id="chalSweep"></div>
+        <div class="goal" id="menuGoal"></div>
+      </div>
+
       <!-- Points wallet and streaks -->
       <div class="wallet-bar">
+        <button class="chip chal-chip" id="chalChip" title="Daily challenges" aria-label="Daily challenges"><svg><use href="#i-target" /></svg><span id="chalChipN">0/3</span><i class="dot"></i></button>
         <div class="chip pts" title="Rush points"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
         <div class="chip streak" title="Win 3 races in a row for a bonus"><svg><use href="#i-trophy" /></svg><span id="walletStreak">0/3</span></div>
         <div class="chip daily" title="Daily streak"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
@@ -466,12 +487,21 @@
           <div class="rewards">
             <div class="rw-title">REWARDS</div>
             <ul class="rw-list" id="rwList"></ul>
-            <div class="rw-total"><span>TOTAL</span><span class="rw-num"><svg class="coin"><use href="#i-coin" /></svg><b id="rwTotal">0</b></span></div>
+            <div class="rw-total">
+              <span>TOTAL</span>
+              <!-- on CrazyGames: watch a rewarded ad to double the race's points -->
+              <button class="rw-double hidden" id="rwDouble" title="Watch an ad to double this race's points"><svg><use href="#i-play" /></svg><span id="rwDoubleText">×2</span><small>AD</small></button>
+              <span class="rw-num"><svg class="coin"><use href="#i-coin" /></svg><b id="rwTotal">0</b></span>
+            </div>
             <div class="rw-foot">
               <span id="rwMult"></span>
               <span class="rw-streak" id="rwStreak"></span>
             </div>
-            <div class="rw-balance">BALANCE <svg class="coin"><use href="#i-coin" /></svg><b id="rwBalance">0</b></div>
+            <div class="rw-balance goal" id="rwGoal"></div>
+          </div>
+          <div class="rw-chal" id="rwChal">
+            <div class="chal-head"><svg><use href="#i-target" /></svg><span>DAILY CHALLENGES</span><span class="chal-dots" id="rwChalDots"></span><span class="chal-reset" id="rwChalReset"></span></div>
+            <ul class="chal-list" id="rwChalList"></ul>
           </div>
         </div>
         <div class="row sp-only">
@@ -531,7 +561,23 @@
         <h2 id="dailyTitle">DAILY BONUS</h2>
         <div class="result-sub" id="dailySub">Play every day — the bonus grows!</div>
         <div class="daily-days" id="dailyDays"></div>
+        <div class="daily-chal">
+          <div class="chal-head"><svg><use href="#i-target" /></svg><span>TODAY’S CHALLENGES</span></div>
+          <ul class="chal-list" id="dailyChalList"></ul>
+        </div>
         <button class="big-btn" id="dailyClaim">CLAIM <svg class="coin"><use href="#i-coin" /></svg><span id="dailyAmt">100</span></button>
+      </div>
+    </div>
+
+    <!-- Daily challenges on phones (the target chip in the wallet) -->
+    <div id="chalPop" class="screen hidden" role="dialog" aria-labelledby="chalPopTitle">
+      <div class="panel chal-panel">
+        <h2 id="chalPopTitle">CHALLENGES</h2>
+        <div class="result-sub" id="chalPopSub"></div>
+        <ul class="chal-list" id="chalPopList"></ul>
+        <div class="chal-sweep" id="chalPopSweep"></div>
+        <div class="goal" id="popGoal"></div>
+        <button class="big-btn small" id="chalPopClose" data-pad-back>GOT IT</button>
       </div>
     </div>
 

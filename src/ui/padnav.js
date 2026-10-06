@@ -12,6 +12,7 @@ const LAYERS = [
   ['settings', ['setDone']],
   ['upPop', ['upPopGo']],
   ['daily', ['dailyClaim']],
+  ['chalPop', ['chalPopClose']],
   ['pause', ['resumeBtn']],
   ['results', ['againBtn', 'mpRoomBtn']],
   ['garage', ['garRace', 'garBack']],

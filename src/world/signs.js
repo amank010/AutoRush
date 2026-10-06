@@ -9,10 +9,15 @@ const SERIF = 'Georgia, "Times New Roman", serif';
 /**
  * All signage text lives in one canvas atlas so that every sign in the city
  * shares a single texture (a handful of draw calls instead of hundreds).
+ *
+ * Signs are laid out in `width`-wide logical pixels and drawn at `scale`:
+ * phones get a half-size canvas (a full one is ~4096×5120 — over iOS
+ * Safari's 16.7-megapixel canvas limit, and ~190 MB of canvas and GPU memory).
  */
 export class SignAtlas {
-  constructor(width = 4096) {
+  constructor(width = 4096, { scale = 1 } = {}) {
     this.width = width;
+    this.scale = scale;
     this.requests = [];
     this.items = new Map();
   }
@@ -40,8 +45,11 @@ export class SignAtlas {
       rowH = Math.max(rowH, r.h);
     }
     const H = Math.ceil((y + rowH + pad) / 256) * 256;
-    const canvas = makeCanvas(this.width, H);
+    const s = this.scale;
+    const canvas = makeCanvas(Math.round(this.width * s), Math.round(H * s));
     const ctx = canvas.getContext('2d');
+    ctx.scale(s, s);
+    const inset = 0.5 / s; // half a texel, so neighbours don't bleed in
     for (const r of reqs) {
       ctx.save();
       ctx.beginPath();
@@ -50,11 +58,10 @@ export class SignAtlas {
       ctx.translate(r.x, r.y);
       r.draw(ctx, r.w, r.h);
       ctx.restore();
-      // half-texel inset avoids bleeding between neighbours
-      const u0 = (r.x + 0.5) / this.width;
-      const u1 = (r.x + r.w - 0.5) / this.width;
-      const v1 = 1 - (r.y + 0.5) / H;
-      const v0 = 1 - (r.y + r.h - 0.5) / H;
+      const u0 = (r.x + inset) / this.width;
+      const u1 = (r.x + r.w - inset) / this.width;
+      const v1 = 1 - (r.y + inset) / H;
+      const v0 = 1 - (r.y + r.h - inset) / H;
       this.items.set(r.key, { uv: [u0, v0, u1, v1], w: r.w, h: r.h, aspect: r.w / r.h });
     }
     this.canvas = canvas;

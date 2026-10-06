@@ -28,13 +28,15 @@ const COMBO_WORDS = ['OVERTAKE', 'DOUBLE OVERTAKE', 'TRIPLE OVERTAKE'];
  * finished, so restarting a race to farm the start-line overtakes pays nothing.
  */
 export class RaceRewards {
-  constructor({ laps, difficulty, onReward }) {
+  constructor({ laps, difficulty, onReward, onStat }) {
     this.laps = laps;
     this.mult = DIFFICULTY_MULT[difficulty] ?? 1;
     this.difficulty = difficulty;
     this.onReward = onReward;
+    this.onStat = onStat; // anything a daily challenge counts went up
     this.total = 0;
     this.tally = new Map(); // kind -> { count, points }
+    this.counts = { takedown: 0, triple: 0 }; // counted for the challenges, worth no points
     this.throttleDist = 0;
     this.offThrottle = 0;
     this.combo = 0;
@@ -60,6 +62,7 @@ export class RaceRewards {
     t.points += pts;
     this.tally.set(kind, t);
     this.onReward?.({ kind, points: pts, label });
+    this.onStat?.();
   }
 
   /**
@@ -84,6 +87,7 @@ export class RaceRewards {
       this.passedOnLap.set(r, p.lapsDone);
       this.combo = this.time - this.lastPass < COMBO_WINDOW ? this.combo + 1 : 1;
       this.lastPass = this.time;
+      if (this.combo === 3) this.counts.triple++;
       const label = this.combo <= COMBO_WORDS.length ? COMBO_WORDS[this.combo - 1] : `OVERTAKE ×${this.combo}`;
       this._award('overtake', REWARD.overtake + REWARD.combo * (this.combo - 1), label);
     }
@@ -127,21 +131,56 @@ export class RaceRewards {
     this.scratched = true;
   }
 
+  /** The player flipped a rival. */
+  takedown() {
+    this.counts.takedown++;
+    this.onStat?.();
+  }
+
+  /**
+   * What the daily challenges count, so far in this race. With a finishing
+   * position, the finish itself too (the race is only counted once finished).
+   */
+  stats(position) {
+    const n = (k) => this.tally.get(k)?.count || 0;
+    const s = {
+      overtake: n('overtake'),
+      nitro: n('nitro'),
+      throttleKm: n('throttleKm'),
+      lapLeader: n('lapLeader'),
+      perfectStart: n('perfectStart'),
+      takedown: this.counts.takedown,
+      triple: this.counts.triple,
+    };
+    if (position) Object.assign(s, { finish: 1, podium: +(position <= 3), win: +(position === 1), clean: +!this.scratched });
+    return s;
+  }
+
   /**
    * End of race: finishing bonuses, then the itemised list for the results
-   * screen. streak: result of Profile.recordRace().
+   * screen. streak: result of Profile.recordRace(); challenges: what the
+   * daily challenges paid for this race (Challenges.record), which is not
+   * scaled by the difficulty; cup: { position, points } when this race ended
+   * a cup.
    */
-  finish(position, streak) {
+  finish(position, streak, { challenges, cup } = {}) {
     const lapScale = 0.25 + this.laps * 0.25; // 1 lap 0.5x, 3 laps 1x, 5 laps 1.5x
     const place = Math.round(PLACE[Math.min(position, PLACE.length) - 1] * lapScale);
     this._award('place', place, `${position}${ordinal(position).toUpperCase()} PLACE`);
     if (!this.scratched) this._award('noScratch', Math.round(REWARD.noScratch * lapScale), 'NO SCRATCH');
     if (streak?.streakBonus) this._award('streak', REWARD.streak, 'WIN STREAK');
+    if (cup) this._award('cup', cup.points, 'CUP BONUS');
+    if (challenges?.total) {
+      this.total += challenges.total;
+      this.tally.set('challenge', { count: challenges.done.length, points: challenges.total });
+    }
     const t = (k) => this.tally.get(k);
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
     add('place', `${position}${ordinal(position)} place finish`);
+    if (cup) add('cup', `Cup bonus · ${cup.position}${ordinal(cup.position)} overall`);
     add('streak', `${streak?.streak ?? 0} wins in a row`);
+    add('challenge', challenges?.sweep ? 'Daily challenges + sweep' : 'Daily challenges');
     add('overtake', 'Overtakes');
     add('throttleKm', 'Full-throttle kilometres');
     add('lapLeader', 'Laps led');

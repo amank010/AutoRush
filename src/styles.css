@@ -4575,9 +4575,10 @@ body.mp .sp-only {
   }
 }
 
-/* ---- short desktop frames (itch.io's 960×600, CrazyGames' ~1175×610): the
-   results screen fits without cutting off the title or the buttons */
-@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+/* ---- short desktop frames (itch.io's 960×600, CrazyGames' ~1175×610, a
+   1280×720 laptop): the results screen, daily challenges included, fits
+   without cutting off the title or the buttons */
+@media (max-height: 780px) and (min-height: 521px) and (min-width: 801px) {
   .results-panel {
     padding: 14px 24px 16px;
     gap: 8px;
@@ -4759,6 +4760,7 @@ body.touch .pin-actions .pill-btn:last-child::after {
    part of this flow.) */
 #results {
   flex-direction: column;
+  justify-content: safe center; /* a tall results panel scrolls rather than losing its title */
   padding: 12px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -5402,4 +5404,589 @@ body.pad-nav .seg button:focus {
 }
 body.pad-nav .big-btn:focus {
   transform: translateY(-2px) scale(1.02);
+}
+
+/* ------------------------------------------------------ daily challenges */
+/* Rows are sized in em: each place that shows them (menu card, phone
+   pop-up, results, daily bonus) sets one font size and the rows follow. */
+.chal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5em;
+}
+.chal-row {
+  --tier: var(--green);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 0.5em;
+  row-gap: 0.3em;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+}
+.chal-row.medium {
+  --tier: var(--yellow);
+}
+.chal-row.hard {
+  --tier: var(--pink);
+}
+.chal-ic {
+  display: grid;
+  place-items: center;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 50%;
+  border: 0.12em solid var(--tier);
+  color: var(--tier);
+}
+.chal-ic svg {
+  width: 0.85em;
+  height: 0.85em;
+}
+.chal-row.done .chal-ic {
+  background: var(--tier);
+  color: var(--ink);
+}
+.chal-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chal-row.done .chal-text {
+  opacity: 0.7;
+}
+.chal-prog {
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.chal-pts {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  color: var(--yellow);
+  font-weight: 600;
+}
+.chal-pts svg {
+  width: 0.9em;
+  height: 0.9em;
+  margin-top: -0.15em;
+}
+.chal-row.done .chal-pts {
+  color: var(--green);
+}
+.chal-bar {
+  grid-column: 2 / -1;
+  height: 0.32em;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.13);
+  overflow: hidden;
+}
+.chal-bar i {
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 100%);
+  border-radius: inherit;
+  background: var(--tier);
+  transition: width 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.chal-row.fresh {
+  animation: chalDone 1s ease-out;
+}
+@keyframes chalDone {
+  25% {
+    transform: scale(1.05);
+    filter: drop-shadow(0 0 8px var(--tier));
+  }
+}
+.chal-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font: 400 1.3em/1 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.chal-head svg {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  margin-top: -0.1em;
+}
+.chal-reset {
+  margin-left: auto;
+  font: 600 0.6em/1 var(--hud);
+  letter-spacing: 0.1em;
+  color: var(--cream);
+  opacity: 0.75;
+  text-shadow: none;
+  white-space: nowrap;
+}
+.chal-dots {
+  display: none;
+  gap: 0.2em;
+}
+.chal-dots i {
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  border: 2px solid var(--cream);
+}
+.chal-dots i.on {
+  background: var(--green);
+  border-color: var(--green);
+}
+.chal-sweep {
+  text-align: center;
+  font-size: 0.85em;
+  letter-spacing: 0.1em;
+  color: #7ff3ff;
+}
+.chal-sweep.all {
+  color: var(--green);
+}
+
+/* the next goal: what the points are heading for */
+.goal {
+  display: grid;
+  gap: 0.35em;
+  font: 600 1em/1 var(--hud);
+  letter-spacing: 0.06em;
+}
+.goal-top {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4em;
+  min-width: 0;
+}
+.goal-kicker {
+  flex: none;
+  font-size: 0.78em;
+  letter-spacing: 0.12em;
+  opacity: 0.75;
+}
+.goal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  white-space: nowrap;
+}
+.goal-num b {
+  color: var(--yellow);
+  font-weight: 600;
+}
+.goal-num small {
+  font-size: 0.8em;
+  opacity: 0.7;
+}
+.goal .goal-num svg {
+  width: 0.95em;
+  height: 0.95em;
+  margin-top: -0.2em;
+}
+.goal-bar {
+  height: 0.42em;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.13);
+  overflow: hidden;
+}
+.goal-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--grad);
+}
+.goal.ready .goal-kicker {
+  color: var(--green);
+  opacity: 1;
+}
+.goal.ready .goal-bar i {
+  background: var(--green);
+  box-shadow: 0 0 10px var(--green);
+}
+.goal.none .goal-bar,
+.goal.none .goal-name {
+  display: none;
+}
+.goal.none .goal-top {
+  justify-content: center;
+}
+
+/* menu: a card in the corner under the auto (big screens; phones use the chip) */
+.chal-card {
+  display: none;
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  width: 370px;
+  gap: 11px;
+  padding: 13px 16px 14px;
+  border-radius: 18px;
+  background: var(--panel);
+  border: 3px solid var(--cream);
+  box-shadow: 5px 5px 0 var(--ink);
+  font: 500 19px/1.1 var(--hud);
+}
+.chal-card .goal {
+  padding-top: 10px;
+  border-top: 2px dashed rgba(255, 244, 232, 0.3);
+  font-size: 17px;
+}
+.chip.chal-chip {
+  position: relative;
+  color: var(--cream);
+  cursor: pointer;
+}
+.chip.chal-chip svg {
+  color: #7ff3ff;
+}
+.chip.chal-chip .dot {
+  top: -6px;
+  right: -6px;
+  width: 14px;
+  height: 14px;
+}
+@media (min-aspect-ratio: 4/5) and (min-height: 521px) and (min-width: 801px) {
+  .chal-card {
+    display: grid;
+  }
+  .chip.chal-chip {
+    display: none;
+  }
+}
+/* short desktop frames (CrazyGames, itch): a smaller card */
+@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+  .chal-card {
+    right: 16px;
+    bottom: 16px;
+    width: 330px;
+    gap: 8px;
+    padding: 10px 13px 11px;
+    font-size: 16px;
+  }
+  .chal-card .goal {
+    padding-top: 8px;
+    font-size: 15px;
+  }
+}
+
+/* results: the goal in place of the balance row; the challenges under the
+   standings (desktop), under the rewards (phones upright), or as three pips
+   (phones sideways). Rows fill up like a bar instead of having one. */
+@property --p {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+.rw-balance.goal {
+  display: grid;
+  justify-content: stretch;
+  letter-spacing: 0.06em;
+}
+.rw-chal {
+  display: grid;
+  gap: 6px;
+  padding: 10px 14px 12px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 3px solid rgba(255, 244, 232, 0.35);
+  font: 500 19px/1.1 var(--hud);
+}
+.rw-chal .chal-head {
+  font-size: 1.3em;
+}
+.rw-chal .chal-list {
+  gap: 0.3em;
+}
+.rw-chal .chal-row {
+  padding: 0.3em 0.55em 0.15em;
+  border-radius: 0.5em;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tier) 32%, transparent) calc(var(--p) * 100%), rgba(255, 255, 255, 0.06) 0);
+  transition: --p 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rw-chal .chal-bar {
+  display: none;
+}
+@media (min-width: 901px) and (min-height: 521px) {
+  .results-body {
+    grid-template-rows: auto 1fr;
+  }
+  .results-body .results-table {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .results-body .rewards {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .results-body .rw-chal {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+@media (max-height: 780px) and (min-height: 521px) and (min-width: 801px) {
+  .rw-chal {
+    gap: 4px;
+    padding: 7px 12px 9px;
+    border-width: 2px;
+    font-size: 16px;
+  }
+}
+/* CrazyGames' and itch's short frames: the standings list the podium and
+   you, as on phones, so the day's challenges fit under them */
+@media (max-height: 700px) and (min-height: 521px) and (min-width: 801px) {
+  .results-table tr.extra {
+    display: none;
+  }
+  .results-table tr.gap {
+    display: table-row;
+  }
+  .results-table tr.gap td {
+    padding: 0 8px;
+    line-height: 0.8;
+    opacity: 0.6;
+    border-bottom: none;
+  }
+}
+/* phones sideways: no room for the list, so a line with three pips */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .results-panel {
+    grid-template-areas: 'title title' 'sub sub' 'table rewards' 'chal rewards' 'row rewards';
+    grid-template-rows: auto auto auto auto 1fr;
+  }
+  .results-panel .rw-chal {
+    grid-area: chal;
+    padding: 4px 8px 3px;
+    border-width: 2px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .rw-chal .chal-list {
+    display: none;
+  }
+  .rw-chal .chal-dots {
+    display: inline-flex;
+    margin-left: 4px;
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .rw-chal {
+    gap: calc(5 * var(--u));
+    padding: calc(8 * var(--u)) calc(11 * var(--u)) calc(9 * var(--u));
+    border-width: calc(2 * var(--u));
+    border-radius: calc(13 * var(--u));
+    font-size: calc(14 * var(--u));
+  }
+}
+
+/* phones: the same list as a pop-up from the chip */
+#chalPop {
+  z-index: 25;
+  background: rgba(15, 8, 30, 0.6);
+  backdrop-filter: blur(3px);
+}
+.chal-panel {
+  width: min(520px, 94vw);
+  min-width: 0;
+  font: 500 19px/1.1 var(--hud);
+  animation: popIn 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+.chal-panel h2 {
+  font-size: 52px;
+}
+.chal-panel .goal {
+  padding-top: 10px;
+  border-top: 2px dashed rgba(255, 244, 232, 0.3);
+  font-size: 17px;
+}
+.chal-panel .big-btn {
+  align-self: center;
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  #chalPop {
+    padding: 10px;
+  }
+  .chal-panel {
+    padding: 12px 18px 14px;
+    gap: 8px;
+    font-size: 16px;
+  }
+  .chal-panel h2 {
+    font-size: 34px;
+  }
+  .chal-panel .result-sub {
+    font-size: 16px;
+  }
+  .chal-panel .goal {
+    padding-top: 7px;
+    font-size: 14px;
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .chal-panel {
+    font-size: calc(16 * var(--u));
+  }
+  .chal-panel h2 {
+    font-size: calc(40 * var(--u));
+  }
+  .chal-panel .goal {
+    font-size: calc(14 * var(--u));
+  }
+}
+
+/* the daily bonus lists the day's challenges too */
+.daily-chal {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 2px solid rgba(255, 244, 232, 0.3);
+  font: 500 19px/1.1 var(--hud);
+  margin-bottom: 4px;
+}
+.daily-chal .chal-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+/* phones sideways: the three side by side, so the bonus still fits */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .daily-chal {
+    gap: 4px;
+    padding: 5px 9px 6px;
+    font-size: 13px;
+  }
+  .daily-chal .chal-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .daily-chal .chal-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    row-gap: 2px;
+  }
+  .daily-chal .chal-text {
+    white-space: normal;
+  }
+  .daily-chal .chal-pts {
+    grid-column: 2;
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .daily-chal {
+    gap: calc(6 * var(--u));
+    padding: calc(8 * var(--u)) calc(11 * var(--u)) calc(9 * var(--u));
+    font-size: calc(15 * var(--u));
+  }
+}
+
+/* in a race: "challenge complete" banners in green */
+.notify.chal .notify-icon {
+  background: linear-gradient(135deg, #39e07c 0%, #1e9e57 100%);
+}
+
+/* very short screens (an iPhone SE on its side): the bonus keeps its CLAIM
+   button in view, and both pop-ups scroll rather than cut anything off */
+#daily,
+#chalPop {
+  align-items: safe center;
+  overflow-y: auto;
+}
+@media (max-height: 380px) and (min-aspect-ratio: 4/5) {
+  .daily-chal {
+    display: none;
+  }
+  .chal-panel {
+    gap: 6px;
+    padding: 8px 16px 10px;
+  }
+  .chal-panel h2 {
+    font-size: 28px;
+  }
+  .chal-panel .chal-bar {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ the cup */
+/* results: a CUP column (total, and what this race added) after the time */
+.results-table.cup-on td:nth-child(4) {
+  text-align: right;
+}
+.results-table td.cup {
+  width: 1%;
+  padding-left: 14px;
+  white-space: nowrap;
+  color: var(--yellow);
+  font-weight: 600;
+}
+.results-table tr.head td.cup {
+  color: inherit;
+  font-weight: inherit;
+}
+.results-table td.cup small {
+  margin-left: 4px;
+  font-size: 0.7em;
+  color: var(--green);
+  opacity: 0.9;
+}
+
+/* ------------------------------------------- rewarded ad: double the points */
+.rw-double {
+  margin: 0 10px 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px 2px 7px;
+  border-radius: 999px;
+  border: 2px solid var(--cream);
+  background: linear-gradient(90deg, #39e07c 0%, #1fbf8f 100%);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: var(--ink);
+  font: 400 0.75em/1 var(--display);
+  letter-spacing: 0.04em;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  cursor: pointer;
+  animation: popIn 0.5s cubic-bezier(0.2, 1.6, 0.4, 1) both, dblPulse 1.6s ease-in-out 0.6s infinite;
+}
+.rw-double svg {
+  width: 0.8em;
+  height: 0.8em;
+}
+.rw-double small {
+  font: 600 0.55em/1 var(--hud);
+  letter-spacing: 0.08em;
+  padding: 2px 4px 1px;
+  border-radius: 4px;
+  background: rgba(27, 18, 51, 0.25);
+}
+.rw-double:disabled {
+  cursor: default;
+  animation: none;
+  opacity: 0.8;
+}
+.rw-double.done {
+  opacity: 1;
+  background: var(--yellow);
+}
+.rw-double.done svg,
+.rw-double.done small {
+  display: none;
+}
+@keyframes dblPulse {
+  50% {
+    transform: scale(1.08);
+    box-shadow: 2px 2px 0 var(--ink), 0 0 14px rgba(57, 224, 124, 0.8);
+  }
 }

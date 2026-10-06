@@ -171,7 +171,7 @@ export class World {
   }
 
   _buildSigns() {
-    const atlas = (this.atlas = new SignAtlas(4096));
+    const atlas = (this.atlas = new SignAtlas(4096, { scale: this.lite ? 0.5 : 1 }));
     registerSigns(atlas);
     const tex = atlas.build();
     this.signMats = {

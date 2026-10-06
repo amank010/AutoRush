@@ -110,6 +110,7 @@ export class Crashes {
       const init = CrashBody.launch(victim, striker, closing, mulberry32(seed));
       this._start(victim, init, { striker, closing });
       g.mp.crash(pid, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
+      if (striker === g.player) g.rewards?.takedown();
       return;
     }
     const init = CrashBody.launch(victim, striker, closing, Math.random);
@@ -117,6 +118,7 @@ export class Crashes {
     const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine;
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);
+    if (striker === g.player) g.rewards?.takedown(); // a daily challenge may count it
   }
 
   _pidOf(v) {

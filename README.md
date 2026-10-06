@@ -182,10 +182,36 @@ prices and price growth per level, and premium autos go further when fully
 tuned. CPU rivals always race the stock autos. Locked autos cost 2,500 (Pink Rani)
 up to 15,000 (Raja Red).
 
+**Daily challenges.** Three a day (easy 200, medium 400, hard 750 points, plus
+500 for finishing all three), new at local midnight and the same for everyone
+on a given day, never repeating the day before's. They count finished races
+only, like the points, and pay into that race's rewards. A banner says when a
+race completes one. They are listed on the daily bonus, in a card on the home
+screen (a target chip opens them on phones) and under the standings after a
+race, next to a bar showing the points against the next auto to unlock (or,
+once every auto is owned, the next upgrade). The pool and goals are in
+`src/progress/Challenges.js`.
+
+**The Gurugram Cup.** Every single-player race is part of a cup: three races,
+one on each track in a shuffled order, against the same seven rivals. Each finish
+scores cup points (10 / 8 / 6 / 5 / 4 / 3 / 2 / 1). After the third race the final
+standing pays a bonus (1,500 / 1,000 / 700 / 400 / 300 / 200 / 150 / 100 for 3-lap
+races, scaled with laps like the finishing bonus, times the difficulty). The
+results screen adds a CUP column, and its main button becomes NEXT RACE 2/3 and
+then NEW CUP. Going back to the menu keeps the cup (START reads RACE 2/3), and a
+race that isn't finished doesn't count. The cup is not saved across visits. It
+lives in `src/race/Cup.js`.
+
+**Double the points (CrazyGames only).** After a single-player race, a ×2 AD pill
+next to the total offers a rewarded ad that pays the race's points again, once.
+It's offered only where ads can run: when the SDK says ads are off (Basic
+Launch) or blocked, the pill hides, and after "Basic Launch" it stays hidden for
+12 hours (`CG.rewardedAd`, `CG.canOfferRewarded` in `src/core/crazygames.js`).
+
 The economy lives in `src/vehicles/liveries.js` (prices, stats, upgrade costs),
 `src/progress/Profile.js` (wallet, unlocks, levels, streaks — saved through the
-CrazyGames data module / localStorage) and `src/progress/RaceRewards.js`
-(what pays what during a race).
+CrazyGames data module / localStorage), `src/progress/RaceRewards.js`
+(what pays what during a race) and `src/progress/Challenges.js` (daily challenges).
 
 ## Project layout
 
@@ -201,11 +227,13 @@ src/
   race/Crashes.js    takedowns: when a hit flips an auto, its effects, the slow-motion cut scene
   fx/                post-processing, particles, rain, speed ring, crash debris
   core/              input, chase camera, audio + music tracks, geometry builder
-  progress/          player profile (points, unlocks, upgrades, streaks) and race rewards
+  progress/          player profile (points, unlocks, upgrades, streaks), race rewards,
+                     daily challenges
   net/               multiplayer: Multiplayer.js (connection, clock sync, room),
                      RemoteDriver.js (friends' autos from their streamed poses)
   ui/                hud.js (HUD, minimap, name tags), points.js (in-race points),
-                     garage.js (upgrade garage), lobby.js (multiplayer screens)
+                     garage.js (upgrade garage), lobby.js (multiplayer screens),
+                     challenges.js (challenge rows, next-goal bar)
 server/              the multiplayer server (FastAPI + WebSockets) — see server/README.md
 ```
 

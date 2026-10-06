@@ -22,8 +22,11 @@ const INIT_TIMEOUT = 4000; // don't let a blocked CDN hold up the loading screen
 const PLATFORM_TIMEOUT = 15000;
 const ON_PLATFORM = /(^|\.)crazygames\.[a-z.]+$|^(localhost|127\.0\.0\.1)$/;
 const initTimeout = () => (ON_PLATFORM.test(location.hostname) ? PLATFORM_TIMEOUT : INIT_TIMEOUT);
+const NO_ADS_KEY = 'autorush.noAds';
+const NO_ADS_FOR = 12 * 3600 * 1000; // after "ads disabled in Basic Launch", don't offer rewarded ads for a while
 const GAMEPLAY_GAP = 1100; // ms: the SDK refuses (and logs an error for) start/stop calls under 1 s apart
-const ROUTINE_AD_ERRORS = new Set(['adCooldown', 'unfilled', 'adsDisabled']); // no ad to show: not a bug
+// no ad to show: not a bug (https://docs.crazygames.com/sdk/video-ads/)
+const ROUTINE_AD_ERRORS = new Set(['adCooldown', 'unfilled', 'adblock', 'adsDisabledBasicLaunch', 'adsDisabled']);
 /**
  * Our own sites and other portals, where the SDK never initialises: waiting
  * for it there only held up every page load by INIT_TIMEOUT. (Listed rather
@@ -233,8 +236,7 @@ export const CG = {
             adStarted: () => onStart?.(),
             adFinished: () => done(true),
             adError: (err) => {
-              // cooldown / no fill / ads off are normal, not bugs
-              if (!ROUTINE_AD_ERRORS.has(err?.code)) console.warn('[crazygames] ad', err);
+              this._adError(err);
               done(false);
             },
           });
@@ -246,6 +248,66 @@ export const CG = {
       // belt and braces: if no callback ever fires, carry on anyway
       setTimeout(() => done(false), 45000);
     });
+  },
+
+  /**
+   * A rewarded ad the player asked for (double the race's points). Resolves
+   * { ok, code }: ok only when the ad played to the end. The same muting
+   * contract as midgameAd, and it never rejects.
+   */
+  rewardedAd({ onStart, onEnd } = {}) {
+    if (!this.canOfferRewarded) return Promise.resolve({ ok: false, code: 'unavailable' });
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok, code) => {
+        if (settled) return;
+        settled = true;
+        onEnd?.();
+        resolve({ ok, code });
+      };
+      const sent = call(
+        (s) => {
+          s.ad.requestAd('rewarded', {
+            adStarted: () => onStart?.(),
+            adFinished: () => done(true),
+            adError: (err) => {
+              this._adError(err);
+              done(false, err?.code || 'other');
+            },
+          });
+          return true;
+        },
+        false
+      );
+      if (!sent) done(false, 'other');
+      setTimeout(() => done(false, 'timeout'), 60000);
+    });
+  },
+
+  /** Worth offering a rewarded ad: on CrazyGames, past Basic Launch, no ad blocker seen. */
+  get canOfferRewarded() {
+    if (!this.onPlatform || this._noAds) return false;
+    try {
+      const at = +localStorage.getItem(NO_ADS_KEY);
+      return !(at && Date.now() - at < NO_ADS_FOR);
+    } catch {
+      return true;
+    }
+  },
+
+  /** An ad request failed: log real errors, and remember when ads are off. */
+  _adError(err) {
+    const code = err?.code;
+    // cooldown / no fill / ads off are normal, not bugs
+    if (!ROUTINE_AD_ERRORS.has(code)) console.warn('[crazygames] ad', err);
+    if (code === 'adblock' || code === 'adsDisabledBasicLaunch') this._noAds = code;
+    if (code === 'adsDisabledBasicLaunch') {
+      try {
+        localStorage.setItem(NO_ADS_KEY, String(Date.now()));
+      } catch {
+        /* storage unavailable: the session flag still holds */
+      }
+    }
   },
 
   // ---------------------------------------------------------------- storage

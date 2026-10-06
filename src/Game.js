@@ -11,6 +11,7 @@ import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
+import { Cup } from './race/Cup.js';
 import { Input } from './core/input.js';
 import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
@@ -28,6 +29,8 @@ import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
+import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
+import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
 import { mulberry32 } from './world/textures.js';
 import { wrapAngle } from './track/Track.js';
 import { WORLD_FX } from './world/materials.js';
@@ -40,6 +43,7 @@ const ICONS = {
   flag: '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path class="fill" d="M5 4h14l-3 4.5 3 4.5H5z"/></svg>',
   friends: '<svg viewBox="0 0 24 24"><circle class="fill" cx="9" cy="8" r="3.2"/><path class="fill" d="M3 19.5c.4-3.4 2.8-5.4 6-5.4s5.6 2 6 5.4z"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M18 14.4c1.8.7 2.8 2.4 3 5"/></svg>',
   pad: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4z"/></svg>',
+  target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="12" r="4.4"/><circle class="fill" cx="12" cy="12" r="1.6"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
 const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
@@ -167,8 +171,9 @@ export class Game {
     this.track = new Track(TRACKS[this.trackIdx]);
     await this.world.buildTrack(this.track, progress(0.25, 0.9));
 
-    // ---- progress: points, owned autos, upgrades, streaks
+    // ---- progress: points, owned autos, upgrades, streaks, daily challenges
     this.profile = new Profile(store);
+    this.challenges = new Challenges(store);
     const savedLivery = Math.min(LIVERIES.length - 1, saved.livery ?? 0);
 
     // ---- settings
@@ -386,6 +391,12 @@ export class Game {
       } else this.openGarage();
     });
     $('dailyClaim').addEventListener('click', () => this._claimDaily());
+    // daily challenges and the next goal (menu card, phone pop-up, results)
+    this.goals = { menu: new GoalBar($('menuGoal')), pop: new GoalBar($('popGoal')), results: new GoalBar($('rwGoal')) };
+    $('chalChip').addEventListener('click', () => this._openChallenges());
+    $('chalPopClose').addEventListener('click', () => this._closeChallenges());
+    $('rwDouble').addEventListener('click', () => this._doubleRewards());
+    setInterval(() => this.state === 'menu' && this._renderChallenges(), 30000); // the countdown, and midnight
     // online
     $('mpBtn').addEventListener('click', () => this.openLobby());
     $('mpRoomBtn').addEventListener('click', () => this.enterLobby());
@@ -408,23 +419,31 @@ export class Game {
 
   // --------------------------------------------------------------- tracks
   /**
-   * Which track the next race uses: a shuffled bag of every track, so all
-   * of them come round before any repeats, and never the same one twice in
-   * a row. ?track=<id> pins one (testing).
+   * Which track the next race uses: the cup's next one. A cup runs every
+   * track once in a shuffled order, never starting where the last race was.
+   * ?track=<id> pins one (testing).
    */
   pickTrack() {
     const forced = this.params.get('track');
-    if (forced) return trackIndex(forced);
-    if (!this.trackBag?.length) {
-      const bag = TRACKS.map((_, i) => i);
-      for (let i = bag.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [bag[i], bag[j]] = [bag[j], bag[i]];
-      }
-      if (bag[0] === this.lastRaceTrack && bag.length > 1) [bag[0], bag[1]] = [bag[1], bag[0]];
-      this.trackBag = bag;
+    const cup = this._cup();
+    return forced ? trackIndex(forced) : cup.nextTrack;
+  }
+
+  /** The cup the next single-player race belongs to (a new one once the last is over). */
+  _cup() {
+    if (!this.cup || this.cup.over) {
+      const shuffle = (a) => {
+        for (let i = a.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+      };
+      const tracks = shuffle(TRACKS.map((_, i) => i));
+      if (tracks[0] === this.lastRaceTrack && tracks.length > 1) [tracks[0], tracks[1]] = [tracks[1], tracks[0]];
+      this.cup = new Cup(tracks, shuffle([...CPU_NAMES]).slice(0, LIVERIES.length - 1));
     }
-    return this.trackBag.shift();
+    return this.cup;
   }
 
   /** Rebuild the city around another track (no-op if it is already built). */
@@ -529,7 +548,7 @@ export class Game {
       'Tip: lift off before the IFFCO Chowk hairpin — autos tip over!',
       'Tip: the flyover straight is the best place to burn nitro',
       'Tip: press H to honk — every auto driver does',
-      'Every race is on a random track: Cyber City, NH-48 or Mahipalpur',
+      'Three races, three tracks: win the Gurugram Cup for a big bonus',
       'Tip: brake before the NH-48 U-turn flyovers, they are tight',
     ];
     const tip = tips[Math.floor(Math.random() * tips.length)];
@@ -556,6 +575,8 @@ export class Game {
     $('autoCard').classList.toggle('locked', !owned);
     $('upgradeBtn').classList.toggle('has-dot', owned && pr.affordableUpgrades(lv.id).length > 0);
     $('startBtn').classList.toggle('hidden', !owned);
+    const cup = this.cup;
+    $('startLabel').textContent = cup && !cup.over && cup.race > 0 ? `RACE ${cup.race + 1}/${cup.length}` : 'START RACE';
     const unlock = $('unlockBtn');
     unlock.classList.toggle('hidden', owned);
     if (!owned) {
@@ -574,6 +595,7 @@ export class Game {
     const today = dayNumber();
     const alive = pr.dailyDay === today || pr.dailyDay === today - 1;
     $('walletDaily').textContent = `DAY ${alive ? pr.dailyStreak : 0}`;
+    this._renderChallenges();
     if (bump) {
       const chip = $('walletPts').parentElement;
       chip.classList.remove('bump');
@@ -637,7 +659,7 @@ export class Game {
     this.paused = false;
     this.netMenu = false;
     this.autopilot = null;
-    ['pause', 'results', 'upPop', 'menu', 'lobby'].forEach((id) => $(id).classList.add('hidden'));
+    ['pause', 'results', 'upPop', 'menu', 'lobby', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
     $(state).classList.remove('hidden');
     this.hud.show(false);
@@ -706,7 +728,7 @@ export class Game {
     }
     // every race is on a random track (restart keeps the current one)
     const idx = this.state === 'menu' || this.state === 'results' || this.state === 'garage' ? this.pickTrack() : this.trackIdx;
-    ['menu', 'pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
     await this.loadTrack(idx);
     this.lastRaceTrack = idx;
@@ -725,11 +747,13 @@ export class Game {
     }
     for (const v of this.extraAutos) v.model.root.visible = false;
     this.player = this.fleet[s.livery];
-    const names = [...CPU_NAMES].sort(() => rnd() - 0.5);
-    const others = this.vehicles.filter((v) => v !== this.player).sort(() => rnd() - 0.5);
+    // the cup's rivals keep their names from race to race; the grid is shuffled
+    const names = this._cup().names;
+    const others = this.vehicles.filter((v) => v !== this.player);
+    others.forEach((v, i) => (v.name = names[i]));
+    others.sort(() => rnd() - 0.5);
     this.ai = new Map();
-    others.forEach((v, i) => {
-      v.name = names[i];
+    others.forEach((v) => {
       v.isPlayer = false;
       v.stats = v.livery.stats; // rivals always race the stock auto
       this.ai.set(v, new AIDriver(v, this.track, this.racing, rnd, s.difficulty));
@@ -787,7 +811,9 @@ export class Game {
         this.pointsHud.add(r);
         this.audio.reward(r.points >= 100 || r.kind === 'overtake' && r.label !== 'OVERTAKE');
       },
+      onStat: () => this._challengeCheck(),
     });
+    this.chalCalled = new Set(); // challenges already announced this race
     this.rewards.start(this.vehicles, this.player);
     this.chase.snap(this.player);
     this.introT = 0;
@@ -796,7 +822,8 @@ export class Game {
     const layout = TRACKS[this.trackIdx];
     this.clearNotes();
     const friends = this.net ? ` — vs ${order.length - 1} friend${order.length > 2 ? 's' : ''}` : '';
-    this.notify({ icon: 'road', title: layout.name, text: layout.tagline + friends, duration: 3.4 });
+    const cupRace = !this.net && this.cup ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
+    this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
     this._nowPlaying(song);
   }
@@ -860,6 +887,10 @@ export class Game {
       return;
     }
     if (this.state === 'menu') {
+      if (!$('chalPop').classList.contains('hidden')) {
+        if (a === 'pause' || a === 'enter') this._closeChallenges();
+        return;
+      }
       if (a === 'enter' && $('daily').classList.contains('hidden')) this.startRace();
       return;
     }
@@ -931,7 +962,7 @@ export class Game {
         break;
       case 'start':
         if (settings.isOpen) settings.close();
-        else if (this.state === 'menu' && $('daily').classList.contains('hidden')) settings.open();
+        else if (this.state === 'menu' && $('daily').classList.contains('hidden') && $('chalPop').classList.contains('hidden')) settings.open();
         else if (this.paused || this.netMenu) this.togglePause(false);
         else if (this.state === 'finished') this.onAction('enter');
         break;
@@ -1436,34 +1467,60 @@ export class Game {
       this._showRewards(pos);
       return;
     }
+    // the cup: this race's points, and after the last race the final standings
+    const cup = this._cup();
+    const nameOf = (v) => (v === this.player ? 'You' : v.name);
+    cup.record(rows.map((r) => nameOf(r.v)), this.laps);
+    const final = cup.over;
+    const cupPos = cup.position('You');
+    if (final) {
+      this.profile.recordCup(cupPos);
+      if (cupPos === 1 && pos !== 1) CG.happytime();
+      $('resultTitle').textContent = cupPos === 1 ? 'CUP WINNER!' : `CUP: ${cupPos}${ordinal(cupPos).toUpperCase()}`;
+      $('resultSub').textContent = cupPos === 1 ? 'The Gurugram Cup is yours — asli Auto Raja!' : cupPos <= 3 ? 'Gurugram Cup podium — shabaash!' : `Gurugram Cup over — ${pos}${ordinal(pos)} in the last race`;
+    } else {
+      $('resultSub').textContent = `Gurugram Cup, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
+    }
+    $('againBtn').textContent = final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
+    // race order, or after the last race the cup's
+    const order = cup.standings().map((st) => st.name);
+    const list = final ? [...rows].sort((a, b) => order.indexOf(nameOf(a.v)) - order.indexOf(nameOf(b.v))) : rows;
+    const me = list.findIndex((r) => r.v === this.player) + 1;
     const table = $('resultsTable');
+    table.classList.add('cup-on');
     table.innerHTML =
-      '<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
-      rows
+      `<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>${final ? 'LAST RACE' : 'TIME'}</td><td>CUP</td></tr>` +
+      list
         .map(
           // phones list only the podium and you ("extra" rows are hidden there)
           ({ v, t }, i) =>
-            (i === pos - 1 && pos > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td></tr>' : '') +
-            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${v === this.player ? 'You' : v.name}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td></tr>`
+            (i === me - 1 && me > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td><td></td></tr>' : '') +
+            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td>` +
+            `<td class="cup">${cup.points.get(nameOf(v))}<small>+${cup.gained.get(nameOf(v))}</small></td></tr>`
         )
         .join('');
-    this._showRewards(pos);
+    this._showRewards(pos, final ? { position: cupPos, points: cup.bonus(cupPos) } : null);
   }
 
   // ------------------------------------------------------------- rewards
-  /** Bank the race's points and itemise them on the results screen. */
-  _showRewards(pos) {
+  /**
+   * Bank the race's points and itemise them on the results screen.
+   * cup: { position, points } when this race ended a cup.
+   */
+  _showRewards(pos, cup = null) {
     const pr = this.profile;
     const before = pr.points;
     const streak = pr.recordRace(pos);
-    const sum = this.rewards.finish(pos, streak);
+    const chalBefore = this.challenges.rows();
+    const chal = this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
+    const sum = this.rewards.finish(pos, streak, { challenges: chal, cup });
     pr.add(sum.total);
     const list = $('rwList');
     list.innerHTML = '';
     sum.lines.forEach((l, i) => {
       const li = document.createElement('li');
       li.style.setProperty('--i', i);
-      if (l.kind === 'streak') li.className = 'streak';
+      if (l.kind === 'streak' || l.kind === 'challenge' || l.kind === 'cup') li.className = 'streak';
       const name = document.createElement('span');
       name.textContent = l.label;
       if (l.count > 1 && l.kind !== 'streak') {
@@ -1482,21 +1539,29 @@ export class Game {
     $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
 
-    // count the total up, then the balance, then offer an upgrade
+    // count the total up, then the balance (towards the next goal), then offer an upgrade
     const total = $('rwTotal');
-    const bal = $('rwBalance');
+    const goal = this.goals.results;
     total.textContent = '0';
-    bal.textContent = fmtPts(before);
+    goal.set(pr.nextGoal(this.player.livery.id), before);
     const startAt = performance.now() + sum.lines.length * 110 + 250;
     const dur = 1100;
     let lastTick = 0;
     const token = (this.rewardAnim = {});
+    this._resultChallenges(chalBefore, chal.fresh, sum.lines.length * 110 + 1450); // once the total has counted up
+    // the rewarded-ad offer (CrazyGames only, once the total is in, not online)
+    const dbl = $('rwDouble');
+    dbl.classList.add('hidden');
+    dbl.classList.remove('done');
+    dbl.disabled = false;
+    $('rwDoubleText').textContent = '×2';
+    this.lastRace = { total: sum.total, doubled: false, token };
     const step = (now) => {
       if (this.rewardAnim !== token || this.state !== 'results') return;
       const t = Math.min(1, Math.max(0, (now - startAt) / dur));
       const e = 1 - (1 - t) ** 3;
       total.textContent = fmtPts(sum.total * e);
-      bal.textContent = fmtPts(before + sum.total * e);
+      goal.update(before + sum.total * e);
       if (t > 0 && t < 1 && now - lastTick > 70) {
         lastTick = now;
         this.audio.tick();
@@ -1504,6 +1569,7 @@ export class Game {
       if (t < 1) requestAnimationFrame(step);
       else {
         if (sum.total > 0) this.audio.coins(5);
+        if (sum.total > 0 && !this.net && CG.canOfferRewarded) dbl.classList.remove('hidden');
         setTimeout(() => this.rewardAnim === token && this.state === 'results' && this._offerUpgrade(), 900);
       }
     };
@@ -1556,6 +1622,8 @@ export class Game {
     }).join('');
     $('dailySub').textContent = offer.day > 1 ? `${offer.day}-day streak — come back tomorrow for more!` : 'Come back every day — the bonus grows!';
     $('dailyAmt').textContent = fmtPts(offer.points);
+    this.challenges.refresh();
+    $('dailyChalList').innerHTML = chalRows(this.challenges.rows(), { bars: false });
     $('daily').classList.remove('hidden');
   }
 
@@ -1563,6 +1631,8 @@ export class Game {
     this.audio.init();
     const offer = this.profile.claimDaily();
     $('daily').classList.add('hidden');
+    this.challenges.markSeen(); // the bonus screen listed today's challenges
+    this._renderChallenges();
     if (!offer) return;
     this._flyCoins($('dailyClaim'), $('walletPts').parentElement, () => {
       this._refreshWallet(true);
@@ -1574,6 +1644,128 @@ export class Game {
       this._bootNotes();
       this._joinPendingRoom();
     }, 1200);
+  }
+
+  /** Results: the player chose a rewarded ad to double the race's points. */
+  async _doubleRewards() {
+    const btn = $('rwDouble');
+    const race = this.lastRace;
+    if (!race || race.doubled || btn.disabled || this.rewardAnim !== race.token) return;
+    btn.disabled = true;
+    this.audio.init();
+    this.audio.click();
+    const { ok } = await CG.rewardedAd({
+      onStart: () => this.audio.setHidden(true),
+      onEnd: () => this.audio.setHidden(document.hidden),
+    });
+    if (this.rewardAnim !== race.token || this.state !== 'results') return; // already moved on
+    if (!ok) {
+      btn.classList.add('hidden');
+      this.notify({ icon: 'target', title: 'NO AD RIGHT NOW', text: 'Your points are safe — try again after another race', duration: 2.6 });
+      return;
+    }
+    race.doubled = true;
+    const pr = this.profile;
+    const from = pr.points;
+    pr.add(race.total);
+    btn.classList.add('done');
+    $('rwDoubleText').textContent = 'DOUBLED';
+    this.audio.coins(9);
+    const total = $('rwTotal');
+    const t0 = performance.now();
+    const step = (now) => {
+      if (this.rewardAnim !== race.token || this.state !== 'results') return;
+      const t = Math.min(1, (now - t0) / 900);
+      const e = 1 - (1 - t) ** 3;
+      total.textContent = fmtPts(race.total * (1 + e));
+      this.goals.results.update(from + race.total * e);
+      if (t < 1) requestAnimationFrame(step);
+      else {
+        $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
+        setTimeout(() => this.rewardAnim === race.token && this.state === 'results' && this._offerUpgrade(), 500);
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ------------------------------------------------------ daily challenges
+  /** The menu card and the phone chip / pop-up: today's three, and the next goal. */
+  _renderChallenges() {
+    const ch = this.challenges;
+    if (!this.goals) return;
+    ch.refresh(); // past midnight: the new three
+    const html = chalRows(ch.rows());
+    $('chalList').innerHTML = html;
+    $('chalPopList').innerHTML = html;
+    const left = resetText();
+    $('chalReset').textContent = `NEW IN ${left}`;
+    const all = ch.doneCount === ch.list.length;
+    const sweep = all ? 'ALL DONE — NEW ONES TOMORROW!' : `ALL 3 DONE: +${fmtPts(SWEEP_BONUS)} BONUS`;
+    $('chalSweep').textContent = sweep;
+    $('chalPopSweep').textContent = sweep;
+    $('chalSweep').classList.toggle('all', all);
+    $('chalPopSweep').classList.toggle('all', all);
+    $('chalPopSub').textContent = `New challenges in ${left.toLowerCase()}`;
+    $('chalChipN').textContent = `${ch.doneCount}/${ch.list.length}`;
+    $('chalChip').classList.toggle('has-dot', ch.unseen);
+    const goal = this.profile.nextGoal(LIVERIES[this.settings.livery].id);
+    this.goals.menu.set(goal, this.profile.points);
+    this.goals.pop.set(goal, this.profile.points);
+  }
+
+  _openChallenges() {
+    this.audio.init();
+    this.audio.click();
+    this.challenges.markSeen();
+    this._renderChallenges();
+    $('chalPop').classList.remove('hidden');
+  }
+
+  _closeChallenges() {
+    this.audio.click();
+    $('chalPop').classList.add('hidden');
+  }
+
+  /** Mid-race: say so when this race completes a challenge (it pays at the finish). */
+  _challengeCheck() {
+    if (this.state !== 'race' || !this.rewards || !this.chalCalled) return;
+    for (const i of this.challenges.wouldComplete(this.rewards.stats())) {
+      if (this.chalCalled.has(i)) continue;
+      this.chalCalled.add(i);
+      const c = this.challenges.list[i];
+      this.notify({ icon: 'target', cls: 'chal', title: 'CHALLENGE COMPLETE!', text: `${c.text} — +${fmtPts(c.reward)} at the finish`, duration: 3 });
+    }
+  }
+
+  /**
+   * The results screen's challenges: drawn as they stood before the race,
+   * then moved on to where the race left them (the bars fill, the ones it
+   * completed flash).
+   */
+  _resultChallenges(before, fresh, delay) {
+    const ch = this.challenges;
+    const after = ch.rows();
+    const list = $('rwChalList');
+    const sameDay = before.length === after.length && before.every((c, i) => c.id === after[i].id);
+    list.innerHTML = chalRows(sameDay ? before : after);
+    $('rwChalDots').innerHTML = chalDots(sameDay ? before : after);
+    $('rwChalReset').textContent = `NEW IN ${resetText()}`;
+    if (!sameDay) return;
+    const token = this.rewardAnim;
+    setTimeout(() => {
+      if (this.rewardAnim !== token || this.state !== 'results') return;
+      list.querySelectorAll('.chal-row').forEach((li, i) => {
+        const c = after[i];
+        li.style.setProperty('--p', (c.progress / c.goal).toFixed(3));
+        li.querySelector('.chal-prog').textContent = `${c.progress}/${c.goal}`;
+        if (fresh.includes(i)) {
+          li.classList.add('done', 'fresh');
+          li.querySelector('.chal-ic use').setAttribute('href', '#i-check');
+        }
+      });
+      $('rwChalDots').innerHTML = chalDots(after);
+      if (fresh.length) this.audio.popup();
+    }, delay);
   }
 
   /** A handful of coins flying from one element to another. */
@@ -1611,7 +1803,7 @@ export class Game {
     this.paused = false;
     this.autopilot = null;
     CG.gameplayStop();
-    ['menu', 'pause', 'results', 'upPop'].forEach((id) => $(id).classList.add('hidden'));
+    ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     $('soundHint').classList.add('hidden');
     this.clearNotes(); // banners would sit on the garage title
     this.hud.show(false);
@@ -1700,9 +1892,9 @@ export class Game {
       const garage = this._rect(document.querySelector('.menu-panel .garage'));
       return { l: 0, r: W, t: logo ? logo.bottom - 6 : H * 0.2, b: garage ? garage.top + 10 : H * 0.5 };
     }
-    // landscape: to the right of the panel, under the wallet, above the keys card
-    const keys = this._rect(document.querySelector('.controls-card'));
-    return { l: panel ? panel.right : W * 0.4, r: W, t: wallet ? wallet.bottom + 10 : 60, b: keys ? keys.top - 4 : H - 20 };
+    // landscape: to the right of the panel, under the wallet, above the challenges card
+    const card = this._rect('chalCard');
+    return { l: panel ? panel.right : W * 0.4, r: W, t: wallet ? wallet.bottom + 10 : 60, b: card ? card.top - 4 : H - 20 };
   }
 
   /** Screen space the multiplayer panel leaves for the auto. */
@@ -1958,7 +2150,7 @@ export class Game {
     if (!this.mp?.inRoom) return;
     // whatever this player was looking at, the race is on
     this.clearNotes();
-    ['menu', 'lobby', 'pause', 'results', 'upPop', 'daily'].forEach((id) => $(id).classList.add('hidden'));
+    ['menu', 'lobby', 'pause', 'results', 'upPop', 'daily', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
     this.rewardAnim = null;
     this._endNetRace();
@@ -2129,6 +2321,7 @@ export class Game {
     };
     const rows = this.race.standings;
     const me = rows.indexOf(p);
+    $('resultsTable').classList.remove('cup-on');
     $('resultsTable').innerHTML =
       '<tr class="head"><td></td><td>RACER</td><td>BEST LAP</td><td>TIME</td></tr>' +
       rows

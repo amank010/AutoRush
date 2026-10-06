@@ -41,6 +41,8 @@ export class Profile {
     this.dailyStreak = d.dailyStreak || 0;
     this.races = d.races || 0;
     this.wins = d.wins || 0;
+    this.cups = d.cups || 0; // Gurugram Cups finished
+    this.cupWins = d.cupWins || 0;
   }
 
   save() {
@@ -56,6 +58,8 @@ export class Profile {
       dailyStreak: this.dailyStreak,
       races: this.races,
       wins: this.wins,
+      cups: this.cups,
+      cupWins: this.cupWins,
     });
   }
 
@@ -128,6 +132,22 @@ export class Profile {
     return LIVERIES.filter((lv) => !this.owns(lv.id) && lv.price <= this.points).sort((a, b) => a.price - b.price)[0] || null;
   }
 
+  /**
+   * What the points are heading for: the cheapest locked auto, or once every
+   * auto is owned, the cheapest upgrade left on `id`. null when it is all done.
+   * { kind: 'auto' | 'upgrade', name, cost, id?, key? }
+   */
+  nextGoal(id) {
+    const lv = LIVERIES.filter((l) => !this.owns(l.id)).sort((a, b) => a.price - b.price)[0];
+    if (lv) return { kind: 'auto', name: lv.name, cost: lv.price, id: lv.id };
+    let best = null;
+    for (const { key, label } of STATS) {
+      const cost = this.upgradeCost(id, key);
+      if (cost != null && (!best || cost < best.cost)) best = { kind: 'upgrade', name: `${label} LV ${this.level(id, key) + 1}`, cost, key };
+    }
+    return best;
+  }
+
   // -------------------------------------------------------------- streaks
   /** Today's daily bonus if it has not been claimed yet: { day, points }. */
   dailyOffer(today = dayNumber()) {
@@ -143,6 +163,13 @@ export class Profile {
     this.dailyStreak = offer.day;
     this.add(offer.points); // saves
     return offer;
+  }
+
+  /** Count a finished cup (position: the final standing). */
+  recordCup(position) {
+    this.cups++;
+    if (position === 1) this.cupWins++;
+    this.save();
   }
 
   /**
