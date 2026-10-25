@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { Track } from './track/Track.js';
-import { TRACKS, trackIndex } from './track/layouts/index.js';
+import { TRACKS, CITIES, trackIndex, cityTracks, cityOf } from './track/layouts/index.js';
+
+// lap records belong to one version of a track's layout: the real-map
+// layouts (rev 2) start new tables rather than compare with the old ones
+const recordId = (layout) => (layout.rev > 1 ? `${layout.id}@${layout.rev}` : layout.id);
 import { World } from './world/World.js';
 import { PostFX } from './fx/PostFX.js';
 import { Particles } from './fx/Particles.js';
+import { SkidMarks } from './fx/SkidMarks.js';
+import { HeadlightPool } from './fx/HeadlightPool.js';
 import { SpeedRing } from './fx/SpeedRing.js';
 import { buildAuto, loadAutoModel, setAutoDetail } from './vehicles/autoModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
@@ -13,6 +19,7 @@ import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Cup } from './race/Cup.js';
 import { Input } from './core/input.js';
+import { normalizeSettings, renderRatio } from './core/settingsData.js';
 import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
@@ -24,6 +31,8 @@ import { PointsHUD, fmtPts } from './ui/points.js';
 import { GarageUI } from './ui/garage.js';
 import { LobbyUI } from './ui/lobby.js';
 import { SettingsUI } from './ui/settings.js';
+import { RaceSetupUI } from './ui/race-setup.js';
+import { CityUnlockUI } from './ui/cities.js';
 import { PadNav } from './ui/padnav.js';
 import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
@@ -53,6 +62,19 @@ const PART_ANCHORS = {
   topSpeed: new THREE.Vector3(0, 0.62, -1.12), // engine, under the rear seat
   accel: new THREE.Vector3(0.2, 0.26, -1.46), // exhaust
 };
+/**
+ * A livery colour the comic shout can be read in (it is outlined in ink):
+ * the trim, unless it is too dark (Chennai Sunshine's black), then the body,
+ * then yellow.
+ */
+function readableColor(lv) {
+  const lum = (hex) => {
+    const c = new THREE.Color(hex);
+    return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  };
+  if (lum(lv.trim) > 0.18) return lv.trim;
+  return lum(lv.body) > 0.18 ? lv.body : '#ffd23f';
+}
 const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
 const POSE_EVERY = 0.05; // s: online, each browser streams its auto's pose 20 times a second
 const POSE_EVERY_IDLE = 0.25; // … and 4 times a second while parked on the grid
@@ -145,34 +167,79 @@ export class Game {
     // phones and tablets have 2-3x screens held close to the eye: at 1.5x the
     // 3D looks soft next to the HTML HUD, which the browser draws at full density
     const dprCap = coarse ? 2 : 1.5;
-    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, +(this.params.get('dpr') || dprCap));
+    this.maxPixelRatio = renderRatio(this.params.get('dpr'), window.devicePixelRatio, dprCap);
     this.pixelRatio = this.maxPixelRatio;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
     this.post = new PostFX(renderer, { lite: this.lite });
 
     this.world = new World(this.scene, { lite: this.lite });
+    // each time of day grades the picture its own way (palette `post`)
+    const postBase = { ...this.post.params };
+    const HEAD = { intensity: 60, distance: 45, angle: 0.55, penumbra: 0.6, decay: 1.2 };
+    this.world.onPreset = (p) => {
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm']) this.post.params[k] = p.post?.[k] ?? postBase[k];
+      // the player's headlight: a broad soft beam at night, off by day
+      if (this.headlight) Object.assign(this.headlight, HEAD, p.headlight || {});
+      // (what an underpass's gloom eases away from, see frame())
+      this.exposureBase = this.post.params.exposure;
+      this.headBase = this.headlight?.intensity ?? 0;
+      // smoke and dust are unlit sprites: dim them with the light
+      this.particles?.setLight(p.particleLight ?? 1);
+    };
     const loadFill = $('loadFill');
     const loadText = $('loadText');
+    // the bar crept forward by itself while the game downloaded (see
+    // index.html): the rest of the loading fills what's left from there
+    let barStart = null;
+    const bar = (f) => {
+      if (barStart === null) {
+        barStart = Math.min(0.3, loadFill.getBoundingClientRect().width / (loadFill.parentElement.clientWidth || 1));
+        loadFill.classList.remove('boot');
+      }
+      loadFill.style.width = `${(100 * (barStart + f * (1 - barStart))).toFixed(1)}%`;
+    };
     const progress = (from, to) => (p, label) => {
-      loadFill.style.width = `${Math.round((from + p * (to - from)) * 100)}%`;
+      bar(from + p * (to - from));
       loadText.textContent = label + '…';
     };
     await fonts; // signboards are lettered in the game fonts
-    await this.world.init(progress(0, 0.25));
+    await this.world.init(progress(0, 0.2));
+
+    // ---- the autos: one per livery (the showroom line-up and the
+    // single-player grid). Built while the SDK is still starting up, so
+    // they're given their track once it's known.
+    loadText.textContent = 'Starting the autos…';
+    await autoModel;
+    await new Promise((r) => requestAnimationFrame(r));
+    // an online race can need a second of the same livery, and those are
+    // built when first needed (see _raceAuto)
+    this.fleet = [];
+    this.extraAutos = [];
+    for (const [i, lv] of LIVERIES.entries()) {
+      this.fleet.push(this._buildVehicle(lv, i));
+      bar(0.2 + (0.12 * (i + 1)) / LIVERIES.length);
+      if (i % 2) await new Promise((r) => setTimeout(r)); // let the loading screen paint
+    }
     loadText.textContent = 'Loading your progress…'; // (only seen while the SDK is slow)
     await sdk; // saves live in the SDK's data module
     // the portal can ask for silence (its own mute button / settings)
     CG.onSettings((st) => this.audio.setPlatformMuted(!!st.muteAudio));
-    // the garage shows the track raced last (a race then picks one at random)
-    const saved = store('settings') || {};
+    // the garage shows the track raced last (a race then picks one at random),
+    // in the city picked last; ?track= / ?city= pin them (testing)
+    const saved = normalizeSettings(store('settings'), this.params);
+    this.profile = new Profile(store);
     const forced = this.params.get('track');
-    this.trackIdx = trackIndex(forced || saved.track || TRACKS[0].id);
+    const asked = forced ? TRACKS[trackIndex(forced)].city : this.params.get('city') || saved.city;
+    const requestedCity = cityOf(asked).id;
+    const city = this.profile.ownsCity(requestedCity) ? requestedCity : 'gurugram';
+    const last = TRACKS[trackIndex(saved.track)];
+    this.trackIdx = forced && TRACKS[trackIndex(forced)].city === city ? trackIndex(forced) : saved.track && last.city === city ? trackIndex(saved.track) : cityTracks(city)[0];
     this.track = new Track(TRACKS[this.trackIdx]);
-    await this.world.buildTrack(this.track, progress(0.25, 0.9));
+    await this.world.buildTrack(this.track, progress(0.32, 0.94));
+    for (const v of this.fleet) v.track = this.track;
 
     // ---- progress: points, owned autos, upgrades, streaks, daily challenges
-    this.profile = new Profile(store);
     this.challenges = new Challenges(store);
     const savedLivery = Math.min(LIVERIES.length - 1, saved.livery ?? 0);
 
@@ -180,16 +247,18 @@ export class Game {
     this.settings = {
       // an auto browsed in the garage but never unlocked can't be raced
       livery: this.profile.owns(LIVERIES[savedLivery].id) ? savedLivery : 0,
+      city,
       laps: saved.laps ?? 3,
       difficulty: saved.difficulty ?? 'normal',
-      time: this.params.get('time') || saved.time || 'sunset',
+      time: saved.time,
       weather: this.startRain ? 'rain' : 'clear',
       musicVol: saved.musicVol ?? VOL_DEFAULT,
       sfxVol: saved.sfxVol ?? VOL_DEFAULT,
       rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
     };
-    this.audio.setVolume('music', this.settings.musicVol);
-    this.audio.setVolume('sfx', this.settings.sfxVol);
+    if (requestedCity !== city) this._saveSettings();
+    this.audio.setVolume('music', this.settings.musicVol, { unmute: false });
+    this.audio.setVolume('sfx', this.settings.sfxVol, { unmute: false });
     this.post.noiseTexture = WORLD_FX.uBrush.value;
     this.world.applyPreset(this.settings.time);
     this.world.setRain(this.settings.weather === 'rain', true);
@@ -197,23 +266,12 @@ export class Game {
     this.world.onThunder = (delay, strength) => this.audio.thunder(delay, strength);
     this.audio.setRain(this.world.raining ? 1 : 0);
 
-    // ---- vehicles and race systems
-    loadText.textContent = 'Starting the autos…';
-    await autoModel;
-    await new Promise((r) => requestAnimationFrame(r));
+    // ---- race systems
     this.racing = new RacingData(this.track);
-    // one auto per livery (the showroom line-up and the single-player
-    // grid); an online race can need a second of the same livery, and those
-    // are built when first needed (see _raceAuto)
-    this.fleet = [];
-    this.extraAutos = [];
-    for (const [i, lv] of LIVERIES.entries()) {
-      this.fleet.push(this._buildVehicle(lv, i));
-      loadFill.style.width = `${Math.round(90 + (6 * (i + 1)) / LIVERIES.length)}%`;
-      if (i % 2) await new Promise((r) => setTimeout(r)); // let the loading screen paint
-    }
     this.vehicles = this.fleet; // the autos taking part in whatever is on screen
     this.particles = new Particles(this.scene);
+    this.skids = new SkidMarks(this.scene);
+    this.beam = new HeadlightPool(this.scene, this.world.mats.lightPool);
     this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
     this.pickups = new NitroPickups(this.scene, this.track, this.world.mats.tex.glow);
     this.speedRing = new SpeedRing();
@@ -238,6 +296,7 @@ export class Game {
     // player's headlight beam
     this.headlight = new THREE.SpotLight(0xfff0d0, 60, 45, 0.55, 0.6, 1.2);
     this.headTarget = new THREE.Object3D();
+    if (this.world.preset) this.world.onPreset(this.world.preset); // (set up for the current time of day)
 
     this._bindUI();
     // online races: only offered when this build knows a race server
@@ -258,9 +317,9 @@ export class Game {
     this.enterMenu();
     if (this.params.get('view')) $('menu').classList.add('hidden'); // clean debug shots
     loadText.textContent = 'Warming up the engine…';
-    loadFill.style.width = '96%';
+    bar(0.96);
     await this._warmUp();
-    loadFill.style.width = '100%';
+    bar(1);
     $('loading').classList.add('hidden');
     CG.loadingStop();
     this.last = performance.now();
@@ -297,7 +356,7 @@ export class Game {
   _bootNotes() {
     if (!this.bootRainNote) return;
     this.bootRainNote = false;
-    this._rainNote('MONSOON SHOWER!', 'It’s raining in Gurugram — roads are slippery');
+    this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`);
   }
 
   /**
@@ -314,7 +373,7 @@ export class Game {
     await new Promise((r) => requestAnimationFrame(() => r()));
   }
 
-  /** Show the "click for sound" hint in the garage until sound is on. */
+  /** Sound prompts are overlays: desktop top center, mobile below the logo. */
   _soundHint() {
     $('soundHint').classList.toggle('hidden', this.audio.live || (this.state !== 'menu' && this.state !== 'lobby'));
   }
@@ -322,10 +381,15 @@ export class Game {
   // ------------------------------------------------------------------ UI
   _bindUI() {
     const s = this.settings;
+    this.cityUnlockUI = new CityUnlockUI({ profile: this.profile, audio: this.audio, onUnlock: (id) => this._cityUnlocked(id) });
     const refreshSeg = () => {
       document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
         const key = seg.dataset.opt;
-        seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(s[key]) === b.dataset.v));
+        seg.querySelectorAll('button').forEach((b) => {
+          const selected = String(s[key]) === b.dataset.v;
+          b.classList.toggle('on', selected);
+          b.setAttribute('aria-pressed', String(selected));
+        });
       });
     };
     document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
@@ -333,17 +397,26 @@ export class Game {
         const b = e.target.closest('button');
         if (!b) return;
         const key = seg.dataset.opt;
+        if (key === 'city') {
+          this.audio.init();
+          this.setCity(b.dataset.v);
+          return;
+        }
         s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
         if (key === 'time') this._applyLook(s.time, this.world.raining);
         if (key === 'weather') this.setWeather(s.weather === 'rain');
         refreshSeg();
         this._saveSettings();
         this._bestText();
+        this._raceLine();
         this.audio.init();
         this.audio.click();
       });
     });
     refreshSeg();
+    this._refreshSeg = refreshSeg;
+    this.raceSetupUI = new RaceSetupUI({ audio: this.audio, onClose: () => this._raceLine() });
+    this._showCity();
     // settings: the gear on the home screen, and the pause menu
     this.settingsUI = new SettingsUI({
       audio: this.audio,
@@ -358,12 +431,12 @@ export class Game {
         this._saveSettings();
       },
     });
-    $('settingsBtn').addEventListener('click', () => {
+    $('settingsBtn').addEventListener('click', (e) => {
       this.audio.init();
       this.audio.click();
-      this.settingsUI.open();
+      this.settingsUI.open(e.currentTarget);
     });
-    $('pauseSettingsBtn').addEventListener('click', () => this.settingsUI.open());
+    $('pauseSettingsBtn').addEventListener('click', (e) => this.settingsUI.open(e.currentTarget));
     $('prevAuto').addEventListener('click', () => this.cycleLivery(-1));
     $('nextAuto').addEventListener('click', () => this.cycleLivery(1));
     $('startBtn').addEventListener('click', () => this.startRace());
@@ -420,18 +493,23 @@ export class Game {
   // --------------------------------------------------------------- tracks
   /**
    * Which track the next race uses: the cup's next one. A cup runs every
-   * track once in a shuffled order, never starting where the last race was.
-   * ?track=<id> pins one (testing).
+   * track of the chosen city once in a shuffled order, never starting where
+   * the last race was. ?track=<id> pins one (testing).
    */
   pickTrack() {
     const forced = this.params.get('track');
     const cup = this._cup();
-    return forced ? trackIndex(forced) : cup.nextTrack;
+    const idx = trackIndex(forced);
+    return forced && this.profile.ownsCity(TRACKS[idx].city) && TRACKS[idx].city === this.settings.city ? idx : cup.nextTrack;
   }
 
-  /** The cup the next single-player race belongs to (a new one once the last is over). */
+  /**
+   * The cup the next single-player race belongs to (a new one once the last
+   * is over, or when the player picks another city).
+   */
   _cup() {
-    if (!this.cup || this.cup.over) {
+    const city = cityOf(this.settings.city);
+    if (!this.cup || this.cup.over || this.cup.city !== city.id) {
       const shuffle = (a) => {
         for (let i = a.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -439,9 +517,15 @@ export class Game {
         }
         return a;
       };
-      const tracks = shuffle(TRACKS.map((_, i) => i));
-      if (tracks[0] === this.lastRaceTrack && tracks.length > 1) [tracks[0], tracks[1]] = [tracks[1], tracks[0]];
-      this.cup = new Cup(tracks, shuffle([...CPU_NAMES]).slice(0, LIVERIES.length - 1));
+      const tracks = shuffle(cityTracks(city.id));
+      const opener = trackIndex(city.opener);
+      if (city.opener && !this.opened?.has(city.id)) {
+        // a city's first cup of the visit opens on its signature track
+        tracks.splice(tracks.indexOf(opener), 1);
+        tracks.unshift(opener);
+        (this.opened ||= new Set()).add(city.id);
+      } else if (tracks[0] === this.lastRaceTrack && tracks.length > 1) [tracks[0], tracks[1]] = [tracks[1], tracks[0]];
+      this.cup = new Cup(tracks, shuffle([...CPU_NAMES]).slice(0, LIVERIES.length - 1), city.id);
     }
     return this.cup;
   }
@@ -457,12 +541,17 @@ export class Game {
     this.state = 'loading'; // nothing simulates while the city is rebuilt
     loadFill.style.width = '0%';
     loadText.textContent = `Heading to ${layout.short}…`;
+    el.querySelector('.logo-sub').textContent = cityOf(layout.city).grandPrix;
     await new Promise((r) => requestAnimationFrame(() => r()));
     this.trackIdx = idx;
     this.track = new Track(layout);
     await this.world.buildTrack(this.track, (p) => (loadFill.style.width = `${Math.round(p * 100)}%`));
     this.racing = new RacingData(this.track);
-    for (const v of this.vehicles) v.track = this.track;
+    for (const v of this.vehicles) {
+      v.track = this.track;
+      // a sample index on the old track can be past the end of this one
+      v.proj.index = Math.min(v.proj.index, this.track.N - 1);
+    }
     this.pickups.setTrack(this.track);
     this.hud.setTrack(this.track);
     this._saveSettings();
@@ -471,14 +560,83 @@ export class Game {
     el.classList.add('hidden');
   }
 
+  /**
+   * Menu: race in another city. Starts that city's cup and rebuilds the
+   * showroom there (its first race's track), so START goes straight to it.
+   */
+  async setCity(id) {
+    const city = CITIES.find((city) => city.id === id);
+    if (!city || this.cityBusy || this.state !== 'menu') return;
+    if (!this.profile.ownsCity(id)) return this.cityUnlockUI.open(id);
+    if (city.id === this.settings.city) return;
+    this.cityBusy = true;
+    this.audio.click();
+    this.settings.city = city.id;
+    this._saveSettings();
+    this._showCity();
+    this.clearNotes();
+    try {
+      await this.loadTrack(this._cup().nextTrack);
+    } finally {
+      this.cityBusy = false;
+    }
+    this.enterMenu();
+    this.notify({ icon: 'road', title: city.grandPrix, text: city.intro, duration: 3.6 });
+  }
+
+  _cityUnlocked(id) {
+    this._refreshWallet(true);
+    this.cityUnlockUI.refresh(this.settings.city);
+    if (this.state === 'lobby' && this.mp?.isHost && this.mp.room?.phase === 'lobby') {
+      this.mp.room.settings.city = id;
+      this.mp.room.settings.track = 'random';
+      this.mp.setSettings({ city: id, track: 'random' });
+      this.lobby.render();
+    } else if (this.state === 'menu') this.setCity(id);
+  }
+
+  /** The city switch, the logo's grand prix name. */
+  _showCity() {
+    const city = cityOf(this.settings.city);
+    this._refreshSeg?.();
+    this.cityUnlockUI?.refresh(city.id);
+    const sub = document.querySelector('#menu .logo-sub');
+    if (sub) sub.textContent = city.grandPrix;
+    this._raceLine();
+  }
+
+  _closeSetup() {
+    this.raceSetupUI.close();
+  }
+
+  /**
+   * The line over START (which race of the cup, on which track, in which
+   * city) and the setup button's summary of the race settings.
+   */
+  _raceLine() {
+    const s = this.settings;
+    const city = cityOf(s.city);
+    const cup = this.cup;
+    const track = TRACKS[this.trackIdx];
+    const n = cup && !cup.over && cup.city === city.id ? cup.race + 1 : 1;
+    const len = cityTracks(city.id).length;
+    if (!$('raceLineText')) return;
+    $('raceLineText').textContent = `RACE ${n}/${len} · ${(track?.short || '').toUpperCase()}`;
+    $('raceCity').textContent = `${city.name} ▾`;
+    const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[s.difficulty] || 'Normal';
+    const summary = `${s.laps} lap${s.laps === 1 ? '' : 's'} · ${diff}`;
+    $('setupSummary').textContent = summary;
+    $('setupBtn').setAttribute('aria-label', `Race setup: ${summary}, ${s.time}, ${s.weather === 'rain' ? 'rain' : 'clear weather'}`);
+  }
+
   _bestKey(kind) {
-    const id = TRACKS[this.trackIdx].id;
+    const id = recordId(TRACKS[this.trackIdx]);
     return kind === 'lap' ? `bestLap.${id}` : `bestRace.${id}.${this.settings.laps}`;
   }
 
-  /** Best lap on the current track (the Cyber City record predates tracks). */
+  /** Best lap on the current track. */
   _bestLap() {
-    return store(this._bestKey('lap')) ?? (TRACKS[this.trackIdx].id === 'cyber' ? store('bestLap') : null);
+    return store(this._bestKey('lap')) ?? null;
   }
 
   setWeather(rain) {
@@ -540,16 +698,31 @@ export class Game {
       $('bestLap').textContent = need > 0 ? `Earn ${fmtPts(need)} more points to unlock ${lv.name}` : `Unlock ${lv.name} for ${fmtPts(lv.price)} points!`;
       return;
     }
-    // records per track, for the tracks raced so far
-    const bests = TRACKS.map((t) => [t.short, store(`bestLap.${t.id}`) ?? (t.id === 'cyber' ? store('bestLap') : null)]).filter(([, b]) => b);
-    const tips = [
+    // records per track of this city, for the tracks raced so far
+    const city = cityOf(this.settings.city);
+    const bests = TRACKS.filter((t) => t.city === city.id).map((t) => [t.short, store(`bestLap.${recordId(t)}`)]).filter(([, b]) => b);
+    const tips = city.id === 'delhi' ? [
+      'Collect N₂O canisters on the road for nitro!',
+      'Tip: brake hard for the Jantar Mantar hairpin by the police lines',
+      'Tip: hug the inside of the CP circles — it’s shorter',
+      'Tip: lift over the New Delhi station flyover crest',
+      'Tip: Kartavya Path is the longest straight in Delhi — save your nitro',
+      'Four races, four tracks: win the Delhi Cup for a big bonus',
+      'Tip: press H to honk — every auto driver does',
+      'Tip: hold DRIFT (Shift) round the India Gate hexagon — long drifts pay points',
+      'Tip: a yellow SHORTCUT board by the Red Fort marks a lane across the lawns',
+      'Tip: Minto Bridge dips under the railway — fast autos fly in',
+    ] : [
       'Collect N₂O canisters on the road for nitro!',
       'Tip: press ↑ when the countdown shows 1 for a PERFECT START',
       'Tip: lift off before the IFFCO Chowk hairpin — autos tip over!',
-      'Tip: the flyover straight is the best place to burn nitro',
+      'Tip: burn nitro on the long NH-48 straights',
       'Tip: press H to honk — every auto driver does',
       'Three races, three tracks: win the Gurugram Cup for a big bonus',
       'Tip: brake before the NH-48 U-turn flyovers, they are tight',
+      'Tip: hold DRIFT (Shift) and steer to slide round corners — long drifts pay points',
+      'Tip: in Mahipalpur, the SHORTCUT through the village galis is tight but short',
+      'Tip: take the Sikanderpur Underpass flat out for some air',
     ];
     const tip = tips[Math.floor(Math.random() * tips.length)];
     $('bestLap').textContent = bests.length ? 'BEST LAPS  ' + bests.map(([n, b]) => `${n} ${fmtTime(b)}`).join('  •  ') : tip;
@@ -573,10 +746,12 @@ export class Game {
       return `<span>${label}</span><div class="stat-bar"><i style="width:${base}%"></i>${up > 0 ? `<b style="width:${up}%"></b>` : ''}</div>`;
     }).join('');
     $('autoCard').classList.toggle('locked', !owned);
+    $('menu').classList.toggle('locked', !owned);
     $('upgradeBtn').classList.toggle('has-dot', owned && pr.affordableUpgrades(lv.id).length > 0);
     $('startBtn').classList.toggle('hidden', !owned);
     const cup = this.cup;
     $('startLabel').textContent = cup && !cup.over && cup.race > 0 ? `RACE ${cup.race + 1}/${cup.length}` : 'START RACE';
+    this._raceLine();
     const unlock = $('unlockBtn');
     unlock.classList.toggle('hidden', owned);
     if (!owned) {
@@ -590,6 +765,7 @@ export class Game {
   /** Points, win streak and daily streak in the garage's top corner. */
   _refreshWallet(bump = false) {
     const pr = this.profile;
+    this.cityUnlockUI?.refresh(this.settings.city);
     $('walletPts').textContent = fmtPts(pr.points);
     $('walletStreak').textContent = `${pr.winStreak % STREAK_WINS}/${STREAK_WINS}`;
     const today = dayNumber();
@@ -641,12 +817,16 @@ export class Game {
   }
 
   // --------------------------------------------------------------- states
-  enterMenu() {
+  async enterMenu() {
+    this.cityUnlockUI?.close();
     if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
+    if (!this.profile.ownsCity(this.settings.city)) this.settings.city = 'gurugram';
+    if (TRACKS[this.trackIdx].city !== this.settings.city) await this.loadTrack(cityTracks(this.settings.city)[0]);
     this._toShowroom('menu');
     // an online race may have raced at night or in the rain
     this._applyLook(this.settings.time, this.settings.weather === 'rain');
     this._showLivery();
+    this._showCity();
     this._bestText();
     if (this.booted) this._maybeDaily();
   }
@@ -668,6 +848,8 @@ export class Game {
     this._soundHint();
     this.crashes.reset();
     this.particles.clear();
+    this.skids.clear();
+    this.beam.mesh.visible = false;
     this.speedRing.mesh.visible = false;
     this._arrangeShowroom();
     this.post.params.speedBlur = 0;
@@ -690,7 +872,7 @@ export class Game {
         v.place(9, 0);
         v.model.chassis.add(this.headlight, this.headTarget);
         this.headlight.position.copy(v.model.lensPos);
-        this.headTarget.position.set(0, -1.5, 14);
+        this.headTarget.position.set(0, -1.6, 18);
         this.headlight.target = this.headTarget;
       } else {
         const row = Math.floor(slot / 2);
@@ -710,6 +892,10 @@ export class Game {
    */
   async startRace() {
     if (this.adPending) return;
+    if (!this.profile.ownsCity(this.settings.city)) {
+      this.cityUnlockUI.open(this.settings.city);
+      return;
+    }
     this.audio.init();
     if (!this.profile.owns(LIVERIES[this.settings.livery].id)) {
       // a locked auto was left selected in the garage: nudge the unlock button
@@ -785,12 +971,13 @@ export class Game {
     this.speedRing.attach(this.player.model.root);
     this.player.model.chassis.add(this.headlight, this.headTarget);
     this.headlight.position.copy(this.player.model.lensPos);
-    this.headTarget.position.set(0, -1.5, 14);
+    this.headTarget.position.set(0, -1.6, 18);
     this.headlight.target = this.headTarget;
 
     this.pickups.reset();
     this.crashes.reset();
     this.particles.clear();
+    this.skids.clear();
     this.laps = laps;
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
@@ -813,6 +1000,7 @@ export class Game {
       },
       onStat: () => this._challengeCheck(),
     });
+    this.rewards.onDrift = (e) => this.hud.driftEnd(e);
     this.chalCalled = new Set(); // challenges already announced this race
     this.rewards.start(this.vehicles, this.player);
     this.chase.snap(this.player);
@@ -847,6 +1035,7 @@ export class Game {
       const open = force ?? !this.netMenu;
       if (open === this.netMenu) return;
       this.netMenu = open;
+      if (open) this.input.clear();
       $('pause').classList.toggle('hidden', !open);
       $('pauseTitle').textContent = 'RACE MENU';
       $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
@@ -856,6 +1045,7 @@ export class Game {
     const next = force ?? !this.paused;
     if (next === this.paused) return;
     this.paused = next;
+    if (next) this.input.clear();
     $('pause').classList.toggle('hidden', !this.paused);
     $('pauseTitle').textContent = 'PAUSED';
     $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
@@ -873,6 +1063,10 @@ export class Game {
   }
 
   onAction(a) {
+    if (this.cityUnlockUI?.isOpen) {
+      if (a === 'pause') this.cityUnlockUI.close();
+      return;
+    }
     if (a === 'mute') {
       this.audio.init();
       this.audio.setMuted(!this.audio.muted);
@@ -887,6 +1081,10 @@ export class Game {
       return;
     }
     if (this.state === 'menu') {
+      if (!$('setup').classList.contains('hidden')) {
+        if (a === 'pause' || a === 'enter') this._closeSetup();
+        return;
+      }
       if (!$('chalPop').classList.contains('hidden')) {
         if (a === 'pause' || a === 'enter') this._closeChallenges();
         return;
@@ -943,6 +1141,7 @@ export class Game {
   _onPadMenu(cmd) {
     const nav = this.padNav;
     const settings = this.settingsUI;
+    if (this.cityUnlockUI?.isOpen && cmd === 'start') { this.cityUnlockUI.close(); return; }
     switch (cmd) {
       case 'up':
       case 'down':
@@ -1149,11 +1348,12 @@ export class Game {
       p.controls.brake = live ? input.brake : 0;
       p.controls.steer = live ? input.steer : 0;
       p.controls.nitro = live && input.nitro;
+      p.controls.drift = live && input.drift;
       if (!wasNitro && p.controls.nitro && p.nitro > 0.05 && this.state === 'race') {
         this.audio.nitroBurst();
         this.haptics.pulse(0.4, 0.55, 150); // the kick, then a buzz while it burns (below)
       }
-    }
+    } else p.controls.drift = false; // (the autopilot doesn't drift)
     const onHorn = (v) => this._rivalHorn(v);
     for (const ai of this.ai.values()) ai.update(dt, this.vehicles, p, onHorn);
     if (this.autopilot) this.autopilot.update(dt, this.vehicles, null);
@@ -1214,6 +1414,7 @@ export class Game {
       this.rewards.update(dt, p.controls.throttle > 0 || p.nitroActive, p.controls.brake > 0 && p.speed > 1);
       this.pointsHud.update(dt, this.rewards.throttleFrac);
     }
+    this.hud.drift(this.state === 'race' ? this.rewards.driftDist : 0);
 
     // ---- pickups
     for (const ev of this.pickups.update(dt, this.vehicles, this.time)) {
@@ -1244,16 +1445,46 @@ export class Game {
     }
     if (p.wallImpact > 3) {
       if (p.wallImpact > 4.5) this.rewards.scratch();
-      this.audio.hit(p.wallImpact * 0.8);
+      this.audio.hit(p.wallImpact * 0.8, true);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
       if (feel) this.haptics.pulse(Math.min(1, p.wallImpact / 10), 0.6, Math.min(340, 120 + p.wallImpact * 18));
+    }
+    // landings: a thump, a squash on the springs, a puff of dust, and points for the air time
+    for (const v of this.vehicles) {
+      const imp = v.landImpact;
+      if (!imp) continue;
+      v.landImpact = 0;
+      const k = Math.min(1, imp / 6);
+      v.suspVel -= 0.4 + imp * 0.28;
+      if (v.pos.distanceToSquared(this.camera.position) < 60 * 60) this.particles.landDust(v.pos, new THREE.Vector3(v.vx, 0, v.vz), k);
+      if (v !== p) continue;
+      if (imp > 1) {
+        this.audio.land(k);
+        this.chase.addShake(Math.min(0.6, 0.12 + k * 0.45));
+        if (feel) this.haptics.pulse(0.25 + 0.5 * k, 0.45 + 0.4 * k, 100 + 140 * k);
+      }
+      if (this.state === 'race') this.rewards.air(v.airTime);
     }
     const scrape = p.wallTimer > 0 && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
     const grind = Math.max(scrape, this.crashes.scrapeLevel * 0.45);
     this.audio.setScrape(grind);
     // held rumble: grinding along a wall (or our own wreck sliding), nitro burning
     const burning = p.nitroActive ? 1 : 0;
-    if (feel) this.haptics.hold(Math.max(grind * 0.5, burning * 0.15), Math.max(grind * 1.3, burning * 0.32));
+    // tyres: a drift squeals and judders; so do tyres past their grip in a hard corner
+    const slideP = this._slide(p);
+    const scrub = Math.abs(p.speed) > 10 ? Math.min(1, Math.max(0, Math.abs(p.slip) - 0.15) * 2) * 0.4 : 0;
+    const onRoad = this.state === 'race' || this.state === 'countdown';
+    const dusty = this.track.zones[this.track.zoneIndex[p.proj.index]].style === 'bazaar';
+    this.audio.setSqueal(onRoad && !p.air ? Math.max(slideP, scrub) : 0, p.speedAbs, dusty);
+    // the tyres letting go with a chirp, and biting again with a squeak
+    if (onRoad && slideP > 0.3 && !this.slidingSfx) {
+      this.slidingSfx = true;
+      this.audio.driftChirp(true, Math.min(1, slideP + 0.3));
+    } else if (this.slidingSfx && slideP < 0.08) {
+      this.slidingSfx = false;
+      if (onRoad && p.speedAbs > 8 && !p.air) this.audio.driftChirp(false, 0.8);
+    }
+    if (feel) this.haptics.hold(Math.max(grind * 0.5, burning * 0.15, slideP * 0.1), Math.max(grind * 1.3, burning * 0.32, slideP * 0.3));
     const fr = {};
     for (const v of this.vehicles) {
       if (v.wallTimer > 0 && Math.abs(v.speed) > 6 && Math.random() < 0.7) {
@@ -1292,8 +1523,10 @@ export class Game {
         v.localToWorld(new THREE.Vector3(0.55 * Math.sign(v.slip), 0.1, -0.9), tmp);
         this.particles.dust(tmp, vel);
       }
+      this._driftFx(v, dt, vel, tmp);
     }
     this.particles.update(dt);
+    this.skids.update(this.time);
 
     // ---- camera
     const speedRatio = THREE.MathUtils.clamp(Math.abs(p.speed) / PHYS.topSpeed, 0, 1.5);
@@ -1344,6 +1577,18 @@ export class Game {
     pp.speedLines += (boost * 0.9 - pp.speedLines) * Math.min(1, realDt * 6);
     pp.aberration = Math.max(pp.speedBlur * 0.08, pp.aberration - realDt * 0.06);
     pp.flash = Math.max(0, pp.flash - realDt * 1.6);
+    // under an underpass's roof: the light drops and the headlight comes on
+    const cam = this.camera.position;
+    const tp = (this._camProj ||= { index: 0, s: 0, d: 0, y: 0 });
+    this.track.project(cam.x, cam.z, p.proj.index, tp, cam.y);
+    const under = !!this.track.roofed?.[tp.index] && cam.y < tp.y + 4.6 && Math.abs(tp.d) < this.track.halfWidth + 1;
+    this.tunnelK = (this.tunnelK || 0) + ((under ? 1 : 0) - (this.tunnelK || 0)) * Math.min(1, realDt * 4);
+    if (this.exposureBase !== undefined) pp.exposure = this.exposureBase * (1 - 0.2 * this.tunnelK);
+    if (this.headlight) this.headlight.intensity = Math.max(this.headBase || 0, 34 * this.tunnelK);
+    this.audio.setTunnel(this.tunnelK);
+    // the headlight's beam on the road ahead (at night, and in an underpass)
+    const beam = (this.world.preset?.beam ?? 0) + this.tunnelK * 2.4;
+    this.beam.update(p, this.track, this.state === 'results' ? 0 : beam);
     this.speedRing.update(realDt, Math.abs(p.speed) / (PHYS.nitroTop * 0.92), p.nitroActive);
     this.speedRing.mesh.visible = (this.state === 'race' || this.state === 'countdown') && !p.crash;
     this.crashes.afterPost();
@@ -1394,6 +1639,39 @@ export class Game {
   }
 
   /** A rival (CPU or friend) honking: heard nearby, panned, and spelled out. */
+  /** 0..1: how hard an auto is drifting (0 when it isn't). */
+  _slide(v) {
+    if (v.driftAmt < 0.3 || v.crash || v.speedAbs < 5) return 0;
+    return THREE.MathUtils.clamp((Math.abs(v.driftAngle) - 0.08) / 0.35, 0, 1) * v.driftAmt;
+  }
+
+  /** A drifting auto: dust and smoke off its rear tyres, and tyre marks on the road. */
+  _driftFx(v, dt, vel, tmp) {
+    const k = this._slide(v);
+    const keys = (v.skidKeys ||= [{}, {}]);
+    if (!k) {
+      if (v.skidding) {
+        for (const key of keys) this.skids.lift(key);
+        v.skidding = false;
+      }
+      return;
+    }
+    v.skidding = true;
+    const w = v.model.rearWheels[0].position;
+    const lx = Math.abs(w.x);
+    const lz = w.z;
+    const h = v.renderHeading;
+    const c = Math.cos(h);
+    const sn = Math.sin(h);
+    const rp = v.renderPos;
+    for (let i = 0; i < 2; i++) {
+      const x = i ? lx : -lx;
+      tmp.set(rp.x + x * c + lz * sn, rp.y + 0.03, rp.z - x * sn + lz * c);
+      this.skids.mark(keys[i], tmp.x, tmp.y, tmp.z, Math.min(1, 0.35 + k), this.time);
+      if (Math.random() < dt * 26 * k) this.particles.driftDust(tmp, vel, k);
+    }
+  }
+
   _rivalHorn(v) {
     const dx = v.pos.x - this.camera.position.x;
     const dz = v.pos.z - this.camera.position.z;
@@ -1406,7 +1684,7 @@ export class Game {
     if (d < 30) {
       const words = ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'];
       const at = v.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
-      this.hud.comic(words[Math.floor(Math.random() * words.length)], at, this.camera, this.width, this.height, v.livery.trim);
+      this.hud.comic(words[Math.floor(Math.random() * words.length)], at, this.camera, this.width, this.height, readableColor(v.livery));
     }
   }
 
@@ -1455,20 +1733,22 @@ export class Game {
     const pos = rows.findIndex((r) => r.v === this.player) + 1;
     if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
     $('resultTitle').textContent = pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
-    $('resultSub').textContent = pos === 1 ? 'Gurugram ka asli Auto Raja!' : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
+    const local = cityOf(TRACKS[this.trackIdx].city).local;
+    $('resultSub').textContent = pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
     $('results').classList.remove('hidden');
     showAd($('resultsAd'), SLOTS.results);
     // Google Ads: finishing a race is the thing worth paying for a click over.
     conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
-      this.net.phrase = pos === 1 ? 'Gurugram ka asli Auto Raja!' : 'Your friends were quicker — rematch!';
+      this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : 'Your friends were quicker — rematch!';
       this._renderNetResults();
       this._showRewards(pos);
       return;
     }
     // the cup: this race's points, and after the last race the final standings
     const cup = this._cup();
+    const cupName = `${cityOf(cup.city).name} Cup`;
     const nameOf = (v) => (v === this.player ? 'You' : v.name);
     cup.record(rows.map((r) => nameOf(r.v)), this.laps);
     const final = cup.over;
@@ -1477,9 +1757,9 @@ export class Game {
       this.profile.recordCup(cupPos);
       if (cupPos === 1 && pos !== 1) CG.happytime();
       $('resultTitle').textContent = cupPos === 1 ? 'CUP WINNER!' : `CUP: ${cupPos}${ordinal(cupPos).toUpperCase()}`;
-      $('resultSub').textContent = cupPos === 1 ? 'The Gurugram Cup is yours — asli Auto Raja!' : cupPos <= 3 ? 'Gurugram Cup podium — shabaash!' : `Gurugram Cup over — ${pos}${ordinal(pos)} in the last race`;
+      $('resultSub').textContent = cupPos === 1 ? `The ${cupName} is yours — asli Auto Raja!` : cupPos <= 3 ? `${cupName} podium — shabaash!` : `${cupName} over — ${pos}${ordinal(pos)} in the last race`;
     } else {
-      $('resultSub').textContent = `Gurugram Cup, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
+      $('resultSub').textContent = `${cupName}, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
     }
     $('againBtn').textContent = final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
     // race order, or after the last race the cup's
@@ -1812,6 +2092,8 @@ export class Game {
     this.audio.startMusic('menu');
     this.crashes.reset();
     this.particles.clear();
+    this.skids.clear();
+    this.beam.mesh.visible = false;
     this.post.params.speedBlur = this.post.params.speedLines = this.post.params.aberration = 0;
     this._arrangeShowroom();
     this.garageT = 0;
@@ -1880,21 +2162,21 @@ export class Game {
     return r.width > 0 && r.height > 0 ? r : null;
   }
 
-  /** Screen space the garage menu leaves for the auto. */
+  /** Screen space the home screen leaves for the auto. */
   _menuRegion() {
     const W = this.width;
     const H = this.height;
-    const panel = this._rect(document.querySelector('.menu-panel'));
-    const wallet = this._rect(document.querySelector('.wallet-bar'));
-    if (this.width / this.height < 0.8) {
-      // portrait: between the logo and the auto card
-      const logo = this._rect(document.querySelector('.menu-panel .logo'));
-      const garage = this._rect(document.querySelector('.menu-panel .garage'));
-      return { l: 0, r: W, t: logo ? logo.bottom - 6 : H * 0.2, b: garage ? garage.top + 10 : H * 0.5 };
+    const panel = this._rect(document.querySelector('.home-sidebar'));
+    if (W / H <= 0.8) {
+      const logo = this._rect(document.querySelector('.home-top'));
+      const dock = this._rect(document.querySelector('.home-dock'));
+      const menuStyle = $('menu').style;
+      const top = parseFloat(menuStyle.getPropertyValue('--home-preview-top'));
+      const bottom = parseFloat(menuStyle.getPropertyValue('--home-preview-bottom'));
+      return { l: 12, r: W - 12, t: Number.isFinite(top) ? top : (logo?.bottom ?? 140) + 12, b: Number.isFinite(bottom) ? bottom : (dock?.top ?? H * 0.5) - 10 };
     }
-    // landscape: to the right of the panel, under the wallet, above the challenges card
-    const card = this._rect('chalCard');
-    return { l: panel ? panel.right : W * 0.4, r: W, t: wallet ? wallet.bottom + 10 : 60, b: card ? card.top - 4 : H - 20 };
+    // The homepage controls occupy the left column at every screen size.
+    return { l: panel ? Math.min(panel.right + 8, W * 0.65) : W * 0.4, r: W - 8, t: 20, b: H - 20 };
   }
 
   /** Screen space the multiplayer panel leaves for the auto. */
@@ -1903,7 +2185,7 @@ export class Game {
     const H = this.height;
     const panel = this._rect(document.querySelector('.lobby-panel'));
     // portrait: above the panel; landscape: to its right
-    if (W / H < 0.8) return { l: 0, r: W, t: 16, b: panel ? panel.top + 12 : H * 0.45 };
+    if (W / H <= 0.8) return { l: 0, r: W, t: 16, b: panel ? panel.top + 12 : H * 0.45 };
     return { l: panel ? panel.right : W * 0.4, r: W, t: 20, b: H - 20 };
   }
 
@@ -1913,6 +2195,11 @@ export class Game {
     const H = this.height;
     const top = this._rect(document.querySelector('.gar-top'));
     const t = top ? top.bottom + 8 : 70;
+    const cardGrid = document.querySelector('.gar-cards');
+    const grid = this._rect(cardGrid);
+    if (grid && getComputedStyle(cardGrid).display === 'grid') {
+      return { l: 12, r: W - 12, t, b: Math.max(t + 80, grid.top - 22) };
+    }
     const cards = [...document.querySelectorAll('.up-card')].map((c) => this._rect(c)).filter(Boolean);
     if (this.width / this.height < 0.8) {
       const b = cards.length ? Math.min(...cards.map((r) => r.top)) - 34 : H * 0.5;
@@ -1978,6 +2265,8 @@ export class Game {
       onBack: () => this.enterMenu(),
       link: (pin) => this._roomLink(pin),
       onJoined: (resumed) => this._onJoined(resumed),
+      ownsCity: (id) => this.profile.ownsCity(id),
+      onLockedCity: (id) => this.cityUnlockUI.open(id),
     });
     // on CrazyGames, rooms show the player's username (friends recognise it)
     this.accountReady = CG.username().then((name) => name && this.lobby.setAccountName(name));
@@ -2148,6 +2437,8 @@ export class Game {
   /** The host pressed START: build the track and line up on the grid. */
   async _onPrepare(m) {
     if (!this.mp?.inRoom) return;
+    this.cityUnlockUI?.close();
+    if (this.raceSetupUI?.isOpen) this.raceSetupUI.close();
     // whatever this player was looking at, the race is on
     this.clearNotes();
     ['menu', 'lobby', 'pause', 'results', 'upPop', 'daily', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
@@ -2236,7 +2527,7 @@ export class Game {
     net.sentAt = now;
     net.sentHeading = p.heading;
     const r = (x, k = 100) => Math.round(x * k) / k;
-    const flags = (p.controls.throttle > 0 ? FLAG.throttle : 0) | (p.controls.brake > 0 ? FLAG.brake : 0) | (p.nitroActive ? FLAG.nitro : 0);
+    const flags = (p.controls.throttle > 0 ? FLAG.throttle : 0) | (p.controls.brake > 0 ? FLAG.brake : 0) | (p.nitroActive ? FLAG.nitro : 0) | (p.driftAmt > 0.5 ? FLAG.drift : 0) | (p.air ? FLAG.air : 0);
     this.mp.sendState([
       Math.round(now),
       r(p.pos.x),

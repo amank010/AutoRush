@@ -142,7 +142,7 @@ export function buildHighway(world) {
     const mz = (P[i].z + P[Math.min(n - 1, i + 2)].z) / 2;
     occ.markRect(mx, mz, half * 2 + 1, 7, Math.atan2(T[i].x, T[i].z), 1);
   }
-  const lateral = (x, z) => {
+  const nearest = (x, z) => {
     let best = 0;
     let bd = Infinity;
     for (let i = 0; i < n; i += 2) {
@@ -152,8 +152,18 @@ export function buildHighway(world) {
         best = i;
       }
     }
-    if (bd > (half + 30) ** 2) return null;
+    return bd > (half + 30) ** 2 ? -1 : best;
+  };
+  const lateral = (x, z) => {
+    const best = nearest(x, z);
+    if (best < 0) return null;
     return (x - P[best].x) * Nr[best].x + (z - P[best].z) * Nr[best].z;
+  };
+  // lateral offset and right-hand normal of the nearest centreline point
+  world.highwayFrame = (x, z) => {
+    const best = nearest(x, z);
+    if (best < 0) return null;
+    return { d: (x - P[best].x) * Nr[best].x + (z - P[best].z) * Nr[best].z, nx: Nr[best].x, nz: Nr[best].z };
   };
   world.noPier = (x, z) => {
     const d = lateral(x, z);

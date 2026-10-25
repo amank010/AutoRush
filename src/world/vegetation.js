@@ -341,32 +341,38 @@ function palmTree(lo = false) {
 /** Bougainvillea shrub: a painted leafy mound with clumps of magenta bracts. */
 function bushGeometry(lo = false) {
   const b = new GeoBuilder();
+  // a clipped median shrub: overlapping leafy lobes, dark inside, the
+  // sunlit tops a lighter green, a little irregular so a row doesn't repeat
   const leaves = canopy(
     [
-      [0, 0.5, 0, 0.62],
-      [0.5, 0.38, 0.15, 0.46],
-      [-0.48, 0.4, -0.1, 0.48],
-      [0.05, 0.42, 0.45, 0.42],
+      [0, 0.48, 0, 0.6],
+      [0.48, 0.36, 0.18, 0.44],
+      [-0.5, 0.38, -0.12, 0.46],
+      [0.08, 0.4, 0.48, 0.4],
+      [-0.12, 0.34, -0.5, 0.4],
+      [0.3, 0.62, -0.2, 0.34],
     ],
-    { top: '#6fae45', bottom: '#1f4a22', seed: 21, amount: 0.22, bend: 0.7, detail: lo ? 0 : 1 }
+    { top: '#79ad4a', bottom: '#24502a', seed: 21, amount: 0.24, bend: 0.75, detail: lo ? 0 : 1 }
   );
-  leaves.scale(1, 0.85, 1);
+  leaves.scale(1, 0.82, 1);
   b.addGeometry(leaves, mat(0, 0, 0));
-  // flower clumps sit on the canopy surface, mostly on the sunny upper half
-  const rnd = mulberry32(99);
-  const pinks = ['#ff4fa8', '#e8338a', '#ff7cc0', '#d0268a'];
-  const p = leaves.attributes.position;
-  const n = leaves.attributes.normal;
-  let placed = 0;
-  for (let tries = 0; tries < 400 && placed < (lo ? 8 : 14); tries++) {
-    const i = Math.floor(rnd() * p.count);
-    if (n.getY(i) < 0.05 || p.getY(i) < 0.3) continue;
-    const s2 = 0.13 + rnd() * 0.09;
-    const x = p.getX(i) + n.getX(i) * s2 * 0.35;
-    const y = p.getY(i) + n.getY(i) * s2 * 0.35;
-    const z = p.getZ(i) + n.getZ(i) * s2 * 0.35;
-    b.addGeometry(lumpy(1, lo ? 0 : 1, placed * 3.1, 0.3), mat(x, y, z, s2, s2 * 0.65, s2), C(pinks[placed % pinks.length]));
-    placed++;
+  if (!lo) {
+    // fresh growth: small yellow-green tufts on the sunny upper surface
+    const rnd = mulberry32(99);
+    const greens = ['#9cc457', '#8dbb4c', '#a9cf63'];
+    const p = leaves.attributes.position;
+    const n = leaves.attributes.normal;
+    let placed = 0;
+    for (let tries = 0; tries < 400 && placed < 7; tries++) {
+      const i = Math.floor(rnd() * p.count);
+      if (n.getY(i) < 0.35 || p.getY(i) < 0.4) continue;
+      const s2 = 0.16 + rnd() * 0.1;
+      const x = p.getX(i) + n.getX(i) * s2 * 0.3;
+      const y = p.getY(i) + n.getY(i) * s2 * 0.3;
+      const z = p.getZ(i) + n.getZ(i) * s2 * 0.3;
+      b.addGeometry(lumpy(1, 0, placed * 3.1, 0.35), mat(x, y, z, s2, s2 * 0.7, s2), C(greens[placed % greens.length]));
+      placed++;
+    }
   }
   return b.toGeometry();
 }
@@ -470,9 +476,29 @@ export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
   const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [] };
-  const add = (type, x, z, s = 1, y = 0) => lists[type].push({ x, y, z, s: s * (0.85 + rnd() * 0.3), r: rnd() * Math.PI * 2, t: rnd() });
+  // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
+  const grow = track.layout.env?.treeScale ?? 1;
+  const add = (type, x, z, s = 1, y = 0) => lists[type].push({ x, y, z, s: s * (0.85 + rnd() * 0.3) * (type === 'bush' ? 1 : grow), r: rnd() * Math.PI * 2, t: rnd() });
   const fr = {};
   const N = track.N;
+  // Delhi's avenue trees by neighbourhood: [species, share] (Lutyens' neem,
+  // jamun and arjun are 'round', the great spreading ones 'peepal')
+  const DELHI_TREES = {
+    lutyens: [['round', 0.6], ['peepal', 1]],
+    protest: [['round', 0.5], ['peepal', 1]],
+    govt: [['round', 0.55], ['ashoka', 0.75], ['peepal', 1]],
+    rajpath: [['round', 0.75], ['ashoka', 1]],
+    hexagon: [['round', 0.7], ['peepal', 1]],
+    cpOuter: [['ashoka', 0.5], ['peepal', 0.8], ['round', 1]],
+    cpInner: [['ashoka', 0.4], ['peepal', 1]],
+    cpEdge: [['round', 0.5], ['ashoka', 1]],
+    fortGreen: [['round', 0.5], ['peepal', 0.75], ['palm', 1]],
+    parliament: [['round', 0.5], ['ashoka', 1]],
+  };
+  const pickTree = (mix) => {
+    const t = rnd();
+    return mix.find(([, p]) => t < p)[0];
+  };
   const metro = track.layout.metro;
   const metroS0 = metro ? track.cpS[metro.from[0]] + metro.from[1] : 0;
   const metroS1 = metro ? track.cpS[metro.to[0]] + metro.to[1] : 0;
@@ -488,20 +514,22 @@ export function buildVegetation(world) {
     const free = (x, z) => occ.get(x, z) < 2;
     const k = Math.round(s);
     // footpath trees (between lamp posts)
-    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12 }[zone] || 16;
+    // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14 }[zone] || 16;
     if (k % spacing === 8) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
       const kind =
         zone === 'golf' || zone === 'cyber' || zone === 'aerocity' || zone === 'expressway'
           ? rnd() < 0.5 ? 'ashoka' : 'round'
-          : zone === 'greenbelt' ? (rnd() < 0.25 ? 'peepal' : 'round') : 'round';
+          : zone === 'greenbelt' ? (rnd() < 0.25 ? 'peepal' : 'round')
+          : DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round';
       if (free(x, z)) add(kind, x, z, zone === 'bazaar' ? 1.1 : 1);
       if (track.divided[i]) {
         const [x2, z2] = P(CROSS.farWalkEnd - 1.0);
         if (free(x2, z2)) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
-      } else if (zone !== 'bazaar' || k % 68 === 42) {
+      } else if ((zone !== 'bazaar' && zone !== 'oldDelhi' && zone !== 'paharganj') || k % 68 === 42) {
         const [x2, z2] = P(CROSS.walkEnd - 1.0);
-        if (free(x2, z2)) add('round', x2, z2, 1.05);
+        if (free(x2, z2)) add(DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round', x2, z2, 1.05);
       }
     }
     // median planting
@@ -519,7 +547,11 @@ export function buildVegetation(world) {
   }
 
   // requested specimen trees (peepal next to temples)
-  for (const r of world.treeRequests || []) add(r.type, r.x, r.z, 1, r.y || 0);
+  for (const r of world.treeRequests || []) {
+    add(r.type, r.x, r.z, 1, r.y || 0);
+    // a tree asked for inside a plot on purpose (a bungalow's lawn) may stand there
+    if (r.lawn) lists[r.type][lists[r.type].length - 1].lawn = true;
+  }
 
   // parks & gaps between buildings
   for (let z = bounds.minZ; z < bounds.maxZ; z += 11) {
@@ -557,11 +589,13 @@ export function buildVegetation(world) {
     const radius = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4;
     lists[type] = list.filter((it) => {
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
-      if (type !== 'bush' && it.y < 0.5 && hitsBuilding(it.x, it.z, radius * it.s)) return false;
+      if (type !== 'bush' && it.y < 0.5 && !it.lawn && hitsBuilding(it.x, it.z, radius * it.s)) return false;
       return !world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s);
     });
   }
   const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.9, grime: 0, rim: 1.4 });
+  // foliage by place (layout.env.foliage): Lutyens' deep green, dusty villages
+  material.color.setRGB(...(track.layout.env?.foliage || [1, 1, 1]));
   const group = new THREE.Group();
   group.name = 'vegetation';
   const groves = [];

@@ -20,7 +20,8 @@ export class RacingData {
     }
     // racing line: toward the inside (left bend -> negative d)
     const raw = new Float32Array(N);
-    for (let i = 0; i < N; i++) raw[i] = THREE.MathUtils.clamp(-curvS[(i + 8) % N] * 190, -4.6, 4.6);
+    const lim = track.halfWidth - 2.4; // (4.6 on a standard 7 m half-width)
+    for (let i = 0; i < N; i++) raw[i] = THREE.MathUtils.clamp(-curvS[(i + 8) % N] * 190, -lim, lim);
     this.line = new Float32Array(N);
     const W2 = 22;
     for (let i = 0; i < N; i++) {
@@ -69,6 +70,19 @@ export class AIDriver {
     vehicle.gripMul = this.cornerSkill;
   }
 
+  /** Along a shortcut's lane at a steady pace, back out onto the race road. */
+  _followLane(sc, c) {
+    const v = this.v;
+    const sp = v.scProj;
+    const k = Math.min(sc.N - 1, sp.index + 9);
+    const want = Math.atan2(sc.x[k] - v.pos.x, sc.z[k] - v.pos.z);
+    const ang = THREE.MathUtils.euclideanModulo(want - v.heading + Math.PI, Math.PI * 2) - Math.PI;
+    c.steer = THREE.MathUtils.clamp(-ang * 2.4, -1, 1);
+    c.throttle = v.speed < 11 ? 0.8 : 0;
+    c.brake = v.speed > 14 ? 0.4 : 0;
+    c.nitro = false;
+  }
+
   update(dt, vehicles, player, onHorn) {
     const v = this.v;
     const tr = this.track;
@@ -83,6 +97,7 @@ export class AIDriver {
       this.nitroTimer = 0;
       return;
     }
+    if (v.sc) return this._followLane(v.sc, c); // (the player's auto, finished in a shortcut)
     const s = v.proj.s;
     const speed = Math.max(0, v.speed);
 
@@ -90,7 +105,8 @@ export class AIDriver {
     this.laneTimer -= dt;
     if (this.laneTimer <= 0) {
       this.laneTimer = 2.5 + this.rnd() * 5;
-      this.lanePref = THREE.MathUtils.clamp(this.lanePref + (this.rnd() - 0.5) * 3, -3.2, 3.2);
+      const spread = this.track.halfWidth - 3.8; // (3.2 on a standard road)
+      this.lanePref = THREE.MathUtils.clamp(this.lanePref + (this.rnd() - 0.5) * 3, -spread, spread);
     }
     const look = 7 + speed * 0.42;
     const iAhead = tr.indexAt(s + look);

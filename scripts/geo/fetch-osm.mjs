@@ -1,0 +1,65 @@
+// Download the OpenStreetMap extracts the race tracks are traced from.
+//
+//   node scripts/geo/fetch-osm.mjs [area] [layer]
+//
+// Writes scripts/geo/cache/<area>-<layer>.json (Overpass JSON, gitignored).
+// Overpass often answers 504 when busy; each query is retried with a pause.
+// Then run build-geo.mjs. Map data © OpenStreetMap contributors (ODbL).
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CACHE = join(dirname(fileURLToPath(import.meta.url)), 'cache');
+const ENDPOINT = 'https://overpass-api.de/api/interpreter';
+
+// south, west, north, east
+export const AREAS = {
+  gurugram: [28.42, 76.99, 28.52, 77.13], // Cyber City, MG Road, IFFCO Chowk, NH-48 to the Delhi border
+  mahipalpur: [28.525, 77.1, 28.56, 77.15], // Mahipalpur, Rangpuri, Aerocity
+  delhi: [28.596, 77.185, 28.665, 77.255], // Connaught Place, Jantar Mantar, Parliament, India Gate, New Delhi station, Red Fort
+};
+
+const LAYERS = {
+  major: 'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link)$"];',
+  minor: 'way["highway"~"^(residential|unclassified|living_street)$"];',
+  rail: '(way["railway"~"^(subway|light_rail|monorail|rail)$"];node["railway"="station"];);',
+  green: '(way["leisure"~"^(park|golf_course|garden|stadium)$"];way["landuse"~"^(grass|recreation_ground|forest|meadow)$"];way["natural"~"^(water|wood|scrub)$"];);',
+  pois: '(nwr["shop"="mall"];nwr["amenity"="hospital"]["name"];nwr["tourism"="hotel"]["name"];nwr["amenity"="place_of_worship"]["name"];);',
+  // named monuments and big buildings, for placing landmarks (only fetched where an area asks for it)
+  sights: '(nwr["historic"]["name"];nwr["tourism"~"^(attraction|museum|artwork)$"]["name"];way["building"]["name"];nwr["government"]["name"];nwr["office"="government"]["name"];);',
+};
+const AREA_LAYERS = { delhi: [...Object.keys(LAYERS)] };
+const OUT = { pois: 'out center tags;', sights: 'out geom tags;' };
+
+async function fetchLayer(area, layer) {
+  const bbox = AREAS[area].join(',');
+  const query = `[out:json][timeout:180][bbox:${bbox}];${LAYERS[layer]}${OUT[layer] || 'out geom;'}`;
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    const res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'AutoRushTrackBuilder/1.0' },
+      body: 'data=' + encodeURIComponent(query),
+    });
+    const text = await res.text();
+    if (res.ok && text.trimStart().startsWith('{')) return text;
+    console.warn(`  ${area}-${layer}: HTTP ${res.status}, retrying (${attempt}/8)`);
+    await new Promise((r) => setTimeout(r, 30000));
+  }
+  throw new Error(`Overpass kept failing for ${area}-${layer}`);
+}
+
+const [onlyArea, onlyLayer] = process.argv.slice(2);
+mkdirSync(CACHE, { recursive: true });
+for (const area of Object.keys(AREAS)) {
+  if (onlyArea && area !== onlyArea) continue;
+  for (const layer of AREA_LAYERS[area] || Object.keys(LAYERS).filter((l) => l !== 'sights')) {
+    if (onlyLayer && layer !== onlyLayer) continue;
+    const file = join(CACHE, `${area}-${layer}.json`);
+    if (existsSync(file) && !onlyLayer) {
+      console.log(`${area}-${layer}: cached`);
+      continue;
+    }
+    console.log(`${area}-${layer}: fetching…`);
+    writeFileSync(file, await fetchLayer(area, layer));
+  }
+}

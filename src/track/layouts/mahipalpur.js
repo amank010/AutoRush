@@ -1,111 +1,136 @@
-// Mahipalpur Junction: the elevated NH-48 sweep past Mahipalpur village.
-// A figure-8: the start straight runs north through Aerocity and passes
-// UNDER the elevated highway, sweeps round the green belt, climbs onto the
-// long elevated arc heading west, slips down into Mahipalpur village and
-// threads its lanes back to the start (the aerial junction reference).
-// Coordinates are metres before `scale`: +X = east, +Z = south.
+import { realRoute } from '../route.js';
+
+// Mahipalpur Junction, traced from the real road map (OpenStreetMap) at the
+// Delhi end of NH-48, beside the airport. Clockwise: out of the Rangpuri
+// hairpin and up onto the elevated Mahipalpur Flyover, a long sweeping
+// climb north-east, down to the junction and right along Abdul Gaffar Khan
+// Marg, then right again into the lanes of Mahipalpur village and back
+// down to Rangpuri. Real distances scaled by 0.9.
+
+const geo = { origin: [5150, -8120], scale: 0.9 };
+
+const { points, marks: m } = realRoute({
+  ...geo,
+  radius: 30,
+  waypoints: [
+    // --- Mahipalpur village main lane (heading west-south-west)
+    [5441, -8183, { mark: 'start' }],
+    [5350, -8142],
+    [5270, -8101, { mark: 'lane1' }],
+    [5195, -8068],
+    [5114, -8007, { mark: 'lane2' }],
+    [5046, -7958],
+    [4967, -7914, { mark: 'lane3' }],
+    // --- the Rangpuri hairpin onto NH-48 northbound
+    [4599, -7718, { r: 30, mark: 'rangpuri' }],
+    [4680, -7915, { mark: 'ramp0' }],
+    [4740, -8062, { mark: 'fly0' }],
+    // --- the Mahipalpur Flyover (elevated, sweeping right)
+    [4789, -8141, { r: 120 }],
+    [4857, -8208, { r: 120, mark: 'fly1' }],
+    [5042, -8310, { mark: 'fly2' }],
+    [5189, -8394, { mark: 'down0' }],
+    // --- down to the junction, right onto Abdul Gaffar Khan Marg
+    [5330, -8500, { r: 30, mark: 'junction' }],
+    [5480, -8418, { mark: 'agk' }],
+    [5644, -8332],
+    // --- right into the village
+    [5686, -8281, { r: 28, mark: 'village' }],
+    [5609, -8237],
+    [5529, -8210, { mark: 'lane0' }],
+  ],
+});
+
+// Put the shared start/finish beyond the gali's rejoin, with ~60 m of main
+// road before the line (and room for the grid). Otherwise the shortcut's
+// mapped lap progress crosses zero while the auto is still inside the gali.
+// Rotate the existing spline points and their marks together so the road,
+// elevation and named scenery stay in the same physical places.
+const finishCp = m.lane1 + 3;
+points.push(...points.splice(0, finishCp));
+for (const name of Object.keys(m)) m[name] = (m[name] - finishCp + points.length) % points.length;
 
 export const MAHIPALPUR = {
   id: 'mahipalpur',
+  city: 'gurugram',
+  rev: 3, // 3: real road widths, underpasses and crests (best laps from before are kept apart)
   name: 'MAHIPALPUR JUNCTION',
   short: 'Mahipalpur',
-  tagline: 'Elevated NH-48 sweeper, then down into the village lanes',
+  tagline: 'The elevated Mahipalpur Flyover, then down into the village lanes',
   halfWidth: 7,
   sampleSpacing: 1.0,
-  scale: 0.8,
-
-  points: [
-    // --- Aerocity boulevard (start straight, northbound)
-    [-60, 200], //  0 start line
-    [-60, 80], //  1
-    [-60, -40], //  2
-    [-60, -160], //  3
-    [-60, -280], //  4 (the elevated arc passes overhead here)
-    // --- Green belt sweeper (right, round to the south)
-    [-50, -385], //  5
-    [-10, -455], //  6
-    [70, -492], //  7
-    [170, -497], //  8
-    [270, -470], //  9
-    [352, -412], // 10
-    [402, -330], // 11
-    // --- ramp up onto the elevated highway, turning west
-    [412, -240], // 12
-    [385, -160], // 13
-    [310, -112], // 14
-    // --- the elevated arc (westbound)
-    [205, -150], // 15
-    [95, -212], // 16
-    [-25, -240], // 17
-    [-145, -232], // 18
-    [-255, -200], // 19
-    [-345, -145], // 20
-    // --- slip road down to the junction (south)
-    [-412, -68], // 21
-    [-448, 20], // 22
-    // --- Mahipalpur village (left, then the lanes back east)
-    [-432, 108], // 23
-    [-372, 150], // 24
-    [-300, 168], // 25
-    [-242, 214], // 26
-    [-190, 276], // 27
-    [-124, 328], // 28
-    [-72, 318], // 29
-    [-60, 268], // 30
-  ],
+  // an urban village: brick and patchy plaster, dust
+  env: { paver: 'interlock', ground: [1.07, 0.96, 0.84], lowrise: 'brick', shopSides: 'brick', foliage: [1.08, 1.0, 0.8] },
+  geo,
+  points,
+  marks: m,
 
   elevation: [
-    { cp: 12, off: 0, y: 0 },
-    { cp: 14, off: 0, y: 9.2 },
-    { cp: 19, off: 0, y: 9.2 },
-    { cp: 21, off: 20, y: 0 },
+    { cp: m.ramp0, off: -20, y: 0 },
+    { cp: m.fly0, off: 60, y: 9.2 },
+    { cp: m.fly2, off: 0, y: 9.2 },
+    { cp: m.down0, off: 40, y: 0 },
   ],
 
   zones: [
-    { name: 'aerocity', kind: 'aerocity', from: [30, 0], to: [5, 0], style: 'boulevard' },
-    { name: 'greenbelt', kind: 'greenbelt', from: [5, 0], to: [12, 0], style: 'boulevard' },
-    { name: 'elevated', kind: 'highwayEdge', from: [12, 0], to: [21, 40], style: 'flyover' },
-    { name: 'village', kind: 'bazaar', from: [21, 40], to: [30, 0], style: 'bazaar' },
+    { name: 'village', kind: 'bazaar', from: [m.village, 25], to: [m.rangpuri, -20], style: 'bazaar' },
+    { name: 'greenbelt', kind: 'greenbelt', from: [m.rangpuri, -20], to: [m.ramp0, 0], style: 'boulevard' },
+    { name: 'elevated', kind: 'highwayEdge', from: [m.ramp0, 0], to: [m.down0, 40], style: 'flyover' },
+    { name: 'aerocity', kind: 'aerocity', from: [m.down0, 40], to: [m.village, 25], style: 'boulevard' },
+  ],
+
+  // place names on the minimap (real metres)
+  mapLabels: [['MAHIPALPUR', 5330, -7990], ['RANGPURI', 4480, -7640], ['AEROCITY', 4900, -8620], ['NH-48', 4930, -8420], ['A.G. KHAN MARG', 5640, -8440]],
+
+  // the village galis (on the map): off A.G. Khan Marg by the junction,
+  // through the lanes of Mahipalpur and out before the start/finish.
+  // Shorter, but four tight corners.
+  shortcuts: [
+    {
+      name: 'MAHIPALPUR GALI',
+      halfWidth: 3.4,
+      radius: 7,
+      houses: true,
+      way: [[5427, -8429], [5419, -8403], [5411, -8378], [5402, -8353], [5396, -8331], [5370, -8330], [5343, -8330], [5339, -8310], [5314, -8307], [5287, -8307], [5273, -8293], [5272, -8267], [5272, -8240], [5271, -8213], [5271, -8186], [5271, -8159], [5270, -8132], [5270, -8119]],
+    },
   ],
 
   dividedRoads: [
-    { from: [30, 10], to: [4, -20] },
-    { from: [6, 20], to: [11, 0] },
+    { from: [m.down0, 45], to: [m.junction, -30] },
+    { from: [m.agk, -24], to: [m.village, -30] }, // (opens just after the village gali)
   ],
   metro: null,
   stations: [],
-  landmarks: { atc: { at: [8, 10], side: -1 } },
-  cityBounds: { minX: -560, maxX: 560, minZ: -600, maxZ: 480 },
+  landmarks: { atc: { at: [m.fly1, 0], side: -1, dist: 170 } },
+  cityBounds: { minX: -560, maxX: 560, minZ: -560, maxZ: 560 },
   // an urban village and the airport's edge: low, green, a few hotel towers
-  cityFill: { density: 0.55, towers: 0.08, glass: 0.14 },
+  cityFill: { density: 0.6, towers: 0.08, glass: 0.14 },
 
   decor: {
     hoardings: [
-      { cp: 1, off: 20, side: -1, key: 'bb_realestate' },
-      { cp: 3, off: 0, side: -1, key: 'bb_autorush' },
-      { cp: 7, off: 30, side: -1, key: 'bb_bollywood' },
-      { cp: 10, off: 0, side: -1, key: 'bb_chai' },
-      { cp: 25, off: 0, side: 1, key: 'bb_samosa' },
+      { cp: m.lane1, off: 0, side: -1, key: 'bb_samosa' },
+      { cp: m.fly0, off: -40, side: -1, key: 'bb_realestate' },
+      { cp: m.fly1, off: 40, side: -1, key: 'bb_autorush' },
+      { cp: m.junction, off: -60, side: -1, key: 'bb_bollywood' },
+      { cp: m.agk, off: 0, side: -1, key: 'bb_chai' },
     ],
     gantries: [
-      { cp: 2, off: 0, signs: ['rs_airport', 'rs_mahipalpur'] },
-      { cp: 11, off: 20, signs: ['rs_nh48', 'rs_gurugram'] },
-      { cp: 17, off: 0, signs: ['rs_mahipalpur', 'rs_airport'] },
+      { cp: m.ramp0, off: -10, signs: ['rs_airport', 'rs_mahipalpur'] },
+      { cp: m.fly2, off: 0, signs: ['rs_mahipalpur', 'rs_gurugram'] },
+      { cp: m.agk, off: 30, signs: ['rs_vasantkunj'] },
     ],
     slogans: [
-      { cp: 1, off: -30, key: 'sl_speed' },
-      { cp: 8, off: 0, key: 'sl_lane' },
-      { cp: 24, off: 10, key: 'sl_slow' },
-      { cp: 28, off: 0, key: 'sl_horn' },
+      { cp: m.start, off: -30, key: 'sl_horn' },
+      { cp: m.lane2, off: 0, key: 'sl_slow' },
+      { cp: m.fly1, off: 0, key: 'sl_lane' },
+      { cp: m.agk, off: -20, key: 'sl_speed' },
     ],
-    speedSigns: [[2, 30], [9, 0], [23, 0], [27, 0]],
-    // lettering on the elevated deck where it crosses the start straight
-    flyoverBanners: [{ at: [17, 28], key: 'banner_nh48' }],
-    temple: { cp: 25, off: 5, side: -1, setback: 17 },
+    speedSigns: [[m.lane3, 20], [m.fly2, 20], [m.junction, -50], [m.village, -40]],
+    temple: { cp: m.lane2, off: 15, side: 1, setback: 15, board: 'temple_shiv_big', name: 'Shiv Mandir' },
     shrines: [
-      { cp: 24, off: 0, side: 1, kind: 'hanuman' },
-      { cp: 27, off: 10, side: -1, kind: 'shiv' },
-      { cp: 9, off: 0, side: 1, kind: 'hanuman' },
+      { cp: m.lane1, off: 20, side: -1, kind: 'hanuman' },
+      { cp: m.lane3, off: -10, side: 1, kind: 'shiv' },
+      { cp: m.agk, off: 40, side: -1, kind: 'hanuman' },
     ],
   },
 };

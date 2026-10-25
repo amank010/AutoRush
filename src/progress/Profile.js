@@ -1,4 +1,5 @@
 import { LIVERIES } from '../vehicles/liveries.js';
+import { CITIES, cityUnlockPrice } from '../track/layouts/index.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -14,6 +15,10 @@ export const STREAK_WINS = 3;
 
 const SAVE_KEY = 'profile';
 const byId = new Map(LIVERIES.map((lv) => [lv.id, lv]));
+const counter = (value) => {
+  const n = Math.floor(Number(value));
+  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+};
 
 /** Local calendar day as a day number (so "yesterday" is exactly n - 1). */
 export function dayNumber(date = new Date()) {
@@ -30,27 +35,39 @@ export class Profile {
   constructor(store) {
     this.store = store;
     const d = store(SAVE_KEY) || {};
-    this.points = Math.max(0, Math.floor(d.points || 0));
-    this.earned = d.earned || 0; // lifetime, for the record
-    this.owned = new Set(d.owned || []);
+    this.points = counter(d.points);
+    this.earned = counter(d.earned); // lifetime, for the record
+    this.owned = new Set(Array.isArray(d.owned) ? d.owned.filter(id => typeof id === 'string') : []);
     for (const lv of LIVERIES) if (!lv.price) this.owned.add(lv.id);
-    this.levels = d.levels || {};
-    this.winStreak = d.winStreak || 0;
-    this.bestStreak = d.bestStreak || 0;
-    this.dailyDay = d.dailyDay ?? null; // day number of the last claim
-    this.dailyStreak = d.dailyStreak || 0;
-    this.races = d.races || 0;
-    this.wins = d.wins || 0;
-    this.cups = d.cups || 0; // Gurugram Cups finished
-    this.cupWins = d.cupWins || 0;
+    this.levels = Object.fromEntries(LIVERIES.map(lv => [lv.id, Object.fromEntries(
+      STATS.map(({ key }) => [key, Math.min(MAX_LEVEL, counter(d.levels?.[lv.id]?.[key]))])
+    )]));
+    this.winStreak = counter(d.winStreak);
+    this.bestStreak = counter(d.bestStreak);
+    this.dailyDay = Number.isSafeInteger(d.dailyDay) ? d.dailyDay : null;
+    this.dailyStreak = counter(d.dailyStreak);
+    this.races = counter(d.races);
+    this.wins = counter(d.wins);
+    this.cups = counter(d.cups); // cups finished (any city)
+    this.cupWins = counter(d.cupWins);
+    // Only an explicit paid purchase grants a city. Older builds wrote the
+    // `cities` array from race history, so that array is not proof of payment.
+    const receipts = d.cityPurchases && typeof d.cityPurchases === 'object' && !Array.isArray(d.cityPurchases) ? d.cityPurchases : {};
+    this.cityPurchases = Object.fromEntries(Object.entries(receipts).filter(([, receipt]) =>
+      receipt && Number.isSafeInteger(receipt.price) && receipt.price > 0 && Number.isSafeInteger(receipt.at) && receipt.at > 0
+    ));
+    this.cities = new Set(['gurugram', ...Object.keys(this.cityPurchases)]);
+    if (d.v !== 3 || !d.cityPurchases) this.save();
   }
 
   save() {
     this.store(SAVE_KEY, {
-      v: 1,
+      v: 3,
       points: this.points,
       earned: this.earned,
       owned: [...this.owned],
+      cities: ['gurugram', ...Object.keys(this.cityPurchases).filter((id) => id !== 'gurugram')],
+      cityPurchases: structuredClone(this.cityPurchases),
       levels: this.levels,
       winStreak: this.winStreak,
       bestStreak: this.bestStreak,
@@ -64,9 +81,11 @@ export class Profile {
   }
 
   add(points) {
+    if (typeof points !== 'number' || !Number.isFinite(points)) return;
     const n = Math.max(0, Math.round(points));
-    this.points += n;
-    this.earned += n;
+    if (!Number.isSafeInteger(n) || !n) return;
+    this.points = Math.min(Number.MAX_SAFE_INTEGER, this.points + n);
+    this.earned = Math.min(Number.MAX_SAFE_INTEGER, this.earned + n);
     this.save();
   }
 
@@ -84,6 +103,25 @@ export class Profile {
     return true;
   }
 
+  ownsCity(id) {
+    return CITIES.some((city) => city.id === id) && (id === 'gurugram' || Object.hasOwn(this.cityPurchases, id));
+  }
+
+  cityCost(id) {
+    const city = CITIES.find((city) => city.id === id);
+    return city ? cityUnlockPrice(city) : null;
+  }
+
+  unlockCity(id) {
+    const cost = this.cityCost(id);
+    if (cost == null || this.ownsCity(id) || !Number.isSafeInteger(this.points) || this.points < cost) return false;
+    this.points -= cost;
+    this.cityPurchases[id] = { price: cost, at: Date.now() };
+    this.cities.add(id);
+    this.save();
+    return true;
+  }
+
   level(id, key) {
     return this.levels[id]?.[key] || 0;
   }
@@ -92,7 +130,7 @@ export class Profile {
   upgradeCost(id, key) {
     const lv = byId.get(id);
     const n = this.level(id, key);
-    if (!lv || n >= MAX_LEVEL) return null;
+    if (!lv || !STATS.some(s => s.key === key) || n >= MAX_LEVEL) return null;
     return Math.round((lv.upgrade[key] * lv.upgrade.growth ** n) / 10) * 10;
   }
 
@@ -133,13 +171,15 @@ export class Profile {
   }
 
   /**
-   * What the points are heading for: the cheapest locked auto, or once every
-   * auto is owned, the cheapest upgrade left on `id`. null when it is all done.
-   * { kind: 'auto' | 'upgrade', name, cost, id?, key? }
+   * The cheapest locked auto or city, then the cheapest remaining upgrade.
+   * { kind: 'auto' | 'city' | 'upgrade', name, cost, id?, key? }
    */
   nextGoal(id) {
-    const lv = LIVERIES.filter((l) => !this.owns(l.id)).sort((a, b) => a.price - b.price)[0];
-    if (lv) return { kind: 'auto', name: lv.name, cost: lv.price, id: lv.id };
+    const unlocks = [
+      ...LIVERIES.filter((lv) => !this.owns(lv.id)).map((lv) => ({ kind: 'auto', name: lv.name, cost: lv.price, id: lv.id })),
+      ...CITIES.filter((city) => !this.ownsCity(city.id)).map((city) => ({ kind: 'city', name: city.name, cost: cityUnlockPrice(city), id: city.id })),
+    ].sort((a, b) => a.cost - b.cost);
+    if (unlocks.length) return unlocks[0];
     let best = null;
     for (const { key, label } of STATS) {
       const cost = this.upgradeCost(id, key);

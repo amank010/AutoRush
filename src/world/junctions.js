@@ -1,0 +1,223 @@
+import * as THREE from 'three';
+import { ChunkedBuilder } from '../core/GeoBuilder.js';
+import { ROAD_WIDTH } from '../track/geoData.js';
+import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
+import { TrackGrid } from './streets.js';
+import { addSignQuad } from './signs.js';
+
+const C = (h) => new THREE.Color(h);
+const ORANGE = C('#f0661c');
+const WHITE = C('#f1eee6');
+const POST = C('#8f969e');
+const RED = C('#d3202a');
+const STEEL = C('#8a6a1a');
+const FOOT = C('#5a4a1a');
+
+/**
+ * Where the real side streets meet the race road. Found on the map before
+ * the road is built, so the kerb and footpath open up for each one and the
+ * asphalt runs on into the street; once the city is built the openings are
+ * closed with barriers (Delhi Police barricades in Delhi, water-filled
+ * barriers in Gurugram) and a NO ENTRY sign. You can see down the streets,
+ * you can't drive into them.
+ *
+ * Sets track.junctions [{ s, i, side, w, span, reach, ux, uz }], and per
+ * sample track.mouth (bit 1: a street opens on the left, bit 2: on the
+ * right) and track.mouthReach (how far out from the centreline it runs).
+ */
+export function findJunctions(track) {
+  const N = track.N;
+  const mouth = (track.mouth = new Uint8Array(N));
+  const reach = (track.mouthReach = new Float32Array(N));
+  track.junctions = [];
+  const geo = track.geo;
+  const L = track.layout;
+  if (!geo || !L.geo) return;
+  const grid = new TrackGrid(track);
+  const scale = L.geo.scale;
+  const maxCls = scale >= 0.7 ? 4 : scale >= 0.3 ? 3 : 2; // (as streets.js draws them)
+  const divided = new Uint8Array(N);
+  for (const r of L.dividedRoads) {
+    const s0 = track.cpS[r.from[0]] + r.from[1];
+    const s1 = track.cpS[r.to[0]] + r.to[1];
+    for (let i = 0; i < N; i++) if (track.inRange(i * track.ds, s0, s1)) divided[i] = 1;
+  }
+  const band = (cls) => CROSS.walkEnd + ROAD_WIDTH[cls] / 2;
+  const level = (i) => track.y[i] < 0.25 && track.y[i] > -0.05;
+  const found = [];
+  const n = {};
+
+  const record = (out, inn, cls) => {
+    const m = grid.nearest(out[0], out[1], {});
+    if (!m) return;
+    const i = m.i;
+    const side = m.d < 0 ? -1 : 1;
+    if (Math.abs(m.d) > band(cls) + 4 || !level(i)) return;
+    if (side > 0 && divided[i]) return; // (across the opposite carriageway)
+    let ux = out[0] - inn[0];
+    let uz = out[1] - inn[1];
+    const ul = Math.hypot(ux, uz) || 1;
+    ux /= ul;
+    uz /= ul;
+    const along = Math.abs(ux * track.tx[i] + uz * track.tz[i]);
+    if (along > 0.82) return; // a street running alongside, not into the road
+    const s = i * track.ds;
+    if (s < 45 || s > track.length - 30) return; // the grid and the finish line
+    const w = ROAD_WIDTH[cls];
+    // half the opening along the road: wider for a street meeting it at a
+    // slant, plus a flare for the corners
+    const span = Math.min(2.2 * w, w / Math.sqrt(1 - along * along)) / 2 + 2.5;
+    found.push({ i, s, side, w, cls, span, reach: band(cls) + 1.5, ux, uz });
+  };
+
+  for (const road of geo.roads) {
+    if (road.cls > maxCls || road.tunnel || road.bridge) continue;
+    const P = road.pts;
+    const S = [];
+    for (let k = 0; k + 3 < P.length; k += 2) {
+      const [ax, az, bx, bz] = [P[k], P[k + 1], P[k + 2], P[k + 3]];
+      const len = Math.hypot(bx - ax, bz - az);
+      const m = Math.max(1, Math.round(len / 2));
+      for (let t = 0; t < m; t++) S.push([ax + ((bx - ax) * t) / m, az + ((bz - az) * t) / m]);
+    }
+    if (P.length >= 2) S.push([P[P.length - 2], P[P.length - 1]]);
+    let was = null;
+    for (let k = 0; k < S.length; k++) {
+      const hit = grid.nearest(S[k][0], S[k][1], n);
+      const inside = !!hit && Math.abs(n.d) < band(road.cls) && Math.abs(n.t) < 3 && track.y[n.i] < RAMP_SOLID_BELOW;
+      if (was !== null && inside !== was) {
+        if (inside) record(S[k - 1], S[k], road.cls);
+        else record(S[k], S[k - 1], road.cls);
+      }
+      was = inside;
+    }
+  }
+
+  // one opening per street mouth: merge what lands close together on a side
+  found.sort((a, b) => a.s - b.s);
+  const merged = [];
+  for (const j of found) {
+    let last = null;
+    for (let k = merged.length - 1; k >= 0 && !last; k--) if (merged[k].side === j.side) last = merged[k];
+    if (last && j.s - last.s < last.span + j.span + 3) {
+      const s0 = Math.min(last.s - last.span, j.s - j.span);
+      const s1 = Math.max(last.s + last.span, j.s + j.span);
+      if (j.w > last.w) Object.assign(last, { w: j.w, cls: j.cls, ux: j.ux, uz: j.uz });
+      last.s = (s0 + s1) / 2;
+      last.span = (s1 - s0) / 2;
+      last.reach = Math.max(last.reach, j.reach);
+      last.i = track.indexAt(last.s);
+      continue;
+    }
+    merged.push({ ...j });
+  }
+  // the shortcuts' openings (no barriers: that's the way in), and no street
+  // junction on top of one
+  const lanes = [];
+  for (const sc of track.shortcuts || []) {
+    lanes.push({ i: track.indexAt(sc.mouth0), s: sc.mouth0, side: sc.side0, w: sc.halfWidth * 2, span: sc.halfWidth + 4, reach: CROSS.walkEnd + 3, open: true, entry: true, sc });
+    lanes.push({ i: track.indexAt(sc.mouth1), s: sc.mouth1, side: sc.side1, w: sc.halfWidth * 2, span: sc.halfWidth + 4, reach: CROSS.walkEnd + 3, open: true, entry: false, sc });
+  }
+  for (let k = merged.length - 1; k >= 0; k--) {
+    const j = merged[k];
+    if (lanes.some((l) => l.side === j.side && Math.abs(track.deltaS(l.s, j.s)) < l.span + j.span + 2)) merged.splice(k, 1);
+  }
+  merged.push(...lanes);
+  // keep an opening only where the whole of it is a plain stretch of road
+  for (const j of merged) {
+    let ok = j.span < 26 || j.open;
+    for (let ds = -j.span; ok && ds <= j.span; ds += 1) {
+      const i = track.indexAt(j.s + ds);
+      if (!level(i) || (j.side > 0 && divided[i])) ok = false;
+    }
+    if (!ok) continue;
+    track.junctions.push(j);
+    for (let ds = -j.span; ds <= j.span; ds += 0.5) {
+      const i = track.indexAt(j.s + ds);
+      mouth[i] |= j.side < 0 ? 1 : 2;
+      reach[i] = Math.max(reach[i], j.reach);
+    }
+  }
+}
+
+/**
+ * The barriers across every junction (just off the kerb line, where the
+ * road's edge stops the auto anyway) and a NO ENTRY sign at one corner.
+ */
+export function buildJunctions(world) {
+  const { track } = world;
+  if (!track.junctions?.length) return null;
+  const cb = new ChunkedBuilder(200);
+  const delhi = track.layout.city === 'delhi';
+  const panel = delhi ? world.atlas.get('barricade') : null;
+  const fr = {};
+  const line = CROSS.HW + 0.55;
+  const disc = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20);
+  const discQ = new THREE.Quaternion();
+  for (const j of track.junctions) {
+    if (j.open) {
+      // a shortcut's way in: a yellow SHORTCUT board just before it
+      const item = j.entry && world.atlas.get(j.side < 0 ? 'shortcut_l' : 'shortcut_r');
+      if (!item) continue;
+      track.frameAt(j.s - j.span - 8, fr);
+      const d = j.side * (CROSS.HW + 1.4);
+      const px = fr.x + fr.rx * d;
+      const pz = fr.z + fr.rz * d;
+      const face = fr.heading + Math.PI - j.side * 0.25;
+      for (const o of [-1.1, 1.1]) {
+        const qx = px + Math.cos(face) * o;
+        const qz = pz - Math.sin(face) * o;
+        cb.get(qx, qz, 'plain').box(qx, fr.y + 1.3, qz, 0.09, 2.6, 0.09, face, POST);
+      }
+      addSignQuad(cb.get(px, pz, 'signBoard'), item, px, fr.y + 2.55, pz, 2.8, 2.8 / item.aspect, face, null, true);
+      continue;
+    }
+    const open = Math.max(1.2, j.span - 0.8); // all the way across the opening
+    const step = panel ? 2.5 : 1.85;
+    const n = Math.max(1, Math.round((open * 2) / step));
+    for (let k = 0; k < n; k++) {
+      const s = j.s - open + ((k + 0.5) * open * 2) / n;
+      track.frameAt(s, fr);
+      const x = fr.x + fr.rx * j.side * line;
+      const z = fr.z + fr.rz * j.side * line;
+      const y = fr.y;
+      if (panel) {
+        // a Delhi Police barricade: the panel on steel A-frame legs, facing the road
+        const ry = Math.atan2(-j.side * fr.rx, -j.side * fr.rz);
+        const c = Math.cos(ry);
+        const sn = Math.sin(ry);
+        for (const sx of [-1.15, 1.15]) {
+          const lx = x + sx * c;
+          const lz = z - sx * sn;
+          cb.get(lx, lz, 'plain').box(lx, y + 0.6, lz, 0.07, 1.2, 0.07, ry, STEEL);
+          cb.get(lx, lz, 'plain').box(lx, y + 0.05, lz, 0.1, 0.1, 0.9, ry, FOOT);
+        }
+        addSignQuad(cb.get(x, z, 'signBoard'), panel, x, y + 0.82, z, 2.4, 2.4 / panel.aspect, ry, null, true);
+      } else {
+        // a water-filled road barrier, orange and white turn about
+        const col = k % 2 ? WHITE : ORANGE;
+        cb.get(x, z, 'plain').box(x, y + 0.24, z, 0.56, 0.48, 1.75, fr.heading, col);
+        cb.get(x, z, 'plain').box(x, y + 0.66, z, 0.34, 0.36, 1.6, fr.heading, col);
+        if (col === ORANGE) cb.get(x, z, 'plain').box(x, y + 0.62, z, 0.36, 0.08, 1.5, fr.heading, WHITE);
+      }
+    }
+    // NO ENTRY, at the far corner of the opening (seen as the auto comes up to it)
+    track.frameAt(j.s + open + 0.8, fr);
+    const d = j.side * (CROSS.HW + 1.3);
+    const px = fr.x + fr.rx * d;
+    const pz = fr.z + fr.rz * d;
+    const py = fr.y + 0.22;
+    cb.get(px, pz, 'plain').box(px, py + 1.2, pz, 0.08, 2.4, 0.08, fr.heading, POST);
+    const face = fr.heading + Math.PI; // towards the oncoming race
+    discQ.setFromEuler(new THREE.Euler(Math.PI / 2, face, 0, 'YXZ'));
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(px, py + 2.45, pz), discQ, new THREE.Vector3(1, 1, 1));
+    cb.get(px, pz, 'plain').addGeometry(disc, m, RED);
+    const bx = px - Math.sin(fr.heading) * 0.03;
+    const bz = pz - Math.cos(fr.heading) * 0.03;
+    cb.get(bx, bz, 'plain').box(bx, py + 2.45, bz, 0.56, 0.13, 0.02, face, WHITE);
+  }
+  const group = new THREE.Group();
+  group.name = 'junctions';
+  cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board }, new Set(['plain']));
+  return group;
+}

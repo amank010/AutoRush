@@ -27,7 +27,8 @@ const POOL = [
   { id: 'lead', stat: 'lapLeader', minTier: 1, goals: [1, 2, 4], text: (n) => plural(n, 'Lead a lap', 'Lead # laps') },
   { id: 'perfect', stat: 'perfectStart', goals: [1, 2, 3], text: (n) => plural(n, 'Get a perfect start', 'Get # perfect starts') },
   { id: 'triple', stat: 'triple', minTier: 1, goals: [1, 2, 3], text: (n) => plural(n, 'Pull off a triple overtake', 'Pull off # triple overtakes') },
-  { id: 'cup', stat: 'cup', minTier: 1, goals: [1, 1, 2], text: (n) => plural(n, 'Finish a Gurugram Cup', 'Finish # Gurugram Cups') },
+  { id: 'cup', stat: 'cup', minTier: 1, goals: [1, 1, 2], text: (n) => plural(n, 'Finish a cup', 'Finish # cups') },
+  { id: 'drift', stat: 'driftM', goals: [150, 400, 1000], text: (n) => `Drift ${n} m in total` },
 ];
 /** The day's pool order: shuffled by a hash of the day number. */
 function shuffled(day) {
@@ -92,12 +93,14 @@ export class Challenges {
   constructor(store) {
     this.store = store;
     const d = store(SAVE_KEY) || {};
-    this.day = d.day ?? null;
+    // Only today's saved set can still count. Do not generate thousands of
+    // days (or loop forever) from a corrupt date in a saved profile.
+    this.day = d.day === dayNumber() ? d.day : null;
     this.list = this.day == null ? [] : challengesFor(this.day);
     // progress belongs to the day's list: if the list differs (a new build
     // changed the pool), the day starts over rather than mixing them up
-    const same = Array.isArray(d.ids) && Array.isArray(d.progress) && Array.isArray(d.paid) && d.ids.join() === this.list.map((c) => c.id).join();
-    this.progress = same ? d.progress.map((n) => Math.max(0, +n || 0)) : [0, 0, 0];
+    const same = this.list.length === 3 && Array.isArray(d.ids) && Array.isArray(d.progress) && d.progress.length === 3 && Array.isArray(d.paid) && d.paid.length === 3 && d.ids.join() === this.list.map((c) => c.id).join();
+    this.progress = same ? d.progress.map((n, i) => Number.isFinite(+n) ? Math.min(this.list[i].goal, Math.max(0, +n)) : 0) : [0, 0, 0];
     this.paid = same ? d.paid.map(Boolean) : [false, false, false];
     this.swept = same && !!d.swept;
     this.seen = d.seen ?? null; // the last day the player looked at the list

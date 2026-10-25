@@ -1,4 +1,5 @@
 import { LIVERIES } from '../vehicles/liveries.js';
+import { TRACKS, CITIES } from '../track/layouts/index.js';
 import { Multiplayer, MpError } from '../net/Multiplayer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +28,12 @@ export class LobbyUI {
     this.root = $('lobby');
     this.name = $('mpName');
     this.pin = $('mpPin');
+    document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => {
+      const button = document.createElement('button');
+      button.dataset.v = city.id;
+      button.textContent = city.name;
+      return button;
+    }));
     this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
     this._bind();
   }
@@ -96,6 +103,8 @@ export class LobbyUI {
     $('mpPrevAuto').addEventListener('click', () => this.o.onCycleAuto(-1));
     $('mpNextAuto').addEventListener('click', () => this.o.onCycleAuto(1));
     $('mpStart').addEventListener('click', () => {
+      const city = this.mp.room?.settings.city || 'gurugram';
+      if (this.o.ownsCity && !this.o.ownsCity(city)) return this.o.onLockedCity(city);
       this.o.audio.click();
       this.mp.start();
     });
@@ -105,7 +114,11 @@ export class LobbyUI {
       if (!b || !seg || !this.mp.isHost || this.mp.room.phase !== 'lobby') return;
       const key = seg.dataset.mp;
       const value = key === 'laps' ? +b.dataset.v : b.dataset.v;
-      this.mp.room.settings[key] = value; // show it now; the server echoes it to everyone
+      if (key === 'city' && this.o.ownsCity && !this.o.ownsCity(value)) return this.o.onLockedCity(value);
+      const st = this.mp.room.settings;
+      st[key] = value; // show it now; the server echoes it to everyone
+      // (another city: the server goes back to a random track of it)
+      if (key === 'city' && !TRACKS.some((t) => t.id === st.track && t.city === value)) st.track = 'random';
       this.mp.setSettings({ [key]: value });
       this.o.audio.click();
       this.render();
@@ -307,11 +320,31 @@ export class LobbyUI {
 
     $('mpAuto').textContent = (LIVERY.get(this.o.livery()) || LIVERIES[0]).name;
 
+    // a server from before Delhi has no city setting: Gurugram's tracks only
+    const cities = mp.supports('cities');
+    $('mpCityOpt').classList.toggle('hidden', !cities);
+    // (morning came with the same server update as the cities)
+    document.querySelector('#roomOpts .mp-morning').classList.toggle('hidden', !cities);
+    const city = (cities && room.settings.city) || 'gurugram';
+    const seg = $('mpTrackSeg');
+    if (seg.dataset.city !== city) {
+      seg.dataset.city = city;
+      const btn = (v, text) => `<button data-v="${v}">${text}</button>`;
+      seg.innerHTML = btn('random', 'Random') + TRACKS.filter((t) => t.city === city).map((t) => btn(t.id, t.tag || t.short)).join('');
+    }
     const canEdit = host && room.phase === 'lobby';
     for (const seg of $('roomOpts').querySelectorAll('.seg')) {
       const v = String(room.settings[seg.dataset.mp]);
       seg.classList.toggle('locked', !canEdit);
-      for (const b of seg.querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === v);
+      for (const b of seg.querySelectorAll('button')) {
+        b.classList.toggle('on', b.dataset.v === v);
+        if (seg.dataset.mp === 'city') {
+          const locked = this.o.ownsCity && !this.o.ownsCity(b.dataset.v);
+          b.classList.toggle('city-locked', !!locked);
+          b.title = locked ? 'Unlock this city to host races here' : '';
+          b.setAttribute('aria-label', `${b.textContent.trim()}${locked ? ', locked for hosting' : ''}`);
+        }
+      }
     }
 
     const online = room.players.filter((p) => p.online).length;
@@ -324,9 +357,11 @@ export class LobbyUI {
       msg = `Race in progress (${racing} racing) — you’ll be on the grid for the next one`;
     } else if (host) {
       start.classList.remove('hidden');
-      start.disabled = online < 2;
+      const cityLocked = this.o.ownsCity && !this.o.ownsCity(city);
+      start.disabled = !cityLocked && online < 2;
       start.innerHTML = online < 2 ? 'WAITING FOR FRIENDS…' : 'START RACE <span class="hi">चलो!</span>';
-      msg = online < 2 ? 'Share the PIN — friends join on their own phone or computer' : `${online} racers ready — start when everyone’s in`;
+      if (cityLocked) start.textContent = `UNLOCK ${CITIES.find((item) => item.id === city)?.name.toUpperCase() || city.toUpperCase()}`;
+      msg = cityLocked ? 'Unlock this city to host here, or choose Gurugram' : online < 2 ? 'Share the PIN — friends join on their own phone or computer' : `${online} racers ready — start when everyone’s in`;
     } else {
       start.classList.add('hidden');
       msg = `Waiting for ${mp.player(room.host)?.name || 'the host'} to start the race…`;

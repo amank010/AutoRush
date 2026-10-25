@@ -9,6 +9,7 @@
 
 /** Screens and pop-ups, topmost first, each with the button A defaults to. */
 const LAYERS = [
+  ['cityUnlock', ['cityUnlockBuy', 'cityUnlockBack']],
   ['settings', ['setDone']],
   ['upPop', ['upPopGo']],
   ['daily', ['dailyClaim']],
@@ -17,6 +18,7 @@ const LAYERS = [
   ['results', ['againBtn', 'mpRoomBtn']],
   ['garage', ['garRace', 'garBack']],
   ['lobby', ['mpStart', 'mpCreate', 'lobbyBack']],
+  ['setup', ['setupDone']],
   ['menu', ['startBtn', 'unlockBtn']],
 ];
 const FOCUSABLE = 'button, a[href]';

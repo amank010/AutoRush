@@ -1,6 +1,47 @@
 // Time-of-day presets. Colours follow the design references: a warm painted
-// sunset (desert refs) and a neon purple/blue night (city refs).
+// sunset (desert refs) and a neon purple/blue night (city refs); morning is
+// the clear North Indian winter morning: deep blue overhead, a warm haze on
+// the horizon, a low sun in the east, fair-weather cumulus.
 export const PRESETS = {
+  morning: {
+    label: 'Morning',
+    skyTop: '#2f6fd0',
+    skyMid: '#7fb2ea',
+    skyHorizon: '#f1e3c8',
+    skyGround: '#d8c8ae',
+    sunColor: '#fff2d2',
+    sunDir: [0.74, 0.42, -0.52], // low in the east (+X), climbing
+    sunIntensity: 3.5,
+    sunLightColor: '#fff0d8',
+    hemiSky: '#c4d6ea', // a pale blue fill: shadows cool, asphalt stays grey
+    hemiGround: '#bba27f',
+    hemiIntensity: 1.45,
+    fogColor: '#d6dde4',
+    fogDensity: 0.0021, // a light morning haze over the city
+    cloudColor: '#ffffff',
+    cloudShade: '#9fb0c8',
+    cloudAmount: 0.8,
+    cumulus: 1,
+    stars: 0.0,
+    windowGlow: 0.12, // daylight: the glass reflects, it doesn't glow
+    lampGlow: 0.0, // street lights off
+    lampPool: 0,
+    neon: 0.35,
+    exposure: 1.0,
+    autoSelfLight: 0.03,
+    skylineColor: '#9aaec4',
+    skylineFar: '#c3d0dd',
+    skyReflect: '#b6d0ea',
+    grade: { saturation: 1.06, contrast: 1.05, warm: 0.02 },
+    // daylight realism
+    smoothLight: true, // smooth shading instead of painted bands
+    paint: 0.5, // half the brush grain and hue strokes
+    shadowSoft: 2.6, // PCF radius (texels): softer edges
+    shadowReach: 105, // metres each way: shadows further out
+    asphalt: [1.16, 1.1, 0.93], // the painted purple-blue tarmac reads as grey by day
+    post: { outlineStrength: 0.26, vignette: 0.14, saturation: 1.02, contrast: 1.07, warm: 0.015, exposure: 1.05, bloomStrength: 0.3, threshold: 1.2 },
+    headlight: { intensity: 0 }, // broad daylight
+  },
   sunset: {
     label: 'Sunset',
     // magenta overhead -> orange -> warm yellow on the horizon
@@ -31,42 +72,83 @@ export const PRESETS = {
     skylineFar: '#e5957e',
     skyReflect: '#f7a879',
     grade: { saturation: 1.12, contrast: 1.06, warm: 0.05 },
+    particleLight: 0.78, // smoke and dust (unlit sprites) in the low light
+    studGlow: 1.4,
+    beam: 0.6,
   },
   night: {
+    // a city night (after the Forza reference): a dark navy sky with a warm
+    // glow of light pollution low down, a dim moon, street lamps lighting
+    // pools on the road, windows and the odd neon sign — not a neon haze
     label: 'Night',
-    skyTop: '#060820',
-    skyMid: '#1a1d5c',
-    skyHorizon: '#5b3d8f',
-    skyGround: '#2a2350',
-    sunColor: '#c6d4ff',
+    skyTop: '#04060d',
+    skyMid: '#0b1222',
+    skyHorizon: '#2c2a34',
+    skyGround: '#121218',
+    sunColor: '#aebbd8',
     sunDir: [0.45, 0.55, -0.7], // moon
-    sunIntensity: 0.9,
-    sunLightColor: '#8fa6ff',
-    hemiSky: '#4a55b8',
-    hemiGround: '#3a2a55',
-    hemiIntensity: 1.0,
-    fogColor: '#3a2c6a',
-    fogDensity: 0.0028,
-    cloudColor: '#5a4a9a',
-    cloudShade: '#1a1a44',
-    cloudAmount: 0.55,
-    stars: 1.0,
-    windowGlow: 1.8,
-    lampGlow: 1.8,
-    lampPool: 24, // lamps outshine the night sky ~25x on the road
-    neon: 1.7,
-    exposure: 1.15,
-    autoSelfLight: 0.3,
-    skylineColor: '#221d4a',
-    skylineFar: '#3a2f6a',
-    skyReflect: '#3b3570',
-    grade: { saturation: 1.18, contrast: 1.08, warm: -0.03 },
+    sunIntensity: 0.72,
+    sunLightColor: '#8193bf',
+    hemiSky: '#34466f',
+    hemiGround: '#221f2a',
+    hemiIntensity: 1.45, // moonlight and the city's glow: unlit asphalt reads dark grey, not black
+    fogColor: '#10131b',
+    fogDensity: 0.0031,
+    cloudColor: '#1c2030',
+    cloudShade: '#08090e',
+    cloudAmount: 0.4,
+    stars: 0.45,
+    windowGlow: 1.35,
+    lampGlow: 1.0,
+    lampPool: 10, // lamps light what they fall on ~11x, fading out (more blows out grass and paving)
+    studGlow: 3.2, // road studs shine back at the headlights
+    beam: 4.5, // the player's headlight on the road ahead (fx/HeadlightPool)
+    neon: 1.1,
+    exposure: 1.0,
+    autoSelfLight: 0.14,
+    skylineColor: '#0d1018',
+    skylineFar: '#161a26',
+    skyReflect: '#232836',
+    grade: { saturation: 1.0, contrast: 1.1, warm: 0.0 },
+    smoothLight: true,
+    paint: 0.55,
+    shadowSoft: 2,
+    asphalt: [1.4, 1.4, 1.32], // a touch lighter: the road reads under the lamps
+    glowSize: 0.55, // lamp halos: small and tight (they were big soft blobs)
+    particleLight: 0.3, // smoke and dust: lit by lamps and headlights, not glowing
+    headlight: { intensity: 24, distance: 75, angle: 0.7, penumbra: 1, decay: 1.1 },
+    post: { outlineStrength: 0.3, vignette: 0.24, saturation: 1.0, contrast: 1.08, warm: 0.0, exposure: 1.2, bloomStrength: 0.3, threshold: 1.35 },
   },
 };
 
 // Monsoon overrides, layered over the time-of-day preset when it rains:
 // overcast grey-blue sky, thick mist, dimmed sun, lights on.
 export const RAIN = {
+  morning: {
+    skyTop: '#6f7a8c',
+    skyMid: '#a3abb7',
+    skyHorizon: '#d2d4d4',
+    skyGround: '#a7a9ab',
+    sunColor: '#f4f1ea',
+    sunIntensity: 1.4,
+    sunLightColor: '#eef0f2',
+    hemiSky: '#c3cad6',
+    hemiGround: '#7d7a78',
+    hemiIntensity: 1.75,
+    fogColor: '#b9bec5',
+    fogDensity: 0.006,
+    cloudColor: '#d8dbe0',
+    cloudShade: '#6a7282',
+    skylineColor: '#8d97a3',
+    skylineFar: '#aeb5be',
+    skyReflect: '#b7bec8',
+    windowGlow: 0.5,
+    lampGlow: 0.6,
+    lampPool: 1.5,
+    overcast: 1,
+    cumulus: 0,
+    particleLight: 0.8,
+  },
   sunset: {
     skyTop: '#4a4a66',
     skyMid: '#8a7f92',
@@ -89,23 +171,24 @@ export const RAIN = {
     lampGlow: 1.4,
     lampPool: 3,
     overcast: 1,
+    particleLight: 0.6,
   },
   night: {
-    skyTop: '#07080f',
-    skyMid: '#151829',
-    skyHorizon: '#2e2b44',
-    skyGround: '#1c1a2a',
-    sunIntensity: 0.55,
-    hemiSky: '#3a4270',
-    hemiGround: '#2a2438',
-    fogColor: '#262438',
-    fogDensity: 0.0058,
-    cloudColor: '#2e2c48',
-    cloudShade: '#0c0c18',
+    skyTop: '#05060a',
+    skyMid: '#10131c',
+    skyHorizon: '#26262e',
+    skyGround: '#15151b',
+    sunIntensity: 0.4,
+    hemiSky: '#30406a',
+    hemiGround: '#17151d',
+    fogColor: '#171a22',
+    fogDensity: 0.0056,
+    cloudColor: '#262a36',
+    cloudShade: '#0b0c12',
     stars: 0.0,
-    skylineColor: '#17152a',
-    skylineFar: '#25223c',
-    skyReflect: '#2c2a48',
+    skylineColor: '#13151d',
+    skylineFar: '#1c1f29',
+    skyReflect: '#2d3240',
     overcast: 1,
   },
 };

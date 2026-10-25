@@ -11,6 +11,10 @@
  */
 
 export const PROTOCOL = 1;
+/** What this build can race beyond the original game (the server keeps old builds out of Delhi). */
+// what this build can race: Delhi, and the roads as rebuilt in October 2026
+// (wider roads, underpasses, jumps); the server keeps older builds apart
+const CAPS = ['delhi', 'roads2'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;
@@ -104,18 +108,18 @@ export class Multiplayer {
   // ------------------------------------------------------------ requests
   async create(name, livery) {
     await this._open();
-    return this._request({ t: 'create', name, livery, v: PROTOCOL });
+    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS });
   }
 
   async join(pin, name, livery) {
     await this._open();
-    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL });
+    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS });
   }
 
   /** Take back a seat kept from before a page reload (see savedSeat). */
   async resume(seat) {
     await this._open();
-    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL });
+    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL, caps: CAPS });
   }
 
   /** The seat this tab held in room `pin` before a reload, if any. */
@@ -244,6 +248,7 @@ export class Multiplayer {
   }
 
   _pong(m) {
+    if (!Number.isFinite(m.c) || !Number.isFinite(m.s)) return;
     const now = performance.now();
     this.lastPong = now;
     const rtt = now - m.c;
@@ -264,7 +269,13 @@ export class Multiplayer {
     this.pending = null;
     // 4000: this seat was taken over by a newer connection; 4001: kicked
     if (this.room && code !== 4000 && code !== 4001) this._reconnect();
-    else this._setStatus('offline');
+    else {
+      this._setStatus('offline');
+      if (this.room) {
+        this._dropRoom();
+        this._emit(code === 4001 ? 'kicked' : 'lost', true);
+      }
+    }
   }
 
   async _reconnect() {
@@ -276,7 +287,7 @@ export class Multiplayer {
     while (this.room && performance.now() < until) {
       try {
         await this._open();
-        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL });
+        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS });
         this.reconnecting = false;
         return;
       } catch (err) {
@@ -339,6 +350,7 @@ export class Multiplayer {
     } catch {
       return;
     }
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return;
     switch (m.t) {
       case 's':
         this._emit('state', m.p, m.d);

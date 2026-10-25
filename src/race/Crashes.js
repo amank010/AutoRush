@@ -77,7 +77,7 @@ export class Crashes {
     if (g.state !== 'race' || !p || p.crash || p.finished || p.remote) return;
     for (const h of hits) {
       const o = h.a === p ? h.b : h.b === p ? h.a : null;
-      if (!o || o.crash || o.absent || o.gone || o.finished) continue;
+      if (!o || o.crash || o.absent || o.gone || o.finished || p.sc) continue; // (not in a lane: the wreck would tumble out of it)
       if (this._rearEnd(p, o, h.imp)) {
         this.takedown(o, p, h.imp);
         return;

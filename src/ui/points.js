@@ -47,7 +47,7 @@ export class PointsHUD {
     chip.append(b, span);
     chip.addEventListener('animationend', () => chip.remove(), { once: true });
     this.feed.prepend(chip);
-    while (this.feed.children.length > (compact.matches ? 2 : 4)) this.feed.lastElementChild.remove();
+    while (this.feed.children.length > (compact.matches ? 2 : 3)) this.feed.lastElementChild.remove();
     this.main.classList.remove('bump');
     void this.main.offsetWidth; // restart the bump animation
     this.main.classList.add('bump');

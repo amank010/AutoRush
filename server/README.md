@@ -12,7 +12,7 @@ The server is a referee and a relay, not a physics engine:
 
 - **Every browser drives its own auto** and streams its pose (position,
   heading, velocity, a few flags) 20 times a second. The server relays each
-  pose to the other racers without looking inside.
+  pose to the other racers after checking its numeric bounds and shape.
 - **Friends' autos are dead-reckoned to the present** in each browser (last
   pose + velocity × age) and eased onto each correction, so they are drawn
   where they really are, not ~100 ms behind (see `src/net/RemoteDriver.js`).
@@ -61,8 +61,22 @@ cd server
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/uvicorn app.main:app --reload --port 8000     # or: npm run server (from auto-rush/)
-.venv/bin/python -m pytest                              # 26 tests
+.venv/bin/python -m pytest
 ```
+
+From the repository root, `npm run server` and `npm run test:server` select
+the virtual environment's Python on macOS, Linux and Windows. On Windows,
+create and install it with:
+
+```powershell
+py -3 -m venv server/.venv
+server/.venv/Scripts/python.exe -m pip install -r server/requirements-dev.txt
+npm run server
+```
+
+On Apple Silicon, use matching Node/Python architectures. `AUTORUSH_PYTHON`
+can override the executable used by the npm scripts. Tests run entirely
+against in-memory rooms and local sockets, with no production credentials.
 
 Then `npm run dev` in `auto-rush/`: the Vite dev server proxies `/ws` to
 port 8000, so **PLAY WITH FRIENDS** appears in the menu. To try it alone,
@@ -76,16 +90,23 @@ Network URL Vite prints.
 long-lived process.** Rooms are kept in the server's memory, so it must be a
 single instance that doesn't restart between messages.
 
-Why not Vercel for the server too? Vercel Functions do accept WebSockets
-now (public beta), but each connection lands on whichever function instance
-is free, so two friends in one room can end up on different instances that
-can't see each other's memory. Every room and every pose would have to go
-through Redis pub/sub instead. Connections are also cut at the function's
-maximum duration (5 minutes on Hobby), which is shorter than a lobby plus a
-5-lap race. That is a lot of cost and moving parts for a 20-updates-a-second
-relay that a single small process does for free.
+The relay's in-memory rooms require all participants to reach the same
+long-lived process. A deployment that distributes connections across isolated
+workers would need shared room state and pub/sub first. Do not run multiple
+Uvicorn workers or independently scaled instances with this implementation.
 
-### Render (free tier, easiest)
+### Cities (Delhi)
+
+Rooms race in one city at a time (`settings.city`: `gurugram` or `delhi`;
+`random` picks from that city's tracks). Clients list what their build can race
+in `caps` on create/join/resume; a room can't switch to Delhi, or start a Delhi
+race, while anyone in it has a build without `delhi` — they get a "refresh the
+game" message. The welcome lists `cities` in `features`, so the game only shows
+the City row (and the Morning time) to servers that have it. Old clients keep
+working on Gurugram. **Deploy this server before (or with) the game build that
+has Delhi**: against an older server the new game just hides Delhi online.
+
+### Render blueprint
 
 1. Push this repo to GitHub (it already deploys to Vercel from there).
 2. Render dashboard → **New → Blueprint** → pick the repo. It reads
@@ -96,9 +117,9 @@ relay that a single small process does for free.
    `VITE_MP_URL` = `wss://<service>.onrender.com/ws`, then redeploy the game.
    Builds without `VITE_MP_URL` simply don't show the multiplayer button.
 
-The free plan sleeps after 15 idle minutes; the first player to create a
-room then waits ~30–60 s while it wakes (the game says so). A paid instance
-(or any always-on host) avoids that.
+If the selected service plan suspends idle instances, the first connection
+must wait for a cold start. Check the hosting plan's current behavior when
+choosing it; restarting the process also clears its in-memory rooms.
 
 ### Anywhere else (Railway, Fly.io, Cloud Run, Koyeb, a VPS)
 
@@ -110,8 +131,8 @@ long request timeout (WebSockets count as requests).
 
 | Variable | Default | |
 | --- | --- | --- |
-| `ALLOWED_ORIGINS` | any | Comma-separated page origins allowed to connect; `*` wildcards work. With the game on CrazyGames too: `https://autorush.autos,https://www.autorush.autos,https://*.crazygames.com` (add `https://*.itch.zone` for itch). A game page whose origin isn't listed gets HTTP 403 and no multiplayer. Empty = any origin, which is safe here (no cookies or accounts). |
-| `PROXY_HOPS` | `1` | Reverse proxies in front of the server, used to find each player's real address for rate limiting. `1` for Render/Railway/Fly; `0` if clients connect directly. |
+| `ALLOWED_ORIGINS` | any | Comma-separated page origins allowed to connect; `*` wildcards work. With the game on CrazyGames too: `https://autorush.autos,https://www.autorush.autos,https://*.crazygames.com` (add `https://*.itch.zone` for itch). A game page whose origin isn't listed gets HTTP 403 and no multiplayer. Empty permits any origin; room PINs and per-seat resume tokens remain the access controls. |
+| `PROXY_HOPS` | `1` | Number of trusted reverse proxies in front of the server, used to find each player's address for rate limiting. Match the actual deployment chain; use `0` if clients connect directly. |
 | `STATIC_DIR` | — | Also serve a built game from `/` (single-service deployment: build with `VITE_MP_URL=/ws`). |
 
 ### One service for everything (optional)
@@ -140,15 +161,16 @@ through the SDK (`src/core/crazygames.js`, `Game._platformRoom`):
 - **Next round**: after a race everyone goes back to the same room.
 - The SDK's `muteAudio` setting silences the game.
 
-Build the zip with the server's URL: `npm run build` reads `VITE_MP_URL` from
+Build the portal directory with the server's URL: `npm run build:portal` reads `VITE_MP_URL` from
 `.env.production` (local only, gitignored). In the developer portal set the
-lobby size to min 2, max 8.
+lobby size to min 2, max 8. Zip the contents of `dist-portal/`, with `index.html`
+at the archive root; the build script does not create a zip itself.
 
 ## Limits
 
 8 racers per room, 4,000 rooms, 2 KB per message, 60 messages/s per
 client, 12 wrong PINs per address per minute, 10 new rooms per address per
 minute and 20 open rooms per address (generous, since schools and mobile
-networks put many players behind one address). One instance comfortably
-handles hundreds of simultaneous racers; beyond that, rooms would need
-sharding by PIN across instances.
+networks put many players behind one address). These are configured limits,
+not measured hosting capacity. Benchmark the intended host before sizing
+production traffic; scaling out would require sharding or shared room state.

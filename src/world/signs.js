@@ -266,6 +266,14 @@ function stationBoard(name, hindi, line) {
     rapid: { band: '#1b62c9', text: '#ffffff', tag: 'RAPID METRO', tagBg: '#f39c12' },
     yellow: { band: '#f6c62a', text: '#1b1b22', tag: 'YELLOW LINE', tagBg: '#1b1b22' },
     interchange: { band: '#1b62c9', text: '#ffffff', tag: 'RAPID METRO  •  YELLOW LINE', tagBg: '#f6c62a' },
+    // Delhi Metro (fictionalised styling, generic roundel)
+    violet: { band: '#7a3fa8', text: '#ffffff', tag: 'VIOLET LINE', tagBg: '#1b1b22' },
+    blue: { band: '#1d5fc4', text: '#ffffff', tag: 'BLUE LINE', tagBg: '#1b1b22' },
+    airport: { band: '#e57a1e', text: '#ffffff', tag: 'AIRPORT EXPRESS', tagBg: '#1b1b22' },
+    yellowBlue: { band: '#f6c62a', text: '#1b1b22', tag: 'YELLOW LINE  •  BLUE LINE', tagBg: '#1d5fc4' },
+    yellowViolet: { band: '#f6c62a', text: '#1b1b22', tag: 'YELLOW LINE  •  VIOLET LINE', tagBg: '#7a3fa8' },
+    yellowAirport: { band: '#f6c62a', text: '#1b1b22', tag: 'YELLOW LINE  •  AIRPORT EXPRESS', tagBg: '#e57a1e' },
+    blueViolet: { band: '#1d5fc4', text: '#ffffff', tag: 'BLUE LINE  •  VIOLET LINE', tagBg: '#7a3fa8' },
   }[line];
   return (ctx, w, h) => {
     ctx.fillStyle = '#f4f1ea';
@@ -294,7 +302,7 @@ function stationBoard(name, hindi, line) {
     // line tag
     ctx.fillStyle = theme.tagBg;
     ctx.fillRect(0, h * 0.78, w, h * 0.2);
-    ctx.fillStyle = theme.tagBg === '#1b1b22' ? '#f6c62a' : '#1b1b22';
+    ctx.fillStyle = theme.tagBg === '#1b1b22' ? '#f6c62a' : theme.tagBg === '#f6c62a' ? '#1b1b22' : '#ffffff';
     ctx.font = `700 ${h * 0.14}px ${SANS}`;
     ctx.textAlign = 'center';
     ctx.fillText(theme.tag, w / 2, h * 0.885);
@@ -452,13 +460,21 @@ export const ROAD_SIGNS = {
     { dir: 'up', en: 'Sikanderpur', hi: 'सिकंदरपुर' },
     { dir: 'right', en: 'Sohna Road', hi: 'सोहना रोड' },
   ],
-  rs_sadar: [
-    { dir: 'up', en: 'Sadar Bazaar', hi: 'सदर बाज़ार' },
-    { dir: 'left', en: 'Sheetla Mata Mandir', hi: 'शीतला माता मंदिर' },
+  rs_iffco: [
+    { dir: 'uturn', en: 'IFFCO Chowk Flyover', hi: 'इफको चौक फ्लाईओवर' },
+    { dir: 'up', en: 'Sohna Road', hi: 'सोहना रोड' },
   ],
-  rs_flyover: [
-    { dir: 'up', en: 'Cyber City Flyover', hi: 'साइबर सिटी फ्लाईओवर' },
-    { dir: 'upleft', en: 'Udyog Vihar', hi: 'उद्योग विहार' },
+  rs_cyberexit: [
+    { dir: 'right', en: 'Cyber City', hi: 'साइबर सिटी' },
+    { dir: 'up', en: 'Delhi', hi: 'दिल्ली' },
+  ],
+  rs_vasantkunj: [
+    { dir: 'up', en: 'Vasant Kunj', hi: 'वसंत कुंज' },
+    { dir: 'right', en: 'Mahipalpur Village', hi: 'महिपालपुर गाँव' },
+  ],
+  rs_uturn_s: [
+    { dir: 'uturn', en: 'U-Turn Flyover', hi: 'यू-टर्न फ्लाईओवर' },
+    { dir: 'up', en: 'Shankar Chowk', hi: 'शंकर चौक' },
   ],
   rs_uturn: [
     { dir: 'uturn', en: 'U-Turn Flyover', hi: 'यू-टर्न फ्लाईओवर' },
@@ -469,6 +485,79 @@ export const ROAD_SIGNS = {
     { dir: 'up', en: 'Vasant Kunj', hi: 'वसंत कुंज' },
   ],
 };
+
+/** Direction signs on the Delhi tracks. */
+export const DELHI_ROAD_SIGNS = {
+  rs_parliament: [
+    { dir: 'up', en: 'Parliament House', hi: 'संसद भवन' },
+    { dir: 'upright', en: 'Rashtrapati Bhavan', hi: 'राष्ट्रपति भवन' },
+  ],
+  rs_patel: [
+    { dir: 'up', en: 'Connaught Place', hi: 'कनॉट प्लेस' },
+    { dir: 'right', en: 'Patel Chowk', hi: 'पटेल चौक' },
+  ],
+  rs_jantar: [
+    { dir: 'uturn', en: 'Jantar Mantar', hi: 'जंतर मंतर' },
+  ],
+  rs_cp: [
+    { dir: 'up', en: 'Connaught Place', hi: 'कनॉट प्लेस' },
+    { dir: 'left', en: 'Janpath', hi: 'जनपथ' },
+  ],
+  rs_ndls: [
+    { dir: 'up', en: 'New Delhi Rly Station', hi: 'नई दिल्ली रेलवे स्टेशन' },
+    { dir: 'left', en: 'Paharganj', hi: 'पहाड़गंज' },
+  ],
+  rs_ajmeri: [
+    { dir: 'right', en: 'Ajmeri Gate', hi: 'अजमेरी गेट' },
+    { dir: 'up', en: 'Minto Road', hi: 'मिंटो रोड' },
+  ],
+  rs_rb: [
+    { dir: 'up', en: 'Rashtrapati Bhavan', hi: 'राष्ट्रपति भवन' },
+    { dir: 'right', en: 'Vijay Chowk', hi: 'विजय चौक' },
+  ],
+  rs_indiagate: [
+    { dir: 'up', en: 'India Gate', hi: 'इंडिया गेट' },
+    { dir: 'left', en: 'Pragati Maidan', hi: 'प्रगति मैदान' },
+  ],
+  rs_redfort: [
+    { dir: 'up', en: 'Red Fort', hi: 'लाल किला' },
+    { dir: 'left', en: 'Chandni Chowk', hi: 'चांदनी चौक' },
+  ],
+  rs_ringroad: [
+    { dir: 'up', en: 'Ring Road', hi: 'रिंग रोड' },
+    { dir: 'right', en: 'Rajghat', hi: 'राजघाट' },
+  ],
+  rs_daryaganj: [
+    { dir: 'up', en: 'Daryaganj', hi: 'दरियागंज' },
+    { dir: 'right', en: 'Delhi Gate', hi: 'दिल्ली गेट' },
+  ],
+};
+
+/**
+ * Delhi Metro stations near the Delhi tracks (all underground there), by
+ * their OpenStreetMap name: board key, Hindi name, line colours.
+ */
+export const DELHI_STATIONS = {
+  'Rajiv Chowk': ['राजीव चौक', 'yellowBlue'],
+  'Patel Chowk': ['पटेल चौक', 'yellow'],
+  'Central Secretariat': ['केंद्रीय सचिवालय', 'yellowViolet'],
+  Janpath: ['जनपथ', 'violet'],
+  'New Delhi': ['नई दिल्ली', 'yellowAirport'],
+  'Shivaji Stadium': ['शिवाजी स्टेडियम', 'airport'],
+  'Barakhambha Road': ['बाराखंभा रोड', 'blue'],
+  'Mandi House': ['मंडी हाउस', 'blueViolet'],
+  'Lal Quila': ['लाल किला', 'violet'],
+  'Jama Masjid': ['जामा मस्जिद', 'violet'],
+  'Delhi Gate': ['दिल्ली गेट', 'violet'],
+  'Chandni Chowk': ['चांदनी चौक', 'yellow'],
+  'Chawri Bazaar': ['चावड़ी बाज़ार', 'yellow'],
+  'Seva Teerth': ['सेवा तीर्थ', 'yellow'],
+  'Khan Market': ['ख़ान मार्केट', 'violet'],
+  ITO: ['आई.टी.ओ.', 'violet'],
+  'Supreme Court': ['सुप्रीम कोर्ट', 'blue'],
+  'Ramakrishna Ashram Marg': ['रामकृष्ण आश्रम मार्ग', 'blue'],
+};
+export const stationKey = (name) => 'dst_' + name.toLowerCase().replace(/[^a-z]+/g, '');
 
 // green national-highway signs for the NH-48 tracks
 export const NH_SIGNS = {
@@ -496,6 +585,23 @@ export const SLOGANS = [
   { key: 'sl_horn', text: 'HORN NOT OK PLEASE' },
   { key: 'sl_lane', text: 'LANE DRIVING IS SANE DRIVING' },
   { key: 'sl_slow', text: 'DRIVE SLOW, LIVE LONG' },
+];
+export const DELHI_SLOGANS = [
+  { key: 'sl_delhi_lane', text: 'DILLI KI SADAK, LANE MEIN CHALEN' },
+  { key: 'sl_delhi_belt', text: 'BELT LAGAO, GHAR JAO' },
+];
+
+// the protest at Jantar Mantar: what any dharna there carries. Kept generic on
+// purpose — no party, person or cause — so the scene is about the place.
+export const PLACARDS = [
+  ['हमें न्याय चाहिए', '#ffffff', '#c62828'],
+  ['WE WANT JUSTICE', '#1b1b22', '#ffeb3b'],
+  ['आवाज़ उठाओ', '#ffffff', '#1565c0'],
+  ['हमारी माँगें पूरी करो', '#1b1b22', '#ffffff'],
+  ['शांतिपूर्ण धरना', '#ffffff', '#2e7d32'],
+  ['इंक़लाब ज़िंदाबाद', '#ffeb3b', '#b71c1c'],
+  ['JAI HIND', '#ffffff', '#ff7a00'],
+  ['HEAR US', '#ffffff', '#6a1b9a'],
 ];
 
 /** A (made-up) developer's wordmark on a white panel (tower crowns and pillars). */
@@ -528,29 +634,9 @@ function coworkLetters(ctx, w, h) {
   ctx.fillText('cowork', w / 2, h * 0.5);
 }
 
-/** Register every sign the city uses. */
-export function registerSigns(atlas) {
-  for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
-  for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
-  SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
-  for (const [key, rows] of Object.entries(ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
-  atlas.add('rs_nh48', 640, 320, directionSign(NH_SIGN, '#0f7a3c'));
-  for (const [key, rows] of Object.entries(NH_SIGNS)) atlas.add(key, 640, 320, directionSign(rows, '#0f7a3c'));
-  for (const s of SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
-  atlas.add('speed40', 256, 256, speedLimit(40));
-  atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
-  atlas.add('chevron_y', 512, 128, chevronBoard('#ffd23f'));
-  atlas.add('st_rapid_cyber', 1280, 240, stationBoard('CYBER CITY', 'साइबर सिटी', 'rapid'));
-  atlas.add('st_sikanderpur', 1280, 240, stationBoard('SIKANDERPUR', 'सिकंदरपुर', 'interchange'));
-  atlas.add('st_iffco', 1280, 240, stationBoard('IFFCO CHOWK', 'इफको चौक', 'yellow'));
-  atlas.add('st_mgroad', 1280, 240, stationBoard('M.G. ROAD', 'एम. जी. रोड', 'yellow'));
-  atlas.add('temple_sheetla', 768, 176, boardText(['श्री शीतला माता मंदिर', { text: 'SHRI SHEETLA MATA MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
-  atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
-  atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
-  atlas.add('tower_logo', 512, 224, towerLogo);
-  atlas.add('cowork', 1024, 240, coworkLetters);
-  atlas.add('toll_name', 1536, 176, boardText([{ text: 'KHERKI DAULA TOLL PLAZA  •  NH-48', scale: 0.62 }, { text: 'खेड़की दौला टोल प्लाज़ा', scale: 0.7 }], { bg: '#1d7a44', fg: '#ffffff', border: '#ffffff', radius: 8 }));
-  atlas.add('banner_start', 1536, 200, (ctx, w, h) => {
+/** Chequered start/finish banner with the grand prix's name. */
+function startBanner(title) {
+  return (ctx, w, h) => {
     const sq = h / 4;
     for (let i = 0; i < w / sq; i++) {
       for (let j = 0; j < 4; j++) {
@@ -567,18 +653,72 @@ export function registerSigns(atlas) {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const s = fitFont(ctx, 'GURUGRAM GRAND PRIX', w - sq * 10, h * 0.62, 400, '"Bangers", Impact, sans-serif');
+    const s = fitFont(ctx, title, w - sq * 10, h * 0.62, 400, '"Bangers", Impact, sans-serif');
     ctx.font = `400 ${s}px "Bangers", Impact, sans-serif`;
     ctx.lineWidth = 10;
     ctx.strokeStyle = '#1b1233';
-    ctx.strokeText('GURUGRAM GRAND PRIX', w / 2, h * 0.54);
-    ctx.fillText('GURUGRAM GRAND PRIX', w / 2, h * 0.54);
-  });
-  atlas.add('banner_flyover', 1536, 200, neonText('CYBER CITY FLYOVER', { color: '#7ff3ff', weight: 900 }));
-  atlas.add('banner_uturn', 1536, 200, neonText('RAJOKRI U-TURN FLYOVER', { color: '#7ff3ff', weight: 900 }));
-  atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
-  atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
+    ctx.strokeText(title, w / 2, h * 0.54);
+    ctx.fillText(title, w / 2, h * 0.54);
+  };
+}
 
+/**
+ * Register every sign a city uses. The atlas holds one city's signs at a
+ * time (World rebuilds it when the race moves to the other city): the
+ * shared ones, plus Gurugram's or Delhi's own.
+ */
+export function registerSigns(atlas, city = 'gurugram') {
+  const gurugram = city !== 'delhi';
+  for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
+  for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
+  SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
+  if (gurugram) {
+    for (const [key, rows] of Object.entries(ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
+    atlas.add('rs_nh48', 640, 320, directionSign(NH_SIGN, '#0f7a3c'));
+    for (const [key, rows] of Object.entries(NH_SIGNS)) atlas.add(key, 640, 320, directionSign(rows, '#0f7a3c'));
+  }
+  for (const s of SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
+  atlas.add('speed40', 256, 256, speedLimit(40));
+  // a shortcut's way in, off the race road on the left or the right
+  atlas.add('shortcut_l', 640, 220, boardText([{ text: '← SHORTCUT', scale: 0.78 }, { text: 'शॉर्टकट', scale: 0.62 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 12 }));
+  atlas.add('shortcut_r', 640, 220, boardText([{ text: 'SHORTCUT →', scale: 0.78 }, { text: 'शॉर्टकट', scale: 0.62 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 12 }));
+  atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
+  atlas.add('chevron_y', 512, 128, chevronBoard('#ffd23f'));
+  if (gurugram) registerGurugramStations(atlas);
+  atlas.add('temple_shiv_big', 768, 176, boardText(['प्राचीन शिव मंदिर', { text: 'PRACHEEN SHIV MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
+  // landmark places from the map: hospitals and hotels (generic, no brands)
+  atlas.add('place_hospital', 768, 176, boardText(['HOSPITAL', { text: 'अस्पताल', scale: 0.7 }], { bg: '#ffffff', fg: '#c62828', border: '#c62828', radius: 8 }));
+  atlas.add('place_hotel', 1024, 176, neonText('HOTEL', { color: '#ffd27a', weight: 900 }));
+  atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
+  atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
+  if (gurugram) {
+    atlas.add('tower_logo', 512, 224, towerLogo);
+    atlas.add('cowork', 1024, 240, coworkLetters);
+    atlas.add('toll_name', 1536, 176, boardText([{ text: 'SIRHAUL BORDER TOLL PLAZA  •  NH-48', scale: 0.62 }, { text: 'सरहौल बॉर्डर टोल प्लाज़ा', scale: 0.7 }], { bg: '#1d7a44', fg: '#ffffff', border: '#ffffff', radius: 8 }));
+    atlas.add('banner_start', 1536, 200, startBanner('GURUGRAM GRAND PRIX'));
+    atlas.add('banner_iffco', 1536, 200, neonText('IFFCO CHOWK FLYOVER', { color: '#7ff3ff', weight: 900 }));
+    atlas.add('banner_shankar', 1536, 200, neonText('SHANKAR CHOWK U-TURN', { color: '#7ff3ff', weight: 900 }));
+    atlas.add('banner_uturn', 1536, 200, neonText('SIRHAUL U-TURN FLYOVER', { color: '#7ff3ff', weight: 900 }));
+    atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
+    atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
+  } else registerDelhiSigns(atlas);
+  registerBillboards(atlas);
+}
+
+function registerGurugramStations(atlas) {
+  atlas.add('st_rapid_cyber', 1280, 240, stationBoard('CYBER CITY', 'साइबर सिटी', 'rapid'));
+  atlas.add('st_sikanderpur', 1280, 240, stationBoard('SIKANDERPUR', 'सिकंदरपुर', 'interchange'));
+  atlas.add('st_mgroad', 1280, 240, stationBoard('M.G. ROAD', 'एम. जी. रोड', 'yellow'));
+  // Rapid Metro stations round Cyber City (on their real sites, from the map data)
+  atlas.add('st_moulsari', 1280, 240, stationBoard('MOULSARI AVENUE', 'मौलसरी एवेन्यू', 'rapid'));
+  atlas.add('st_belvedere', 1280, 240, stationBoard('BELVEDERE TOWERS', 'बेल्वेडियर टावर्स', 'rapid'));
+  atlas.add('st_phase1', 1280, 240, stationBoard('PHASE 1', 'फेज़ 1', 'rapid'));
+  atlas.add('st_phase2', 1280, 240, stationBoard('PHASE 2', 'फेज़ 2', 'rapid'));
+  atlas.add('st_phase3', 1280, 240, stationBoard('PHASE 3', 'फेज़ 3', 'rapid'));
+}
+
+/** Billboards (fictional ads), every city. */
+function registerBillboards(atlas) {
   // Billboards (fictional ads)
   atlas.add('bb_chai', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
@@ -696,4 +836,182 @@ export function registerSigns(atlas) {
     ctx.font = `700 ${h * 0.1}px ${SANS}`;
     ctx.fillText('The Millennium City welcomes you', w * 0.54, h * 0.74);
   }));
+}
+
+// invented shop fascias for the Connaught Place colonnades
+export const CP_SHOPS = [
+  ['CIRCLE CAFÉ', '#1b1b22', '#ffd27a'],
+  ['JANPATH EMPORIUM', '#7a1f2b', '#fff3d6'],
+  ['RADIAL BOOKS', '#0f4c81', '#ffffff'],
+  ['KULFI CORNER', '#f2f0ea', '#c62828'],
+  ['COLONNADE CLOTHING', '#1b1b22', '#ffffff'],
+  ['INNER CIRCLE OPTICALS', '#ffffff', '#1d5fc4'],
+  ['CHAAT CENTRAL', '#ff7a00', '#ffffff'],
+  ['SHAHI SHOES', '#4a148c', '#ffd54f'],
+  ['DILLI DENIM', '#0d47a1', '#ffffff'],
+  ['PURANI KITAAB', '#3e2723', '#ffcc80'],
+];
+
+/** Cloth banner: tied between poles, bold Devanagari over English. */
+function clothBanner(hi, en, { bg = '#fffaf0', fg = '#b71c1c', fg2 = '#1b1b22' } = {}) {
+  return (ctx, w, h) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    // creases
+    for (let x = 0; x < w; x += 96) {
+      ctx.fillStyle = 'rgba(0,0,0,0.05)';
+      ctx.fillRect(x, 0, 30, h);
+    }
+    ctx.fillStyle = '#ff7a00';
+    ctx.fillRect(0, 0, w, h * 0.08);
+    ctx.fillStyle = '#138808';
+    ctx.fillRect(0, h * 0.92, w, h * 0.08);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, hi, w * 0.92, h * 0.46, 800, HINDI);
+    ctx.font = `800 ${s1}px ${HINDI}`;
+    ctx.fillStyle = fg;
+    ctx.fillText(hi, w / 2, h * 0.38);
+    const s2 = fitFont(ctx, en, w * 0.92, h * 0.26, 800, SANS);
+    ctx.font = `800 ${s2}px ${SANS}`;
+    ctx.fillStyle = fg2;
+    ctx.fillText(en, w / 2, h * 0.74);
+  };
+}
+
+/** Barricade panel: black-and-yellow, Delhi Police lettering. */
+function barricadePanel(ctx, w, h) {
+  ctx.fillStyle = '#f2c230';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#1b1b22';
+  for (let x = -h; x < w + h; x += h * 0.7) {
+    ctx.beginPath();
+    ctx.moveTo(x, h);
+    ctx.lineTo(x + h * 0.35, h);
+    ctx.lineTo(x + h * 0.35 + h * 0.3, h * 0.72);
+    ctx.lineTo(x + h * 0.3, h * 0.72);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = '#c62828';
+  ctx.fillRect(0, 0, w, h * 0.1);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1b1b22';
+  const s = fitFont(ctx, 'DELHI POLICE', w * 0.6, h * 0.4, 900, SANS);
+  ctx.font = `900 ${s}px ${SANS}`;
+  ctx.fillText('DELHI POLICE', w * 0.36, h * 0.42);
+  const s2 = fitFont(ctx, 'दिल्ली पुलिस', w * 0.34, h * 0.4, 800, HINDI);
+  ctx.font = `800 ${s2}px ${HINDI}`;
+  ctx.fillStyle = '#c62828';
+  ctx.fillText('दिल्ली पुलिस', w * 0.82, h * 0.46);
+}
+
+/** Delhi's own signs (drawn a little smaller than Gurugram's: there are a lot of them). */
+function registerDelhiSigns(atlas) {
+  for (const [key, rows] of Object.entries(DELHI_ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
+  for (const s of DELHI_SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
+  atlas.add('banner_start_delhi', 1536, 200, startBanner('DELHI GRAND PRIX'));
+  atlas.add('banner_ndls', 1536, 200, neonText('NEW DELHI STATION FLYOVER', { color: '#7ff3ff', weight: 900 }));
+  for (const [name, [hi, line]] of Object.entries(DELHI_STATIONS)) atlas.add(stationKey(name), 768, 144, stationBoard(name.toUpperCase(), hi, line));
+  PLACARDS.forEach(([text, fg, bg], i) => atlas.add('placard_' + i, 256, 128, boardText([text], { bg, fg, border: null, radius: 6 })));
+  CP_SHOPS.forEach(([text, bg, fg], i) => atlas.add('cpshop_' + i, 512, 96, boardText([{ text, weight: 800, scale: 0.7 }], { bg, fg, border: null, radius: 4 })));
+  atlas.add('dharna_banner', 1024, 176, clothBanner('धरना स्थल • जंतर मंतर', 'DHARNA STHAL  •  JANTAR MANTAR'));
+  atlas.add('barricade', 512, 112, barricadePanel);
+  atlas.add('police_side', 512, 112, boardText([{ text: 'DELHI POLICE', weight: 900, scale: 0.6 }, { text: 'दिल्ली पुलिस', scale: 0.55 }], { bg: '#f4f4f2', fg: '#123c8c', border: '#c62828', radius: 4 }));
+  atlas.add('jantar_board', 512, 128, boardText([{ text: 'JANTAR MANTAR', weight: 800, scale: 0.62 }, { text: 'जंतर मंतर  •  1724', scale: 0.6 }], { bg: '#5d3a1f', fg: '#fff3d6', border: '#e0c08a', radius: 10 }));
+  atlas.add('ndls_name', 1024, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#f7e7b6';
+    ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7a1f12';
+    const s1 = fitFont(ctx, 'नई दिल्ली', w * 0.3, h * 0.62, 800, HINDI);
+    ctx.font = `800 ${s1}px ${HINDI}`;
+    ctx.fillText('नई दिल्ली', w * 0.2, h * 0.56);
+    const s2 = fitFont(ctx, 'NEW DELHI', w * 0.36, h * 0.6, 900, SANS);
+    ctx.font = `900 ${s2}px ${SANS}`;
+    ctx.fillText('NEW DELHI', w * 0.56, h * 0.54);
+    ctx.font = `700 ${h * 0.5}px ${SANS}`;
+    ctx.fillText('نئی دہلی', w * 0.86, h * 0.54);
+    // a railway roundel between the Hindi and English
+    ctx.beginPath();
+    ctx.arc(w * 0.355, h * 0.5, h * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#b71c1c';
+    ctx.fill();
+    ctx.fillStyle = '#f7e7b6';
+    ctx.font = `900 ${h * 0.3}px ${SANS}`;
+    ctx.fillText('IR', w * 0.355, h * 0.52);
+  });
+  atlas.add('palika_board', 768, 192, (ctx, w, h) => {
+    ctx.fillStyle = '#1d3f9c';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    const s1 = fitFont(ctx, 'पालिका बाज़ार', w * 0.7, h * 0.36, 800, HINDI);
+    ctx.font = `800 ${s1}px ${HINDI}`;
+    ctx.fillText('पालिका बाज़ार', w * 0.5, h * 0.33);
+    const s2 = fitFont(ctx, 'PALIKA BAZAR', w * 0.7, h * 0.3, 900, SANS);
+    ctx.font = `900 ${s2}px ${SANS}`;
+    ctx.fillText('PALIKA BAZAR', w * 0.5, h * 0.7);
+    ctx.beginPath();
+    ctx.arc(w * 0.92, h * 0.5, h * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1d3f9c';
+    ctx.font = `900 ${h * 0.26}px ${SANS}`;
+    ctx.fillText('1', w * 0.92, h * 0.52);
+  });
+  // the national flag (Red Fort, Central Park, the protest)
+  atlas.add('flag_in', 384, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#ff9933';
+    ctx.fillRect(0, 0, w, h / 3);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, h / 3, w, h / 3);
+    ctx.fillStyle = '#138808';
+    ctx.fillRect(0, (2 * h) / 3, w, h / 3);
+    const r = h / 6 - 3;
+    ctx.strokeStyle = '#000080';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, h / 2);
+      ctx.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+  });
+  // the metro roundel on the pylons outside every station gate (generic M)
+  atlas.add('metro_m', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w / 2 - 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d7262f';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w / 2 - 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${h * 0.5}px ${SANS}`;
+    ctx.fillText('M', w / 2, h * 0.53);
+  });
+  atlas.add('india_text', 512, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#d9b48a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7a5a3a';
+    ctx.font = `700 ${h * 0.62}px ${SERIF}`;
+    ctx.fillText('I N D I A', w / 2, h * 0.55);
+  });
+  atlas.add('temple_jain', 768, 176, boardText(['श्री दिगंबर जैन लाल मंदिर', { text: 'SHRI DIGAMBAR JAIN LAL MANDIR', scale: 0.55 }], { bg: '#b71c1c', fg: '#fff8e1', border: '#ffd54f' }));
 }

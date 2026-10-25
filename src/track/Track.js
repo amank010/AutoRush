@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Shortcut } from './Shortcut.js';
 
 const TWO_PI = Math.PI * 2;
 
@@ -15,6 +16,37 @@ export function wrapAngle(a) {
 export function smootherstep(t) {
   t = Math.min(1, Math.max(0, t));
   return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+// A ramp down off a deck: the share of it spent in the sag at the bottom,
+// and how sharply the crest at the top breaks over (vertical curvature,
+// 1/m): an auto faster than sqrt(9.81 / CREST_K) ~ 28.6 m/s leaves the road.
+const SAG = 0.35;
+const CREST_K = 0.012;
+
+/**
+ * The crest share for a ramp down `drop` metres over `len`: the crest is as
+ * long as it takes to reach the ramp's steady slope at CREST_K.
+ */
+function crestShare(drop, len) {
+  const A = drop / (CREST_K * len * len);
+  const B = 1 - SAG / 2;
+  const c = B - Math.sqrt(Math.max(0, B * B - 2 * A));
+  return Math.min(0.5, Math.max(Math.min(0.25, 4 / len), c));
+}
+
+/**
+ * 0..1 -> 0..1 for a road ramping down: the slope builds over a short crest
+ * (c of the way), holds, then eases off over a long sag (SAG). Smooth in
+ * slope, sharp in curvature at the crest, like a flyover's top.
+ */
+export function crestEase(t, c) {
+  t = Math.min(1, Math.max(0, t));
+  const m = 1 / (1 - (c + SAG) / 2); // the steady slope
+  if (t < c) return (m * t * t) / (2 * c);
+  if (t < 1 - SAG) return m * (c / 2 + (t - c));
+  const r = 1 - t;
+  return 1 - (m * r * r) / (2 * SAG);
 }
 
 /**
@@ -51,6 +83,7 @@ export class Track {
     const heading = (this.heading = new Float32Array(N));
     const curv = (this.curv = new Float32Array(N));
     const slope = (this.slope = new Float32Array(N));
+    const ycurv = (this.ycurv = new Float32Array(N)); // d²y/ds²: crests < 0, sags > 0
 
     const tmp = new THREE.Vector3();
     for (let i = 0; i < N; i++) {
@@ -85,8 +118,28 @@ export class Track {
     // Arc-length position of every control point.
     this.cpS = pts.map((p) => this._globalNearest(p.x, p.z) * this.ds);
 
+    // Underpasses (real ones, from the map): the road ramps down into a
+    // cutting, runs under a roof (a crossing road, a railway bridge) and
+    // climbs out again.
+    this.underpasses = (layout.underpasses || []).map((u) => {
+      const s0 = this.cpS[u.from[0]] + u.from[1];
+      const s1 = this.cpS[u.to[0]] + u.to[1];
+      const ramp = Math.min(48, (s1 - s0) * 0.4);
+      return { ...u, s0, s1, ramp, r0: this.cpS[u.roof[0][0]] + u.roof[0][1], r1: this.cpS[u.roof[1][0]] + u.roof[1][1] };
+    });
+    const dips = this.underpasses.flatMap((u) => [
+      { s: u.s0, y: 0 },
+      { s: u.s0 + u.ramp, y: -u.depth },
+      { s: u.s1 - u.ramp, y: -u.depth },
+      { s: u.s1, y: 0 },
+    ]);
+
     // Elevation profile.
-    const keys = layout.elevation.map((k) => ({ s: this.cpS[k.cp] + k.off, y: k.y }));
+    const keys = [...layout.elevation.map((k) => ({ s: this.cpS[k.cp] + k.off, y: k.y })), ...dips].sort((a, b) => a.s - b.s);
+    keys.forEach((k, j) => {
+      const n = keys[j + 1];
+      if (n && n.y !== k.y) k.crest = crestShare(Math.abs(k.y - n.y), n.s - k.s);
+    });
     for (let i = 0; i < N; i++) {
       const s = i * this.ds;
       let h = 0;
@@ -94,7 +147,11 @@ export class Track {
         const k0 = keys[k];
         const k1 = keys[k + 1];
         if (s >= k0.s && s <= k1.s) {
-          const t = smootherstep((s - k0.s) / (k1.s - k0.s));
+          // every ramp breaks over a short crest at its top (fast autos
+          // leave the road for a moment there) and eases out over a long
+          // sag at its foot; going up, the same curve the other way round
+          const u = (s - k0.s) / (k1.s - k0.s);
+          const t = k1.y === k0.y ? 0 : k1.y < k0.y ? crestEase(u, k0.crest) : 1 - crestEase(1 - u, k0.crest);
           h = k0.y + (k1.y - k0.y) * t;
           break;
         }
@@ -105,6 +162,14 @@ export class Track {
       const a = (i - 1 + N) % N;
       const b = (i + 1) % N;
       slope[i] = (y[b] - y[a]) / (2 * this.ds);
+      ycurv[i] = (y[b] - 2 * y[i] + y[a]) / (this.ds * this.ds);
+    }
+    // below ground level (an underpass), and under its roof
+    this.sunk = new Uint8Array(N);
+    this.roofed = new Uint8Array(N);
+    for (let i = 0; i < N; i++) this.sunk[i] = y[i] < -0.05 ? 1 : 0;
+    for (const u of this.underpasses) {
+      for (let s = u.r0; s <= u.r1; s += this.ds) this.roofed[this.indexAt(s)] = 1;
     }
 
     // Zones -> s ranges.
@@ -121,6 +186,25 @@ export class Track {
         if (this.inRange(s, zn.s0, zn.s1)) found = zi;
       });
       this.zoneIndex[i] = found;
+    }
+
+    // shortcuts: real lanes off the race road (see Shortcut.js); at each of
+    // their openings the road's edge on that side moves out to the back of
+    // the footpath, tapering in at the ends (openL / openR: how far out)
+    this.shortcuts = (layout.shortcuts || []).map((d) => new Shortcut(this, d));
+    this.openL = new Float32Array(N);
+    this.openR = new Float32Array(N);
+    for (const sc of this.shortcuts) {
+      const span = sc.halfWidth + 4;
+      const reach = this.halfWidth + 6.5;
+      for (const [m, side] of [[sc.mouth0, sc.side0], [sc.mouth1, sc.side1]]) {
+        const arr = side < 0 ? this.openL : this.openR;
+        for (let ds = -span - 3; ds <= span + 3; ds += 0.5) {
+          const k = this.indexAt(m + ds);
+          const taper = Math.min(1, Math.max(0, (span + 3 - Math.abs(ds)) / 3));
+          arr[k] = Math.max(arr[k], this.halfWidth + (reach - this.halfWidth) * taper);
+        }
+      }
     }
   }
 

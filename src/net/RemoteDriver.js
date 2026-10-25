@@ -13,7 +13,7 @@ const clamp = THREE.MathUtils.clamp;
 
 /** Fields of a pose on the wire, in order (see Game._sendPose). */
 export const POSE = { t: 0, x: 1, y: 2, z: 3, heading: 4, vx: 5, vz: 6, speed: 7, yawRate: 8, steer: 9, slip: 10, flags: 11, progress: 12, laps: 13 };
-export const FLAG = { throttle: 1, brake: 2, nitro: 4 };
+export const FLAG = { throttle: 1, brake: 2, nitro: 4, drift: 8, air: 16 };
 
 /**
  * Drives a friend's auto from the poses their browser streams (~20 a
@@ -67,6 +67,8 @@ export class RemoteDriver {
       laps: clamp(d[POSE.laps] | 0, 0, 99),
     };
     if (prev) this.longAccel = (this.pose.speed - prev.speed) / Math.max(0.02, (t - prev.t) / 1000);
+    // in the air: how fast it is rising or falling (from the last two poses)
+    this.pose.vy = prev && this.pose.flags & FLAG.air ? clamp((this.pose.y - prev.y) / Math.max(0.02, (t - prev.t) / 1000), -30, 30) : 0;
   }
 
   /** Per frame, before physics. now: server clock (ms). */
@@ -112,7 +114,10 @@ export class RemoteDriver {
       v.heading = wrapAngle(v.heading + wrapAngle(ph - v.heading) * k);
       this.track.project(v.pos.x, v.pos.z, v.proj.index, v.proj);
     }
-    v.pos.y = v.proj.y;
+    // on the road, or flying over a crest (falling from where the pose had it)
+    v.air = !!(p.flags & FLAG.air);
+    v.pos.y = v.air ? Math.max(v.proj.y, p.y + p.vy * age - 4.9 * age * age) : v.proj.y;
+    v.vy = v.air ? p.vy - 9.81 * age : 0;
     v.vx = p.vx;
     v.vz = p.vz;
     v.speed = p.speed;
@@ -123,6 +128,9 @@ export class RemoteDriver {
     v.controls.throttle = p.flags & FLAG.throttle ? 1 : 0;
     v.controls.brake = p.flags & FLAG.brake ? 1 : 0;
     v.nitroActive = !!(p.flags & FLAG.nitro);
+    // drifting: the slide angle is the gap between the nose and the way it's going
+    v.driftAmt = p.flags & FLAG.drift ? 1 : 0;
+    v.driftAngle = v.driftAmt && Math.abs(p.speed) > 3 ? wrapAngle(ph - Math.atan2(p.vx, p.vz)) : 0;
     v.progress = p.progress + Math.max(0, p.speed) * age;
     if (!v.finished) v.lapsDone = p.laps;
     v.snapRender();

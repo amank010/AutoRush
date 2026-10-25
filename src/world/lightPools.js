@@ -122,6 +122,7 @@ function surfaceY(track, i, d, x, z, beyond) {
   const a = Math.abs(d);
   if (track.elevated[i]) return a <= CROSS.HW ? y : null; // deck only
   if (a <= CROSS.HW) return y;
+  if (track.sunk?.[i]) return a < CROSS.HW + 0.65 ? null : a <= CROSS.walkEnd ? CURB_TOP : -0.07; // an underpass: the footpaths are up at ground level
   if (d > 0 && track.divided[i]) {
     if (d <= CROSS.HW + CROSS.CURB) return y + CURB_TOP;
     if (d < CROSS.oppStart - CROSS.CURB) return y + CURB_TOP + 0.04; // median

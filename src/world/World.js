@@ -1,18 +1,25 @@
 import * as THREE from 'three';
-import { createMaterials, RAMP_SOFT, WORLD_FX } from './materials.js';
+import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight } from './materials.js';
+import { roadTexture } from './textures.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
 import { PRESETS, RAIN } from './palette.js';
 import { Rain } from '../fx/Rain.js';
 import { SignAtlas, registerSigns } from './signs.js';
-import { buildRoad } from '../track/roadMesh.js';
+import { buildRoad, setCross } from '../track/roadMesh.js';
 import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
 import { buildMetro } from './metro.js';
 import { buildTemples } from './temples.js';
 import { buildBuildings } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildDelhi } from './delhi.js';
+import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildHighway } from './highway.js';
+import { buildStreets } from './streets.js';
+import { findJunctions, buildJunctions } from './junctions.js';
+import { buildShortcuts } from './shortcuts.js';
+import { loadGeo } from '../track/geoData.js';
 import { Clearance } from './clearance.js';
 import { setAutoSelfLight } from '../vehicles/autoModel.js';
 
@@ -62,7 +69,11 @@ export class World {
   /** Build the city around a track, replacing whatever was there. */
   async buildTrack(track, onProgress = () => {}) {
     this.disposeTrack();
+    setCross(track.halfWidth); // (this road's width, for everything built beside it)
+    // the real map round the track (streets, metro, parks), fetched on demand
+    if (track.geo === undefined) track.geo = await loadGeo(track.layout).catch((e) => (console.warn('map data', e), null));
     this.track = track;
+    this.trackGrid = null;
     this.occ = new Occupancy();
     this.clear = new Clearance(); // what is built overhead, for tall props
     this.animated = [];
@@ -75,6 +86,29 @@ export class World {
     this.chevronMat = null;
     this.noPier = null;
     this.highwayY = null;
+    this.highwayFrame = null;
+    // the track's own ground, pavement stone and lamps (layout.env)
+    const env = (this.env = track.layout.env || {});
+    this.mats.ground.color.setRGB(...(env.ground || [1, 1, 1]));
+    // lane markings for this road's width (a wide road gets another lane)
+    const roadW = track.halfWidth * 2;
+    this.roadTex ||= new Map([[14, this.mats.road.map]]);
+    if (!this.roadTex.has(roadW)) {
+      const t = roadTexture({ lanes: true, seed: 1, width: roadW });
+      const t0 = this.mats.road.map;
+      t.anisotropy = t0.anisotropy;
+      t.colorSpace = t0.colorSpace;
+      this.roadTex.set(roadW, t);
+    }
+    if (this.mats.road.map !== this.roadTex.get(roadW)) {
+      this.mats.road.map = this.roadTex.get(roadW);
+      this.mats.road.needsUpdate = true;
+    }
+    this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
+    const city = track.layout.city === 'delhi' ? 'delhi' : 'gurugram';
+    this.sky.setSkyline(city);
+    if (city !== this.signCity) this._buildSigns(city);
+    this.flags = new FlagSet(); // every builder hangs its flags here; one mesh at the end
     const content = (this.content = new THREE.Group());
     content.name = 'city:' + track.layout.id;
     this.scene.add(content);
@@ -82,17 +116,28 @@ export class World {
     const L = track.layout;
     const steps = [
       ['Laying the roads', () => {
+        findJunctions(track); // (the side streets open the footpaths)
         add(buildRoad(track, this.mats, this.occ));
+        add(this._groundFor(track));
         this.clear.markTrack(track);
       }],
       ['Paving the expressway', () => add(buildHighway(this))],
       ['Pouring the flyovers', () => add(buildPropsPhase1(this))],
-      ['Running the metro', () => L.metro && add(buildMetro(this))],
+      ['Running the metro', () => (L.metro || L.metroLines) && add(buildMetro(this))],
       ['Blessing the temples', () => add(buildTemples(this))],
       ['Raising the landmarks', () => add(buildLandmarks(this))],
+      // Delhi's monuments, the protest at Jantar Mantar, the metro entrances
+      ...(L.delhi ? [['Visiting the monuments', () => add(buildDelhi(this))]] : []),
+      // after everything placed on purpose (it gives way to them), before the city fill
+      ['Mapping the side streets', () => {
+        add(buildShortcuts(this)); // (first: the map's street there gives way to the lane)
+        add(buildStreets(this));
+        add(buildJunctions(this));
+      }],
       ['Building ' + L.short, () => add(buildBuildings(this))],
       ['Planting neem trees', () => add(buildVegetation(this))],
       ['Switching on streetlights', () => add(buildPropsPhase2(this))],
+      ['Raising the flags', () => add(this.flags.build(this))],
     ];
     await this._run(steps, onProgress);
     this._collectStatics();
@@ -170,10 +215,24 @@ export class World {
     onProgress(1, 'Ready');
   }
 
-  _buildSigns() {
-    const atlas = (this.atlas = new SignAtlas(4096, { scale: this.lite ? 0.5 : 1 }));
-    registerSigns(atlas);
+  /**
+   * The sign atlas holds one city's signs (they never meet on screen, and
+   * both at once would be a 4096 x 9000 canvas). Built for Gurugram at
+   * boot, rebuilt when a race moves cities (~60 ms): the sign materials
+   * keep their programs and just take the new texture.
+   */
+  _buildSigns(city = 'gurugram') {
+    const atlas = new SignAtlas(4096, { scale: this.lite ? 0.5 : 1 });
+    registerSigns(atlas, city);
     const tex = atlas.build();
+    const old = this.atlas?.texture;
+    this.atlas = atlas;
+    this.signCity = city;
+    if (this.signMats) {
+      for (const m of Object.values(this.signMats)) m.map = tex;
+      old?.dispose();
+      return;
+    }
     this.signMats = {
       neon: new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.45, color: new THREE.Color(2, 2, 2) }),
       board: new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1, 1, 1) }),
@@ -217,12 +276,52 @@ export class World {
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = 2;
     mat.polygonOffsetUnits = 2;
-    const g = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), mat);
+    // Huge triangles spanning the horizon lose depth precision on some WebGL
+    // drivers: the ground can cover nearby asphalt despite sitting below it.
+    // 100 m tiles preserve depth ordering without changing the road height.
+    const g = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000, 60, 60), mat);
     g.rotation.x = -Math.PI / 2;
     g.position.y = -0.1;
     g.receiveShadow = true;
     g.name = 'ground';
     this.scene.add(g);
+    this.ground = g;
+  }
+
+  /**
+   * The ground for this track's city: the shared plane, or where an
+   * underpass sinks the road below ground level, a copy with the cuttings
+   * cut out of it.
+   */
+  _groundFor(track) {
+    const holes = [];
+    const T = track.halfWidth + 0.65; // (the cutting's walls, see roadMesh)
+    const fr = {};
+    for (const u of track.underpasses || []) {
+      const left = [];
+      const right = [];
+      for (let s = u.s0 - 1; s <= u.s1 + 1; s += 2) {
+        track.frameAt(s, fr);
+        left.push(new THREE.Vector2(fr.x - fr.rx * T, -(fr.z - fr.rz * T)));
+        right.push(new THREE.Vector2(fr.x + fr.rx * T, -(fr.z + fr.rz * T)));
+      }
+      holes.push(new THREE.Path([...left, ...right.reverse()]));
+    }
+    this.ground.visible = !holes.length;
+    if (!holes.length) return null;
+    const H = 3000; // (as the shared plane: 6000 m square, the same texture mapping)
+    const shape = new THREE.Shape([new THREE.Vector2(-H, -H), new THREE.Vector2(H, -H), new THREE.Vector2(H, H), new THREE.Vector2(-H, H)]);
+    shape.holes = holes;
+    const g = new THREE.ShapeGeometry(shape);
+    const pos = g.attributes.position;
+    const uv = g.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, (pos.getX(k) + H) / (2 * H), (pos.getY(k) + H) / (2 * H));
+    const m = new THREE.Mesh(g, this.mats.ground);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = -0.1;
+    m.receiveShadow = true;
+    m.name = 'ground:cut';
+    return m;
   }
 
   /** Monsoon on/off: overcast sky, mist, wet roads, falling rain. */
@@ -256,15 +355,38 @@ export class World {
     WORLD_FX.uSkyRefl.value.set(p.skyReflect || p.fogColor);
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
-    m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
+    if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass
+    else m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
     // barely there at sunset, a warm pool under every lamp at night
     m.lightPool.color.setRGB(1, 0.84, 0.6).multiplyScalar(p.lampPool ?? 0.3);
     m.emissiveVC.color.setScalar(0.8 + 0.25 * p.neon);
+    m.stud.color.setScalar(p.studGlow ?? 0.55);
     this.signMats.neon.color.setScalar(1.3 + 0.6 * p.neon);
     this.signMats.board.color.setScalar(0.85 + 0.2 * p.neon);
     if (this.chevronMat) this.chevronMat.color.setScalar(1.4 + 0.5 * p.neon);
-    for (const gm of this.glowMaterials || []) gm.opacity = Math.min(1, 0.45 + 0.35 * p.lampGlow);
+    // lamp glows: off by day (morning), a halo at dusk, bright at night
+    for (const gm of this.glowMaterials || []) {
+      gm.opacity = p.lampGlow < 0.5 ? p.lampGlow * 0.9 : Math.min(1, 0.45 + 0.35 * p.lampGlow);
+      gm.userData.baseSize ??= gm.size;
+      gm.size = gm.userData.baseSize * (p.glowSize ?? 1);
+    }
     setAutoSelfLight(p.autoSelfLight ?? 0.06);
+    // daylight realism (morning): smooth shading, softer and longer shadows,
+    // neutral asphalt; dusk and night keep the painted look
+    setWorldLight(!!p.smoothLight, p.paint ?? 1);
+    this.sun.shadow.radius = p.shadowSoft ?? 1;
+    const sc = this.sun.shadow.camera;
+    // (phones: a shorter reach, the shadow pass is a big share of their frame)
+    const reach = p.shadowReach ? (this.lite ? Math.min(p.shadowReach, 85) : p.shadowReach) : 75;
+    if (sc.right !== reach) {
+      sc.left = sc.bottom = -reach;
+      sc.right = sc.top = reach;
+      sc.updateProjectionMatrix();
+    }
+    const asphalt = p.asphalt || [1, 1, 1];
+    m.road.color.setRGB(...asphalt);
+    m.roadOld.color.setRGB(...asphalt);
+    this.onPreset?.(p);
   }
 
   /**

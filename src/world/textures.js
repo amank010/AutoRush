@@ -81,17 +81,23 @@ function strokes(ctx, w, h, rnd, colors, count, len, width, angle = 0, jitter = 
 }
 
 // ---------------------------------------------------------------------------
-// Road surfaces. u spans the carriageway width (-7..+7 m), v runs along it.
+// Road surfaces. u spans the carriageway's width (14 m on a standard road),
+// v runs along it.
 // ---------------------------------------------------------------------------
 export const ROAD_TEX_LENGTH = 18; // metres of road per texture repeat
+/** Lanes painted on a carriageway this wide (3 on a standard 14 m road, 4 on a wide one). */
+export const laneCount = (width) => Math.max(2, Math.round(width / 4.4));
 
-export function roadTexture({ lanes = true, worn = false, seed = 1 } = {}) {
+export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14 } = {}) {
   const W = 512;
   const H = 1024;
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
   const rnd = mulberry32(seed);
-  const pxPerM = W / 14;
+  const pxPerM = W / width;
+  const half = width / 2;
+  const nLanes = laneCount(width);
+  const laneW = width / nLanes;
 
   ctx.fillStyle = worn ? '#4a4852' : '#3d4052';
   ctx.fillRect(0, 0, W, H);
@@ -100,10 +106,10 @@ export function roadTexture({ lanes = true, worn = false, seed = 1 } = {}) {
   speckle(ctx, W, H, rnd, ['rgba(140,140,160,0.35)', 'rgba(15,15,22,0.4)', 'rgba(120,110,120,0.3)'], 5000, 1, 2.5);
 
   // worn tyre paths in each lane (slightly darker/polished bands)
-  const laneCentres = [-4.67, 0, 4.67];
-  for (const lc of laneCentres) {
+  for (let l = 0; l < nLanes; l++) {
+    const lc = -half + laneW * (l + 0.5);
     for (const off of [-0.8, 0.8]) {
-      const x = (lc + off + 7) * pxPerM;
+      const x = (lc + off + half) * pxPerM;
       const g = ctx.createLinearGradient(x - 18, 0, x + 18, 0);
       g.addColorStop(0, 'rgba(20,20,30,0)');
       g.addColorStop(0.5, 'rgba(20,20,30,0.22)');
@@ -182,12 +188,12 @@ export function roadTexture({ lanes = true, worn = false, seed = 1 } = {}) {
   // India drives on the left: white shoulder line on the left, yellow line
   // along the median on the right.
   paint(0.35 * pxPerM, 0, edge, H, edgeCol);
-  paint((14 - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
+  paint((width - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
   if (lanes) {
     const dashLen = 3 * pxPerMV;
     const period = 9 * pxPerMV;
-    for (const d of [-2.333, 2.333]) {
-      const x = (d + 7) * pxPerM - 0.07 * pxPerM;
+    for (let l = 1; l < nLanes; l++) {
+      const x = l * laneW * pxPerM - 0.07 * pxPerM;
       for (let y = 0; y < H; y += period) paint(x, y, 0.14 * pxPerM, dashLen, 'rgba(240,240,235,0.85)');
     }
   }
@@ -286,6 +292,9 @@ export const FACADE_TILE = {
   glass: [12, 14.4], // 4 cols x 4 floors of 3 m x 3.6 m
   concrete: [12, 12.8], // 4 cols x 4 floors of 3 m x 3.2 m
   shop: [8, 9.6], // 2 shop units x 3 floors
+  colonial: [12, 12], // 4 bays x 3 floors of 4 m (CP, Lutyens' Delhi)
+  sandstone: [12, 12.8], // 4 bays x 4 floors of 3.2 m (the ministries)
+  brick: [9, 9.6], // 3 bays x 3 floors (Old Delhi, urban villages)
 };
 
 export function glassFacade(seed = 5) {
@@ -555,6 +564,350 @@ export function shopFacade(seed = 13) {
     }
   }
   return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+// ---------------------------------------------------------------------------
+// Delhi facades and pavements
+// ---------------------------------------------------------------------------
+
+/** Lit-window helper: a warm (or cool) interior with blinds, on the emissive map. */
+function litWindow(e, rnd, x, y, w, h, chance) {
+  if (rnd() >= chance) return;
+  const warm = rnd() < 0.8;
+  const b = 0.5 + rnd() * 0.5;
+  e.fillStyle = warm ? `rgba(255,${190 + rnd() * 50 | 0},${110 + rnd() * 60 | 0},${b})` : `rgba(185,220,255,${b})`;
+  e.fillRect(x, y, w, h);
+  e.fillStyle = 'rgba(0,0,0,0.5)';
+  if (rnd() < 0.5) e.fillRect(x, y, w, h * (0.2 + rnd() * 0.4));
+}
+
+/**
+ * Lutyens' and Connaught Place plaster: limewash over brick, tall windows in
+ * moulded surrounds with dark green louvred shutters (some folded back),
+ * a cornice and a string course on every floor, pilaster strips between bays.
+ * 4 bays x 3 floors of 4 m.
+ */
+export function colonialFacade(seed = 31) {
+  const S = 512;
+  const col = makeCanvas(S, S);
+  const emi = makeCanvas(S, S);
+  const c = col.getContext('2d');
+  const e = emi.getContext('2d');
+  const rnd = mulberry32(seed);
+  const bays = 4;
+  const floors = 3;
+  const bw = S / bays;
+  const fh = S / floors;
+  c.fillStyle = '#f3efe6';
+  c.fillRect(0, 0, S, S);
+  // limewash: soft uneven coats, damp stains climbing from each ledge
+  blotches(c, S, S, rnd, ['rgba(214,200,176,ALPHA)', 'rgba(255,255,252,ALPHA)', 'rgba(190,182,168,ALPHA)'], 90, 12, 80, 0.32);
+  strokes(c, S, S, rnd, ['rgba(140,128,112,0.12)'], 140, 40, 4, Math.PI / 2, 0.06);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  for (let f = 0; f < floors; f++) {
+    const y = f * fh;
+    // cornice at the top of the floor: a light ledge with a shadow under it
+    c.fillStyle = '#fbf9f4';
+    c.fillRect(0, y, S, 9);
+    c.fillStyle = 'rgba(92,80,70,0.32)';
+    c.fillRect(0, y + 9, S, 7);
+    // string course at sill level
+    c.fillStyle = 'rgba(205,194,176,0.9)';
+    c.fillRect(0, y + fh * 0.84, S, 6);
+    c.fillStyle = 'rgba(92,80,70,0.2)';
+    c.fillRect(0, y + fh * 0.84 + 6, S, 4);
+    for (let b = 0; b < bays; b++) {
+      const x = b * bw;
+      // pilaster strip
+      c.fillStyle = 'rgba(255,255,255,0.75)';
+      c.fillRect(x, y + 16, 9, fh - 16);
+      c.fillStyle = 'rgba(110,98,86,0.18)';
+      c.fillRect(x + 9, y + 16, 3, fh - 16);
+      const wx = x + bw * 0.28;
+      const ww = bw * 0.44;
+      const wy = y + fh * 0.2;
+      const wh = fh * 0.6;
+      // moulded surround with a keystone
+      c.fillStyle = '#fdfcf8';
+      c.fillRect(wx - 7, wy - 9, ww + 14, wh + 12);
+      c.fillStyle = 'rgba(96,84,72,0.3)';
+      c.fillRect(wx - 7, wy + wh + 3, ww + 14, 4);
+      c.fillStyle = '#efe8da';
+      c.fillRect(wx + ww / 2 - 6, wy - 14, 12, 12);
+      // dark glass, a sky reflection in the upper panes
+      const g = c.createLinearGradient(0, wy, 0, wy + wh);
+      g.addColorStop(0, '#8fa3b6');
+      g.addColorStop(0.35, '#3d4652');
+      g.addColorStop(1, '#262b33');
+      c.fillStyle = g;
+      c.fillRect(wx, wy, ww, wh);
+      // glazing bars
+      c.fillStyle = '#e9e4d8';
+      c.fillRect(wx + ww / 2 - 1.5, wy, 3, wh);
+      for (let k = 1; k < 4; k++) c.fillRect(wx, wy + (wh * k) / 4 - 1, ww, 2);
+      litWindow(e, rnd, wx + 2, wy + 2, ww - 4, wh - 4, 0.35);
+      // green louvred shutters: closed over the glass, or folded back
+      const shut = rnd();
+      const green = ['#2f5d46', '#365e3c', '#2c4f5c'][Math.floor(rnd() * 3)];
+      const louvre = (sx, sw) => {
+        c.fillStyle = green;
+        c.fillRect(sx, wy, sw, wh);
+        c.fillStyle = 'rgba(0,0,0,0.28)';
+        for (let ly = wy + 3; ly < wy + wh; ly += 5) c.fillRect(sx + 2, ly, sw - 4, 2);
+        c.strokeStyle = 'rgba(20,30,24,0.6)';
+        c.lineWidth = 1.5;
+        c.strokeRect(sx + 0.5, wy + 0.5, sw - 1, wh - 1);
+      };
+      if (shut < 0.35) {
+        louvre(wx, ww / 2);
+        louvre(wx + ww / 2, ww / 2);
+        e.fillStyle = '#000';
+        e.fillRect(wx, wy, ww, wh);
+      } else if (shut < 0.75) {
+        louvre(wx - ww / 2 - 4, ww / 2);
+        louvre(wx + ww + 4, ww / 2);
+      }
+      // ink line round the opening
+      c.strokeStyle = 'rgba(40,32,40,0.45)';
+      c.lineWidth = 2;
+      c.strokeRect(wx - 1, wy - 1, ww + 2, wh + 2);
+      // the odd air conditioner and its drip stain
+      if (rnd() < 0.18) {
+        const ax = wx + ww - 8;
+        c.fillStyle = '#ecebe6';
+        c.fillRect(ax, wy + wh * 0.62, 30, 20);
+        c.fillStyle = 'rgba(110,110,110,0.6)';
+        for (let i = 0; i < 3; i++) c.fillRect(ax + 3, wy + wh * 0.62 + 5 + i * 5, 24, 1.5);
+        const dg = c.createLinearGradient(0, wy + wh, 0, wy + wh + fh * 0.4);
+        dg.addColorStop(0, 'rgba(110,98,84,0.3)');
+        dg.addColorStop(1, 'rgba(110,98,84,0)');
+        c.fillStyle = dg;
+        c.fillRect(ax + 8, wy + wh * 0.7, 10, fh * 0.45);
+      }
+    }
+  }
+  return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+/**
+ * Dholpur sandstone (the ministries, Shastri and Krishi Bhawan): cream
+ * ashlar courses, a red sandstone band at every floor, deep-set windows,
+ * some behind red jaali screens. 4 bays x 4 floors of 3.2 m.
+ */
+export function sandstoneFacade(seed = 37) {
+  const S = 512;
+  const col = makeCanvas(S, S);
+  const emi = makeCanvas(S, S);
+  const c = col.getContext('2d');
+  const e = emi.getContext('2d');
+  const rnd = mulberry32(seed);
+  const bays = 4;
+  const floors = 4;
+  const bw = S / bays;
+  const fh = S / floors;
+  c.fillStyle = '#ead6b2';
+  c.fillRect(0, 0, S, S);
+  // ashlar: courses of blocks, each a shade off
+  for (let yy = 0; yy < S; yy += 16) {
+    for (let xx = (yy / 16) % 2 ? -24 : 0; xx < S; xx += 48) {
+      const k = 0.9 + rnd() * 0.16;
+      c.fillStyle = `rgb(${234 * k | 0},${214 * k | 0},${178 * k | 0})`;
+      c.fillRect(xx + 1, yy + 1, 46, 14);
+    }
+  }
+  blotches(c, S, S, rnd, ['rgba(160,120,80,ALPHA)', 'rgba(255,245,225,ALPHA)'], 50, 10, 60, 0.2);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  for (let f = 0; f < floors; f++) {
+    const y = f * fh;
+    // the red band (and its shadow) under each floor's windows
+    c.fillStyle = '#b4573b';
+    c.fillRect(0, y + fh - 14, S, 10);
+    c.fillStyle = 'rgba(70,40,30,0.35)';
+    c.fillRect(0, y + fh - 4, S, 4);
+    for (let b = 0; b < bays; b++) {
+      const x = b * bw;
+      const wx = x + bw * 0.24;
+      const ww = bw * 0.52;
+      const wy = y + fh * 0.16;
+      const wh = fh * 0.62;
+      // deep reveal: dark top and left inside the opening
+      c.fillStyle = '#5b4a3c';
+      c.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
+      const g = c.createLinearGradient(0, wy, 0, wy + wh);
+      g.addColorStop(0, '#2a2f38');
+      g.addColorStop(1, '#3b434f');
+      c.fillStyle = g;
+      c.fillRect(wx + 4, wy + 6, ww - 4, wh - 6);
+      litWindow(e, rnd, wx + 5, wy + 7, ww - 6, wh - 8, 0.3);
+      if (rnd() < 0.4) {
+        // red jaali: a lattice of small openings over the window
+        c.fillStyle = '#a4513a';
+        c.fillRect(wx, wy, ww, wh);
+        c.fillStyle = '#2c2a30';
+        for (let jy = wy + 4; jy < wy + wh - 4; jy += 9) {
+          for (let jx = wx + 4 + ((jy - wy) / 9) % 2 * 4; jx < wx + ww - 4; jx += 9) {
+            c.beginPath();
+            c.arc(jx + 2.5, jy + 2.5, 2.4, 0, Math.PI * 2);
+            c.fill();
+          }
+        }
+        e.fillStyle = 'rgba(0,0,0,0.65)';
+        e.fillRect(wx, wy, ww, wh);
+      }
+      // chhajja (a thin stone shade) over each window
+      c.fillStyle = '#c99f75';
+      c.fillRect(wx - 10, wy - 12, ww + 20, 7);
+      c.fillStyle = 'rgba(60,40,30,0.35)';
+      c.fillRect(wx - 10, wy - 5, ww + 20, 6);
+      c.strokeStyle = 'rgba(50,36,30,0.4)';
+      c.lineWidth = 1.5;
+      c.strokeRect(wx - 4, wy - 4, ww + 8, wh + 8);
+    }
+  }
+  return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+/**
+ * Old Delhi walls: lakhori and modern brick, half plastered in faded
+ * colours, small windows with iron grilles and wooden doors, wires and
+ * stains. 3 bays x 3 floors of 3.2 m.
+ */
+export function brickFacade(seed = 41) {
+  const S = 512;
+  const col = makeCanvas(S, S);
+  const emi = makeCanvas(S, S);
+  const c = col.getContext('2d');
+  const e = emi.getContext('2d');
+  const rnd = mulberry32(seed);
+  const bays = 3;
+  const floors = 3;
+  const bw = S / bays;
+  const fh = S / floors;
+  // brick courses
+  c.fillStyle = '#8a4a36';
+  c.fillRect(0, 0, S, S);
+  for (let yy = 0; yy < S; yy += 8) {
+    for (let xx = (yy / 8) % 2 ? -10 : 0; xx < S; xx += 20) {
+      const k = 0.82 + rnd() * 0.3;
+      c.fillStyle = `rgb(${158 * k | 0},${82 * k | 0},${60 * k | 0})`;
+      c.fillRect(xx + 1, yy + 1, 18, 6);
+    }
+  }
+  // plaster over most of it, in whatever colour was going, peeling at the edges
+  const plaster = ['#e9d8b8', '#d9a98c', '#c9d3b4', '#e6c5a5', '#b9c9cf', '#efe3c8'];
+  for (let f = 0; f < floors; f++) {
+    if (rnd() < 0.25) continue; // this floor never got plastered
+    c.fillStyle = plaster[Math.floor(rnd() * plaster.length)];
+    const y = f * fh;
+    c.beginPath();
+    c.moveTo(0, y);
+    for (let xx = 0; xx <= S; xx += 32) c.lineTo(xx, y + rnd() * 10);
+    for (let xx = S; xx >= 0; xx -= 32) c.lineTo(xx, y + fh - rnd() * 26);
+    c.closePath();
+    c.fill();
+    // peeled patches showing the brick
+    for (let i = 0; i < 4; i++) {
+      c.save();
+      c.beginPath();
+      c.ellipse(rnd() * S, y + rnd() * fh, 10 + rnd() * 26, 6 + rnd() * 16, rnd(), 0, Math.PI * 2);
+      c.clip();
+      c.fillStyle = '#8f4c38';
+      c.fillRect(0, y - 40, S, fh + 80);
+      c.restore();
+    }
+  }
+  blotches(c, S, S, rnd, ['rgba(60,45,35,ALPHA)', 'rgba(255,240,210,ALPHA)'], 70, 8, 50, 0.22);
+  strokes(c, S, S, rnd, ['rgba(50,40,35,0.22)'], 180, 30, 3, Math.PI / 2, 0.06);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  for (let f = 0; f < floors; f++) {
+    const y = f * fh;
+    for (let b = 0; b < bays; b++) {
+      const x = b * bw;
+      const arch = rnd() < 0.4;
+      const wx = x + bw * (0.22 + rnd() * 0.1);
+      const ww = bw * 0.4;
+      const wy = y + fh * 0.22;
+      const wh = fh * 0.5;
+      c.fillStyle = '#2b2522';
+      if (arch) {
+        c.beginPath();
+        c.moveTo(wx, wy + wh);
+        c.lineTo(wx, wy + ww / 2);
+        c.arc(wx + ww / 2, wy + ww / 2, ww / 2, Math.PI, 0);
+        c.lineTo(wx + ww, wy + wh);
+        c.closePath();
+        c.fill();
+      } else c.fillRect(wx, wy, ww, wh);
+      litWindow(e, rnd, wx + 3, wy + 3, ww - 6, wh - 6, 0.45);
+      // iron grille
+      c.strokeStyle = 'rgba(30,28,30,0.85)';
+      c.lineWidth = 2;
+      for (let gx = wx + 6; gx < wx + ww - 3; gx += 7) {
+        c.beginPath();
+        c.moveTo(gx, wy + (arch ? ww * 0.3 : 0));
+        c.lineTo(gx, wy + wh);
+        c.stroke();
+      }
+      // wooden frame or a painted surround
+      c.strokeStyle = ['#6b4429', '#2e6b5a', '#7a2f2a', '#3b5c8a'][Math.floor(rnd() * 4)];
+      c.lineWidth = 4;
+      if (!arch) c.strokeRect(wx - 2, wy - 2, ww + 4, wh + 4);
+      // a little balcony with a railing on some
+      if (f > 0 && rnd() < 0.35) {
+        c.fillStyle = 'rgba(80,70,62,0.9)';
+        c.fillRect(wx - 12, wy + wh + 2, ww + 24, 6);
+        c.strokeStyle = 'rgba(30,30,32,0.85)';
+        c.lineWidth = 1.5;
+        for (let rx = wx - 10; rx < wx + ww + 12; rx += 6) {
+          c.beginPath();
+          c.moveTo(rx, wy + wh - 18);
+          c.lineTo(rx, wy + wh + 2);
+          c.stroke();
+        }
+        c.fillRect(wx - 12, wy + wh - 20, ww + 24, 3);
+      }
+    }
+  }
+  // sagging wires across the wall
+  c.strokeStyle = 'rgba(20,18,20,0.75)';
+  c.lineWidth = 1.5;
+  for (let i = 0; i < 4; i++) {
+    const y0 = rnd() * S;
+    c.beginPath();
+    c.moveTo(0, y0);
+    c.quadraticCurveTo(S / 2, y0 + 20 + rnd() * 30, S, y0 + (rnd() - 0.5) * 20);
+    c.stroke();
+  }
+  return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+/** Pavement stone by city: 'sandstone' (Lutyens' red and buff slabs) or 'granite' (Cyber City's grey tiles). */
+export function slabTexture(kind = 'sandstone') {
+  const S = 256;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(kind === 'granite' ? 51 : 53);
+  const grout = kind === 'granite' ? '#6d6e72' : '#7a5d4c';
+  ctx.fillStyle = grout;
+  ctx.fillRect(0, 0, S, S);
+  const n = kind === 'granite' ? 4 : 4;
+  const t = S / n;
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = 0.88 + rnd() * 0.2;
+      const red = kind === 'sandstone' && (i + j) % 2 === 0;
+      const base = kind === 'granite' ? [168, 170, 174] : red ? [176, 98, 74] : [214, 190, 150];
+      ctx.fillStyle = `rgb(${base[0] * k | 0},${base[1] * k | 0},${base[2] * k | 0})`;
+      ctx.fillRect(i * t + 1.5, j * t + 1.5, t - 3, t - 3);
+    }
+  }
+  if (kind === 'granite') speckle(ctx, S, S, rnd, ['rgba(40,40,45,0.35)', 'rgba(250,250,250,0.35)', 'rgba(120,110,105,0.4)'], 2400, 1, 2);
+  else blotches(ctx, S, S, rnd, ['rgba(120,70,50,ALPHA)', 'rgba(240,220,190,ALPHA)'], 30, 8, 40, 0.18);
+  blotches(ctx, S, S, rnd, ['rgba(40,35,30,ALPHA)'], 16, 8, 30, 0.12);
+  return canvasTexture(c);
 }
 
 /** Radial glow sprite (white, alpha falloff). */

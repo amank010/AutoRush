@@ -1,0 +1,9 @@
+Auto Rush — map data
+
+The race tracks follow real roads in Gurugram and Delhi (Cyber City, MG Road,
+IFFCO Chowk, NH-48, Mahipalpur). Their routes, and the streets, metro lines,
+stations, parks, water and places drawn round them, are derived from
+OpenStreetMap.
+
+Map data (c) OpenStreetMap contributors, available under the Open Database
+Licence (ODbL 1.0): https://www.openstreetmap.org/copyright

@@ -1,0 +1,17 @@
+Auto Rush — recorded sound effects (the tyre loop is CC BY 3.0 and credited; the rest are CC0)
+
+tyre-loop.wav
+  "car tire squeal skid loop" by audible-edge (Tom Haigh) — CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)
+  https://opengameart.org/content/car-tire-squeal-skid-loop
+  Resampled to 44.1 kHz mono, high-passed at 120 Hz, levelled and its loop point re-crossfaded.
+
+nitro-loop.wav
+  Mixed from "thrusterFire_000" and "thrusterFire_004", Sci-Fi Sounds by Kenney (www.kenney.nl) — CC0
+  https://kenney.nl/assets/sci-fi-sounds
+
+coins.wav, coins-big.wav
+  "handleCoins2" and "handleCoins", RPG Audio by Kenney (www.kenney.nl) — CC0
+  https://kenney.nl/assets/rpg-audio
+
+Trimmed, looped (crossfaded), mixed to mono and level-normalised for the game.
+Every other sound in the game is synthesised at run time (src/core/audio.js).

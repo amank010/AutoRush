@@ -8,3 +8,11 @@ dist
 server/.venv
 __pycache__
 .pytest_cache
+test-results
+playwright-report
+dist-test
+dist-portal
+qa-artifacts
+
+# raw OpenStreetMap downloads (scripts/geo/fetch-osm.mjs)
+scripts/geo/cache

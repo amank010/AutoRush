@@ -1,0 +1,178 @@
+import { test, expect, boot, capture, checkpointRendering, expectInViewport } from './helpers.js';
+
+test('loads the real WebGL city and walks through setup, garage, and racing', async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await boot(page);
+  await capture(page, info, 'home');
+  await page.locator('#setupBtn').click();
+  await page.locator('[data-opt="laps"] [data-v="1"]').click();
+  await page.locator('[data-opt="difficulty"] [data-v="easy"]').click();
+  await page.locator('#setupDone').click();
+  await expect(page.locator('#setupSummary')).toContainText('1 lap');
+  await page.locator('#upgradeBtn').click();
+  await expect(page.locator('#garage')).toBeVisible();
+  await capture(page, info, 'garage');
+  await page.locator('#garBack').click();
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game?.state === 'race');
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__game.player.speed)).toBeGreaterThan(3);
+  await page.keyboard.up('ArrowUp');
+  await capture(page, info, 'race');
+  await page.locator('#pauseBtn').click();
+  await expect(page.locator('#pause')).toBeVisible();
+  await page.locator('#pauseSettingsBtn').click();
+  await expect(page.locator('#settings')).toBeVisible();
+  await page.locator('#setDone').click();
+  await page.locator('#quitBtn').click();
+  await expect(page.locator('#startBtn')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('keyboard buttons and settings focus work without accidentally starting a race', async ({ page }) => {
+  await boot(page);
+  await page.locator('#nextAuto').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.__game.settings.livery)).toBe(1);
+  expect(await page.evaluate(() => window.__game.state)).toBe('menu');
+  await page.locator('#settingsBtn').click();
+  await expect(page.getByRole('button', { name: 'Music quieter' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#setDone')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Music quieter' })).toBeFocused();
+  await page.getByRole('button', { name: 'Music quieter' }).click();
+  await page.getByRole('tab', { name: 'Controller', exact: true }).click();
+  await page.locator('#rumbleSeg [data-v="0"]').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#settings')).toBeHidden();
+  await expect(page.locator('#settingsBtn')).toBeFocused();
+  await page.reload();
+  await page.waitForFunction(() => window.__game?.booted);
+  await checkpointRendering(page);
+  expect(await page.evaluate(() => [window.__game.settings.musicVol, window.__game.settings.rumble])).toEqual([7, 0]);
+});
+
+test('city and auto purchases, upgrades and saved ownership work through the UI', async ({ page }, info) => {
+  await boot(page);
+  await page.locator('#menu [data-v="delhi"]').click();
+  await expect(page.locator('#cityUnlockBuy')).toBeDisabled();
+  await page.locator('#cityUnlockBack').click();
+  await page.evaluate(() => { const g = window.__game; g.profile.add(12000); g._refreshWallet(); });
+  await page.locator('#menu [data-v="delhi"]').click();
+  await page.locator('#cityUnlockBuy').click();
+  await expect.poll(() => page.evaluate(() => window.__game.settings.city)).toBe('delhi');
+  await expect(page.locator('#loading')).toBeHidden();
+  expect(await page.evaluate(() => window.__game.profile.points)).toBe(7000);
+  await page.locator('#nextAuto').click();
+  await page.locator('#nextAuto').click();
+  await expect(page.locator('#unlockBtn')).toBeVisible();
+  await page.locator('#unlockBtn').click();
+  await expect(page.locator('#startBtn')).toBeVisible();
+  await page.locator('#upgradeBtn').click();
+  await page.locator('.slot-tr .uc-buy').click();
+  await expect(page.locator('.slot-tr .uc-lv b')).toHaveText('1');
+  const balance = await page.evaluate(() => window.__game.profile.points);
+  await capture(page, info, 'upgraded-pink');
+  await page.reload();
+  await page.waitForFunction(() => window.__game?.booted);
+  await checkpointRendering(page);
+  expect(await page.evaluate(() => {
+    const p = window.__game.profile;
+    return [p.ownsCity('delhi'), p.owns('pink'), p.level('pink', 'topSpeed'), p.points];
+  })).toEqual([true, true, 1, balance]);
+});
+
+test('daily bonus pays once and corrupt saved data recovers on reload', async ({ page }) => {
+  await boot(page, '', { daily: true });
+  await expect(page.locator('#daily')).toBeVisible();
+  await page.locator('#dailyClaim').click();
+  await expect(page.locator('#daily')).toBeHidden();
+  expect(await page.evaluate(() => window.__game.profile.points)).toBe(100);
+  await page.reload();
+  await page.waitForFunction(() => window.__game?.booted);
+  await checkpointRendering(page);
+  await expect(page.locator('#daily')).toBeHidden();
+  await page.evaluate(() => {
+    const store = window.__game.profile.store;
+    store('profile', { points: 50, owned: {}, levels: { classic: { topSpeed: 'oops' } } });
+    store('settings', { livery: -1, difficulty: 'broken', laps: -1, time: 'none' });
+    store('challenges', { day: 1e100, ids: [], progress: [], paid: [] });
+  });
+  await boot(page, 'dpr=invalid&time=invalid');
+  expect(await page.evaluate(() => [window.__game.profile.points, window.__game.settings.livery, window.__game.settings.laps])).toEqual([50, 0, 3]);
+});
+
+test('race restart, camera, nitro, rescue, finish rewards and cup continuation', async ({ page }, info) => {
+  await boot(page);
+  await page.locator('#setupBtn').click();
+  await page.locator('[data-opt="laps"] [data-v="1"]').click();
+  await page.locator('#setupDone').click();
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  await page.keyboard.press('c');
+  await page.keyboard.press('h');
+  expect(await page.evaluate(() => window.__game.chase.mode)).toBe(1);
+  await page.evaluate(() => { window.__game.player.nitro = 0.5; });
+  await page.keyboard.down('Space');
+  await expect.poll(() => page.evaluate(() => window.__game.player.nitroActive)).toBe(true);
+  await page.keyboard.up('Space');
+  await page.keyboard.press('r');
+  expect(await page.evaluate(() => window.__game.player.air)).toBe(false);
+  await page.keyboard.press('p');
+  const pausedTime = await page.evaluate(() => window.__game.race.time);
+  await page.locator('#pauseSettingsBtn').click();
+  await page.locator('#setDone').click();
+  expect(await page.evaluate(() => window.__game.race.time)).toBe(pausedTime);
+  await page.locator('#restartBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  expect(await page.evaluate(() => window.__game.profile.points)).toBe(0);
+  // Finish using real progress/finish handling. Full driving laps are covered
+  // by the physics simulation suite; this isolates results/economy transitions.
+  await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.length + 1; });
+  await expect(page.locator('#results')).toBeVisible();
+  expect(await page.evaluate(() => window.__game.profile.points)).toBeGreaterThan(0);
+  await expect(page.locator('#againBtn')).toHaveText('NEXT RACE 2/3');
+  await capture(page, info, 'results');
+  if (await page.locator('#upPopLater').isVisible()) await page.locator('#upPopLater').click();
+  await page.locator('#menuBtn').click();
+  await expect(page.locator('#startLabel')).toContainText('2/3');
+});
+
+test('menus and dialogs fit narrow, landscape, tablet and desktop viewports', async ({ page }, info) => {
+  test.skip(!['chromium', 'webkit'].includes(info.project.name), 'viewport matrix runs on both desktop engines');
+  await boot(page);
+  for (const [width, height] of [[320, 568], [390, 844], [568, 320], [844, 390], [768, 1024], [1024, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(width);
+    await expectInViewport(page, '#startBtn, #prevAuto, #nextAuto, #setupBtn, #mpBtn, #settingsBtn');
+    await page.locator('#setupBtn').click();
+    await expectInViewport(page, '#setupClose, #setupDone, #setup button[data-v]');
+    await capture(page, info, `${width}x${height}-setup`);
+    await page.locator('#setupDone').click();
+  }
+});
+
+test('touch pedals release on cancel and focus loss; orientation keeps HUD reachable', async ({ page }, info) => {
+  test.skip(!['phone', 'tablet'].includes(info.project.name), 'touch-device scenarios');
+  await boot(page);
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  await expect(page.locator('#gasBtn')).toBeVisible();
+  // Use a real held pointer so pointer capture is exercised too.
+  await page.locator('#gasBtn').hover();
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__game.input.throttle)).toBe(1);
+  await page.locator('#gasBtn').dispatchEvent('pointercancel', { pointerId: 1 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.__game.input.throttle)).toBe(0);
+  await page.locator('#steerL').hover();
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await page.evaluate(() => window.__game.input.steer)).toBe(0);
+  await page.mouse.up();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expectInViewport(page, '#pauseBtn, #gasBtn, #brakeBtn, #steerL, #steerR, #nitroBtn, #driftBtn');
+  await capture(page, info, 'landscape-touch');
+});

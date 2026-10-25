@@ -5,6 +5,7 @@ import '@fontsource/teko/700.css';
 import '@fontsource/baloo-2/700.css';
 import '@fontsource/baloo-2/800.css';
 import './styles.css';
+import { HomeLayout } from './ui/home.js';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
 import { ownSite } from './core/ads.js';
@@ -24,6 +25,7 @@ if (!ownSite()) document.getElementById('siteLinks')?.remove();
 // only when it needs it. It resolves instantly (and harmlessly) off-platform.
 const sdkReady = CG.init();
 const game = new Game(document.getElementById('game'), sdkReady);
+new HomeLayout();
 window.__game = game; // handy for debugging from the console
 game.init().catch((err) => {
   console.error(err);

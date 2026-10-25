@@ -20,6 +20,14 @@ export const PHYS = {
   circleOffset: 0.62,
   surfaceGrip: 1, // 1 dry, lower on wet roads (set by the game when it rains)
   wetGrip: 0.88,
+  // drift (held with Shift / B / the DRIFT button): the tyres let go
+  driftMinSpeed: 8, // m/s: below this a drift can't start
+  driftMaxAngle: 0.7, // rad: the slide angle full steering lock asks for (~40°)
+  driftNose: 7, // 1/s: how fast the nose swings to that angle
+  driftLatG: 22, // m/s²: how hard the sliding tyres can bend the path round
+  driftCarveK: 4, // 1/s: (and how fast at small slide angles)
+  driftRub: 0.4, // speed lost per second per unit of sideways slide
+  gravity: 9.81,
 };
 
 const tmpV = new THREE.Vector3();
@@ -36,7 +44,7 @@ export class Vehicle {
     this.vx = 0;
     this.vz = 0;
     this.heading = 0;
-    this.controls = { throttle: 0, brake: 0, steer: 0, nitro: false };
+    this.controls = { throttle: 0, brake: 0, steer: 0, nitro: false, drift: false };
     this.steerSmooth = 0;
     this.skill = 1; // AI speed multiplier (1 for the player)
     this.gripMul = 1;
@@ -88,6 +96,17 @@ export class Vehicle {
     this.speed = 0; // signed forward speed
     this.slip = 0;
     this.drift = 0;
+    this.driftAmt = 0; // 0..1: how far into a drift (the drift control eases in and out)
+    this.driftAngle = 0; // signed angle between the nose and the direction of travel
+    // off the ground: over a crest the road can fall away faster than gravity
+    // pulls the auto down, and it flies for a moment
+    this.air = false;
+    this.airTime = 0; // s in the air (this jump, or the last one)
+    this.vy = 0; // vertical speed (m/s)
+    this.landImpact = 0; // m/s: how hard it came down this frame (read and cleared by the game)
+    this.susp = 0; // body sag on its springs (visual)
+    this.suspVel = 0;
+    this.bodyPitch = 0;
     this.latAccel = 0;
     this.longAccel = 0;
     this.wheelSpin = 0;
@@ -107,12 +126,20 @@ export class Vehicle {
     this.dnf = false;
   }
 
+  /** Back on the road surface, with nothing vertical going on (after a teleport). */
+  _ground() {
+    this.air = false;
+    this.vy = 0;
+  }
+
   /** Place on the track at arc length s, lateral d, facing along the track. */
   place(s, d) {
     const fr = this.track.frameAt(s);
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
     this.vx = this.vz = 0;
+    this._ground();
+    this.sc = null;
     this.track.project(this.pos.x, this.pos.z, -1, this.proj, fr.y);
     this.progress = this.track.deltaS(0, this.proj.s);
     this.snapRender();
@@ -142,8 +169,10 @@ export class Vehicle {
     let fz = Math.cos(h);
     let rx = -Math.cos(h);
     let rz = Math.sin(h);
-    let vf = this.vx * fx + this.vz * fz;
-    let vl = this.vx * rx + this.vz * rz;
+    const vx0 = this.vx;
+    const vz0 = this.vz;
+    let vf = vx0 * fx + vz0 * fz;
+    let vl = vx0 * rx + vz0 * rz;
 
     // ---- nitro
     const nitroOn = !this.frozen && c.nitro && this.nitro > 0.005;
@@ -154,9 +183,10 @@ export class Vehicle {
     const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill;
     const accel = (nitroOn ? P.nitroAccel : P.accel) * st.accel * (0.92 + 0.08 * this.skill);
     let a = 0;
-    const throttle = this.frozen ? 0 : c.throttle;
-    const brake = this.frozen ? 0 : c.brake;
-    if ((throttle > 0 || nitroOn) && vf > -0.5) {
+    // (in the air the wheels have nothing to push on)
+    const throttle = this.frozen || this.air ? 0 : c.throttle;
+    const brake = this.frozen || this.air ? 0 : c.brake;
+    if ((throttle > 0 || (nitroOn && !this.air)) && vf > -0.5) {
       const ratio = Math.max(0, vf) / vmax;
       a += accel * Math.max(throttle, nitroOn ? 1 : 0) * Math.max(0, 1 - Math.pow(ratio, 1.7));
     }
@@ -164,29 +194,36 @@ export class Vehicle {
       if (vf > 0.4) a -= P.brake * brake;
       else if (vf > -P.reverseTop) a -= P.reverseAccel * brake;
     }
-    if (throttle === 0 && brake === 0 && !nitroOn) a -= Math.sign(vf) * P.coast;
+    if (throttle === 0 && brake === 0 && !nitroOn && !this.air) a -= Math.sign(vf) * P.coast;
     if (vf > vmax) a -= (vf - vmax) * 0.9; // bleed off after nitro
     if (throttle > 0 && vf < -0.5) a += P.brake * 0.8; // throttle while rolling back = brake
     // slope: gravity along the road
-    a -= 9.81 * 0.5 * tr.slope[this.proj.index] * Math.sign(fx * tr.tx[this.proj.index] + fz * tr.tz[this.proj.index]);
+    if (!this.air) a -= 9.81 * 0.5 * tr.slope[this.proj.index] * Math.sign(fx * tr.tx[this.proj.index] + fz * tr.tz[this.proj.index]);
 
     let vfNew = vf + a * dt;
     if (throttle === 0 && brake === 0 && vf !== 0 && Math.sign(vfNew) !== Math.sign(vf)) vfNew = 0;
 
-    // ---- steering: grip-limited yaw (understeer when too fast)
+    // ---- drift: held at speed, the rear lets go (eases in fast, grips back slower)
     const absV = Math.abs(vfNew);
-    const handling = st.handling * this.gripMul;
-    const steerYaw = this.steerSmooth * P.maxYaw * handling * Math.min(1, absV / 4.5) / (1 + Math.pow(absV / 26, 2) * 0.85);
+    const driftHeld = !this.frozen && c.drift && vfNew > P.driftMinSpeed;
+    this.driftAmt += ((driftHeld ? 1 : 0) - this.driftAmt) * Math.min(1, (driftHeld ? 7 : 4) * dt);
+    if (this.driftAmt < 0.003) this.driftAmt = 0;
+    const D = this.driftAmt;
+
+    // ---- steering: grip-limited yaw (understeer when too fast); sliding,
+    // the nose can swing round past what the tyres would hold
+    const handling = st.handling * this.gripMul * (this.air ? 0.12 : 1);
+    const steerYaw = (this.steerSmooth * P.maxYaw * handling * Math.min(1, absV / 4.5)) / (1 + Math.pow(absV / 26, 2) * 0.85);
     const gripLimit = (P.grip * P.surfaceGrip * handling) / Math.max(absV, 1);
     const yaw = THREE.MathUtils.clamp(steerYaw, -gripLimit, gripLimit);
     this.slip = Math.max(0, Math.abs(steerYaw) - Math.abs(yaw)) * Math.sign(steerYaw);
-    // scrub speed while sliding
+    // scrub speed while sliding (a held drift keeps more of it)
     if (Math.abs(this.slip) > 0.02) vfNew -= Math.sign(vfNew) * Math.min(Math.abs(vfNew), Math.abs(this.slip) * absV * 0.9 * dt);
     const dir = vfNew >= 0 ? 1 : -1;
     const newH = h - yaw * dir * dt;
     this.heading = wrapAngle(newH);
 
-    // ---- lateral grip on residual sideways velocity (after bumps)
+    // ---- lateral grip on residual sideways velocity (after bumps; sliding: little)
     const maxDv = P.grip * P.surfaceGrip * 0.9 * dt;
     vl -= THREE.MathUtils.clamp(vl, -maxDv, maxDv);
 
@@ -201,22 +238,29 @@ export class Vehicle {
     this.vx = fx * vfNew + rx * vl;
     this.vz = fz * vfNew + rz * vl;
     this.speed = vfNew;
+    this.driftAngle = 0;
+    if (D > 0) this._driftStep(dt, h, a, D, vx0, vz0, -yaw * dir);
 
     // ---- integrate
     const prevS = this.proj.s;
     this.pos.x += this.vx * dt;
     this.pos.z += this.vz * dt;
 
-    // ---- stay on the track: walls at the kerbs / parapets
+    // ---- stay on the track: walls at the kerbs / parapets (or a shortcut's)
     tr.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
     const limit = tr.halfWidth - P.halfWidth;
     const d = this.proj.d;
-    if (Math.abs(d) > limit) {
+    const lane = this._shortcut(limit);
+    // (the player can pull into a shortcut's opening: the road's edge is further out there)
+    const open = this.isPlayer ? (d < 0 ? tr.openL : tr.openR)?.[this.proj.index] || 0 : 0;
+    const edge = Math.max(limit, open - P.halfWidth);
+    if (lane) this._laneWalls(lane, dt);
+    else if (Math.abs(d) > edge) {
       const fr = tr.frameAt(this.proj.s, _fr);
       const side = Math.sign(d);
       const nx = fr.rx * side;
       const nz = fr.rz * side;
-      const pen = Math.abs(d) - limit;
+      const pen = Math.abs(d) - edge;
       this.pos.x -= nx * pen;
       this.pos.z -= nz * pen;
       const vn = this.vx * nx + this.vz * nz;
@@ -234,18 +278,163 @@ export class Vehicle {
       const wallHeading = along > 0 ? fr.heading : wrapAngle(fr.heading + Math.PI);
       this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, 4 * dt));
       this.wallTimer = 0.12;
-      this.proj.d = side * limit;
+      this.driftWall = true; // (a drift that hits a wall scores nothing)
+      this.proj.d = side * edge;
     }
     this.wallTimer = Math.max(0, this.wallTimer - dt);
-    this.pos.y = this.proj.y;
+    if (lane) {
+      // (lanes are at street level)
+      this.pos.y = 0;
+      this.vy = 0;
+      this.air = false;
+    } else this._vertical(dt);
 
     // ---- progress along the lap
     this.progress += tr.deltaS(prevS, this.proj.s);
 
     // ---- wrong-way detection
-    const fwdDot = Math.sin(this.heading) * tr.tx[this.proj.index] + Math.cos(this.heading) * tr.tz[this.proj.index];
+    const k = lane ? this.scProj.index : this.proj.index;
+    const fwdDot = Math.sin(this.heading) * (lane ? lane.tx[k] : tr.tx[k]) + Math.cos(this.heading) * (lane ? lane.tz[k] : tr.tz[k]);
     if (fwdDot < -0.35 && Math.abs(vfNew) > 3) this.wrongWay += dt;
     else this.wrongWay = Math.max(0, this.wrongWay - dt * 2);
+  }
+
+  /**
+   * Shortcuts (real lanes off the race road): the player's auto that drives
+   * off the road through a lane's opening is on the lane until it drives
+   * back onto the road at either end. Rivals keep to the race road.
+   * Returns the lane, or null.
+   */
+  _shortcut(limit) {
+    const list = this.track.shortcuts;
+    if (!list?.length || !this.isPlayer) return (this.sc = null);
+    const sp = (this.scProj ||= { index: -1, u: 0, d: 0, past: false });
+    const onRoad = Math.abs(this.proj.d) <= limit;
+    if (this.sc) {
+      const sc = this.sc;
+      sc.project(this.pos.x, this.pos.z, sp, sp.index);
+      if (onRoad && (sp.u < sc.mouthIn || sp.u > sc.mouthOut)) this.sc = null; // back on the race road
+    } else if (!onRoad) {
+      for (const sc of list) {
+        sc.project(this.pos.x, this.pos.z, sp, -1);
+        if (!sp.past && Math.abs(sp.d) < sc.halfWidth && (sp.u < sc.mouthIn + 6 || sp.u > sc.mouthOut - 6)) {
+          this.sc = sc;
+          break;
+        }
+      }
+    }
+    return this.sc;
+  }
+
+  /** On a lane: its walls, and where round the lap that counts as. */
+  _laneWalls(sc, dt) {
+    const tr = this.track;
+    const sp = this.scProj;
+    const lim = sc.halfWidth - PHYS.halfWidth;
+    if (Math.abs(sp.d) > lim) {
+      const k = sp.index;
+      const side = Math.sign(sp.d);
+      const nx = -sc.tz[k] * side;
+      const nz = sc.tx[k] * side;
+      const pen = Math.abs(sp.d) - lim;
+      this.pos.x -= nx * pen;
+      this.pos.z -= nz * pen;
+      const vn = this.vx * nx + this.vz * nz;
+      if (vn > 0) {
+        this.vx -= nx * vn * 1.3;
+        this.vz -= nz * vn * 1.3;
+        this.wallImpact = Math.max(this.wallImpact, vn);
+      }
+      const fric = Math.min(1, (1.6 + vn * 0.35) * dt);
+      this.vx *= 1 - fric;
+      this.vz *= 1 - fric;
+      const h = Math.atan2(sc.tx[k], sc.tz[k]);
+      const along = Math.sign(Math.sin(this.heading) * sc.tx[k] + Math.cos(this.heading) * sc.tz[k]) || 1;
+      const wallHeading = along > 0 ? h : wrapAngle(h + Math.PI);
+      this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, 4 * dt));
+      this.wallTimer = 0.12;
+      this.driftWall = true;
+    }
+    // round the lap: as far as the stretch of road the lane skips
+    const s = sc.lapS(tr, sp.u);
+    this.proj.s = s;
+    this.proj.index = tr.indexAt(s);
+    this.proj.d = (sp.u < sc.length / 2 ? sc.side0 : sc.side1) * (tr.halfWidth + 6); // (off the road, to rivals' eyes)
+    this.proj.y = 0;
+  }
+
+  /**
+   * Up and down: on the road the auto rides its surface; where the road
+   * drops away faster than gravity could pull the auto down after it (over
+   * a crest, at speed), the auto flies until it meets the road again.
+   */
+  _vertical(dt) {
+    const P = PHYS;
+    const tr = this.track;
+    const i = this.proj.index;
+    const ry = this.proj.y;
+    // the road under the auto: how fast it rises (slope x speed along it),
+    // and how fast that changes (vertical curvature x speed²)
+    const along = this.vx * tr.tx[i] + this.vz * tr.tz[i];
+    const roadVy = tr.slope[i] * along;
+    const roadAy = tr.ycurv[i] * along * along;
+    if (this.air) {
+      this.vy -= P.gravity * dt;
+      this.pos.y += this.vy * dt;
+      this.airTime += dt;
+      if (this.pos.y <= ry || this.airTime > 4) {
+        this.landImpact = Math.max(this.landImpact, roadVy - this.vy);
+        this.pos.y = ry;
+        this.vy = roadVy;
+        this.air = false;
+      }
+      return;
+    }
+    // a crest falling away faster than gravity can pull the auto after it:
+    // it takes off with the road's rise (or fall) under it
+    if (roadAy < -P.gravity * 1.02 && this.speedAbs > 12 && !this.frozen) {
+      this.air = true;
+      this.airTime = 0;
+      this.vy = roadVy;
+      this.pos.y = ry;
+      return;
+    }
+    this.pos.y = ry;
+    this.vy = roadVy;
+  }
+
+  /**
+   * Sliding (the drift control): the steering asks for a slide angle, the
+   * nose swings round the direction of travel to it, and the path carves
+   * round towards the nose as hard as the sliding tyres allow, rubbing off
+   * speed. Counter-steering or letting go straightens the auto up. D (0..1)
+   * blends this with ordinary grip driving, so a drift eases in and out.
+   * h: the heading before this step; a: the engine / brake / slope
+   * acceleration along the auto; vx0, vz0: the velocity before this step;
+   * gripYaw: the heading rate ordinary steering gave this step.
+   */
+  _driftStep(dt, h, a, D, vx0, vz0, gripYaw) {
+    const P = PHYS;
+    const V0 = Math.hypot(vx0, vz0);
+    const psi = Math.atan2(vx0, vz0);
+    const want = -this.steerSmooth * P.driftMaxAngle;
+    const swing = THREE.MathUtils.clamp(wrapAngle(psi + want - h) * P.driftNose, -3.4, 3.4);
+    const hN = wrapAngle(h + (swing * D + gripYaw * (1 - D)) * dt);
+    let beta = wrapAngle(hN - psi);
+    const carve = Math.min(Math.abs(beta) * P.driftCarveK, P.driftLatG / Math.max(V0, 5)) * D + Math.abs(beta) * 14 * (1 - D);
+    const dpsi = Math.sign(beta) * Math.min(Math.abs(beta), carve * dt);
+    const psiN = wrapAngle(psi + dpsi);
+    beta = wrapAngle(hN - psiN);
+    const along = Math.cos(beta);
+    const Vg = Math.hypot(this.vx, this.vz); // (what ordinary grip made of it)
+    const Vd = Math.max(0, V0 + a * dt * Math.max(0.25, along) - Math.abs(Math.sin(beta)) * V0 * P.driftRub * dt);
+    const V = Vg + (Vd - Vg) * D;
+    this.heading = hN;
+    this.vx = Math.sin(psiN) * V;
+    this.vz = Math.cos(psiN) * V;
+    this.speed = V * along;
+    this.driftAngle = beta;
+    this.latAccel = THREE.MathUtils.lerp(this.latAccel, (-dpsi / dt) * V, 0.2 * D);
   }
 
   /**
@@ -270,6 +459,8 @@ export class Vehicle {
     this.speed = 0;
     this.steerSmooth = 0;
     this.roll = this.rollVel = this.pitch = 0;
+    this._ground();
+    this.sc = null;
     this.wrongWay = 0;
     this.snapRender();
   }
@@ -283,6 +474,8 @@ export class Vehicle {
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
     this.vx = this.vz = 0;
+    this._ground();
+    this.sc = null;
     this.track.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
     this.snapRender();
   }
@@ -294,20 +487,39 @@ export class Vehicle {
     const tr = this.track;
     const i = this.proj.index;
     // visual slide angle when the tyres are past their grip
-    this.drift = THREE.MathUtils.lerp(this.drift, THREE.MathUtils.clamp(-this.slip * 0.55, -0.4, 0.4), 1 - Math.exp(-dt * 6));
+    // (a real drift already turns the whole auto: the cosmetic slide fades out)
+    this.drift = THREE.MathUtils.lerp(this.drift, THREE.MathUtils.clamp(-this.slip * 0.55, -0.4, 0.4) * (1 - this.driftAmt), 1 - Math.exp(-dt * 6));
     m.root.position.copy(this.renderPos);
     // road bumps (the old-town road is rougher)
-    const rough = tr.zones[tr.zoneIndex[i]].style === 'bazaar' ? 0.018 : 0.008;
+    const rough = this.sc || tr.zones[tr.zoneIndex[i]].style === 'bazaar' ? 0.018 : 0.008;
     const t = performance.now() * 0.001;
     const spd = Math.abs(this.speed);
     m.root.position.y += Math.sin(t * 23 + this.renderPos.x) * Math.sin(t * 17 + this.renderPos.z) * rough * Math.min(1, spd / 10);
-    // pitch from road slope + acceleration squat
+    // pitch from road slope + acceleration squat; in the air the nose
+    // slowly follows the way the auto is falling
     const h = this.renderHeading;
     const fwd = Math.sin(h) * tr.tx[i] + Math.cos(h) * tr.tz[i];
-    const slopePitch = Math.atan(tr.slope[i] * fwd);
+    const slopePitch = this.air ? Math.atan2(this.vy, Math.max(6, Math.abs(this.speed))) * 0.75 : this.sc ? 0 : Math.atan(tr.slope[i] * fwd);
+    this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, slopePitch, 1 - Math.exp(-dt * (this.air ? 2.5 : 16)));
     const squat = THREE.MathUtils.clamp(-this.longAccel * 0.004, -0.05, 0.05);
     this.pitch = THREE.MathUtils.lerp(this.pitch, squat, 1 - Math.exp(-dt * 6));
-    m.root.rotation.set(-(slopePitch + this.pitch), h + this.drift, 0, 'YXZ');
+    // springs: a landing squashes the body down, it bounces back
+    this.suspVel += (-this.susp * 140 - this.suspVel * 13) * dt;
+    this.susp = THREE.MathUtils.clamp(this.susp + this.suspVel * dt, -0.16, 0.08);
+    m.root.position.y += this.susp;
+    m.root.rotation.set(-(this.bodyPitch + this.pitch) + this.susp * 0.5, h + this.drift, 0, 'YXZ');
+    // the contact shadow stays on the road under a flying auto
+    const blob = m.blob;
+    if (blob) {
+      const lift = this.renderPos.y - this.proj.y;
+      if (lift > 0.03) {
+        m.root.updateMatrix();
+        const k = Math.max(0.5, 1 - lift * 0.35);
+        _crashM.compose(_crashP.set(this.renderPos.x, this.proj.y + 0.03, this.renderPos.z), _crashQ.setFromEuler(_crashE.set(-Math.PI / 2, 0, -h, 'YXZ')), _crashS.set(k, k, 1));
+        blob.matrix.copy(m.root.matrix).invert().multiply(_crashM);
+        blob.matrixAutoUpdate = false;
+      } else if (!blob.matrixAutoUpdate) blob.matrixAutoUpdate = true;
+    }
 
     // body lean: autos lean out in corners, and can lift a wheel when pushed
     let targetRoll = THREE.MathUtils.clamp(-this.latAccel * 0.0055, -0.1, 0.1);

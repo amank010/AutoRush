@@ -1,33 +1,42 @@
 import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
-import { ROAD_TEX_LENGTH } from '../world/textures.js';
+import { ROAD_TEX_LENGTH, laneCount } from '../world/textures.js';
 
-const HW = 7; // carriageway half-width
 const CURB = 0.35;
 const CURB_H = 0.22;
 const WALK = 4.15; // sidewalk width
 const MEDIAN = 3.0;
-const OPP = 14; // opposite carriageway width
 const PARAPET_IN = 0.25;
 const PARAPET_TOP = 0.3;
 const PARAPET_H = 1.05;
 const DECK = 1.4;
 export const RAMP_SOLID_BELOW = 4.5; // below this height the flyover is an earth-filled ramp
 
-export const CROSS = {
-  HW,
-  CURB,
-  CURB_H,
-  WALK,
-  MEDIAN,
-  OPP,
-  medianCentre: HW + CURB + MEDIAN / 2, // 8.85
-  oppStart: HW + CURB + MEDIAN + CURB, // 10.7
-  oppEnd: HW + CURB + MEDIAN + CURB + OPP, // 24.7
-  farWalkEnd: HW + CURB + MEDIAN + CURB + OPP + CURB + WALK, // 29.2
-  walkEnd: HW + CURB + WALK, // 11.5
-  parapetOuter: HW + PARAPET_IN + PARAPET_TOP, // 7.55
-};
+/**
+ * The road's cross-section, in metres from the centreline (the numbers in
+ * comments are for the standard 7 m half-width). Each track sets its own
+ * width (layout.halfWidth: as wide as the real road) with setCross() before
+ * its city is built; everything placed beside the road reads it from here.
+ */
+export const CROSS = {};
+export function setCross(hw = 7) {
+  const OPP = hw * 2; // the opposite carriageway matches ours
+  Object.assign(CROSS, {
+    HW: hw,
+    CURB,
+    CURB_H,
+    WALK,
+    MEDIAN,
+    OPP,
+    medianCentre: hw + CURB + MEDIAN / 2, // 8.85
+    oppStart: hw + CURB + MEDIAN + CURB, // 10.7
+    oppEnd: hw + CURB + MEDIAN + CURB + OPP, // 24.7
+    farWalkEnd: hw + CURB + MEDIAN + CURB + OPP + CURB + WALK, // 29.2
+    walkEnd: hw + CURB + WALK, // 11.5
+    parapetOuter: hw + PARAPET_IN + PARAPET_TOP, // 7.55
+  });
+}
+setCross(7);
 
 const C = (hex) => new THREE.Color(hex);
 const COL = {
@@ -37,6 +46,9 @@ const COL = {
   wall: C('#dad2c8'),
   walkEdge: C('#a7968a'),
   medianEdge: C('#8c7a66'),
+  portal: C('#cfc5b8'),
+  girder: C('#4d5a66'),
+  tunnelLight: C('#fff1cf').multiplyScalar(1.6),
 };
 
 /**
@@ -46,6 +58,8 @@ const COL = {
  * the decoration passes use.
  */
 export function buildRoad(track, mats, occ) {
+  setCross(track.halfWidth);
+  const HW = CROSS.HW;
   const group = new THREE.Group();
   group.name = 'road';
   const cb = new ChunkedBuilder(160);
@@ -63,8 +77,10 @@ export function buildRoad(track, mats, occ) {
     for (let i = 0; i < N; i++) if (track.inRange(i * ds, s0, s1)) divided[i] = 1;
   }
   for (let i = 0; i < N; i++) elev[i] = track.y[i] > 0.25 ? 1 : 0;
-  // A divided road never continues onto a ramp.
-  for (let i = 0; i < N; i++) if (elev[i]) divided[i] = 0;
+  const sunk = track.sunk || new Uint8Array(N);
+  const roofed = track.roofed || new Uint8Array(N);
+  // A divided road never continues onto a ramp (or down into an underpass).
+  for (let i = 0; i < N; i++) if (elev[i] || sunk[i]) divided[i] = 0;
 
   const rx = (i) => -track.tz[i % N];
   const rz = (i) => track.tx[i % N];
@@ -90,6 +106,11 @@ export function buildRoad(track, mats, occ) {
       const v0 = (i * ds) / curbLen;
       const v1 = (j * ds) / curbLen;
       uv = [0, v0, 1, v0, 1, v1, 0, v1];
+    } else if (uvMode === 'street') {
+      // the worn street surface, clear of its painted edge lines
+      const v0 = (i * ds) / 12;
+      const v1 = (j * ds) / 12;
+      uv = [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1];
     } else {
       // world-space planar mapping (pavers 2 m, grass 4 m)
       const sc = uvMode === 'paver' ? 2 : 4;
@@ -149,6 +170,50 @@ export function buildRoad(track, mats, occ) {
     cb.get(a[0], a[2], 'curb').quad(a, b, c, d, [uA, v0, uB, v0, uB, v1, uA, v1], white);
   };
 
+  // ---- absolute heights (an underpass: the road sinks, the ground stays put)
+  const PA = (i, d, y) => {
+    const k = i % N;
+    return [track.x[k] + rx(k) * d, y, track.z[k] + rz(k) * d];
+  };
+  // Wall at lateral d from h0 above the road up to absolute height yTop.
+  const wallTo = (key, i, d, h0, yTop, facesRight, color) => {
+    const j = i + 1;
+    const q = facesRight ? [P(i, d, h0), P(j, d, h0), PA(j, d, yTop), PA(i, d, yTop)] : [P(j, d, h0), P(i, d, h0), PA(i, d, yTop), PA(j, d, yTop)];
+    cb.get(q[0][0], q[0][2], key).quad(q[0], q[1], q[2], q[3], [0, 0, 1, 0, 1, 1, 0, 1], color);
+  };
+  // Wall at lateral d between two absolute heights.
+  const wallAbs = (key, i, d, y0, y1, facesRight, color) => {
+    const j = i + 1;
+    const q = facesRight ? [PA(i, d, y0), PA(j, d, y0), PA(j, d, y1), PA(i, d, y1)] : [PA(j, d, y0), PA(i, d, y0), PA(i, d, y1), PA(j, d, y1)];
+    cb.get(q[0][0], q[0][2], key).quad(q[0], q[1], q[2], q[3], [0, 0, 1, 0, 1, 1, 0, 1], color);
+  };
+  // Strip at an absolute height between dA < dB, facing up (down: the underside).
+  const flatAbs = (key, i, dA, dB, y, uvMode, color, down = false) => {
+    const j = i + 1;
+    const a = PA(i, dA, y);
+    const b = PA(i, dB, y);
+    const c = PA(j, dB, y);
+    const d = PA(j, dA, y);
+    let uv = [0, 0, 1, 0, 1, 1, 0, 1];
+    if (uvMode === 'paver') uv = [a[0] / 2, a[2] / 2, b[0] / 2, b[2] / 2, c[0] / 2, c[2] / 2, d[0] / 2, d[2] / 2];
+    else if (uvMode === 'street') {
+      const v0 = (i * ds) / 12;
+      const v1 = (j * ds) / 12;
+      uv = [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1];
+    }
+    if (down) cb.get(a[0], a[2], key).quad(b, a, d, c, [uv[2], uv[3], uv[0], uv[1], uv[6], uv[7], uv[4], uv[5]], color);
+    else cb.get(a[0], a[2], key).quad(a, b, c, d, uv, color);
+  };
+  // End face across the road at sample i, d0..d1, between absolute heights.
+  const capAbs = (key, i, d0, d1, y0, y1, facingForward, color) => {
+    const a = PA(i, d0, y0);
+    const b = PA(i, d1, y0);
+    const c = PA(i, d1, y1);
+    const d = PA(i, d0, y1);
+    const q = facingForward ? [b, a, d, c] : [a, b, c, d];
+    cb.get(a[0], a[2], key).quad(q[0], q[1], q[2], q[3], [0, 0, 1, 0, 1, 1, 0, 1], color);
+  };
+
   // Cross-section cap (end face) at sample i between d0..d1, heights h0..h1.
   const cap = (key, i, d0, d1, h0, h1, facingForward, color) => {
     const a = P(i, d0, h0);
@@ -160,25 +225,97 @@ export function buildRoad(track, mats, occ) {
   };
 
   const white = new THREE.Color(1, 1, 1);
+  // side streets opening onto the road (see world/junctions.js)
+  const mouth = track.mouth || new Uint8Array(N);
+  const reach = track.mouthReach || new Float32Array(N);
+  const T0 = HW + 0.25; // an underpass's retaining walls: inner face
+  const T1 = HW + 0.65; // and outer face
+  const PARA = 1.0; // their parapet, above the ground
+  const SOFFIT = -0.95; // the underside of an underpass's roof
   for (let i = 0; i < N; i++) {
     const next = (i + 1) % N;
     const st = style(i);
     const isElev = elev[i] || elev[next];
+    const isSunk = sunk[i] || sunk[next];
 
     // ---- carriageway
     flat(st === 'bazaar' ? 'roadOld' : 'road', i, -HW, HW, 0, 'road', white);
 
-    if (!isElev) {
-      // ---- left kerb + footpath
-      wall('curb', i, -HW, 0, CURB_H, true, white);
-      flat('curb', i, -HW - CURB, -HW, CURB_H, 'curb', white);
-      flat('paver', i, -HW - CURB - WALK, -HW - CURB, CURB_H, 'paver', white);
-      wall('plain', i, -HW - CURB - WALK, -0.12, CURB_H, false, COL.walkEdge, 'unit');
+    if (isSunk) {
+      // ---- an underpass: retaining walls up to the ground (and a parapet),
+      // footpaths up at ground level beside the cutting; under the roof,
+      // the walls meet its underside and lights run along the ceiling
+      const under = track.underpasses.find((u) => track.inRange(i * ds, u.s0 - 2, u.s1 + 2));
+      const roof = roofed[i] && roofed[next];
+      for (const side of [-1, 1]) {
+        const L = side < 0;
+        wall('curb', i, side * HW, 0, CURB_H, L, white);
+        flat('curb', i, L ? -T0 : HW, L ? -HW : T0, CURB_H, 'curb', white);
+        wallTo('plain', i, side * T0, CURB_H, roof ? SOFFIT : PARA, L, COL.wall);
+        if (roof) continue;
+        flatAbs('plain', i, L ? -T1 : T0, L ? -T0 : T1, PARA, 'unit', COL.parapet);
+        wallAbs('plain', i, side * T1, CURB_H, PARA, !L, COL.parapetBand);
+        flatAbs('paver', i, L ? -CROSS.walkEnd : T1, L ? -T1 : CROSS.walkEnd, CURB_H, 'paver', white);
+        wallAbs('plain', i, side * CROSS.walkEnd, -0.12, CURB_H, !L, COL.walkEdge);
+      }
+      if (roof) {
+        // the deck over the top: the crossing road (or the railway) runs on it
+        const rail = under?.rail;
+        flatAbs(rail ? 'plain' : 'roadOld', i, -T1, T1, 0, rail ? 'unit' : 'street', rail ? COL.deck : white);
+        flatAbs('plain', i, -T0, T0, SOFFIT, 'unit', COL.deck, true);
+        if (i % 6 === 0) {
+          // tunnel lights in two rows along the ceiling
+          for (const side of [-1, 1]) {
+            const [lx, , lz] = PA(i, side * (HW - 1.4), 0);
+            cb.get(lx, lz, 'emissive').box(lx, SOFFIT - 0.05, lz, 0.3, 0.08, 2.4, track.heading[i], COL.tunnelLight);
+          }
+        }
+      }
+      // the portals: the roof's end faces, from its underside up to the parapets
+      if (roofed[i] !== roofed[next]) {
+        const k = roofed[next] ? next : i;
+        const col = under?.rail ? COL.girder : COL.portal;
+        for (const f of [true, false]) capAbs('plain', k, -T1, T1, SOFFIT, PARA, f, col);
+      }
+      // where the cutting begins and ends: the ends of its walls
+      if (sunk[i] !== sunk[next]) {
+        const k = sunk[next] ? next : i;
+        for (const f of [true, false]) {
+          capAbs('plain', k, -T1, -T0, track.y[k] + CURB_H, PARA, f, COL.parapet);
+          capAbs('plain', k, T0, T1, track.y[k] + CURB_H, PARA, f, COL.parapet);
+        }
+      }
+    } else if (!isElev) {
+      // a street opening on a side: the asphalt runs on into it (no kerb, no footpath)
+      const out = Math.max(reach[i], reach[next]) + 0.5;
+      const mL = mouth[i] & mouth[next] & 1;
+      const mR = mouth[i] & mouth[next] & 2 && !(divided[i] && divided[next]);
+      for (const [bit, side] of [[1, -1], [2, 1]]) {
+        if (!(mouth[i] & bit) === !(mouth[next] & bit) || (side > 0 && divided[i])) continue;
+        const k = mouth[next] & bit ? next : i; // the footpath stops / starts again here
+        for (const f of [true, false]) {
+          if (side < 0) cap('plain', k, -CROSS.walkEnd, -HW, -0.1, CURB_H, f, COL.walkEdge);
+          else cap('plain', k, HW, CROSS.walkEnd, -0.1, CURB_H, f, COL.walkEdge);
+        }
+      }
+      if (mL) flat('roadOld', i, -out, -HW, 0.004, 'street', white);
+      else {
+        // ---- left kerb + footpath
+        wall('curb', i, -HW, 0, CURB_H, true, white);
+        flat('curb', i, -HW - CURB, -HW, CURB_H, 'curb', white);
+        flat('paver', i, -HW - CURB - WALK, -HW - CURB, CURB_H, 'paver', white);
+        wall('plain', i, -HW - CURB - WALK, -0.12, CURB_H, false, COL.walkEdge, 'unit');
+      }
 
       // ---- right side
-      wall('curb', i, HW, 0, CURB_H, false, white);
-      flat('curb', i, HW, HW + CURB, CURB_H, 'curb', white);
-      if (divided[i] && divided[next]) {
+      if (mR) flat('roadOld', i, HW, out, 0.004, 'street', white);
+      else {
+        wall('curb', i, HW, 0, CURB_H, false, white);
+        flat('curb', i, HW, HW + CURB, CURB_H, 'curb', white);
+      }
+      if (mR) {
+        // (opened above)
+      } else if (divided[i] && divided[next]) {
         const m0 = HW + CURB;
         const m1 = m0 + MEDIAN;
         flat('grass', i, m0, m1, CURB_H + 0.04, 'grass', white);
@@ -254,6 +391,29 @@ export function buildRoad(track, mats, occ) {
     }
   }
 
+  // ---- road studs (cat's eyes) between the lane dashes, amber along the
+  // median edge: dull by day, they shine back at the headlights by night
+  {
+    const lanes = laneCount(HW * 2);
+    const laneW = (HW * 2) / lanes;
+    const half = texLen / 2; // (the dashes repeat every half texture)
+    const studW = C('#f4f1e6');
+    const studA = C('#ffb02e');
+    for (let s = half * 0.72; s < L - 2; s += half) {
+      const i = Math.floor(s / ds);
+      if (sunk[i] && roofed[i]) continue; // (the tunnel lights do it there)
+      const f = track.frameAt(s, {});
+      const y = f.y + 0.02;
+      const put = (d, col) => {
+        const x = f.x + f.rx * d;
+        const z = f.z + f.rz * d;
+        cb.get(x, z, 'stud').box(x, y, z, 0.16, 0.04, 0.1, f.heading, col, { faces: '+y+z-z' });
+      };
+      for (let l = 1; l < lanes; l++) put(-HW + l * laneW, studW);
+      put(HW - 0.45, studA);
+    }
+  }
+
   // ---- start / finish checker strip
   {
     const b = cb.get(track.x[0], track.z[0], 'checker');
@@ -277,6 +437,8 @@ export function buildRoad(track, mats, occ) {
     grass: mats.grass,
     plain: mats.plain,
     checker: mats.checker,
+    emissive: mats.emissiveVC,
+    stud: mats.stud,
   });
   group.traverse((o) => {
     if (o.isMesh) o.receiveShadow = true;
@@ -290,9 +452,13 @@ export function buildRoad(track, mats, occ) {
   if (occ) {
     for (let i = 0; i < N; i++) {
       const s = i * ds;
-      if (elev[i]) occ.markTrackBand(track, s, s + ds, -10, 10, 2);
-      else if (divided[i]) occ.markTrackBand(track, s, s + ds, -12.5, CROSS.farWalkEnd + 1.5, 1);
-      else occ.markTrackBand(track, s, s + ds, -12.5, 12.5, 1);
+      const band = CROSS.walkEnd + 1;
+      if (elev[i]) occ.markTrackBand(track, s, s + ds, -(HW + 3), HW + 3, 2);
+      else if (divided[i]) occ.markTrackBand(track, s, s + ds, -band, CROSS.farWalkEnd + 1.5, 1);
+      else occ.markTrackBand(track, s, s + ds, -band, band, 1);
+      // a street's mouth: kept clear of lamps, trees and everything else
+      if (mouth[i] & 1) occ.markTrackBand(track, s, s + ds, -(reach[i] - 1.5), -(HW + 0.3), 3);
+      if (mouth[i] & 2) occ.markTrackBand(track, s, s + ds, HW + 0.3, reach[i] - 1.5, 3);
     }
   }
   return group;

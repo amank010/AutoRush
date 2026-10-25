@@ -4,6 +4,8 @@ import { FACADE_TILE, mulberry32 } from './textures.js';
 import { RAMP_SOFT, INSTANCED_DEPTH_PLAIN } from './materials.js';
 import { addSignQuad } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
+import { geoFrame } from '../track/route.js';
+import { TrackGrid } from './streets.js';
 
 const C = (h) => new THREE.Color(h);
 export const METRO_H = 12.5; // deck top height
@@ -77,17 +79,36 @@ class Path {
 }
 
 export function buildMetro(world) {
-  const { track, occ, mats, atlas } = world;
-  const cfg = track.layout.metro;
-  const cb = new ChunkedBuilder(200);
+  const { track } = world;
   const group = new THREE.Group();
   group.name = 'metro';
+  if (track.layout.metro) trackLine(world, group, track.layout.metro);
+  for (const line of track.layout.metroLines || []) {
+    const pts = track.geo?.metro?.[line.key];
+    if (pts && pts.length > 1) freeLine(world, group, line, pts);
+  }
+  return group;
+}
+
+/**
+ * A line on the median of the race road (the Yellow Line on MG Road),
+ * running on along its real route beyond both ends (cfg.before / cfg.after,
+ * real metres), with stations straddling the road.
+ */
+function trackLine(world, group, cfg) {
+  const { track, mats } = world;
+  const cb = new ChunkedBuilder(200);
   const rnd = mulberry32(77);
+  const frame = track.layout.geo ? geoFrame(track.layout.geo) : null;
+  const real = (list) => (frame && list ? list.map(([x, z]) => {
+    const [gx, gz] = frame.toGame(x, z);
+    return new THREE.Vector3(gx, METRO_H, gz);
+  }) : []);
 
   // ---------------------------------------------------------------- path
   const s0 = track.cpS[cfg.from[0]] + cfg.from[1];
   const s1 = track.cpS[cfg.to[0]] + cfg.to[1];
-  const raw = [];
+  const raw = real(cfg.before);
   const fr = {};
   for (let s = s0; s <= s1; s += 10) {
     track.frameAt(s, fr);
@@ -95,13 +116,183 @@ export function buildMetro(world) {
   }
   track.frameAt(s1, fr);
   const endP = new THREE.Vector3(fr.x + fr.rx * cfg.offset, METRO_H, fr.z + fr.rz * cfg.offset);
-  for (let e = 40; e <= cfg.extendEnd; e += 40) raw.push(endP.clone().add(new THREE.Vector3(fr.tx * e, 0, fr.tz * e)));
-  // a short overrun beyond the Cyber City terminus
+  for (let e = 40; e <= (cfg.extendEnd || 0); e += 40) raw.push(endP.clone().add(new THREE.Vector3(fr.tx * e, 0, fr.tz * e)));
+  raw.push(...real(cfg.after));
   const smooth = new THREE.CatmullRomCurve3(raw, false, 'centripetal');
   const pts = smooth.getSpacedPoints(Math.ceil(smooth.getLength() / 2));
-  const path = new Path(pts);
+  const path = viaduct(world, cb, group, pts);
   world.metroPath = path;
 
+  // ------------------------------------------------------------- stations
+  const stationUs = [];
+  for (const st of track.layout.stations) {
+    const s = track.cpS[st.at[0]] + st.at[1];
+    buildStation(world, cb, s, st);
+    track.frameAt(s, fr);
+    stationUs.push(path.nearestU(fr.x + fr.rx * cfg.offset, fr.z + fr.rz * cfg.offset));
+  }
+
+  cb.build(group, {
+    plain: mats.plain,
+    glass: mats.glass,
+    emissive: mats.emissiveVC,
+    signBoard: world.signMats.board,
+  }, new Set(['plain', 'glass']));
+
+  // --------------------------------------------------------------- trains
+  const trains = new Trains(path, stationUs, rnd);
+  group.add(trains.group);
+  world.animated.push(trains);
+}
+
+// real station names -> their name boards (signs.js)
+const STATION_KEYS = {
+  'Cyber City': 'st_rapid_cyber',
+  'Moulsari Avenue': 'st_moulsari',
+  'Phase 3': 'st_phase3',
+  'DLF Phase 2': 'st_phase2',
+  'DLF Phase 1': 'st_phase1',
+  'Belvedere Towers': 'st_belvedere',
+  Sikanderpur: 'st_sikanderpur',
+};
+
+/**
+ * A line along its own real route (the Rapid Metro round Cyber City, from
+ * the map data). Where it runs alongside the race road or the expressway it
+ * is moved out to the verge, so its piers never stand in a carriageway;
+ * crossing over a road is fine. Its stations sit on the viaduct.
+ */
+function freeLine(world, group, line, raw) {
+  const { track, mats } = world;
+  const cb = new ChunkedBuilder(200);
+  const grid = world.trackGrid || (world.trackGrid = new TrackGrid(track));
+  // dense polyline
+  let P = [];
+  for (let k = 1; k < raw.length; k++) {
+    const [ax, az] = raw[k - 1];
+    const [bx, bz] = raw[k];
+    const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 4));
+    for (let j = 0; j < n; j++) P.push([ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n]);
+  }
+  P.push(raw[raw.length - 1]);
+  const near = {};
+  const CLEAR = CROSS.walkEnd + 3; // viaduct centre this far from the race road's centreline at least
+  const pushOut = (pts) =>
+    pts.map(([x, z], k) => {
+      const a = pts[Math.max(0, k - 2)];
+      const b = pts[Math.min(pts.length - 1, k + 2)];
+      const tl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const ptx = (b[0] - a[0]) / tl;
+      const ptz = (b[1] - a[1]) / tl;
+      const n = grid.nearest(x, z, near);
+      if (n && n.dist < CROSS.farWalkEnd + 8) {
+        const i = n.i;
+        const along = Math.abs(ptx * track.tx[i] + ptz * track.tz[i]) > 0.8;
+        const elev = track.y[i] > 0.25;
+        if (along || elev) {
+          const rx = -track.tz[i];
+          const rz = track.tx[i];
+          let lo = -CLEAR;
+          let hi = elev ? CLEAR : track.divided?.[i] ? CROSS.farWalkEnd + 3 : CLEAR;
+          if (n.d > lo && n.d < hi) {
+            const to = n.d - lo < hi - n.d ? lo : hi;
+            return [x + rx * (to - n.d), z + rz * (to - n.d)];
+          }
+        }
+      }
+      const h = world.highwayFrame?.(x, z);
+      if (h && Math.abs(h.d) < 18) {
+        // alongside the expressway: out onto its verge
+        const to = (h.d < 0 ? -18 : 18) - h.d;
+        return [x + h.nx * to, z + h.nz * to];
+      }
+      return [x, z];
+    });
+  const smoothPass = (pts) => pts.map((p, k) => {
+    if (k < 3 || k > pts.length - 4) return p;
+    let sx = 0;
+    let sz = 0;
+    for (let j = -3; j <= 3; j++) {
+      sx += pts[k + j][0];
+      sz += pts[k + j][1];
+    }
+    return [sx / 7, sz / 7];
+  });
+  for (let pass = 0; pass < 3; pass++) P = smoothPass(pushOut(P));
+  P = pushOut(P);
+  // only the part near the city
+  const bb = track.layout.cityBounds;
+  const inCity = ([x, z]) => x > bb.minX - 120 && x < bb.maxX + 120 && z > bb.minZ - 120 && z < bb.maxZ + 120;
+  let best = [];
+  let cur = [];
+  for (const p of P) {
+    if (inCity(p)) cur.push(p);
+    else {
+      if (cur.length > best.length) best = cur;
+      cur = [];
+    }
+  }
+  if (cur.length > best.length) best = cur;
+  if (best.length < 10) return;
+  const curve = new THREE.CatmullRomCurve3(best.map(([x, z]) => new THREE.Vector3(x, METRO_H, z)), false, 'centripetal');
+  const pts = curve.getSpacedPoints(Math.ceil(curve.getLength() / 2));
+  const path = viaduct(world, cb, group, pts);
+
+  // stations on the viaduct
+  const stationUs = [];
+  for (const st of track.geo.stations) {
+    if (st.line !== line.key) continue;
+    const u = path.nearestU(st.x, st.z);
+    const p = path.at(u, new THREE.Vector3());
+    if (Math.hypot(p.x - st.x, p.z - st.z) > 40 || u < 30 || u > path.length - 30) continue;
+    const key = STATION_KEYS[st.name];
+    viaductStation(world, cb, path, u, key);
+    stationUs.push(u);
+  }
+  cb.build(group, {
+    plain: mats.plain,
+    glass: mats.glass,
+    emissive: mats.emissiveVC,
+    signBoard: world.signMats.board,
+  }, new Set(['plain', 'glass']));
+  const trains = new Trains(path, stationUs, mulberry32(78));
+  group.add(trains.group);
+  world.animated.push(trains);
+}
+
+/** A station box on the viaduct at path position u, with name boards at both ends. */
+function viaductStation(world, cb, path, u, key) {
+  const { occ, atlas } = world;
+  const p = path.at(u, new THREE.Vector3());
+  const tan = new THREE.Vector3();
+  path.at(u + 1, new THREE.Vector3(), tan);
+  const ry = Math.atan2(tan.x, tan.z);
+  const H = METRO_H;
+  cb.get(p.x, p.z, 'glass').box(p.x, H + 1.6, p.z, 13, 7.6, 46, ry, C('#bcd6ea'), { faces: '+x-x+z-z', tile: FACADE_TILE.glass, uvOff: [0, 0.4] });
+  cb.get(p.x, p.z, 'plain').box(p.x, H - 2.6, p.z, 13, 0.8, 46, ry, COL.station, { faceColors: { '-y': C('#f4efe6') } });
+  cb.get(p.x, p.z, 'plain').box(p.x, H + 5.6, p.z, 13.6, 0.5, 46.6, ry, COL.stationTrim);
+  const roof = new THREE.CylinderGeometry(7.4, 7.4, 48, 16, 1, false, Math.PI / 2, Math.PI);
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(p.x, H + 5.85, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, ry, 0, 'YXZ')), new THREE.Vector3(1, 1, 0.22));
+  cb.get(p.x, p.z, 'plain').addGeometry(roof, m, C('#f2efe9'));
+  occ.markRect(p.x, p.z, 16, 50, ry, 2);
+  world.clear.markRect(p.x, p.z, 15, 48, ry, H - 3.1, H + 8.2);
+  if (!key) return;
+  const item = atlas.get(key);
+  if (!item) return;
+  for (const f of [-1, 1]) {
+    const bx = p.x + tan.x * f * 23.4;
+    const bz = p.z + tan.z * f * 23.4;
+    addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, H + 3.2, bz, 12, 12 / item.aspect, ry + (f > 0 ? 0 : Math.PI));
+  }
+}
+
+/**
+ * Viaduct deck, girders, terminus blocks, pillars (kept off the roads),
+ * catenary masts and wires along pts. Returns the arc-length path.
+ */
+function viaduct(world, cb, group, pts) {
+  const { track, occ } = world;
+  const path = new Path(pts);
   // ------------------------------------------------------------- viaduct
   const tan = new THREE.Vector3();
   const P = new THREE.Vector3();
@@ -143,10 +334,9 @@ export function buildMetro(world) {
     occ.markCircle(a.x, a.z, 6, 2);
     world.clear.markRect((a.x + b.x) / 2, (a.z + b.z) / 2, HALF * 2 + 0.6, a.distanceTo(b) + 0.5, Math.atan2(tan.x, tan.z), bot, top + 6.5);
   }
-  // terminus buffer block
-  {
-    const a = pts[0];
-    tan.subVectors(pts[1], pts[0]).normalize();
+  // terminus buffer blocks
+  for (const [a, b] of [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]]) {
+    tan.subVectors(b, a).normalize();
     const ry = Math.atan2(tan.x, tan.z);
     cb.get(a.x, a.z, 'plain').box(a.x, METRO_H - GIRDER / 2 + 0.6, a.z, HALF * 2, GIRDER + 1.2, 1.2, ry, COL.concrete);
   }
@@ -166,12 +356,13 @@ export function buildMetro(world) {
   const colGeo = new THREE.CylinderGeometry(1.0, 1.1, 1, 16);
   for (let u = 18; u < path.length - 4; u += 26) {
     path.at(u, P, tan);
-    if (onRoadSurface(track, P.x, P.z, 0.9)) {
+    const bad = () => onRoadSurface(track, P.x, P.z, 0.9) || world.noPier?.(P.x, P.z);
+    if (bad()) {
       // try shifting a little along the path
       let placed = false;
       for (const du of [-5, 5, -9, 9]) {
         path.at(u + du, P, tan);
-        if (!onRoadSurface(track, P.x, P.z, 0.9)) {
+        if (!bad()) {
           placed = true;
           break;
         }
@@ -216,27 +407,7 @@ export function buildMetro(world) {
   const wireMat = new THREE.LineBasicMaterial({ color: 0x2a2630 });
   for (const g of wireGeo) group.add(new THREE.Line(g, wireMat));
 
-  // ------------------------------------------------------------- stations
-  const stationUs = [];
-  for (const st of track.layout.stations) {
-    const s = track.cpS[st.at[0]] + st.at[1];
-    buildStation(world, cb, s, st);
-    track.frameAt(s, fr);
-    stationUs.push(path.nearestU(fr.x + fr.rx * cfg.offset, fr.z + fr.rz * cfg.offset));
-  }
-
-  cb.build(group, {
-    plain: mats.plain,
-    glass: mats.glass,
-    emissive: mats.emissiveVC,
-    signBoard: world.signMats.board,
-  }, new Set(['plain', 'glass']));
-
-  // --------------------------------------------------------------- trains
-  const trains = new Trains(path, stationUs, rnd);
-  group.add(trains.group);
-  world.animated.push(trains);
-  return group;
+  return path;
 }
 
 // ---------------------------------------------------------------------------
@@ -302,7 +473,7 @@ function buildStation(world, cb, s, st) {
   // staircases up from both footpaths to the concourse
   for (const d of [-CROSS.walkEnd + 1.7, CROSS.farWalkEnd - 1.7]) buildStairs(cb, occ, fr, d, -10, trim, world.clear);
   // name boards facing both directions
-  const keyByName = { 'CYBER CITY': 'st_rapid_cyber', SIKANDERPUR: 'st_sikanderpur', 'IFFCO CHOWK': 'st_iffco', 'M.G. ROAD': 'st_mgroad' };
+  const keyByName = { 'CYBER CITY': 'st_rapid_cyber', SIKANDERPUR: 'st_sikanderpur', 'M.G. ROAD': 'st_mgroad' };
   const item = atlas.get(keyByName[st.name]);
   const bw = 16;
   const bh = bw / item.aspect;

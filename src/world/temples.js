@@ -58,19 +58,23 @@ function addSpire(cb, x, y, z, h, R, ry, bandColor) {
   // kalash
   cb.get(x, z, 'emissive').addGeometry(new THREE.SphereGeometry(topR * 0.75, 10, 8), mat(x, y + h + topR * 1.4, z), COL.gold.clone().multiplyScalar(1.3));
   cb.get(x, z, 'emissive').addGeometry(new THREE.ConeGeometry(topR * 0.45, topR * 1.6, 8), mat(x, y + h + topR * 2.6, z), COL.gold.clone().multiplyScalar(1.3));
-  // flag pole + saffron pennant
+  // flag pole + saffron pennant (waving, see flags.js, when the city has a FlagSet)
   const poleH = h * 0.28 + 1.2;
   cb.get(x, z, 'plain').addGeometry(new THREE.CylinderGeometry(0.035, 0.035, poleH, 5), mat(x, y + h + topR * 2 + poleH / 2, z), COL.dark);
-  const flag = new THREE.BufferGeometry();
   const fy = y + h + topR * 2 + poleH - 0.1;
   const fl = Math.max(1.2, h * 0.12);
+  if (FLAGS) {
+    FLAGS.add([x, fy, z], fl, fl * 0.7, 'pennant');
+    return;
+  }
+  const flag = new THREE.BufferGeometry();
   flag.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, fl, -fl * 0.35, 0, 0, -fl * 0.7, 0, 0, 0, 0, 0, -fl * 0.7, 0, fl, -fl * 0.35, 0], 3));
   flag.computeVertexNormals();
   cb.get(x, z, 'plain').addGeometry(flag, mat(x, fy, z, ry + 0.4), COL.flag);
 }
 
-/** Shri Sheetla Mata Mandir complex, facing +z local. */
-function bigTemple(cb, atlas, x, z, ry, diyas) {
+/** A village temple complex (board key per layout), facing +z local. */
+function bigTemple(cb, atlas, x, z, ry, diyas, board = 'temple_shiv_big') {
   const L2W = (lx, lz) => [x + lx * Math.cos(ry) + lz * Math.sin(ry), z - lx * Math.sin(ry) + lz * Math.cos(ry)];
   const box = (lx, ly, lz, sx, sy, sz, col, key = 'plain') => {
     const [wx, wz] = L2W(lx, lz);
@@ -95,7 +99,7 @@ function bigTemple(cb, atlas, x, z, ry, diyas) {
   }
   box(0, 6.0, D / 2, 8.6, 1.0, 1.4, COL.saffron);
   box(0, 5.3, D / 2, 7.0, 0.3, 1.2, COL.red);
-  const sign = atlas.get('temple_sheetla');
+  const sign = atlas.get(board);
   {
     const [wx, wz] = L2W(0, D / 2 + 0.75);
     addSignQuad(cb.get(wx, wz, 'signBoard'), sign, wx, 6.0, wz, 8.2, 8.2 / sign.aspect, ry);
@@ -127,7 +131,8 @@ function bigTemple(cb, atlas, x, z, ry, diyas) {
   for (const [fx, fz] of [[-W / 2 + 1, D / 2 - 1], [W / 2 - 1, D / 2 - 1]]) {
     const [wx, wz] = L2W(fx, fz);
     cb.get(wx, wz, 'plain').addGeometry(new THREE.CylinderGeometry(0.06, 0.06, 9, 5), mat(wx, 4.5, wz), COL.dark);
-    cb.get(wx, wz, 'plain').box(wx + 0.6, 8.3, wz, 1.2, 0.8, 0.03, ry, COL.flag);
+    if (FLAGS) FLAGS.add([wx, 8.9, wz], 1.5, 0.95, 'pennant');
+    else cb.get(wx, wz, 'plain').box(wx + 0.6, 8.3, wz, 1.2, 0.8, 0.03, ry, COL.flag);
   }
   // diyas along the plinth front and gate
   for (let k = -9; k <= 9; k += 1.5) {
@@ -164,11 +169,14 @@ function smallShrine(cb, atlas, x, z, ry, kind, diyas) {
 }
 
 /**
- * Places the Sheetla Mata Mandir and several roadside shrines. Reserves
+ * Places the village temple and several roadside shrines. Reserves
  * their footprints (and peepal-tree spots) before the buildings go in.
  */
+let FLAGS = null; // the city's FlagSet while buildTemples runs
+
 export function buildTemples(world) {
   const { track, occ, atlas } = world;
+  FLAGS = world.flags;
   const cb = new ChunkedBuilder(200);
   const diyas = [];
   world.treeRequests = world.treeRequests || [];
@@ -184,16 +192,18 @@ export function buildTemples(world) {
   };
 
   const decor = track.layout.decor || {};
-  // Main temple (Sheetla Mata Mandir on the Cyber City old-town loop)
+  // Main temple (the old Shiv Mandir in Mahipalpur village)
   if (decor.temple) {
     const t = decor.temple;
     const s = track.cpS[t.cp] + t.off;
-    const p = place(s, t.side, CROSS.walkEnd + t.setback);
-    bigTemple(cb, atlas, p.x, p.z, p.ry, diyas);
+    // never nearer than its own half-depth past the footpath: the gate and
+    // the boundary wall stay off the road whatever the layout asks for
+    const p = place(s, t.side, CROSS.walkEnd + Math.max(t.setback, 15));
+    bigTemple(cb, atlas, p.x, p.z, p.ry, diyas, t.board);
     occ.markRect(p.x, p.z, 36, 32, p.ry, 3);
     world.treeRequests.push({ x: p.x + Math.cos(p.ry) * 22, z: p.z - Math.sin(p.ry) * 22, type: 'peepal' });
     world.treeRequests.push({ x: p.x - Math.cos(p.ry) * 22, z: p.z + Math.sin(p.ry) * 22, type: 'peepal' });
-    world.landmarks.push({ name: t.name || 'Sheetla Mata Mandir', x: p.x, z: p.z });
+    world.landmarks.push({ name: t.name || 'Shiv Mandir', x: p.x, z: p.z });
   }
   // Roadside shrines
   for (const sh of decor.shrines || []) {

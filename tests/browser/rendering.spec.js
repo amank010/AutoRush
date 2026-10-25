@@ -1,0 +1,170 @@
+import { test, expect, boot, capture } from './helpers.js';
+import { mkdir, writeFile } from 'node:fs/promises';
+
+test('nearby asphalt stays in front of the ground plane', async ({ page }, info) => {
+  test.skip(!['chromium', 'webkit'].includes(info.project.name), 'GPU depth regression');
+  await page.setViewportSize({ width: 960, height: 600 });
+  await boot(page, 'track=nh48&view=track&dpr=1');
+  const samples = await page.evaluate(() => {
+    const g = window.__game;
+    g.renderer.setAnimationLoop(null);
+    g.setView({ s: g.track.length * 0.12, h: 4, look: 50 });
+    g._applyLook('morning', false);
+    g.world.setRain(false, true);
+    g.update(1 / 60);
+    const rt = g.post.rtScene;
+    const read = () => {
+      g._qaDraw(g.scene, g.camera, 1 / 60);
+      return [0.08, 0.15, 0.22].map(y => {
+        const pixel = new Uint16Array(4);
+        g.renderer.readRenderTargetPixels(rt, Math.floor(rt.width / 2), Math.floor(rt.height * y), 1, 1, pixel);
+        return [...pixel.slice(0, 3)];
+      });
+    };
+    const groundVisible = read();
+    g.world.ground.visible = false;
+    const groundHidden = read();
+    g.world.ground.visible = true;
+    g._qaDraw(g.scene, g.camera, 1 / 60);
+    return { groundVisible, groundHidden };
+  });
+  expect(samples.groundHidden.flat().some(v => v > 0), 'GPU readback must contain scene colour').toBe(true);
+  expect(samples.groundVisible).toEqual(samples.groundHidden);
+  await capture(page, info, 'asphalt-depth-fixed');
+});
+
+test('every map renders all lighting and weather combinations with valid buildings and landmarks', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'world matrix; cross-engine rendering is covered separately');
+  test.setTimeout(600_000);
+  await page.setViewportSize({ width: 960, height: 600 });
+  await boot(page, 'view=track&dpr=1');
+  const reports = [];
+  for (let index = 0; index < 7; index++) {
+    const report = await page.evaluate(async index => {
+      const g = window.__game;
+      await g.loadTrack(index);
+      g.state = 'menu';
+      const t = g.track;
+      let meshes = 0, vertices = 0;
+      const invalid = [];
+      g.world.content.updateMatrixWorld(true);
+      g.world.content.traverse(o => {
+        if (!o.isMesh) return;
+        meshes++;
+        const p = o.geometry?.getAttribute('position');
+        vertices += p?.count || 0;
+        if (p && !p.array.every(Number.isFinite)) invalid.push(o.name || o.type);
+        if (!o.matrixWorld.elements.every(Number.isFinite)) invalid.push('transform:' + o.name);
+      });
+      return { id: t.layout.id, length: t.length, meshes, vertices, invalid,
+        landmarks: g.world.landmarks.map(l => l.name || l.label || 'landmark'),
+        pickups: g.pickups.items.length, shortcuts: t.shortcuts.length,
+        cityGroups: g.scene.children.filter(o => o.name.startsWith('city:')).length };
+    }, index);
+    expect(report.invalid, report.id).toEqual([]);
+    expect(report.meshes).toBeGreaterThan(100);
+    expect(report.pickups).toBeGreaterThan(0);
+    expect(report.cityGroups, 'old city must be disposed on track change').toBe(1);
+    reports.push(report);
+    for (const time of ['morning', 'sunset', 'night']) {
+      for (const rain of [false, true]) {
+        await page.evaluate(({ time, rain }) => {
+          const g = window.__game;
+          g._applyLook(time, rain);
+          g.world.setRain(rain, true);
+          g.world.sky.mesh.visible = true;
+          g.world.sky.skyline.group.visible = true;
+          g.setView({ view: 'track', s: g.track.length * (time === 'morning' ? 0.12 : time === 'sunset' ? 0.46 : 0.75), h: 4, d: 0, look: 50 });
+          // Settle animated wetness and lighting before taking a real GPU frame.
+          for (let i = 0; i < 120; i++) g.update(1 / 60);
+        }, { time, rain });
+        await capture(page, info, `${report.id}-${time}-${rain ? 'rain' : 'clear'}`);
+      }
+    }
+    const landmarks = await page.evaluate(() => window.__game.world.landmarks.filter(l => !['hotel', 'hospital', 'mall'].includes(l.name) && !/ gate$| metro$/.test(l.name)));
+    for (const landmark of landmarks) {
+      await page.evaluate(l => {
+        const g = window.__game;
+        g._applyLook('morning', false);
+        g.world.setRain(false, true);
+        const tower = /tower/i.test(l.name);
+        const large = tower || /Parliament|Bhavan|Masjid/.test(l.name);
+        g.setView({ view: 'free', x: l.x + (large ? 120 : 65), y: large ? 80 : 40, z: l.z + (large ? 140 : 75), tx: l.x, ty: tower ? 50 : large ? 22 : 10, tz: l.z });
+        g.update(1 / 60);
+      }, landmark);
+      await capture(page, info, `${report.id}-landmark-${landmark.name.replace(/[^a-z0-9]+/gi, '-')}`);
+    }
+    await page.evaluate(() => {
+      const g = window.__game, t = g.track;
+      const minX = Math.min(...t.x), maxX = Math.max(...t.x), minZ = Math.min(...t.z), maxZ = Math.max(...t.z);
+      g.setView({ view: 'top', x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, h: Math.max(maxX - minX, maxZ - minZ) * 1.6 });
+      g._applyLook('morning', false);
+      g.world.setRain(false, true);
+      // Bird's-eye inspection is outside the normal driving camera. Remove
+      // its atmospheric horizon/fog so the real road layout can be reviewed.
+      g.world.sky.mesh.visible = false;
+      g.world.sky.skyline.group.visible = false;
+      g.scene.fog.density = 0.00001;
+      g.camera.far = 10000;
+      g.camera.updateProjectionMatrix();
+      g.update(1 / 60);
+    });
+    await capture(page, info, `${report.id}-map`);
+  }
+  await mkdir('qa-artifacts', { recursive: true });
+  await writeFile('qa-artifacts/world-matrix.json', JSON.stringify(reports, null, 2));
+});
+
+test('continuous WebGL renderer survives driving, rain and resize', async ({ page }, info) => {
+  test.skip(!['chromium', 'webkit'].includes(info.project.name), 'continuous renderer on both available engines');
+  await page.setViewportSize({ width: 800, height: 500 });
+  await boot(page, 'dpr=0.5', { renderContinuously: true });
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => page.evaluate(() => window.__game.player.speed), { timeout: 30_000 }).toBeGreaterThan(4);
+  await page.keyboard.up('ArrowUp');
+  await page.evaluate(() => window.__game.setWeather(true));
+  await page.setViewportSize({ width: 500, height: 800 });
+  await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(500);
+  expect(await page.evaluate(() => !!window.__game._qaDraw)).toBe(false);
+  expect(await page.evaluate(() => window.__game.renderer.getContext().isContextLost())).toBe(false);
+  await capture(page, info, 'continuous-rain');
+});
+
+test('nitro pickups, audio, particles, skid marks and takedown recovery operate in the real scene', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'rendered systems integration');
+  await boot(page);
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  const result = await page.evaluate(() => {
+    const g = window.__game;
+    g.renderer.setAnimationLoop(null);
+    const p = g.player, it = g.pickups.items[0];
+    p.pos.copy(it.root.position); p.proj.s = it.s; p.proj.d = it.d; p.nitro = 0;
+    p.pos.y += 10;
+    const otherDeck = g.pickups.update(0.01, [p], g.time).length;
+    p.pos.y = it.y;
+    const picked = g.pickups.update(0.01, [p], g.time).length;
+    const nitro = p.nitro;
+    const twice = g.pickups.update(0.01, [p], g.time).length;
+    g.pickups.update(7.1, [], g.time);
+    const respawn = it.active;
+    p.place(it.s, it.d);
+    const victim = g.vehicles.find(v => v !== p);
+    victim.place(it.s + 3, it.d);
+    g.crashes.takedown(victim, p, 14);
+    const flipped = !!victim.crash;
+    // Run an actual AI-driven pack through the game update loop: this uses
+    // collisions, pickups, FX and audio as well as vehicle physics.
+    g.debugAutopilot('normal');
+    for (let i = 0; i < 1800; i++) g.update(1 / 60);
+    return { otherDeck, picked, nitro, twice, respawn, flipped, recovered: !victim.crash,
+      finite: g.vehicles.every(v => Number.isFinite(v.pos.x + v.pos.y + v.pos.z + v.progress + v.speed)),
+      audio: g.audio.ctx?.state, progress: p.progress };
+  });
+  expect(result).toMatchObject({ otherDeck: 0, picked: 1, nitro: 0.34, twice: 0, respawn: true, flipped: true, recovered: true, finite: true });
+  expect(result.audio).toBe('running');
+  expect(result.progress).toBeGreaterThan(100);
+  await capture(page, info, 'pack-simulation');
+});

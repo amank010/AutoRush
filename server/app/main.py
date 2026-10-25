@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 from fnmatch import fnmatchcase
 from contextlib import asynccontextmanager, suppress
@@ -55,7 +56,13 @@ def origin_allowed(origin: str) -> bool:
 
 
 def parse(text: str):
-    return json.loads(text, parse_constant=_reject_constant)
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('Non-finite number')
+        return number
+
+    return json.loads(text, parse_constant=_reject_constant, parse_float=finite_float)
 
 
 class Connection:
@@ -129,6 +136,8 @@ async def lifespan(_app: FastAPI):
     task = asyncio.create_task(_ticker())
     yield
     task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
 app = FastAPI(title="Auto Rush multiplayer", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -175,7 +184,7 @@ async def ws_endpoint(ws: WebSocket):
             except asyncio.TimeoutError:
                 conn.close(4002)
                 break
-            if len(text) > MAX_MESSAGE:
+            if len(text.encode('utf-8')) > MAX_MESSAGE:
                 conn.close(1009)
                 break
             if not conn.allow():
@@ -185,7 +194,7 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             try:
                 msg = parse(text)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(msg, dict):
                 continue
@@ -228,6 +237,10 @@ async def ws_endpoint(ws: WebSocket):
         # let the writer flush what is queued and send the close code (1008,
         # 1009, 4002…): returning first would drop the socket without either
         await asyncio.wait({conn.writer}, timeout=2.0)
+        if not conn.writer.done():
+            conn.writer.cancel()
+            with suppress(asyncio.CancelledError):
+                await conn.writer
 
 
 # Optional: serve the built game from the same service (single deployment).

@@ -12,7 +12,7 @@ const skyVert = /* glsl */ `
 
 const skyFrag = /* glsl */ `
   uniform vec3 top, mid, horizon, ground, sunColor, sunDir, cloudColor, cloudShade;
-  uniform float time, cloudAmount, stars, overcast;
+  uniform float time, cloudAmount, stars, overcast, cumulus;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -46,11 +46,45 @@ const skyFrag = /* glsl */ `
     float n2 = fbm(uv * 2.3 - vec2(time * 0.006, 3.0));
     float cl = smoothstep(0.5, 0.78, n * 0.75 + n2 * 0.35);
     cl *= smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.45, 0.8, h));
+    // (a clear morning keeps only a few high streaks: the cumulus below take over)
+    cl *= 1.0 - cumulus * 0.75;
     float lit = pow(sd, 3.0) * 0.8 + 0.25 + (1.0 - smoothstep(0.0, 0.35, h)) * 0.3;
     vec3 cc = mix(cloudShade, cloudColor, clamp(lit + (n2 - 0.5) * 0.6, 0.0, 1.0));
     // monsoon: a rolling grey deck of cloud over the whole dome
     cl = max(cl * cloudAmount, overcast * smoothstep(-0.05, 0.08, h) * (0.55 + 0.45 * smoothstep(0.35, 0.75, n)));
     col = mix(col, cc, cl);
+
+    // fair-weather cumulus: rounded heaps with a flat-ish base, lit from the
+    // sun's side (density sampled a step towards the sun = self shadow),
+    // bright silver edges near the sun, bluish shade underneath
+    if (cumulus > 0.0) {
+      // projected onto a cloud layer: heaps stay big overhead, shrink to the horizon
+      vec2 cu = d.xz / (h + 0.06) * 0.3 + vec2(time * 0.004, 0.0);
+      float c1 = fbm(cu * 1.1);
+      float c2 = fbm(cu * 3.2 + 7.3);
+      float c3 = fbm(cu * 7.5 - 2.1);
+      // coverage: separate heaps of cloud with clean blue gaps between them
+      float shape = c1 * 0.78 + c2 * 0.26 + c3 * 0.08;
+      float dens = smoothstep(0.54, 0.64, shape);
+      // self-shadowing: density a step towards the sun darkens the far side
+      vec2 toSun = normalize(sunDir.xz + vec2(1e-4)) * 0.09;
+      float sh = fbm((cu + toSun) * 1.1) * 0.78 + c2 * 0.26;
+      float light = clamp(0.55 + (shape - sh) * 6.0, 0.0, 1.0);
+      // flat grey-blue bases, bright billowing tops
+      float core = smoothstep(0.58, 0.78, shape);
+      light = mix(light, light * 0.72, core);
+      vec3 ccu = mix(cloudShade, cloudColor, light);
+      // sunlit rims and a silver lining near the sun
+      ccu += sunColor * (1.0 - core) * (0.12 + pow(sd, 12.0) * 0.6);
+      float band = smoothstep(0.012, 0.08, h) * (1.0 - smoothstep(0.62, 0.95, h));
+      float m = dens * band * cloudAmount * cumulus * (1.0 - overcast);
+      // distant clouds melt into the haze
+      ccu = mix(ccu, horizon, (1.0 - smoothstep(0.012, 0.14, h)) * 0.8);
+      col = mix(col, ccu, m);
+      // morning haze along the horizon, and the soft glow round the sun
+      col = mix(col, horizon * 1.04, (1.0 - smoothstep(0.0, 0.07, h)) * 0.45 * cumulus);
+      col += sunColor * pow(sd, 28.0) * 0.22 * cumulus * (1.0 - overcast);
+    }
 
     // sun disc on top of everything
     col += sunColor * (smoothstep(0.9993, 0.9997, sd) * 5.0 + pow(sd, 400.0) * 1.5) * (1.0 - overcast);
@@ -80,6 +114,7 @@ export class Sky {
       cloudAmount: { value: 1 },
       stars: { value: 0 },
       overcast: { value: 0 },
+      cumulus: { value: 0 },
       time: { value: 0 },
     };
     const mat = new THREE.ShaderMaterial({
@@ -111,6 +146,8 @@ export class Sky {
     u.cloudAmount.value = p.cloudAmount;
     u.stars.value = p.stars;
     u.overcast.value = p.overcast || 0;
+    u.cumulus.value = p.cumulus || 0;
+    this.preset = p;
     this.skyline.applyPreset(p);
   }
 
@@ -119,14 +156,23 @@ export class Sky {
     this.mesh.position.copy(camera.position);
     this.skyline.update(camera);
   }
+
+  /** The city on the horizon: 'gurugram' (glass towers) or 'delhi' (domes and minarets). */
+  setSkyline(style) {
+    if (this.skyline.style === style) return;
+    this.skyline.style = style;
+    if (this.preset) this.skyline.applyPreset(this.preset);
+  }
 }
 
 /**
- * Distant Gurugram skyline: two painted cylinders (far + near) with lit
- * windows, following the camera so they always sit on the horizon.
+ * Distant skyline: two painted cylinders (far + near) with lit windows,
+ * following the camera so they always sit on the horizon. Gurugram's is
+ * glass towers; Delhi's is low, with domes, minarets and the odd tower.
  */
 class Skyline {
   constructor(scene) {
+    this.style = 'gurugram';
     this.group = new THREE.Group();
     this.layers = [];
     const specs = [
@@ -156,6 +202,7 @@ class Skyline {
     const H = canvas.height;
     const rnd = mulberry32(seed);
     ctx.clearRect(0, 0, W, H);
+    if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
     let x = 0;
     while (x < W) {
       const w = 20 + rnd() * 70;
@@ -190,8 +237,67 @@ class Skyline {
     layer.tex.needsUpdate = true;
   }
 
+  /** Delhi: low roofs, domes on drums, minaret pairs, chhatris, a tower here and there. */
+  paintDelhi(layer, color, windowCol) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 100);
+    ctx.fillStyle = color;
+    let x = 0;
+    while (x < W) {
+      const w = 30 + rnd() * 80;
+      const h = (18 + rnd() * 40) * (0.8 + dense * 0.2);
+      ctx.fillRect(x, H - h, w, h);
+      const t = rnd();
+      if (t < 0.12) {
+        // a dome on a drum
+        const r = Math.min(w * 0.35, 24);
+        ctx.fillRect(x + w / 2 - r * 0.8, H - h - 10, r * 1.6, 10);
+        ctx.beginPath();
+        ctx.arc(x + w / 2, H - h - 10, r, Math.PI, 0);
+        ctx.fill();
+        ctx.fillRect(x + w / 2 - 1.5, H - h - 10 - r - 8, 3, 8);
+      } else if (t < 0.2) {
+        // a pair of minarets
+        for (const mx of [x + 4, x + w - 9]) {
+          ctx.fillRect(mx, H - h - 46, 5, 46);
+          ctx.beginPath();
+          ctx.arc(mx + 2.5, H - h - 46, 5, Math.PI, 0);
+          ctx.fill();
+        }
+      } else if (t < 0.32) {
+        // chhatris along the roof
+        for (let cx = x + 8; cx < x + w - 8; cx += 18) {
+          ctx.fillRect(cx - 5, H - h - 7, 10, 7);
+          ctx.beginPath();
+          ctx.arc(cx, H - h - 7, 6, Math.PI, 0);
+          ctx.fill();
+        }
+      } else if (t < 0.38) {
+        // an office tower near CP
+        const th = 80 + rnd() * 60;
+        ctx.fillRect(x + w * 0.2, H - th, w * 0.5, th);
+      }
+      ctx.fillStyle = windowCol;
+      for (let wy = H - h + 6; wy < H - 6; wy += 8) {
+        for (let wx = x + 4; wx < x + w - 4; wx += 7) if (rnd() < 0.12) ctx.fillRect(wx, wy, 2.5, 3);
+      }
+      ctx.fillStyle = color;
+      x += w + (rnd() < 0.35 ? rnd() * 40 : 0);
+    }
+    const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, H * 0.55, W, H * 0.45);
+    layer.tex.needsUpdate = true;
+  }
+
   applyPreset(p) {
-    const win = p.stars > 0 ? 'rgba(255,214,150,0.95)' : 'rgba(255,220,170,0.55)';
+    // lit windows at dusk and night; by day the far towers just look glazed
+    const win = p.stars > 0 ? 'rgba(255,214,150,0.95)' : p.windowGlow < 0.4 ? 'rgba(70,92,120,0.45)' : 'rgba(255,220,170,0.55)';
     this.paint(this.layers[0], p.skylineFar, win);
     this.paint(this.layers[1], p.skylineColor, win);
     this.layers[0].tex.repeat.set(3, 1);

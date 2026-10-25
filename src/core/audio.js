@@ -12,9 +12,9 @@ export const VOL_DEFAULT = 8;
 const volGain = (step) => (step / VOL_DEFAULT) ** 2;
 
 /**
- * Procedural audio: auto-rickshaw engines, horn, nitro, impacts, UI sounds and
- * city ambience are all synthesised (no sample files). Only the music is
- * recorded: three CC BY songs, streamed and shuffled by the Jukebox.
+ * Auto-rickshaw engines, horn, impacts and city ambience are synthesised.
+ * Recorded tyre, nitro and coin effects augment them (public/sfx/CREDITS.txt).
+ * Three CC BY songs are streamed and shuffled by the Jukebox.
  *
  * Browsers only let a page make sound after the visitor has interacted with
  * it, so the context is resumed on the very first click / tap / key press
@@ -181,9 +181,18 @@ export class AudioEngine {
     this.gear = 0;
     this.rpm = 0.1;
 
+    // a little street around the one-shots (facades a few metres away), so
+    // a knock or a coin sounds like it happened somewhere
+    this._space();
+
     // continuous layers (all start silent)
-    this.nitroHiss = this._loopNoise('bandpass', 1800, 0.7, this.sfx, this.pinkBuf);
-    this.scrapeNoise = this._loopNoise('bandpass', 3200, 2.5, this.sfx);
+    this.scrape = this._scrapeVoice();
+    // recorded sounds: the drift squeal, the nitro flame, coins (see _loadSamples)
+    this._loadSamples();
+    // in an underpass the engines boom off the walls (see setTunnel)
+    this.tunnelSend = ctx.createGain();
+    this.tunnelSend.gain.value = 0;
+    this.engines.connect(this.tunnelSend).connect(this.spaceIn);
     this.cityHum = this._loopNoise('lowpass', 320, 0.6, this.ambient, this.brownBuf);
     this.windNoise = this._loopNoise('bandpass', 600, 0.6, this.sfx, this.pinkBuf);
     this.musicOn = false;
@@ -224,9 +233,9 @@ export class AudioEngine {
   }
 
   /** kind: 'music' | 'sfx'; step: 0..VOL_STEPS. Turning a volume up unmutes. */
-  setVolume(kind, step) {
+  setVolume(kind, step, { unmute = true } = {}) {
     this.volume[kind] = Math.max(0, Math.min(VOL_STEPS, Math.round(step)));
-    if (this.muted && step > 0) this.setMuted(false);
+    if (unmute && this.muted && step > 0) this.setMuted(false);
     this._applyVolume();
   }
 
@@ -279,14 +288,159 @@ export class AudioEngine {
     this.aiVoices[slot].set(rpm, load, volume, pan);
   }
 
+  /** The nitro flame roaring while it burns (a recorded loop, opened up and faded in). */
   setNitro(on) {
-    if (!this.ready) return;
-    this.nitroHiss.gain.gain.setTargetAtTime(on ? 0.22 : 0, this.now, on ? 0.06 : 0.2);
+    const f = this.flame;
+    if (!this.ready || !f || f.on === on) return;
+    f.on = on;
+    const t = this.now;
+    f.g.gain.setTargetAtTime(on ? 1.05 : 0, t, on ? 0.05 : 0.2);
+    f.f.frequency.setTargetAtTime(on ? 7000 : 900, t, on ? 0.08 : 0.25);
+  }
+
+  /** Metal grinding along a wall: a bright rasp over a low grind, juddering. */
+  _scrapeVoice() {
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    const am = ctx.createGain();
+    am.gain.value = 0.65;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sawtooth';
+    lfo.frequency.value = 19;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.35;
+    lfo.connect(depth).connect(am.gain);
+    const hi = this._loopSource(this.noiseBuf);
+    const fh = ctx.createBiquadFilter();
+    fh.type = 'bandpass';
+    fh.frequency.value = 3000;
+    fh.Q.value = 2.2;
+    const lo = this._loopSource(this.pinkBuf);
+    const fl = ctx.createBiquadFilter();
+    fl.type = 'bandpass';
+    fl.frequency.value = 850;
+    fl.Q.value = 1.4;
+    const gl = ctx.createGain();
+    gl.gain.value = 0.8;
+    hi.connect(fh).connect(am);
+    lo.connect(fl).connect(gl).connect(am);
+    am.connect(out).connect(this.sfx);
+    hi.start();
+    lo.start();
+    lfo.start();
+    return { out, lfo };
+  }
+
+  /** 0..1: how far into an underpass the camera is (the engines echo off its walls). */
+  setTunnel(k) {
+    if (!this.ready || Math.abs(k - (this.tunnelK ?? 0)) < 0.01) return;
+    this.tunnelK = k;
+    this.tunnelSend.gain.setTargetAtTime(k * 1.4, this.now, 0.08);
   }
 
   setScrape(level) {
     if (!this.ready) return;
-    this.scrapeNoise.gain.gain.setTargetAtTime(Math.min(0.5, level), this.now, 0.03);
+    const t = this.now;
+    this.scrape.out.gain.setTargetAtTime(Math.min(0.5, level), t, 0.03);
+    if (level > 0.01) this.scrape.lfo.frequency.setTargetAtTime(13 + level * 30 + Math.random() * 6, t, 0.08);
+  }
+
+  /**
+   * The recorded sounds in public/sfx (see sfx/CREDITS.txt): the tyre
+   * squeal loop for drifts, the nitro flame, and coins for points. Fetched once sound is allowed;
+   * until they arrive (or if they can't) those sounds just stay quiet.
+   */
+  _loadSamples() {
+    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big'];
+    this.samples = {};
+    this.samplesReady = Promise.all(
+      names.map(async (n) => {
+        try {
+          const res = await fetch(`sfx/${n}.wav`);
+          if (!res.ok) throw new Error(res.status);
+          this.samples[n] = await this.ctx.decodeAudioData(await res.arrayBuffer());
+        } catch (e) {
+          console.warn('sound', n, e);
+        }
+      })
+    ).then(() => {
+      if (this.samples['tyre-loop']) this.squeal = this._loopVoice(this.samples['tyre-loop']);
+      if (this.samples['nitro-loop']) this.flame = this._loopVoice(this.samples['nitro-loop']);
+    });
+  }
+
+  /** A recorded loop, running silently from a random point: gain and filter to play it. */
+  _loopVoice(buf) {
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 8000;
+    f.Q.value = 0.5;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    src.connect(f).connect(g).connect(this.sfx);
+    src.start(0, Math.random() * buf.duration);
+    return { src, f, g, level: 0, on: false };
+  }
+
+  /** One recorded sound, now (or `at` seconds on): gain, playback rate, pan, how much street reverb. */
+  _play(buf, { gain = 1, rate = 1, pan = 0, wet = 0.15, at = 0 } = {}) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate * this.warp;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this._out(pan, wet));
+    src.start(this.now + at);
+    return { src, g };
+  }
+
+  /**
+   * The tyres sliding: the recorded skid loop, as loud as the slide is hard,
+   * a little higher the faster it goes. level 0..1; speed in m/s.
+   */
+  setSqueal(level, speed = 20) {
+    const s = this.squeal;
+    if (!this.ready || !s || (level < 0.01 && s.level < 0.01)) return;
+    const t = this.now;
+    s.g.gain.setTargetAtTime(Math.min(1, level) * 0.5, t, level > s.level ? 0.03 : 0.09);
+    s.level = level;
+    s.src.playbackRate.setTargetAtTime((0.92 + Math.min(1, speed / 32) * 0.12 + level * 0.04) * this.warp, t, 0.12);
+    s.f.frequency.setTargetAtTime(5000 + level * 5000, t, 0.1);
+  }
+
+  /**
+   * The tyres letting go (start: the screech bites in, bending up into
+   * pitch) or gripping again (the screech dying, bending down), cut from
+   * the same skid loop so they match it.
+   */
+  driftChirp(start = true, k = 1) {
+    const buf = this.samples?.['tyre-loop'];
+    if (!this.live || !buf) return;
+    const t = this.now;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    src.connect(g).connect(this._out(0, 0.12));
+    const w = this.warp;
+    if (start) {
+      src.playbackRate.setValueAtTime(1.22 * w, t);
+      src.playbackRate.exponentialRampToValueAtTime(1.0 * w, t + 0.22);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.6 * k, t + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
+    } else {
+      src.playbackRate.setValueAtTime(1.0 * w, t);
+      src.playbackRate.exponentialRampToValueAtTime(0.78 * w, t + 0.3);
+      g.gain.setValueAtTime(0.3 * k, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.32);
+    }
+    src.start(t, Math.random() * (buf.duration - 0.5));
+    src.stop(t + 0.5);
   }
 
   silenceEngines() {
@@ -295,6 +449,8 @@ export class AudioEngine {
     for (const v of this.aiVoices) v.set(0.1, 0, 0, 0);
     this.setNitro(false);
     this.setScrape(0);
+    this.setSqueal(0);
+    this.setTunnel(0);
     this.windNoise.gain.gain.setTargetAtTime(0, this.now, 0.1);
   }
 
@@ -363,27 +519,77 @@ export class AudioEngine {
     }
   }
 
+  /** Nitro lit: the flame's roar bursting in high and settling, over a low thump. */
   nitroBurst() {
     if (!this.live) return;
     const t = this.now;
-    const n = this._noiseBurst(t, 0.7, 0.5, 'bandpass', 500, 1.5);
-    n.f.frequency.exponentialRampToValueAtTime(4000, t + 0.5);
-    this._tone(90, 'sine', t, 0.5, 0.5, this.sfx, 45);
+    const buf = this.samples?.['nitro-loop'];
+    if (buf) {
+      const { src, g } = this._play(buf, { gain: 0, rate: 1.6, wet: 0.2 });
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(1.1, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      src.playbackRate.setValueAtTime(1.6 * this.warp, t);
+      src.playbackRate.exponentialRampToValueAtTime(0.95 * this.warp, t + 0.5);
+      src.stop(t + 1);
+    }
+    this._tone(78, 'sine', t, 0.35, 0.4, this.sfx, 40);
   }
 
+  /** An N₂O canister: gas rushing into the tank, the can's hollow knock, two clinks. */
   pickup() {
     if (!this.live) return;
     const t = this.now;
-    [880, 1175, 1568, 2093].forEach((f, i) => this._tone(f, 'triangle', t + i * 0.055, 0.22, 0.22));
+    const out = this._out(0, 0.25);
+    const n = this._noiseBurst(t, 0.34, 0.3, 'bandpass', 1100, 1.4, out);
+    n.f.frequency.exponentialRampToValueAtTime(6200, t + 0.3);
+    this._tone(480 * (0.95 + Math.random() * 0.1), 'sine', t, 0.12, 0.16, out, 880);
+    this._clink(t + 0.06, 1.25, 0.075, out);
+    this._clink(t + 0.14, 1.68, 0.065, out);
   }
 
-  hit(strength = 5) {
+  /**
+   * A knock: an auto's tin body against another (wall: against concrete).
+   * Layers, each a little different every time so a run of bumps never
+   * sounds like one sample: a low thump dropping in pitch, a crunch that
+   * darkens as it dies, panels rattling just after, and on a hard one the
+   * metal rings for a moment.
+   */
+  hit(strength = 5, wall = false) {
+    if (!this.live) return;
+    const t = this.now + Math.random() * 0.004;
+    const v = Math.min(1, strength / 12);
+    const j = () => 0.9 + Math.random() * 0.2;
+    const out = this._out(0, 0.22);
+    this._tone((wall ? 70 : 94) * j(), 'sine', t, 0.15 + v * 0.12, 0.32 + 0.5 * v, out, 36);
+    const c = this._noiseBurst(t, 0.07 + v * 0.14, 0.24 + 0.55 * v, 'bandpass', (wall ? 650 : 1250) * j(), 0.9, out);
+    c.f.frequency.exponentialRampToValueAtTime(240, t + 0.16 + v * 0.12);
+    const grains = 2 + Math.round(v * 5);
+    for (let i = 0; i < grains; i++) {
+      this._noiseBurst(t + 0.02 + Math.random() * (0.05 + v * 0.12), 0.02 + Math.random() * 0.03, (0.05 + 0.16 * v) * (0.4 + Math.random() * 0.6), 'bandpass', 1700 + Math.random() * 2800, 3, out);
+    }
+    if (!wall || v > 0.45) {
+      for (const f of [233, 409, 677]) this._tone(f * j() * (wall ? 0.8 : 1), 'triangle', t + 0.004, 0.07 + v * 0.2, 0.02 + (0.03 + 0.06 * v) * Math.random(), out);
+    }
+    if (wall) this._noiseBurst(t, 0.16 + v * 0.12, 0.04 + 0.12 * v, 'highpass', 2600, 0.6, out);
+  }
+
+  /**
+   * Back on the road after a jump: the tyres thump down, the springs bottom
+   * out with a short "boing", and the tin body rattles. strength 0..1.
+   */
+  land(strength = 0.5) {
     if (!this.live) return;
     const t = this.now;
-    const v = Math.min(1, strength / 12);
-    this._noiseBurst(t, 0.25, 0.6 * v + 0.1, 'lowpass', 900, 0.7);
-    this._tone(110, 'sine', t, 0.3, 0.6 * v + 0.1, this.sfx, 50);
-    this._noiseBurst(t, 0.12, 0.25 * v, 'highpass', 3500, 0.7);
+    const k = Math.max(0.15, Math.min(1, strength));
+    const out = this._out(0, 0.2);
+    this._tone(60 * (0.9 + Math.random() * 0.2), 'sine', t, 0.22 + 0.16 * k, 0.4 + 0.45 * k, out, 32);
+    this._noiseBurst(t, 0.1 + 0.12 * k, 0.25 + 0.4 * k, 'lowpass', 480, 0.8, out);
+    this._tone(155, 'triangle', t + 0.02, 0.24, 0.03 + 0.07 * k, out, 92);
+    const grains = 3 + Math.round(4 * k);
+    for (let i = 0; i < grains; i++) {
+      this._noiseBurst(t + 0.03 + Math.random() * 0.15, 0.02 + Math.random() * 0.03, (0.04 + 0.12 * k) * (0.4 + Math.random() * 0.6), 'bandpass', 1900 + Math.random() * 2600, 3, out);
+    }
   }
 
   beep(go = false) {
@@ -415,26 +621,34 @@ export class AudioEngine {
   }
 
   // ---------------------------------------------------------------- rewards
-  /** Points earned mid-race: a bright "ting-ting", with a third note for big ones. */
+  /**
+   * A struck coin: a tick of contact, then a few inharmonic partials (a
+   * small metal disc's modes) ringing down, the high ones fastest.
+   */
+  _clink(t, pitch, vol, bus = this.sfx) {
+    const base = 1650 * pitch * (0.97 + Math.random() * 0.06);
+    const ny = this.ctx.sampleRate * 0.36;
+    this._noiseBurst(t, 0.012, vol * 1.5, 'highpass', 4800, 0.7, bus);
+    for (const [m, a, d] of [[1, 1, 0.34], [2.76, 0.5, 0.18], [5.4, 0.28, 0.09], [8.93, 0.14, 0.05]]) {
+      if (base * m < ny) this._tone(base * m, 'sine', t, d, vol * a, bus);
+    }
+  }
+
+  /** Points earned mid-race: a handful of real coins (a bigger jingle for big ones). */
   reward(big = false) {
     if (!this.live) return;
-    const t = this.now;
-    const f = big ? 1320 : 1175;
-    this._tone(f, 'triangle', t, 0.12, 0.13);
-    this._tone(f * 1.5, 'triangle', t + 0.07, 0.22, 0.13);
-    if (big) this._tone(f * 2, 'sine', t + 0.14, 0.32, 0.1);
+    const buf = this.samples?.[big ? 'coins-big' : 'coins'];
+    if (buf) this._play(buf, { gain: big ? 0.75 : 0.65, rate: 0.96 + Math.random() * 0.1, wet: 0.18 });
   }
 
   /** A shower of coins (daily bonus, points landing in the wallet). */
   coins(n = 7) {
     if (!this.live) return;
-    const t = this.now;
-    for (let i = 0; i < n; i++) {
-      const at = t + i * 0.055 + Math.random() * 0.02;
-      const f = 1900 + Math.random() * 900;
-      this._tone(f, 'triangle', at, 0.09, 0.08);
-      this._tone(f * 1.34, 'sine', at + 0.03, 0.14, 0.06);
-    }
+    const big = this.samples?.['coins-big'];
+    const small = this.samples?.coins;
+    if (!big || !small) return;
+    this._play(big, { gain: 0.6, rate: 0.95 + Math.random() * 0.08, wet: 0.2 });
+    for (let i = 1; i < Math.min(n, 6); i += 2) this._play(small, { gain: 0.35, rate: 0.92 + Math.random() * 0.2, pan: (Math.random() - 0.5) * 0.6, wet: 0.2, at: i * 0.07 });
   }
 
   /** One tick of a number counting up. */
@@ -561,6 +775,43 @@ export class AudioEngine {
       this._tone(2800 + Math.random() * 4200, 'sine', at, 0.06 + Math.random() * 0.12, vol * (0.06 + Math.random() * 0.08), bus);
     }
     this._noiseBurst(t0, 0.35, vol * 0.35, 'highpass', 5200, 0.7, bus);
+  }
+
+  /** The street the one-shots happen in: a short, dark reverb (built once). */
+  _space() {
+    const ctx = this.ctx;
+    const len = Math.floor(ctx.sampleRate * 0.8);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        lp += (Math.random() * 2 - 1 - lp) * 0.35; // (darker than white noise)
+        d[i] = lp * Math.pow(1 - i / len, 2.6) * 0.5;
+      }
+      // the first few echoes off the facades either side
+      for (const [ms, a] of [[9, 0.5], [17, 0.38], [29, 0.3], [43, 0.22], [61, 0.15]]) {
+        d[Math.floor(((ms + (ch ? 3 : 0)) * ctx.sampleRate) / 1000)] += a * (Math.random() < 0.5 ? -1 : 1);
+      }
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    this.spaceIn = ctx.createGain();
+    const back = ctx.createGain();
+    back.gain.value = 0.55;
+    this.spaceIn.connect(conv).connect(back).connect(this.sfx);
+  }
+
+  /** An output for one sound: panned into the effects bus, `wet` of it into the street. */
+  _out(pan = 0, wet = 0.2) {
+    const g = this.ctx.createGain();
+    g.connect(this._panned(pan, this.sfx));
+    if (wet > 0) {
+      const s = this.ctx.createGain();
+      s.gain.value = wet;
+      g.connect(s).connect(this.spaceIn);
+    }
+    return g;
   }
 
   _panned(pan, bus) {

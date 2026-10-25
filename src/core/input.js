@@ -8,7 +8,7 @@ import { Gamepads, PAD } from './gamepad.js';
 export class Input {
   constructor() {
     this.keys = new Set();
-    this.touch = { gas: false, brake: false, nitro: false, left: false, right: false };
+    this.touch = { gas: false, brake: false, nitro: false, drift: false, left: false, right: false };
     this.actions = [];
     this.onAction = null;
     this.onPadMenu = null; // ('up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'start' | 'prev' | 'next')
@@ -27,7 +27,8 @@ export class Input {
       ArrowDown: 'down', KeyS: 'down',
       ArrowLeft: 'left', KeyA: 'left',
       ArrowRight: 'right', KeyD: 'right',
-      Space: 'nitro', ShiftLeft: 'nitro', ShiftRight: 'nitro', KeyN: 'nitro',
+      Space: 'nitro', KeyN: 'nitro',
+      ShiftLeft: 'drift', ShiftRight: 'drift',
     };
     const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter' };
     // in a portal's iframe these would scroll the page around the game
@@ -37,6 +38,9 @@ export class Input {
     const typing = (e) => e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]');
     window.addEventListener('keydown', (e) => {
       if (typing(e)) return;
+      // Let focused controls activate natively. Enter on "Next auto" must
+      // select that button, not start a race; Space must not become nitro.
+      if (['Enter', 'Space'].includes(e.code) && e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"]')) return;
       if (scrollKeys.has(e.code)) e.preventDefault();
       if (map[e.code]) {
         this.keys.add(map[e.code]);
@@ -50,7 +54,8 @@ export class Input {
     window.addEventListener('keyup', (e) => {
       if (map[e.code]) this.keys.delete(map[e.code]);
     });
-    window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('blur', () => this.clear());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.clear(); });
 
     // on-screen buttons (touch or mouse)
     const bind = (id, key) => {
@@ -59,6 +64,7 @@ export class Input {
       const on = (e) => {
         e.preventDefault();
         this.touch[key] = true;
+        el.setPointerCapture?.(e.pointerId);
       };
       const off = (e) => {
         e.preventDefault();
@@ -68,13 +74,21 @@ export class Input {
       el.addEventListener('pointerup', off);
       el.addEventListener('pointerleave', off);
       el.addEventListener('pointercancel', off);
+      el.addEventListener('lostpointercapture', off);
     };
     bind('gasBtn', 'gas');
     bind('brakeBtn', 'brake');
     bind('nitroBtn', 'nitro');
+    bind('driftBtn', 'drift');
     bind('steerL', 'left');
     bind('steerR', 'right');
     if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
+  }
+
+  /** A tab switch or menu must never leave a virtual pedal held down. */
+  clear() {
+    this.keys.clear();
+    for (const key of Object.keys(this.touch)) this.touch[key] = false;
   }
 
   /**
@@ -123,8 +137,11 @@ export class Input {
     return this.keys.has('right') || this.touch.right;
   }
   get nitro() {
-    const pad = this._pad.held;
-    return this.keys.has('nitro') || this.touch.nitro || pad.has(PAD.X) || pad.has(PAD.RB);
+    return this.keys.has('nitro') || this.touch.nitro || this._pad.held.has(PAD.X);
+  }
+  /** Held: the rear lets go and the auto slides (Shift, RB / R1, DRIFT). */
+  get drift() {
+    return this.keys.has('drift') || this.touch.drift || this._pad.held.has(PAD.RB);
   }
   /** Steering target: -1 (left) .. +1 (right); a controller's stick is analogue. */
   get steer() {

@@ -27,12 +27,23 @@ MAX_PLAYERS = 8  # the game's grid has eight slots
 MIN_PLAYERS = 2
 MAX_ROOMS = 4000
 
-TRACKS = ("cyber", "nh48", "mahipalpur")
+# every city's tracks; a room races in one city at a time
+CITIES = {
+    "gurugram": ("cyber", "nh48", "mahipalpur"),
+    "delhi": ("sansad", "cp", "kartavya", "redfort"),
+}
+TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
+# a client lists what its build can race; Gurugram needs nothing (every build has it)
+CITY_CAP = {"gurugram": None, "delhi": "delhi"}
+# builds that changed the tracks themselves (road widths, underpasses, jumps):
+# one with the change and one without would race different roads, so they
+# can't share a race (builds from before the change never send it)
+BUILD_CAPS = ("roads2",)
 LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger")
 LAPS = (1, 3, 5)
-TIMES = ("sunset", "night")
+TIMES = ("morning", "sunset", "night")
 WEATHERS = ("clear", "rain")
-DEFAULT_SETTINGS = {"track": "random", "laps": 3, "time": "sunset", "weather": "clear"}
+DEFAULT_SETTINGS = {"city": "gurugram", "track": "random", "laps": 3, "time": "sunset", "weather": "clear"}
 
 COUNTDOWN_MS = 4000  # "go" message -> green light (the 3-2-1 plays in the last 3 s)
 LOAD_TIMEOUT_MS = 25_000  # anyone still building the city after this starts late
@@ -48,7 +59,7 @@ STATE_FIELDS = 16  # numbers in one pose update
 STATE_LIMIT = 1e6  # no pose field but the time stamp (d[0]) is ever this big
 CRASH_FIELDS = 15  # a takedown: [time, the flipped auto's starting state (13), closing speed]
 CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
-FEATURES = ("crash",)  # relayed beyond the original protocol; clients only send what is listed
+FEATURES = ("crash", "cities")  # beyond the original protocol; clients only use what is listed
 
 
 def now_ms() -> float:
@@ -71,6 +82,12 @@ def clean_livery(raw: Any) -> str:
     return raw if raw in LIVERIES else LIVERIES[0]
 
 
+def clean_caps(raw: Any) -> frozenset[str]:
+    """What a client's build can do (e.g. race Delhi); unknown words are kept out."""
+    known = {c for c in CITY_CAP.values() if c} | set(BUILD_CAPS)
+    return frozenset(c for c in raw if isinstance(c, str) and c in known) if isinstance(raw, list) else frozenset()
+
+
 class Conn(Protocol):
     """What a Player needs from its connection (see main.Connection)."""
 
@@ -89,10 +106,11 @@ class GameError(Exception):
 
 
 class Player:
-    def __init__(self, pid: str, name: str, livery: str, conn: Conn | None, now: float):
+    def __init__(self, pid: str, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset()):
         self.pid = pid
         self.name = name
         self.livery = livery
+        self.caps = caps  # what this player's build of the game can race (see CITY_CAP)
         self.token = secrets.token_urlsafe(18)
         self.conn = conn
         self.online = True
@@ -162,7 +180,7 @@ class Room:
         self.broadcast({"t": "room", "room": self.snapshot()})
 
     # -------------------------------------------------------------- members
-    def add(self, name: str, livery: str, conn: Conn, now: float) -> Player:
+    def add(self, name: str, livery: str, conn: Conn, now: float, caps: frozenset[str] = frozenset()) -> Player:
         if len(self.players) >= MAX_PLAYERS:
             raise GameError("full", f"Room {self.pin} is full ({MAX_PLAYERS}/{MAX_PLAYERS})")
         taken = {p.name.lower() for p in self.players.values()}
@@ -173,7 +191,7 @@ class Room:
             n += 1
         pid = f"p{self.next_pid}"
         self.next_pid += 1
-        player = Player(pid, name, livery, conn, now)
+        player = Player(pid, name, livery, conn, now, caps)
         self.players[pid] = player
         if not self.host:
             self.host = pid
@@ -258,9 +276,16 @@ class Room:
         if self.phase != "lobby":
             raise GameError("busy", "Wait for this race to finish")
         s = self.settings
-        if msg.get("track") in (*TRACKS, "random"):
+        city = msg.get("city")
+        if isinstance(city, str) and city in CITIES and city != s["city"]:
+            self._check_city(city, [p for p in self.players.values()])
+            s["city"] = city
+            if s["track"] not in CITIES[city]:
+                s["track"] = "random"
+            self.track_bag = []
+        if msg.get("track") in (*CITIES[s["city"]], "random"):
             s["track"] = msg["track"]
-        if msg.get("laps") in LAPS:
+        if type(msg.get("laps")) is int and msg["laps"] in LAPS:
             s["laps"] = msg["laps"]
         if msg.get("time") in TIMES:
             s["time"] = msg["time"]
@@ -279,13 +304,31 @@ class Room:
         if conn is not None:
             conn.close(4001)
 
+    @staticmethod
+    def _check_city(city: str, players: list[Player]) -> None:
+        """Everyone has to be able to build the city (an old build can't race Delhi)."""
+        cap = CITY_CAP[city]
+        stale = [p.name for p in players if cap and cap not in p.caps]
+        if stale:
+            who = stale[0] if len(stale) == 1 else f"{len(stale)} racers"
+            raise GameError("update", f"{who} must refresh the game to race in {city.title()}")
+
+    @staticmethod
+    def _check_build(players: list[Player]) -> None:
+        """Everyone races the same roads: no mixing builds from before and after a track change."""
+        for cap in BUILD_CAPS:
+            stale = [p.name for p in players if cap not in p.caps]
+            if stale and len(stale) < len(players):
+                who = stale[0] if len(stale) == 1 else f"{len(stale)} racers"
+                raise GameError("update", f"{who} must refresh the game: the roads have changed")
+
     # ----------------------------------------------------------------- race
     def _pick_track(self) -> str:
         choice = self.settings["track"]
         if choice != "random":
             return choice
         if not self.track_bag:
-            bag = list(TRACKS)
+            bag = list(CITIES[self.settings["city"]])
             random.shuffle(bag)
             if bag[0] == self.last_track and len(bag) > 1:
                 bag[0], bag[1] = bag[1], bag[0]
@@ -299,6 +342,8 @@ class Room:
         racers = [p for p in self.players.values() if p.online]
         if len(racers) < MIN_PLAYERS:
             raise GameError("alone", "You need at least one friend in the room to race")
+        self._check_city(self.settings["city"], racers)
+        self._check_build(racers)
         random.shuffle(racers)  # the grid
         track = self._pick_track()
         self.last_track = track
@@ -556,7 +601,7 @@ class Lobby:
 
     @staticmethod
     def _check_version(msg: dict) -> None:
-        if msg.get("v") != PROTOCOL:
+        if type(msg.get("v")) is not int or msg["v"] != PROTOCOL:
             raise GameError("version", "The game has been updated — refresh the page to play online")
 
     def _limit_creates(self, ip: str, now: float) -> None:
@@ -576,7 +621,7 @@ class Lobby:
         room.owner_ip = ip
         self.creates[ip].append(now)
         self.rooms[room.pin] = room
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now)
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")))
         room.welcome(player)
         return room, player
 
@@ -588,7 +633,7 @@ class Lobby:
         if room is None:
             self._failed(ip, now)
             raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now)
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")))
         room.welcome(player)
         room.broadcast_room()
         return room, player
@@ -599,9 +644,11 @@ class Lobby:
         room = self.rooms.get(msg.get("pin")) if isinstance(msg.get("pin"), str) else None
         player = room.players.get(msg.get("pid")) if room and isinstance(msg.get("pid"), str) else None
         token = msg.get("token")
-        if player is None or not isinstance(token, str) or not secrets.compare_digest(token, player.token):
+        if player is None or not isinstance(token, str) or not token.isascii() or not secrets.compare_digest(token, player.token):
             self._failed(ip, now)
             raise GameError("gone", "Your seat in that room has gone")
+        if "caps" in msg:  # a refreshed page can resume with a newer build
+            player.caps = clean_caps(msg.get("caps"))
         room.resume(player, conn, now)
         return room, player
 

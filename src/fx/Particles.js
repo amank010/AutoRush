@@ -5,22 +5,27 @@ const vert = /* glsl */ `
   attribute vec4 rgba;
   varying vec4 vColor;
   uniform float scale;
+  uniform float nearFade;
   void main() {
     vColor = rgba;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = size * scale / max(0.1, -mv.z);
+    float z = max(0.1, -mv.z);
+    gl_PointSize = size * scale / z;
+    // (a smoke sprite drifting into the lens fades rather than fill the screen)
+    vColor.a *= mix(1.0, smoothstep(1.0, 4.0, z - size * 0.5), nearFade);
     gl_Position = projectionMatrix * mv;
   }
 `;
 const frag = /* glsl */ `
   varying vec4 vColor;
   uniform float softness;
+  uniform float light;
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c) * 2.0;
     float a = 1.0 - smoothstep(softness, 1.0, d);
     if (a <= 0.001) discard;
-    gl_FragColor = vec4(vColor.rgb, vColor.a * a);
+    gl_FragColor = vec4(vColor.rgb * light, vColor.a * a);
   }
 `;
 
@@ -46,6 +51,7 @@ const puffVert = /* glsl */ `
 `;
 const puffFrag = /* glsl */ `
   varying vec4 vColor;
+  uniform float light;
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d = length(c) * 2.0;
@@ -55,7 +61,7 @@ const puffFrag = /* glsl */ `
     float band = l > 0.42 ? 1.0 : (l > -0.05 ? 0.8 : 0.6);
     float ink = mix(1.0, 0.62, smoothstep(0.8, 0.93, d));
     float a = 1.0 - smoothstep(0.9, 1.0, d);
-    gl_FragColor = vec4(vColor.rgb * band * ink, vColor.a * a);
+    gl_FragColor = vec4(vColor.rgb * band * ink * light, vColor.a * a);
   }
 `;
 
@@ -80,7 +86,9 @@ class Pool {
     this.geo.setAttribute('size', this.sizeAttr);
     this.geo.setAttribute('rgba', this.colAttr);
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { scale: { value: 400 }, softness: { value: softness } },
+      // light: how lit the scene is (smoke and dust are unlit sprites; at
+      // night they would glow): 1 by day, low at night. Glows stay at 1.
+      uniforms: { scale: { value: 400 }, softness: { value: softness }, light: { value: 1 }, nearFade: { value: additive ? 0 : 1 } },
       vertexShader: shader ? shader.vert : vert,
       fragmentShader: shader ? shader.frag : frag,
       transparent: true,
@@ -176,6 +184,12 @@ export class Particles {
     this.puffs = new Pool(scene, 700, false, 0, { vert: puffVert, frag: puffFrag }); // crash smoke and dust
   }
 
+  /** How lit smoke and dust look (the time of day's `particleLight`). */
+  setLight(k) {
+    this.smoke.mat.uniforms.light.value = k;
+    this.puffs.mat.uniforms.light.value = k;
+  }
+
   setViewport(heightPx, fovDeg) {
     const scale = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
     this.smoke.mat.uniforms.scale.value = scale;
@@ -219,6 +233,38 @@ export class Particles {
   dust(p, vel) {
     const r = Math.random;
     this.smoke.spawn(p.x, p.y, p.z, vel.x * 0.2 + (r() - 0.5), 0.3 + r() * 0.4, vel.z * 0.2 + (r() - 0.5), 0.7 + r() * 0.5, 0.4, 1.8, 0.62, 0.5, 0.42, 0.35, 1.2, -0.1);
+  }
+
+  /**
+   * A sliding tyre: road dust and rubber smoke rolling out behind it, and
+   * now and then grit flung out sideways. k: how hard it slides (0..1).
+   */
+  driftDust(p, vel, k = 1) {
+    const r = Math.random;
+    // tyre smoke: pale, soft, rolling up and spreading behind
+    const c = 0.52 + r() * 0.12; // (linear)
+    this.smoke.spawn(p.x + (r() - 0.5) * 0.3, p.y + 0.12, p.z + (r() - 0.5) * 0.3, vel.x * 0.1 + (r() - 0.5) * 1.6, 0.35 + r() * 0.5, vel.z * 0.1 + (r() - 0.5) * 1.6, 1.3 + r() * 1.1, 0.7, 3 + r() * 2 * k, c, c * 0.97, c * 0.92, 0.07 + 0.15 * k, 1.5, -0.14);
+    // road dust: browner, lower, thrown wider
+    if (r() < 0.6) {
+      const d = 0.34 + r() * 0.1;
+      this.smoke.spawn(p.x, p.y + 0.06, p.z, vel.x * 0.18 + (r() - 0.5) * 2.6, 0.15 + r() * 0.3, vel.z * 0.18 + (r() - 0.5) * 2.6, 0.9 + r() * 0.7, 0.5, 2 + r() * 1.2 * k, d * 1.15, d, d * 0.78, 0.12 + 0.18 * k, 2, -0.05);
+    }
+    if (r() < 0.45 * k) {
+      const g = 0.06 + r() * 0.05;
+      this.smoke.spawn(p.x, p.y + 0.1, p.z, vel.x * 0.25 + (r() - 0.5) * 3.5, 0.9 + r() * 1.6, vel.z * 0.25 + (r() - 0.5) * 3.5, 0.32 + r() * 0.22, 0.09, 0.06, g * 1.3, g * 1.05, g * 0.8, 0.95, 0.6, 9.8);
+    }
+  }
+
+  /** Dust knocked up round an auto landing after a jump (k 0..1: how hard). */
+  landDust(p, vel, k = 0.5) {
+    const r = Math.random;
+    const n = 6 + Math.round(10 * k);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.5;
+      const sp = 1.2 + r() * 2.2 * (0.5 + k);
+      const d = 0.4 + r() * 0.1;
+      this.smoke.spawn(p.x + Math.cos(a) * 0.8, p.y + 0.1, p.z + Math.sin(a) * 0.8, vel.x * 0.3 + Math.cos(a) * sp, 0.2 + r() * 0.5, vel.z * 0.3 + Math.sin(a) * sp, 0.9 + r() * 0.8, 0.6, 2.4 + r() * 1.6 * k, d * 1.12, d, d * 0.8, 0.14 + 0.2 * k, 2.4, -0.05);
+    }
   }
 
   /** Spray thrown up by tyres on a wet road. */

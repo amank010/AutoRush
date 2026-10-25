@@ -120,7 +120,7 @@ def test_only_the_host_changes_settings_and_starts():
     assert e.value.code == "not_host"
     room.handle(players[0], {"t": "settings", "laps": 5, "track": "nh48", "time": "night", "weather": "rain"}, 0)
     room.handle(players[0], {"t": "settings", "laps": 7, "track": "moon"}, 0)  # invalid values are ignored
-    assert room.settings == {"track": "nh48", "laps": 5, "time": "night", "weather": "rain"}
+    assert room.settings == {"city": "gurugram", "track": "nh48", "laps": 5, "time": "night", "weather": "rain"}
     assert conns[1].last("room")["room"]["settings"]["laps"] == 5
     with pytest.raises(GameError):
         room.handle(players[1], {"t": "start"}, 0)
@@ -433,3 +433,102 @@ def test_a_finished_or_retired_racer_cannot_flip_anyone():
     room.handle(players[0], {"t": "retire"}, go_at + 1000)
     room.handle(players[0], crash_msg(players[1].pid, go_at + 2000), go_at + 2000)
     assert conns[1].last("crash") is None
+
+
+# ------------------------------------------------------------------ cities
+def make_city_room(caps_per_player):
+    """A room whose players' builds can race what caps_per_player lists."""
+    lobby = Lobby()
+    conns = [FakeConn() for _ in caps_per_player]
+    room, host = lobby.create({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL, "caps": caps_per_player[0]}, conns[0], "9.9.9.9", 0)
+    players = [host]
+    for i, caps in enumerate(caps_per_player[1:], 1):
+        msg = {"t": "join", "pin": room.pin, "name": f"P{i}", "livery": "mumbai", "v": PROTOCOL}
+        if caps is not None:
+            msg["caps"] = caps
+        players.append(lobby.join(msg, conns[i], "1.2.3.4", 0)[1])
+    return lobby, room, players, conns
+
+
+def test_welcome_lists_cities():
+    lobby, room, players, conns = make_room(1)
+    assert "cities" in conns[0].last("welcome")["features"]
+
+
+def test_delhi_random_races_only_delhi_tracks():
+    lobby, room, players, conns = make_city_room([["delhi"], ["delhi"]])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    assert room.settings["city"] == "delhi" and room.settings["track"] == "random"
+    seen = []
+    for i in range(12):
+        now = i * 1e7
+        room.handle(players[0], {"t": "start"}, now)
+        seen.append(room.race["track"])
+        room.tick(now + LOAD_TIMEOUT_MS + 1)
+        room.tick(now + 5e6)
+    assert set(seen) == {"sansad", "cp", "kartavya", "redfort"}
+    assert all(a != b for a, b in zip(seen, seen[1:]))
+
+
+def test_a_track_must_belong_to_the_room_city():
+    lobby, room, players, conns = make_city_room([["delhi"], ["delhi"]])
+    room.handle(players[0], {"t": "settings", "track": "sansad"}, 0)  # still Gurugram: ignored
+    assert room.settings["track"] == "random"
+    room.handle(players[0], {"t": "settings", "city": "delhi", "track": "sansad"}, 0)
+    assert room.settings["track"] == "sansad"
+    room.handle(players[0], {"t": "settings", "city": "gurugram"}, 0)  # a Delhi track can't stay picked
+    assert room.settings == {**room.settings, "city": "gurugram", "track": "random"}
+    room.handle(players[0], {"t": "settings", "city": "mumbai"}, 0)
+    assert room.settings["city"] == "gurugram"
+
+
+def test_an_old_build_in_the_room_keeps_it_out_of_delhi():
+    lobby, room, players, conns = make_city_room([["delhi"], None])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg
+    assert room.settings["city"] == "gurugram"
+
+
+def test_an_old_build_joining_a_delhi_room_cannot_start_it():
+    lobby, room, players, conns = make_city_room([["delhi"], ["delhi"]])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    _, old = lobby.join({"t": "join", "pin": room.pin, "name": "Old", "livery": "pink", "v": PROTOCOL}, FakeConn(), "5.6.7.8", 0)
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "update" and room.phase == "lobby"
+    room.remove(old, 0, reason="left")
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.race["track"] in ("sansad", "cp", "kartavya", "redfort")
+
+
+def test_unknown_caps_are_dropped():
+    lobby, room, players, conns = make_city_room([["delhi", "x" * 5000, 7], None])
+    assert players[0].caps == frozenset({"delhi"})
+
+
+def test_builds_from_before_and_after_a_road_change_cannot_race_together():
+    lobby, room, players, conns = make_city_room([["delhi", "roads2"], None])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and room.phase == "lobby"
+
+
+def test_old_builds_together_still_race_gurugram():
+    lobby, room, players, conns = make_city_room([None, None])
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.race["track"] in ("cyber", "nh48", "mahipalpur")
+
+
+def test_new_builds_together_race():
+    lobby, room, players, conns = make_city_room([["delhi", "roads2"], ["delhi", "roads2"]])
+    assert players[1].caps == frozenset({"delhi", "roads2"})
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.race["track"] in ("sansad", "cp", "kartavya", "redfort")
+
+
+def test_morning_is_a_time_of_day():
+    lobby, room, players, conns = make_room(2)
+    room.handle(players[0], {"t": "settings", "time": "morning"}, 0)
+    assert room.settings["time"] == "morning"

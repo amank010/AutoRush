@@ -6,6 +6,9 @@ export const REWARD = {
   combo: 25, // extra per overtake chained within COMBO_WINDOW of the last
   throttleKm: 100, // every kilometre flat out: throttle held the whole way
   nitro: 10,
+  drift: 0.5, // per metre slid in one drift (paid when the slide ends)
+  air: 10, // a jump off a crest: this, plus airPerSec for every second in the air
+  airPerSec: 40,
   perfectStart: 50,
   bestLap: 100, // beat your own lap record on this track
   lapLeader: 50, // complete a lap in 1st
@@ -20,6 +23,11 @@ const THROTTLE_KM = 1000; // metres
 const LIFT_GRACE = 0.3; // seconds off the throttle before the run is broken
 const PASS_RANGE = 40; // metres: only a real pass counts (not a rival being rescued far behind)
 const COMBO_WORDS = ['OVERTAKE', 'DOUBLE OVERTAKE', 'TRIPLE OVERTAKE'];
+const DRIFT_ANGLE = 0.14; // rad (~8°): sideways enough to count as a drift
+const DRIFT_GRACE = 0.45; // s straight: a flick from one way to the other is still one drift
+const DRIFT_MIN = 20; // m: a shorter slide pays nothing
+export const MEGA_DRIFT = 100; // m: pays half as much again
+const DRIFT_CAP = 150; // points: the most one drift pays (before the difficulty multiplier)
 
 /**
  * Keeps score during one race. Every award goes to onReward({ points, label,
@@ -43,6 +51,10 @@ export class RaceRewards {
     this.lastPass = -Infinity;
     this.scratched = false;
     this.time = 0;
+    this.driftDist = 0; // metres slid in the drift going on now (0: none)
+    this.driftOff = 0;
+    this.driftTotal = 0; // metres banked this race (the daily challenge counts them)
+    this.onDrift = null; // ({ kind: 'bank' | 'lost', metres, points }) a drift ended
   }
 
   /** Remember who is ahead at the start (the grid order). */
@@ -72,7 +84,12 @@ export class RaceRewards {
   update(dt, throttle, braking) {
     const p = this.player;
     this.time += dt;
-    if (p.finished) return;
+    if (p.finished) {
+      // The finish can arrive while the player is still holding drift.
+      // Bank it before challenge stats and the results are calculated.
+      this._endDrift(!!(p.driftWall || p.crash));
+      return;
+    }
 
     // ---- overtakes: a rival that was ahead is now behind, close by
     for (const r of this.rivals) {
@@ -103,6 +120,32 @@ export class RaceRewards {
       this.throttleDist -= THROTTLE_KM;
       this._award('throttleKm', REWARD.throttleKm, '1 KM FULL THROTTLE');
     }
+
+    // ---- drifts: metres slid sideways-on, paid when the slide ends; a wall
+    // (or a rescue) on the way loses the lot
+    const sliding = p.driftAmt > 0.5 && Math.abs(p.driftAngle) > DRIFT_ANGLE && p.speedAbs > 8;
+    if (sliding) {
+      if (!this.driftDist) p.driftWall = false;
+      this.driftDist += Math.min(p.speedAbs * dt, 3);
+      this.driftOff = 0;
+    } else if (this.driftDist && (this.driftOff += dt) > DRIFT_GRACE) this._endDrift();
+    if (this.driftDist && (p.driftWall || p.crash || moved > 20)) this._endDrift(true);
+  }
+
+  _endDrift(lost = false) {
+    const m = this.driftDist;
+    this.driftDist = 0;
+    this.driftOff = 0;
+    if (lost) {
+      if (m >= DRIFT_MIN) this.onDrift?.({ kind: 'lost', metres: m, points: 0 });
+      return;
+    }
+    if (m < DRIFT_MIN) return;
+    const mega = m >= MEGA_DRIFT;
+    const pts = Math.min(DRIFT_CAP, m * REWARD.drift * (mega ? 1.5 : 1));
+    this.driftTotal += m;
+    this._award('drift', pts, `${mega ? 'MEGA ' : ''}DRIFT ${Math.round(m)} M`);
+    this.onDrift?.({ kind: 'bank', metres: m, points: Math.round(pts * this.mult) });
   }
 
   /** 0..1 progress of the current full-throttle kilometre (for the HUD meter). */
@@ -112,6 +155,12 @@ export class RaceRewards {
 
   nitro() {
     this._award('nitro', REWARD.nitro, 'N₂O');
+  }
+
+  /** Back down after `secs` in the air (short hops pay nothing). */
+  air(secs) {
+    if (secs < 0.55 || this.player.finished) return;
+    this._award('air', REWARD.air + REWARD.airPerSec * secs, `AIR ${secs.toFixed(1)} S`);
   }
 
   perfectStart() {
@@ -151,6 +200,7 @@ export class RaceRewards {
       perfectStart: n('perfectStart'),
       takedown: this.counts.takedown,
       triple: this.counts.triple,
+      driftM: Math.floor(this.driftTotal),
     };
     if (position) Object.assign(s, { finish: 1, podium: +(position <= 3), win: +(position === 1), clean: +!this.scratched });
     return s;
@@ -186,6 +236,8 @@ export class RaceRewards {
     add('lapLeader', 'Laps led');
     add('bestLap', 'Lap records');
     add('perfectStart', 'Perfect start');
+    add('drift', 'Drifts');
+    add('air', 'Air time');
     add('nitro', 'N₂O collected');
     add('noScratch', 'No scratch');
     return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty };

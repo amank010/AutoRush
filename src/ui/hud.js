@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MEGA_DRIFT } from '../progress/RaceRewards.js';
 
 const $ = (id) => document.getElementById(id);
 export const ordinal = (n) => {
@@ -38,6 +39,10 @@ export class HUD {
       clSpd: $('clSpd'),
       nitroRing: $('nitroRing'),
       nitroBtn: $('nitroBtn'),
+      driftBtn: $('driftBtn'),
+      driftTag: $('driftTag'),
+      driftNum: $('driftNum'),
+      driftWord: $('driftWord'),
       gasBtn: $('gasBtn'),
       brakeBtn: $('brakeBtn'),
       steerL: $('steerL'),
@@ -70,6 +75,8 @@ export class HUD {
   /** Forget cached sizes (after a resize, the CSS may have changed them). */
   resized() {
     this._lw = this._lh = 0;
+    // place names show only on the bigger map
+    if (this._mapCompact !== undefined && this._mapCompact !== this.compact.matches) this._buildMinimap();
   }
 
   setupRace(vehicles, player, laps) {
@@ -86,6 +93,9 @@ export class HUD {
     this.el.toast.className = 'toast';
     for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
+    this.el.driftTag.className = 'drift-tag hidden';
+    this._driftOn = false;
+    this._driftEndAt = 0;
     this.last = {};
     // online: a name tag over every friend's auto
     this.el.tags.innerHTML = '';
@@ -136,6 +146,47 @@ export class HUD {
     t.className = 'toast show ' + cls;
   }
 
+  /** Per frame: metres slid in the drift going on now (0: none). */
+  drift(metres) {
+    const el = this.el.driftTag;
+    const live = metres >= 6;
+    if (!live) {
+      // (a banked or lost drift's animation plays out first)
+      if (this._driftOn && performance.now() > this._driftEndAt) {
+        el.classList.add('hidden');
+        this._driftOn = false;
+      }
+      return;
+    }
+    if (!this._driftOn || this._driftEndAt) {
+      el.className = 'drift-tag';
+      this.el.driftWord.textContent = 'M DRIFT';
+      this._driftOn = true;
+      this._driftEndAt = 0;
+      this._driftM = -1;
+    }
+    const m = Math.floor(metres);
+    if (m !== this._driftM) {
+      this._driftM = m;
+      this.el.driftNum.textContent = String(m);
+      el.classList.toggle('mega', m >= MEGA_DRIFT);
+    }
+  }
+
+  /** A drift ended: { kind: 'bank' (paid) | 'lost' (a wall), metres, points }. */
+  driftEnd({ kind, metres, points }) {
+    const el = this.el.driftTag;
+    el.className = 'drift-tag';
+    void el.offsetWidth; // restart the animation
+    el.classList.add(kind);
+    const m = Math.round(metres);
+    this.el.driftNum.textContent = kind === 'bank' ? `+${points}` : String(m);
+    this.el.driftWord.textContent = kind === 'bank' ? `${m >= MEGA_DRIFT ? 'MEGA ' : ''}DRIFT ${m} M` : 'M · DRIFT LOST';
+    this._driftOn = true;
+    this._driftEndAt = performance.now() + 900;
+    this._driftM = -1;
+  }
+
   _set(key, el, value, prop = 'textContent') {
     if (this.last[key] === value) return;
     this.last[key] = value;
@@ -151,25 +202,21 @@ export class HUD {
     this._set('time', this.el.time, fmtTime(race.time));
     this._set('best', this.el.best, fmtTime(p.bestLap));
 
-    // speed + position: on phones a fixed readout between the pedals (CSS);
-    // on bigger screens it floats just off the auto's left flank, measured
-    // from where that flank is on screen so it never drifts away from it
+    // speed + position float just off the auto's left flank, measured from
+    // where that flank is on screen so they never drift away from it
     const lbl = this.el.label;
-    let visible = true;
-    if (!this.compact.matches) {
-      const r = this._r.setFromMatrixColumn(camera.matrixWorld, 0); // camera right
-      const v = this._v.copy(p.renderPos).addScaledVector(r, -1.05);
-      v.y += 1.25;
-      v.project(camera);
-      visible = v.z < 1;
-      if (visible) {
-        const lw = (this._lw ||= lbl.offsetWidth || 120);
-        const lh = (this._lh ||= lbl.offsetHeight || 110);
-        const x = Math.max(8, (v.x * 0.5 + 0.5) * width - lw - 10);
-        const y = Math.max(70, (-v.y * 0.5 + 0.5) * height - lh / 2);
-        lbl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-      }
-    } else if (lbl.style.transform) lbl.style.transform = '';
+    const r = this._r.setFromMatrixColumn(camera.matrixWorld, 0); // camera right
+    const v = this._v.copy(p.renderPos).addScaledVector(r, -1.05);
+    v.y += 1.25;
+    v.project(camera);
+    const visible = v.z < 1;
+    if (visible) {
+      const lw = (this._lw ||= lbl.offsetWidth || 120);
+      const lh = (this._lh ||= lbl.offsetHeight || 110);
+      const x = Math.max(8, (v.x * 0.5 + 0.5) * width - lw - 10);
+      const y = Math.max(70, (-v.y * 0.5 + 0.5) * height - lh / 2);
+      lbl.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    }
     this._set('lblop', lbl.style, visible ? '1' : '0', 'opacity');
     this._set('clpos', this.el.clPos, String(pos));
     this._set('clspd', this.el.clSpd, String(Math.round(Math.abs(p.speed) * 3.6)));
@@ -180,6 +227,7 @@ export class HUD {
     this.el.nitroBtn.classList.toggle('ready', p.nitro > 0.33 && !p.nitroActive);
     this.el.nitroBtn.classList.toggle('empty', p.nitro < 0.01);
     this.el.nitroBtn.classList.toggle('pressed', p.nitroActive);
+    this.el.driftBtn.classList.toggle('pressed', input.drift);
     this.el.gasBtn.classList.toggle('pressed', input.throttle > 0);
     this.el.brakeBtn.classList.toggle('pressed', input.brake > 0);
     this.el.steerL.classList.toggle('pressed', input.left);
@@ -224,6 +272,12 @@ export class HUD {
   }
 
   // ------------------------------------------------------------- minimap
+  /**
+   * The minimap is a little real map, north up: the streets, expressway,
+   * metro lines, parks and water round the lap (OpenStreetMap, baked into
+   * track.geo), with the race route on top like a navigation route.
+   * Everything static is drawn once per track into mapBase.
+   */
   _buildMinimap() {
     const tr = this.track;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -239,45 +293,106 @@ export class HUD {
     c.width = c.height = Math.round(190 * dpr);
     const S = c.width;
     this.mapDpr = dpr;
-    const pad = 16 * dpr;
-    // a long thin track (NH-48's two parallel roads) is stretched across so
-    // its sides stay apart on the map
+    const geo = tr.geo;
+    const pad = (geo ? 12 : 16) * dpr;
+    // same scale on both axes (it is a real map); without map data a long
+    // thin track (two parallel roads) is stretched across so its sides
+    // stay apart
     const w = maxX - minX, h = maxZ - minZ;
-    const MAX_ASPECT = 2.2;
+    const MAX_ASPECT = geo ? Infinity : 2.2;
     const kx = h > w * MAX_ASPECT ? h / (w * MAX_ASPECT) : 1;
     const kz = w > h * MAX_ASPECT ? w / (h * MAX_ASPECT) : 1;
     const scale = (S - pad * 2) / Math.max(w * kx, h * kz);
     const ox = pad + (S - pad * 2 - w * kx * scale) / 2;
     const oz = pad + (S - pad * 2 - h * kz * scale) / 2;
-    this.map = { toX: (x) => ox + (x - minX) * kx * scale, toY: (z) => oz + (z - minZ) * kz * scale, kx, kz };
+    const toX = (x) => ox + (x - minX) * kx * scale;
+    const toY = (z) => oz + (z - minZ) * kz * scale;
+    this.map = { toX, toY, kx, kz };
     const base = document.createElement('canvas');
     base.width = S;
     base.height = S;
     const ctx = base.getContext('2d');
-    ctx.fillStyle = 'rgba(27,18,51,0.55)';
-    ctx.beginPath();
-    ctx.roundRect(0, 0, S, S, 22 * dpr);
+    const R = 22 * dpr;
+    const card = () => {
+      ctx.beginPath();
+      ctx.roundRect(1.5 * dpr, 1.5 * dpr, S - 3 * dpr, S - 3 * dpr, R);
+    };
+    card();
+    ctx.fillStyle = geo ? '#f2efe9' : 'rgba(27,18,51,0.55)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,244,232,0.8)';
-    ctx.lineWidth = 3 * dpr;
-    ctx.stroke();
-    const path = (from, to, style, w) => {
+    ctx.save();
+    card();
+    ctx.clip();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const poly = (pts, close = false) => {
+      ctx.beginPath();
+      for (let k = 0; k < pts.length; k += 2) {
+        const x = toX(pts[k]);
+        const y = toY(pts[k + 1]);
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      if (close) ctx.closePath();
+    };
+    if (geo) {
+      // parks, golf courses, water
+      const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2' };
+      for (const g of geo.green) {
+        poly(g.pts, true);
+        ctx.fillStyle = GREEN[g.kind];
+        ctx.fill();
+      }
+      // streets: casings first, then the fills, small roads under big ones
+      const CASE = ['#e3a93c', '#d8d2c6', '#ddd7cb', '#e2ddd3', '#e6e1d8'];
+      const FILL = ['#fbd472', '#ffffff', '#ffffff', '#ffffff', '#fbfaf7'];
+      const WID = [2.6, 2.1, 1.7, 1.25, 0.7].map((v) => v * dpr);
+      const order = geo.roads.slice().sort((a, b) => b.cls - a.cls);
+      for (const pass of [0, 1]) {
+        for (const r of order) {
+          poly(r.pts);
+          ctx.strokeStyle = pass ? FILL[r.cls] : CASE[r.cls];
+          ctx.lineWidth = WID[r.cls] + (pass ? 0 : 1.1 * dpr);
+          ctx.stroke();
+        }
+      }
+      // metro lines and stations
+      const LINE = { yellow: '#e7b416', rapid: '#2f6fd6', airport: '#f08a24', magenta: '#c2338f', metro: '#7a7f8c', rail: '#8a8f99', violet: '#8e44ad', blue: '#1d5fc4' };
+      for (const r of geo.rail) {
+        poly(r.pts);
+        ctx.strokeStyle = LINE[r.line] || '#888';
+        ctx.lineWidth = (r.line === 'rail' ? 1 : 1.6) * dpr;
+        // railways dashed; metro lines underground (central Delhi) dotted
+        ctx.setLineDash(r.line === 'rail' ? [3 * dpr, 2 * dpr] : r.tunnel ? [1.6 * dpr, 1.6 * dpr] : []);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      for (const st of geo.stations) {
+        ctx.beginPath();
+        ctx.arc(toX(st.x), toY(st.z), 2.1 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.strokeStyle = LINE[st.line] || '#888';
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.stroke();
+      }
+    }
+    const path = (from, to, style, lw) => {
       ctx.strokeStyle = style;
-      ctx.lineWidth = w * dpr;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
+      ctx.lineWidth = lw * dpr;
       ctx.beginPath();
       for (let i = from; i <= to; i++) {
         const k = i % tr.N;
-        const x = this.map.toX(tr.x[k]);
-        const y = this.map.toY(tr.z[k]);
+        const x = toX(tr.x[k]);
+        const y = toY(tr.z[k]);
         if (i === from) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
     };
-    path(0, tr.N, '#1b1233', 11);
-    path(0, tr.N, '#fff4e8', 6);
+    // the race route: ink casing, then the route colour
+    path(0, tr.N, '#1b1233', geo ? 7.5 : 11);
+    path(0, tr.N, geo ? '#3d7dff' : '#fff4e8', geo ? 4 : 6);
     // flyovers in orange (drawn last so they sit "above" any crossing)
     const runs = [];
     for (let i = 0; i < tr.N; i++) {
@@ -287,14 +402,105 @@ export class HUD {
       else runs.push([i, i]);
     }
     for (const [f0, f1] of runs) {
-      path(f0 - 2, f1 + 2, '#1b1233', 13);
-      path(f0 - 2, f1 + 2, '#ff8a3d', 7);
+      path(f0 - 2, f1 + 2, '#1b1233', geo ? 9 : 13);
+      path(f0 - 2, f1 + 2, '#ff8a3d', geo ? 5 : 7);
+    }
+    // underpasses: the route dashed where it runs under the roof
+    for (let i = 0; i < tr.N; i++) {
+      if (!tr.roofed?.[i] || tr.roofed[i - 1]) continue;
+      let e = i;
+      while (tr.roofed[e + 1]) e++;
+      ctx.setLineDash([2 * dpr, 2 * dpr]);
+      path(i - 3, e + 3, '#e8f0ff', geo ? 4 : 6);
+      ctx.setLineDash([]);
+    }
+    // shortcuts: the lanes, dashed yellow
+    for (const sc of tr.shortcuts || []) {
+      ctx.beginPath();
+      for (let k = 0; k < sc.N; k += 2) {
+        if (k) ctx.lineTo(toX(sc.x[k]), toY(sc.z[k]));
+        else ctx.moveTo(toX(sc.x[k]), toY(sc.z[k]));
+      }
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#1b1233';
+      ctx.lineWidth = 4.5 * dpr;
+      ctx.stroke();
+      ctx.setLineDash([3.5 * dpr, 2.5 * dpr]);
+      ctx.strokeStyle = '#ffc53d';
+      ctx.lineWidth = 2.4 * dpr;
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     // start line
-    const sx = this.map.toX(tr.x[0]);
-    const sy = this.map.toY(tr.z[0]);
+    const sx = toX(tr.x[0]);
+    const sy = toY(tr.z[0]);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(Math.atan2(tr.tz[0], tr.tx[0]));
     ctx.fillStyle = '#ff4f8b';
-    ctx.fillRect(sx - 2 * dpr, sy - 8 * dpr, 4 * dpr, 16 * dpr);
+    ctx.strokeStyle = '#1b1233';
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.fillRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
+    ctx.strokeRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
+    ctx.restore();
+    // place names (left out where the map is too small to read them)
+    const roomy = !this.compact.matches;
+    this._mapCompact = this.compact.matches;
+    const labels = tr.layout.mapLabels || [];
+    if (geo && roomy && tr.layout.geo) {
+      const { origin, scale: gs } = tr.layout.geo;
+      ctx.font = `600 ${9.5 * dpr}px "Teko", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const [text, rx, rz] of labels) {
+        // kept inside the card
+        const half = ctx.measureText(text).width / 2 + 4 * dpr;
+        const x = Math.min(S - 10 * dpr - half, Math.max(10 * dpr + half, toX((rx - origin[0]) * gs)));
+        const y = Math.min(S - 18 * dpr, Math.max(14 * dpr, toY((rz - origin[1]) * gs)));
+        ctx.lineWidth = 3 * dpr;
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.strokeText(text, x, y);
+        ctx.fillStyle = '#4a4560';
+        ctx.fillText(text, x, y);
+      }
+    }
+    if (geo) {
+      // north arrow
+      const nx = S - 16 * dpr;
+      const ny = 17 * dpr;
+      ctx.fillStyle = '#1b1233';
+      ctx.beginPath();
+      ctx.moveTo(nx, ny - 8 * dpr);
+      ctx.lineTo(nx + 4.5 * dpr, ny + 3 * dpr);
+      ctx.lineTo(nx, ny + 1 * dpr);
+      ctx.lineTo(nx - 4.5 * dpr, ny + 3 * dpr);
+      ctx.closePath();
+      ctx.fill();
+      ctx.font = `700 ${8 * dpr}px "Teko", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('N', nx, ny + 4 * dpr);
+      if (roomy) {
+        ctx.font = `500 ${7 * dpr}px system-ui, sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = 'rgba(60,55,80,0.75)';
+        ctx.fillText('© OpenStreetMap', S - 14 * dpr, S - 8 * dpr);
+      }
+    }
+    ctx.restore();
+    // frame
+    card();
+    ctx.strokeStyle = geo ? '#1b1233' : 'rgba(255,244,232,0.8)';
+    ctx.lineWidth = 3 * dpr;
+    ctx.stroke();
+    if (geo) {
+      ctx.beginPath();
+      ctx.roundRect(4 * dpr, 4 * dpr, S - 8 * dpr, S - 8 * dpr, R - 2.5 * dpr);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+    }
     this.mapBase = base;
   }
 

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
-import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS } from './signs.js';
+import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS, CP_SHOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
+import { geoFrame } from '../track/route.js';
 
 const C = (h) => new THREE.Color(h);
 const GLASS_TINTS = ['#8fd3e8', '#8fb8f0', '#a8c4d8', '#9fe0c8', '#e6cfae', '#c8b8f0', '#9cc9ff'].map(C);
@@ -11,6 +12,13 @@ const BAZAAR_TINTS = ['#f7a8b8', '#f7e08a', '#a8d8f0', '#b8e8b0', '#f7c08a', '#d
 const PODIUM = ['#bfb4a8', '#8a8a96', '#d8d0c8', '#6f7a8a'].map(C);
 const LED = ['#3ee0ff', '#ff3fae', '#ffffff', '#b45bff', '#ffd23f'].map((h) => C(h).multiplyScalar(2.2));
 const TANK = C('#1c1c22');
+const WHITE_TINT = C('#ffffff');
+// Delhi: Lutyens' whitewash, Dholpur sandstone, CP's colonnade white
+const BUNGALOW_TINTS = ['#f4efe4', '#f1e6cf', '#efe9df', '#f3e2c4'].map(C);
+const SANDSTONE = C('#e3c79a');
+const RED_SANDSTONE = C('#b55a3c');
+const CP_WHITE = C('#f5f3ee');
+const OLD_DELHI_TINTS = ['#e8c9a0', '#d9a382', '#f0dcb4', '#c98b6b', '#e6d2b8', '#b9c7a3', '#f2b8a0'].map(C);
 
 /**
  * City builder: places themed buildings along each zone of the track, then
@@ -27,6 +35,12 @@ export function buildBuildings(world) {
   let mallIdx = 0;
 
   const neonColor = new THREE.Color(1, 1, 1).multiplyScalar(1.0);
+  // the track's own walls (layout.env): what its ordinary low buildings and
+  // shop-house sides are made of, so each place has its own look
+  const env = track.layout.env || {};
+  const LOW = env.lowrise || 'concrete';
+  const SIDES = env.shopSides || 'concrete';
+  const lowTile = FACADE_TILE[LOW];
 
   // ---------------------------------------------------------------- helpers
   // local -> world for a building at (x, z) rotated ry (local +z = front)
@@ -213,6 +227,32 @@ export function buildBuildings(world) {
     brandSign(m.key, sx, h - 1, sz, ry, w * 0.8, 0.1);
   }
 
+  /** Hotel: a glass tower with HOTEL lit along its crown. */
+  function hotel(x, z, ry, w, d, h) {
+    glassTower(x, z, ry, w, d, h, 1, false);
+    const [fx, fz] = L2W(x, z, ry, 0, (d - 2) / 2);
+    brandSign('place_hotel', fx, h - 1.2, fz, ry, (w - 2) * 0.8, 0.35);
+  }
+
+  /** Hospital: a white block with a red-cross board over the entrance. */
+  function hospital(x, z, ry, w, d, h) {
+    const tile = FACADE_TILE.concrete;
+    cb.get(x, z, 'concrete').box(x, h / 2, z, w, h, d, ry, C('#f4f4f2'), { faces: '+x-x+z-z', tile });
+    cb.get(x, z, 'plain').box(x, h + 0.5, z, w + 0.4, 1, d + 0.4, ry, C('#d9dde2'), { faces: '+y+x-x+z-z' });
+    const item = atlas.get('place_hospital');
+    const bw = Math.min(w * 0.6, 16);
+    const [bx, bz] = L2W(x, z, ry, 0, d / 2 + 0.25);
+    addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, h - 2.2, bz, bw, bw / item.aspect, ry);
+    // red cross on the roof edge, lit
+    const [rx, rz] = L2W(x, z, ry, w / 2 - 4, d / 2 - 1);
+    cb.get(rx, rz, 'emissive').box(rx, h + 3, rz, 3.6, 1.1, 0.4, ry, C('#ff2a2a').multiplyScalar(1.8));
+    cb.get(rx, rz, 'emissive').box(rx, h + 3, rz, 1.1, 3.6, 0.4, ry, C('#ff2a2a').multiplyScalar(1.8));
+    // canopy over the drop-off
+    const [cx, cz] = L2W(x, z, ry, 0, d / 2 + 2.5);
+    cb.get(cx, cz, 'plain').box(cx, 4.2, cz, w * 0.4, 0.4, 5, ry, C('#e8eef4'));
+    world.clear.markRect(cx, cz, w * 0.4 + 0.8, 5.6, ry, 3.8, 4.6);
+  }
+
   /** Old Gurgaon shop-house: shop at street level, 1-3 floors above. */
   function shopHouse(x, z, ry, w, d, floors) {
     const tint = pick(BAZAAR_TINTS);
@@ -220,7 +260,7 @@ export function buildBuildings(world) {
     const tile = FACADE_TILE.shop;
     const off = [Math.floor(rnd() * 2) * 0.5, 0];
     cb.get(x, z, 'shop').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+z', tile, uvOff: off });
-    cb.get(x, z, 'concrete').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+x-x-z', tile: FACADE_TILE.concrete });
+    cb.get(x, z, SIDES).box(x, h / 2, z, w, h, d, ry, SIDES === 'concrete' ? tint : tint.clone().lerp(WHITE_TINT, 0.6), { faces: '+x-x-z', tile: FACADE_TILE[SIDES] });
     // parapet + roof
     cb.get(x, z, 'plain').box(x, h + 0.45, z, w, 0.9, d, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
     // shop board over the shutter
@@ -248,11 +288,148 @@ export function buildBuildings(world) {
 
   function lowrise(x, z, ry, w, d, h) {
     const tint = pick(CONCRETE_TINTS);
-    cb.get(x, z, 'concrete').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+x-x+z-z', tile: FACADE_TILE.concrete, uvOff: [Math.floor(rnd() * 4), 0] });
+    // (plaster and brick carry their own colour: just a hint of the tint)
+    cb.get(x, z, LOW).box(x, h / 2, z, w, h, d, ry, LOW === 'concrete' ? tint : tint.clone().lerp(WHITE_TINT, 0.65), { faces: '+x-x+z-z', tile: lowTile, uvOff: [Math.floor(rnd() * 4), 0] });
     cb.get(x, z, 'plain').box(x, h + 0.4, z, w + 0.2, 0.8, d + 0.2, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
     if (rnd() < 0.7) {
       const [tx, tz] = L2W(x, z, ry, range(-w * 0.3, w * 0.3), range(-d * 0.3, d * 0.3));
       cb.get(tx, tz, 'plain').addGeometry(new THREE.CylinderGeometry(0.7, 0.7, 1.4, 10), new THREE.Matrix4().makeTranslation(tx, h + 1.5, tz), TANK);
+    }
+  }
+
+  // ----------------------------------------------------------------- Delhi
+  /**
+   * Lutyens' bungalow at the back of a walled compound: a whitewashed
+   * house with a colonnaded verandah, a lawn in front and a low compound
+   * wall with gate piers on the road. The plot is d deep; the house fills
+   * the back houseD of it.
+   */
+  function bungalow(x, z, ry, w, d, houseD, floors) {
+    const tint = pick(BUNGALOW_TINTS);
+    const h = floors * 3.8;
+    const lz = -d / 2 + houseD / 2; // house centre, local z
+    const [hx, hz] = L2W(x, z, ry, 0, lz);
+    cb.get(hx, hz, 'colonial').box(hx, h / 2, hz, w * 0.8, h, houseD, ry, tint, { faces: '+x-x+z-z', tile: [FACADE_TILE.colonial[0], h], uvOff: [Math.floor(rnd() * 4) * 0.25, 0] });
+    cb.get(hx, hz, 'plain').box(hx, h + 0.35, hz, w * 0.8 + 0.6, 0.7, houseD + 0.6, ry, tint.clone().multiplyScalar(0.86), { faces: '+y+x-x+z-z' });
+    // verandah: a slab on white columns across the front
+    const vw = w * 0.6;
+    const [vx, vz] = L2W(x, z, ry, 0, lz + houseD / 2 + 1.6);
+    cb.get(vx, vz, 'plain').box(vx, 3.6, vz, vw, 0.4, 3.4, ry, C('#fbf8f1'));
+    const cols = Math.max(3, Math.round(vw / 3));
+    for (let k = 0; k <= cols; k++) {
+      const [cx, cz] = L2W(x, z, ry, -vw / 2 + 0.3 + ((vw - 0.6) * k) / cols, lz + houseD / 2 + 3);
+      cb.get(cx, cz, 'plain').box(cx, 1.8, cz, 0.42, 3.4, 0.42, ry, C('#fbf8f1'));
+    }
+    // ochre string course
+    const [bx, bz] = L2W(x, z, ry, 0, lz);
+    cb.get(bx, bz, 'plain').box(bx, 3.9, bz, w * 0.8 + 0.2, 0.3, houseD + 0.2, ry, C('#c98d4e'), { faces: '+x-x+z-z' });
+    // compound wall with a gate on the road side
+    const wallZ = d / 2 - 0.3;
+    for (const sx of [-1, 1]) {
+      const [wx, wz] = L2W(x, z, ry, sx * (w / 4 + 1.5), wallZ);
+      cb.get(wx, wz, 'plain').box(wx, 0.8, wz, w / 2 - 3, 1.6, 0.4, ry, C('#efe8da'));
+      const [px, pz] = L2W(x, z, ry, sx * 2.6, wallZ);
+      cb.get(px, pz, 'plain').box(px, 1.1, pz, 0.9, 2.2, 0.9, ry, C('#d8cbb4'));
+    }
+    for (const sx of [-1, 1]) {
+      const [wx, wz] = L2W(x, z, ry, (sx * w) / 2 - sx * 0.2, 0);
+      cb.get(wx, wz, 'plain').box(wx, 0.8, wz, 0.4, 1.6, d, ry, C('#efe8da'));
+    }
+    // a tree or two on the lawn
+    for (let k = 0; k < 2; k++) {
+      const [tx, tz] = L2W(x, z, ry, range(-w * 0.35, w * 0.35), range(lz + houseD / 2 + 5, d / 2 - 3));
+      world.treeRequests.push({ x: tx, z: tz, type: rnd() < 0.3 ? 'peepal' : 'round', lawn: true });
+    }
+  }
+
+  /** Government block in Dholpur sandstone: red plinth, cream above, chhatris on the roof. */
+  function govtBlock(x, z, ry, w, d, h) {
+    const plinth = 4.2;
+    cb.get(x, z, 'plain').box(x, plinth / 2, z, w, plinth, d, ry, RED_SANDSTONE, { faces: '+x-x+z-z' });
+    cb.get(x, z, 'sandstone').box(x, plinth + (h - plinth) / 2, z, w - 0.4, h - plinth, d - 0.4, ry, C('#fff6ea'), { faces: '+x-x+z-z', tile: FACADE_TILE.sandstone, uvOff: [Math.floor(rnd() * 4) * 0.25, 0] });
+    cb.get(x, z, 'plain').box(x, h + 0.5, z, w + 0.8, 1.0, d + 0.8, ry, C('#c9a878'), { faces: '+y+x-x+z-z' });
+    cb.get(x, z, 'plain').box(x, h - 2.2, z, w + 0.2, 0.5, d + 0.2, ry, RED_SANDSTONE, { faces: '+x-x+z-z' });
+    // chhatris at the corners: four posts and a little dome
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const [cx, cz] = L2W(x, z, ry, sx * (w / 2 - 3), sz * (d / 2 - 3));
+      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const [px, pz] = L2W(cx, cz, ry, ox * 1.1, oz * 1.1);
+        cb.get(px, pz, 'plain').box(px, h + 2.1, pz, 0.3, 2.2, 0.3, ry, SANDSTONE);
+      }
+      cb.get(cx, cz, 'plain').box(cx, h + 3.3, cz, 3, 0.3, 3, ry, C('#c9a878'));
+      cb.get(cx, cz, 'plain').addGeometry(new THREE.SphereGeometry(1.3, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.Matrix4().makeTranslation(cx, h + 3.4, cz), SANDSTONE);
+    }
+    // portico on the road side
+    const [px, pz] = L2W(x, z, ry, 0, d / 2 + 2.5);
+    cb.get(px, pz, 'plain').box(px, 6.2, pz, w * 0.3, 0.8, 5, ry, SANDSTONE);
+    for (let k = 0; k < 4; k++) {
+      const [qx, qz] = L2W(x, z, ry, -w * 0.13 + (w * 0.26 * k) / 3, d / 2 + 4.6);
+      cb.get(qx, qz, 'plain').box(qx, 3.1, qz, 0.8, 6.2, 0.8, ry, C('#f0e2c8'));
+    }
+    world.clear.markRect(px, pz, w * 0.3 + 0.6, 5.6, ry, 5.6, 6.8);
+  }
+
+  /**
+   * Connaught Place block: two whitewashed storeys over a colonnade of
+   * Tuscan columns, shop fascias in the arcade, a balustraded parapet.
+   */
+  function cpBlock(x, z, ry, w, d) {
+    const H1 = 5.2; // arcade
+    const H = 11.5;
+    const AR = 3.2; // arcade depth (the colonnade walk)
+    cb.get(x, z, 'colonial').box(x, (H1 + H) / 2, z, w, H - H1, d, ry, CP_WHITE, { faces: '+x-x+z-z', tile: [FACADE_TILE.colonial[0], (H - H1) * 1.5], uvOff: [0.5, 0] });
+    // shopfronts behind the colonnade, lit
+    const [sx, sz] = L2W(x, z, ry, 0, -AR / 2);
+    cb.get(sx, sz, 'shop').box(sx, H1 / 2, sz, w, H1, d - AR, ry, C('#efe9dd'), { faces: '+z+x-x', tile: FACADE_TILE.shop, uvOff: [0, 0] });
+    // the colonnade: columns along the front, a cornice over them
+    const n = Math.max(3, Math.round(w / 3.4));
+    for (let k = 0; k <= n; k++) {
+      const [cx, cz] = L2W(x, z, ry, -w / 2 + 0.4 + ((w - 0.8) * k) / n, d / 2 - 0.4);
+      cb.get(cx, cz, 'plain').addGeometry(new THREE.CylinderGeometry(0.32, 0.38, H1, 8), new THREE.Matrix4().makeTranslation(cx, H1 / 2, cz), CP_WHITE);
+      cb.get(cx, cz, 'plain').box(cx, 0.2, cz, 0.95, 0.4, 0.95, ry, C('#e2ded4'));
+    }
+    const [fx, fz] = L2W(x, z, ry, 0, d / 2 - AR / 2);
+    cb.get(fx, fz, 'plain').box(fx, H1 + 0.35, fz, w + 0.2, 0.7, AR + 0.4, ry, C('#ecebe5'));
+    // parapet with a balustrade band, and a pediment on some
+    cb.get(x, z, 'plain').box(x, H + 0.6, z, w + 0.3, 1.2, d + 0.3, ry, CP_WHITE, { faces: '+y+x-x+z-z' });
+    const [bx, bz] = L2W(x, z, ry, 0, d / 2 + 0.16);
+    cb.get(bx, bz, 'plain').box(bx, H + 0.5, bz, w, 0.5, 0.1, ry, C('#c9c5bb'));
+    if (rnd() < 0.45) {
+      const [qx, qz] = L2W(x, z, ry, 0, d / 2 - 1);
+      cb.get(qx, qz, 'plain').box(qx, H + 2.2, qz, Math.min(9, w * 0.4), 2.2, 2, ry, CP_WHITE);
+      cb.get(qx, qz, 'plain').box(qx, H + 3.5, qz, Math.min(9, w * 0.4) - 1.5, 0.6, 2.1, ry, C('#e8e4da'));
+    }
+    // shop board under the cornice, on the colonnade's inner wall
+    const shop = 'cpshop_' + (shopIdx++ % CP_SHOPS.length);
+    const item = atlas.get(shop);
+    const bw = Math.min(w * 0.7, 9);
+    const [kx, kz] = L2W(x, z, ry, 0, d / 2 - AR + 0.12);
+    addSignQuad(cb.get(kx, kz, 'signBoard'), item, kx, H1 - 0.75, kz, bw, bw / item.aspect, ry);
+    // the arcade overhangs the footpath edge: no trees through it
+    world.clear.markRect(fx, fz, w + 0.4, AR + 0.6, ry, -1, H + 1);
+  }
+
+  /** Old Delhi house: narrow, three or four storeys, jharokha balcony, a shop below. */
+  function oldDelhiHouse(x, z, ry, w, d, floors) {
+    const tint = pick(OLD_DELHI_TINTS);
+    const h = floors * 3.3;
+    cb.get(x, z, 'shop').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+z', tile: FACADE_TILE.shop, uvOff: [Math.floor(rnd() * 2) * 0.5, 0] });
+    cb.get(x, z, 'brick').box(x, h / 2, z, w, h, d, ry, tint.clone().lerp(WHITE_TINT, 0.6), { faces: '+x-x-z', tile: FACADE_TILE.brick });
+    cb.get(x, z, 'plain').box(x, h + 0.5, z, w, 1.0, d, ry, tint.clone().multiplyScalar(0.78), { faces: '+y+x-x+z-z' });
+    // jharokha: a little covered balcony on brackets
+    if (rnd() < 0.55) {
+      const [jx, jz] = L2W(x, z, ry, 0, d / 2 + 0.7);
+      cb.get(jx, jz, 'plain').box(jx, 5.1, jz, w * 0.5, 1.4, 1.2, ry, tint.clone().multiplyScalar(0.9));
+      cb.get(jx, jz, 'plain').box(jx, 6.2, jz, w * 0.56, 0.25, 1.5, ry, C('#7a4a2a'));
+    }
+    const shop = 'shop_' + (shopIdx++ % SHOPS.length);
+    const item = atlas.get(shop);
+    const bw = Math.min(w * 0.92, 7.5);
+    const [bx, bz] = L2W(x, z, ry, 0, d / 2 + 0.25);
+    addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, 2.75, bz, bw, bw / item.aspect, ry);
+    if (rnd() < 0.7) {
+      const [tx, tz] = L2W(x, z, ry, range(-w * 0.25, w * 0.25), -d * 0.2);
+      cb.get(tx, tz, 'plain').addGeometry(new THREE.CylinderGeometry(0.65, 0.65, 1.3, 10), new THREE.Matrix4().makeTranslation(tx, h + 1.65, tz), TANK);
     }
   }
 
@@ -268,7 +445,7 @@ export function buildBuildings(world) {
       const i = track.indexAt(sAbs);
       const divided = track.divided[i];
       const elevated = track.elevated[i];
-      const spec = opts.spec(rnd, { divided, elevated, s: sAbs });
+      const spec = opts.spec(rnd, { divided, elevated, s: sAbs, side });
       if (!spec) {
         s += 6;
         continue;
@@ -404,8 +581,140 @@ export function buildBuildings(world) {
     return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
   };
 
+  // Delhi
+  const lutyensSpec = (r) => {
+    if (r() < 0.15) return null; // a gap: a lane, a park
+    const w = 34 + r() * 16;
+    const houseD = 14 + r() * 6;
+    const d = houseD + 14 + r() * 8;
+    const floors = r() < 0.7 ? 1 : 2;
+    return { w, d, build: (x, z, ry) => bungalow(x, z, ry, w, d, houseD, floors) };
+  };
+  const govtSpec = (r) => {
+    if (r() < 0.35) return lutyensSpec(r);
+    const w = 60 + r() * 40;
+    const d = 30 + r() * 14;
+    const h = 16 + r() * 10;
+    return { w, d, build: (x, z, ry) => govtBlock(x, z, ry, w, d, h) };
+  };
+  const cpSpec = (r, { side }) => {
+    const w = 22 + r() * 14;
+    const d = 18 + r() * 6;
+    return { w, d, build: (x, z, ry) => cpBlock(x, z, ry, w, d) };
+  };
+  // the Inner Circle: blocks on the outside, Central Park on the inside (right)
+  const cpInnerSpec = (r, ctx) => (ctx.side > 0 ? null : cpSpec(r, ctx));
+  const cpEdgeSpec = (r) => {
+    const t = r();
+    if (t < 0.45) return cpSpec(r, {});
+    if (t < 0.7) {
+      const w = 22 + r() * 10;
+      const d = 18 + r() * 8;
+      const h = 30 + r() * 30;
+      return { w, d, build: (x, z, ry) => residentialTower(x, z, ry, w, d, h) };
+    }
+    const w = 24 + r() * 12;
+    const d = 18 + r() * 8;
+    const h = 12 + r() * 12;
+    return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+  };
+  const oldDelhiSpec = (r) => {
+    const w = 6 + r() * 4;
+    const d = 10 + r() * 3;
+    const floors = 3 + Math.floor(r() * 2);
+    return { w, d, build: (x, z, ry) => oldDelhiHouse(x, z, ry, w, d, floors) };
+  };
+  // Paharganj: hotels and guest houses over the shops, a little taller
+  const paharganjSpec = (r) => {
+    if (r() < 0.25) {
+      const w = 14 + r() * 6;
+      const d = 14 + r() * 4;
+      const h = 14 + r() * 8;
+      return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+    }
+    return oldDelhiSpec(r);
+  };
+  const ajmeriSpec = (r) => {
+    if (r() < 0.3) return null;
+    const w = 24 + r() * 14;
+    const d = 16 + r() * 10;
+    const h = 9 + r() * 12;
+    return { w, d, build: (x, z, ry) => lowrise(x, z, ry, w, d, h) };
+  };
+
   // reserve landmark spots before the rows so rows flow around them
   if (world.reserved) for (const rsv of world.reserved) occ.markRect(rsv.x, rsv.z, rsv.w, rsv.d, rsv.ry, 3);
+
+  // ------------------------------------------ Connaught Place's two rings
+  // White colonnaded blocks in concentric rings round Central Park: the
+  // inner ring faces the Inner Circle, the outer ring the Outer Circle
+  // (gaps where the radial roads run, which the side streets have marked).
+  const rings = track.layout.delhi?.cpRings;
+  if (rings) {
+    const f = geoFrame(track.layout.geo);
+    const [cx, cz] = f.toGame(...rings.centre);
+    const k = f.scale;
+    const ri = rings.inner * k;
+    const ro = rings.outer * k;
+    const rm = (ri + ro) / 2 + 6; // the Middle Circle road
+    const bands = [
+      // [front radius, depth, faces the centre?]
+      [ri + CROSS.walkEnd + 3, Math.min(30, rm - 7 - (ri + CROSS.walkEnd + 3)), true],
+      [ro - CROSS.walkEnd - 3, Math.min(24, ro - CROSS.walkEnd - 3 - (rm + 7)), false],
+    ];
+    for (const [front, depth, inward] of bands) {
+      if (depth < 12) continue;
+      const mid = inward ? front + depth / 2 : front - depth / 2;
+      const w = 24;
+      const n = Math.floor((Math.PI * 2 * front) / (w + 2));
+      for (let j = 0; j < n; j++) {
+        const a = (j / n) * Math.PI * 2;
+        const x = cx + Math.cos(a) * mid;
+        const z = cz + Math.sin(a) * mid;
+        const ry = inward ? Math.atan2(cx - x, cz - z) : Math.atan2(x - cx, z - cz);
+        // a narrower block where a full one would cross a radial road
+        const bw = [w, 15].find((v) => occ.rectFree(x, z, v, depth, ry, 0.5));
+        if (!bw) continue;
+        cpBlock(x, z, ry, bw, depth);
+        occ.markRect(x, z, bw + 1, depth + 1, ry, 3);
+      }
+    }
+  }
+
+  // ------------------------------------------------ real places from the map
+  // Malls, hotels and hospitals go up where the real ones stand (with
+  // made-up names), facing the race road when it is close. Before the rows,
+  // so the rows flow round them.
+  if (track.geo && world.trackGrid) {
+    const bbx = track.layout.cityBounds;
+    const SIZE = { mall: [64, 46], hotel: [28, 22], hospital: [44, 26] };
+    const CAP = { mall: 4, hotel: 8, hospital: 3 };
+    const count = {};
+    const placed = [];
+    const near = {};
+    for (const pl of track.geo.places) {
+      const size = SIZE[pl.kind];
+      if (!size || (count[pl.kind] || 0) >= CAP[pl.kind]) continue;
+      if (pl.x < bbx.minX || pl.x > bbx.maxX || pl.z < bbx.minZ || pl.z > bbx.maxZ) continue;
+      if (placed.some((p) => Math.hypot(p.x - pl.x, p.z - pl.z) < 70)) continue;
+      const [w, d] = size;
+      for (const [ox, oz] of [[0, 0], [14, 0], [-14, 0], [0, 14], [0, -14], [20, 20], [-20, -20], [20, -20], [-20, 20]]) {
+        const x = pl.x + ox;
+        const z = pl.z + oz;
+        const n = world.trackGrid.nearest(x, z, near);
+        const ry = n && n.dist < 160 ? Math.atan2(track.x[n.i] - x, track.z[n.i] - z) : 0;
+        if (!occ.rectFree(x, z, w, d, ry, 2)) continue;
+        if (pl.kind === 'mall') mall(x, z, ry, w, d, range(18, 24));
+        else if (pl.kind === 'hotel') hotel(x, z, ry, w, d, range(34, 56));
+        else hospital(x, z, ry, w, d, range(18, 26));
+        occ.markRect(x, z, w + 2, d + 2, ry, 3);
+        placed.push({ x, z });
+        count[pl.kind] = (count[pl.kind] || 0) + 1;
+        world.landmarks.push({ name: pl.kind, x, z });
+        break;
+      }
+    }
+  }
 
   // [zone kind, row options] in placement order (the order drives the city's
   // random sequence, so new kinds only ever go after the ones before them)
@@ -425,6 +734,21 @@ export function buildBuildings(world) {
     ['bazaar', { spec: bazaarSpec, setback: 16, gap: () => 1.5 }],
     ['expressway', { spec: expresswaySpec, setback: 60, gap: (r) => 14 + r() * 26 }],
     ['aerocity', { spec: aerocitySpec, setback: 46, gap: (r) => 8 + r() * 14 }],
+    // Delhi (after every Gurugram kind, so those cities stay as they were).
+    // Setbacks of 3+: the race road's reserved band reaches past the footpath.
+    ['lutyens', { spec: lutyensSpec, setback: 2, gap: (r) => 4 + r() * 10 }],
+    ['protest', { spec: lutyensSpec, setback: 16, gap: (r) => 6 + r() * 10 }],
+    ['govt', { spec: govtSpec, setback: 8, gap: (r) => 6 + r() * 12 }],
+    ['cpOuter', { spec: cpSpec, setback: 3, gap: () => 1.2 }],
+    ['cpInner', { spec: cpInnerSpec, setback: 3, gap: () => 1.2 }],
+    ['cpEdge', { spec: cpEdgeSpec, setback: 3, gap: (r) => 2 + r() * 6 }],
+    ['oldDelhi', { spec: oldDelhiSpec, setback: 3, gap: () => 0.2 }],
+    ['paharganj', { spec: paharganjSpec, setback: 3, gap: () => 0.4 }],
+    ['ajmeri', { spec: ajmeriSpec, setback: 5, gap: (r) => 4 + r() * 10 }],
+    ['lutyens', { spec: lutyensSpec, setback: 46, gap: (r) => 8 + r() * 12 }],
+    ['govt', { spec: govtSpec, setback: 52, gap: (r) => 8 + r() * 14 }],
+    ['oldDelhi', { spec: oldDelhiSpec, setback: 14, gap: () => 1 }],
+    ['paharganj', { spec: paharganjSpec, setback: 14, gap: () => 1 }],
   ];
   for (const side of [-1, 1]) {
     for (const [kind, opts] of ROWS) {
@@ -438,7 +762,8 @@ export function buildBuildings(world) {
   const empty = 1 - (fill.density ?? 0.75); // share of plots left open (parks, fields)
   const towerMix = fill.towers ?? 0.35; // residential towers
   const glassMix = towerMix + (fill.glass ?? 0.25); // glass offices; the rest low-rise
-  for (let gz = bb.minZ; gz < bb.maxZ; gz += 34) {
+  if (fill.style === 'delhi' || fill.style === 'oldDelhi') delhiFill(bb, fill);
+  else for (let gz = bb.minZ; gz < bb.maxZ; gz += 34) {
     for (let gx = bb.minX; gx < bb.maxX; gx += 34) {
       if (rnd() < empty) continue;
       const x = gx + range(-6, 6);
@@ -463,6 +788,66 @@ export function buildBuildings(world) {
     }
   }
 
+  /**
+   * Delhi's background: the neighbourhood decides — bungalows in Lutyens'
+   * Delhi, sandstone blocks round the ministries, white blocks and the odd
+   * tower round CP, packed three-storey houses in Old Delhi and Paharganj,
+   * and open lawns along Kartavya Path and round the Red Fort.
+   */
+  function delhiFill(bb, fill) {
+    const empty = 1 - (fill.density ?? 0.6);
+    const step = fill.style === 'oldDelhi' ? 22 : 40;
+    for (let gz = bb.minZ; gz < bb.maxZ; gz += step) {
+      for (let gx = bb.minX; gx < bb.maxX; gx += step) {
+        if (rnd() < empty) continue;
+        const x = gx + range(-5, 5);
+        const z = gz + range(-5, 5);
+        const nearest = track._globalNearest(x, z);
+        const zn = track.zones[track.zoneIndex[nearest]];
+        const zone = zn.kind || zn.name;
+        const ry = (Math.floor(rnd() * 4) * Math.PI) / 2 + range(-0.04, 0.04);
+        const t = rnd();
+        let w, d, build;
+        if (zone === 'rajpath' || zone === 'hexagon' || zone === 'fortGreen' || zone === 'parliament') {
+          continue;
+        } else if (zone === 'oldDelhi' || zone === 'paharganj' || fill.style === 'oldDelhi') {
+          w = 8 + rnd() * 8;
+          d = 10 + rnd() * 8;
+          const h = 9 + rnd() * 7;
+          const tint = pick(OLD_DELHI_TINTS);
+          build = () => {
+            cb.get(x, z, 'brick').box(x, h / 2, z, w, h, d, ry, tint.clone().lerp(WHITE_TINT, 0.6), { faces: '+x-x+z-z', tile: FACADE_TILE.brick, uvOff: [Math.floor(rnd() * 3) / 3, 0] });
+            cb.get(x, z, 'plain').box(x, h + 0.45, z, w + 0.2, 0.9, d + 0.2, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
+          };
+        } else if (zone === 'cpOuter' || zone === 'cpInner' || zone === 'cpEdge' || zone === 'ajmeri' || zone === 'station') {
+          w = 20 + rnd() * 16;
+          d = 16 + rnd() * 14;
+          if (t < (fill.towers ?? 0.1)) {
+            const h = 30 + rnd() * 30;
+            build = () => residentialTower(x, z, ry, w, d, h);
+          } else {
+            const h = 10 + rnd() * 14;
+            build = () => lowrise(x, z, ry, w, d, h);
+          }
+        } else if (zone === 'govt' && t < 0.45) {
+          w = 50 + rnd() * 30;
+          d = 28 + rnd() * 12;
+          const h = 15 + rnd() * 10;
+          build = () => govtBlock(x, z, ry, w, d, h);
+        } else {
+          w = 30 + rnd() * 12;
+          d = 30 + rnd() * 10;
+          const houseD = 13 + rnd() * 5;
+          const floors = rnd() < 0.75 ? 1 : 2;
+          build = () => bungalow(x, z, ry, w, d, houseD, floors);
+        }
+        if (!occ.rectFree(x, z, w, d, ry, 2)) continue;
+        build();
+        occ.markRect(x, z, w + 2, d + 2, ry, 3);
+      }
+    }
+  }
+
   const group = new THREE.Group();
   group.name = 'buildings';
   cb.build(
@@ -471,12 +856,15 @@ export function buildBuildings(world) {
       glass: world.mats.glass,
       concrete: world.mats.concrete,
       shop: world.mats.shop,
+      colonial: world.mats.colonial,
+      sandstone: world.mats.sandstone,
+      brick: world.mats.brick,
       plain: world.mats.plain,
       emissive: world.mats.emissiveVC,
       signNeon: world.signMats.neon,
       signBoard: world.signMats.board,
     },
-    new Set(['glass', 'concrete', 'shop', 'plain'])
+    new Set(['glass', 'concrete', 'shop', 'colonial', 'sandstone', 'brick', 'plain'])
   );
   return group;
 }

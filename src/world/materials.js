@@ -8,6 +8,10 @@ import {
   glassFacade,
   concreteFacade,
   shopFacade,
+  colonialFacade,
+  sandstoneFacade,
+  brickFacade,
+  slabTexture,
   glowTexture,
   blobTexture,
   lampPoolTexture,
@@ -31,7 +35,30 @@ export function gradientMap(values) {
 }
 
 export const RAMP_HARD = gradientMap([0.32, 0.62, 1.0]); // vehicles: crisp comic bands
-export const RAMP_SOFT = gradientMap([0.3, 0.42, 0.58, 0.78, 1.0]); // world: painterly
+
+// The world's ramp: five painterly bands, or (by daylight, see
+// setWorldLight) a smooth falloff from the shade into full sun. Both live in
+// one 20-texel texture so switching never reallocates it; the stepped one is
+// each band repeated, which samples exactly like the 5-texel original.
+const BANDS = [0.3, 0.42, 0.58, 0.78, 1.0];
+const RAMP_RES = 20;
+const rampValues = (smooth) =>
+  Array.from({ length: RAMP_RES }, (_, i) => {
+    if (!smooth) return BANDS[Math.floor((i * BANDS.length) / RAMP_RES)];
+    const ndl = ((i + 0.5) / RAMP_RES) * 2 - 1; // the toon lookup is n.l * 0.5 + 0.5
+    return 0.3 + 0.7 * Math.pow(Math.min(1, Math.max(0, (ndl + 0.08) / 1.08)), 0.85);
+  });
+export const RAMP_SOFT = gradientMap(rampValues(false)); // world: painterly
+
+/** Daylight realism on or off: smooth shading on the world, less brush paint. */
+export function setWorldLight(smooth, paint = 1) {
+  WORLD_FX.uPaintMul.value = paint;
+  if (RAMP_SOFT.userData.smooth === smooth) return;
+  RAMP_SOFT.userData.smooth = smooth;
+  rampValues(smooth).forEach((v, i) => RAMP_SOFT.image.data.fill(Math.round(v * 255), i * 4, i * 4 + 3));
+  RAMP_SOFT.minFilter = RAMP_SOFT.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+  RAMP_SOFT.needsUpdate = true;
+}
 
 /**
  * Shadow-map materials for instanced shadow casters (customDepthMaterial).
@@ -48,6 +75,7 @@ export const INSTANCED_DEPTH_PLAIN = new THREE.MeshDepthMaterial(); // without
  * (wetness when it rains, the sky colour that wet ground reflects).
  */
 export const WORLD_FX = {
+  uPaintMul: { value: 1 }, // scales every material's brush paint (daylight realism: less)
   uBrush: { value: null },
   uWet: { value: 0 },
   uSkyRefl: { value: new THREE.Color('#f7a879') },
@@ -90,7 +118,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1 } 
         varying vec3 vWPos;
         varying vec3 vWNorm;
         uniform sampler2D uBrush;
-        uniform float uWet, uPaint, uGrime, uRim;
+        uniform float uWet, uPaint, uGrime, uRim, uPaintMul;
         uniform vec3 uSkyRefl;`
       )
       .replace(
@@ -105,11 +133,11 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1 } 
         // reads as paint texture rather than long grain lines
         vec2 fp = bw.y > 0.5 ? bp.xz : (bw.x > bw.z ? bp.zy : bp.xy);
         float fine = texture2D(uBrush, fp * 2.9 + 0.37, 1.0).r;
-        diffuseColor.rgb *= 1.0 + clamp((brush - 0.5) * 0.7 + (fine - 0.5) * 0.2, -0.3, 0.3) * uPaint;
+        diffuseColor.rgb *= 1.0 + clamp((brush - 0.5) * 0.7 + (fine - 0.5) * 0.2, -0.3, 0.3) * uPaint * uPaintMul;
         // painters shift hue as well as value: warm and cool strokes
         float hueN = texture2D(uBrush, bp.zx * 0.37 + bp.y * 0.21 + 0.5).r;
         vec3 tint = mix(vec3(1.07, 0.98, 0.9), vec3(0.9, 0.97, 1.09), smoothstep(0.35, 0.65, hueN));
-        diffuseColor.rgb *= mix(vec3(1.0), tint, 0.75 * uPaint);
+        diffuseColor.rgb *= mix(vec3(1.0), tint, 0.75 * uPaint * uPaintMul);
         float vert = 1.0 - smoothstep(0.35, 0.7, abs(wn.y));
         // grime at the foot of walls, and rain stains running down them
         float g0 = (1.0 - smoothstep(0.0, 2.6, vWPos.y + (brush - 0.5) * 1.6)) * vert;
@@ -169,6 +197,9 @@ export function createMaterials() {
   const glass = glassFacade();
   const concrete = concreteFacade();
   const shop = shopFacade();
+  const colonial = colonialFacade();
+  const sandstone = sandstoneFacade();
+  const brick = brickFacade();
 
   const toon = (params, fx) => paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, ...params }), fx);
   const ROAD = { paint: 0.45, grime: 0, road: true };
@@ -188,10 +219,16 @@ export function createMaterials() {
     glass: toon({ map: glass.map, emissiveMap: glass.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.55, grime: 0.6 }),
     concrete: toon({ map: concrete.map, emissiveMap: concrete.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.8, grime: 1 }),
     shop: toon({ map: shop.map, emissiveMap: shop.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.8, grime: 1 }),
+    // Delhi's walls (and Mahipalpur's brick)
+    colonial: toon({ map: colonial.map, emissiveMap: colonial.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 0.9 }),
+    sandstone: toon({ map: sandstone.map, emissiveMap: sandstone.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 0.8 }),
+    brick: toon({ map: brick.map, emissiveMap: brick.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 1 }),
     // self-lit: lamp bulbs, neon tubes (colour > 1 feeds the bloom)
     lamp: new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.85, 0.55).multiplyScalar(3) }),
     neonPink: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff3fae').multiplyScalar(2.2) }),
     emissiveVC: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    // road studs: dull by day, bright at night (World.applyPreset)
+    stud: new THREE.MeshBasicMaterial({ vertexColors: true }),
     glowSprite: new THREE.SpriteMaterial({ map: tex.glow, color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
     // Lamplight on the ground. It multiplies what is already drawn there
     // (out = dst * (1 + light)) the way real light scales a surface's own
@@ -223,6 +260,8 @@ export function createMaterials() {
       polygonOffsetUnits: -2,
     }),
   };
-  m.facades = [m.glass, m.concrete, m.shop];
+  m.facades = [m.glass, m.concrete, m.shop, m.colonial, m.sandstone, m.brick];
+  // pavement stone per track (World.buildTrack swaps the paver material's map)
+  tex.pavers = { interlock: tex.paver, sandstone: slabTexture('sandstone'), granite: slabTexture('granite') };
   return m;
 }

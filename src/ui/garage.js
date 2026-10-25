@@ -184,7 +184,7 @@ export class GarageUI {
     if (!this.rects) {
       this.rects = {};
       for (const { key } of STATS) this.rects[key] = this.cards[key].card.getBoundingClientRect();
-      this.stacked = innerWidth / innerHeight < 0.8; // matches the CSS portrait layout
+      this.stacked = getComputedStyle(this.cardsEl).display === 'grid' || innerWidth / innerHeight <= 0.8;
     }
     for (const { key } of STATS) {
       const a = anchors[key];

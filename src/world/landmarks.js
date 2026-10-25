@@ -45,7 +45,7 @@ export function buildLandmarks(world) {
  * Local building frame: x along the road (direction of travel), z toward
  * the road, y up. Returns helpers that emit world-space geometry.
  */
-function frame(cb, ox, oz, ax, az, fx, fz) {
+export function frame(cb, ox, oz, ax, az, fx, fz) {
   const P = (lx, y, lz) => [ox + ax * lx + fx * lz, y, oz + az * lx + fz * lz];
   const dir = (lx, ly, lz) => [ax * lx + fx * lz, ly, az * lx + fz * lz];
 
@@ -141,6 +141,20 @@ function strut(cb, f, a, b, t, color) {
 
 const kerbFor = (track, s, side) => (side > 0 && track.divided[track.indexAt(s)] ? CROSS.farWalkEnd : CROSS.walkEnd);
 
+/**
+ * The first site near arc length s0 (stepping along the road either way)
+ * where test(f) passes, or null. The real streets and metro round a track
+ * can take a hand-placed spot; a landmark moves along rather than vanish.
+ */
+function findSite(world, cb, s0, side, distFor, test) {
+  for (const ds of [0, 15, -15, 30, -30, 45, -45, 60, -60, 80, -80, 100, -100]) {
+    const s = s0 + ds;
+    const f = siteAt(world, cb, s, side, distFor(s));
+    if (test(f)) return { f, s };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 /**
  * DLF Gateway Tower: a glass slab leaning out toward the road, its leading
@@ -158,13 +172,14 @@ function gatewayTower(world, cb, cfg) {
   const H = 62; // glass slab height (17 floors)
   const LEAN = 13; // how far the top overhangs toward the road
   const setback = cfg.setback ?? 24; // forecourt between the footpath and the base
-  const f = siteAt(world, cb, s0, side, kerbFor(track, s0, side) + setback + D / 2);
-  const { box } = f;
   // base + forecourt, stopping short of the footpath (which is road)
-  if (!f.free(0, (setback - 5.5) / 2, W + 20, D + setback - 3.5)) {
+  const site = findSite(world, cb, s0, side, (s) => kerbFor(track, s, side) + setback + D / 2, (f) => f.free(0, (setback - 5.5) / 2, W + 20, D + setback - 3.5));
+  if (!site) {
     console.warn('[landmarks] no room for the Gateway Tower');
     return;
   }
+  const { f } = site;
+  const { box } = f;
   const lean = (y) => (LEAN * y) / H;
   const top = () => LEAN;
   const glassTint = C('#7fb3c8');
@@ -279,12 +294,13 @@ function coworkBuilding(world, cb, cfg) {
   const H = 40; // tall back
   const LOW = 10; // glass front on the road
   const setback = cfg.setback ?? 9;
-  const f = siteAt(world, cb, s0, side, kerbFor(track, s0, side) + setback + D / 2);
-  const { box, P, quad, dir } = f;
-  if (!f.free(0, 0, W + 6, D + 4)) {
+  const site = findSite(world, cb, s0, side, (s) => kerbFor(track, s, side) + setback + D / 2, (f) => f.free(0, 0, W + 6, D + 4));
+  if (!site) {
     console.warn('[landmarks] no room for the cowork forum');
     return;
   }
+  const { f } = site;
+  const { box, P, quad, dir } = f;
   const tile = FACADE_TILE.glass;
   const shell = C('#f1f0ec');
   const seam = C('#d3d4d6');

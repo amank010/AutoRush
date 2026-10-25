@@ -8,7 +8,7 @@
     <title>Auto Rush — Auto-Rickshaw Racing Game | Gurugram Grand Prix</title>
     <meta
       name="description"
-      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram — Cyber City towers, metro stations and the flyover. Free browser racing game, no download."
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram and Delhi — Cyber City, Jantar Mantar to Parliament, Connaught Place, India Gate and the Red Fort. Free browser racing game, no download."
     />
     <link rel="canonical" href="https://autorush.autos/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -53,7 +53,7 @@
     <meta property="og:title" content="Auto Rush — Gurugram Grand Prix" />
     <meta
       property="og:description"
-      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram. Free in your browser — चलो!"
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram and Delhi. Free in your browser — चलो!"
     />
     <meta property="og:url" content="https://autorush.autos/" />
     <meta property="og:image" content="https://autorush.autos/og.jpg" />
@@ -65,7 +65,7 @@
     <meta name="twitter:title" content="Auto Rush — Gurugram Grand Prix" />
     <meta
       name="twitter:description"
-      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram. Free in your browser — चलो!"
+      content="Race an Indian auto-rickshaw against 7 rivals through Gurugram and Delhi. Free in your browser — चलो!"
     />
     <meta name="twitter:image" content="https://autorush.autos/og.jpg" />
 
@@ -76,7 +76,7 @@
         "name": "Auto Rush: Gurugram Grand Prix",
         "url": "https://autorush.autos/",
         "image": "https://autorush.autos/og.jpg",
-        "description": "A browser racing game. Drive an Indian auto-rickshaw against seven CPU rivals, or race up to seven friends online with a 4-digit room PIN, through a stylised Gurugram: Cyber City office towers, Rapid Metro and Yellow Line stations, a flyover and the old Sadar Bazaar.",
+        "description": "A browser racing game. Drive an Indian auto-rickshaw against seven CPU rivals, or race up to seven friends online with a 4-digit room PIN, on real roads in Gurugram (Cyber City, MG Road under the Yellow Line, the IFFCO Chowk flyover, NH-48, Mahipalpur) and Delhi (Jantar Mantar to Parliament, Connaught Place and New Delhi station, Kartavya Path and India Gate, the Red Fort).",
         "genre": ["Racing", "Arcade"],
         "applicationCategory": "Game",
         "gamePlatform": "Web browser",
@@ -91,15 +91,32 @@
         }
       }
     </script>
-    <!-- First paint: the loading screen's backdrop, before the stylesheet (and
-         in dev, the JS that injects it) has arrived -->
+    <!-- First paint: the loading screen, before the stylesheet (and in dev,
+         the JS that injects it) has arrived. The logo and the line under the
+         bar stay invisible until then (unstyled they'd flash up as plain text
+         in the top left), but keep their size, so nothing moves when they
+         fade in. The bar creeps forward on its own while the game downloads
+         (Game.init picks it up from wherever it got to). -->
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #120b24; color: #fff4e8; }
       .hidden { display: none !important; }
-      #loading { position: fixed; inset: 0; z-index: 10; background: radial-gradient(circle at 50% 35%, #4b2366 0%, #1d1036 55%, #0f0820 100%); }
+      .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+      .notify { opacity: 0; } /* (else the empty banner fades out as the stylesheet arrives) */
+      #loading { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 36px; background: radial-gradient(circle at 50% 35%, #4b2366 0%, #1d1036 55%, #0f0820 100%); }
+      #loading > .logo, #loading > .load-text { opacity: 0; }
+      #loading .logo { text-align: center; line-height: 0.85; }
+      #loading .logo-top { font-size: 72px; }
+      #loading .logo-main { font-size: 150px; }
+      #loading .logo-sub { display: inline-block; margin-top: 10px; padding: 4px 16px 0; font-size: 26px; }
+      #loading .load-text { font-size: 24px; }
+      .load-bar { box-sizing: border-box; width: min(420px, 80vw); height: 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.12); border: 3px solid #fff4e8; overflow: hidden; }
+      .load-fill { height: 100%; width: 0; background: linear-gradient(90deg, #ff4f8b 0%, #ff8a3d 100%); }
+      .load-fill.boot { animation: bootFill 5s cubic-bezier(0.1, 0.7, 0.3, 1) forwards; }
+      @keyframes bootFill { from { width: 2%; } to { width: 22%; } }
+      @media (max-width: 800px) { #loading .logo-main { font-size: 110px; } }
     </style>
   </head>
-  <body>
+  <body class="hud-clean">
     <canvas id="game" tabindex="0"></canvas>
 
     <!-- Shared icons (referenced with <use href="#i-…">) -->
@@ -203,14 +220,16 @@
         <h1>Auto Rush — Gurugram Grand Prix</h1>
         <p>
           Auto Rush is a free browser racing game. You drive an Indian auto-rickshaw against seven
-          CPU rivals on a two-kilometre circuit through a stylised Gurugram: the glass office towers
-          of Cyber City, four elevated metro stations (Cyber City, Sikanderpur, IFFCO Chowk and
-          M.G. Road), a flyover that crosses over its own start straight, and the old Sadar Bazaar
-          past the Sheetla Mata Mandir.
+          CPU rivals on tracks that follow real roads in two cities. In Gurugram: down through the
+          glass office towers of Cyber City, along MG Road under the Yellow Line metro, over the
+          IFFCO Chowk flyover onto NH-48, and through the lanes of Mahipalpur village. In Delhi:
+          from the Jantar Mantar dharna down to Parliament and back up Sansad Marg, round the
+          Connaught Place circles past Palika Bazar to New Delhi station, down Kartavya Path to
+          India Gate, and round the walls of the Red Fort.
         </p>
         <p>
-          Steer with the arrow keys, collect N₂O canisters from the road for a nitro boost, and pick
-          from eight auto liveries, three difficulty levels, one to five laps, and sunset or night.
+          Steer with the arrow keys, hold Shift to drift, collect N₂O canisters from the road for a nitro boost, and pick
+          from eight auto liveries, three difficulty levels, one to five laps, and morning, sunset or night.
           Nothing to install — <strong>please enable JavaScript to play</strong>.
         </p>
       </div>
@@ -223,7 +242,7 @@
         <div class="logo-main">RUSH</div>
         <div class="logo-sub">GURUGRAM GRAND PRIX</div>
       </div>
-      <div class="load-bar"><div class="load-fill" id="loadFill"></div></div>
+      <div class="load-bar"><div class="load-fill boot" id="loadFill"></div></div>
       <div class="load-text" id="loadText">Starting the engine…</div>
     </div>
 
@@ -243,15 +262,29 @@
     </div>
 
     <!-- Main menu -->
-    <div id="menu" class="screen hidden">
-      <div class="menu-panel">
+    <div id="menu" class="screen hidden home">
+        <div class="wallet-bar">
+          <button class="chip chal-chip" id="chalChip" title="Daily challenges" aria-label="Daily challenges"><svg><use href="#i-target" /></svg><span id="chalChipN">0/3</span><i class="dot"></i></button>
+            <div class="chip w-item pts" title="Rush points"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
+            <div class="chip w-item streak" title="Win 3 races in a row for a bonus"><svg><use href="#i-trophy" /></svg><span id="walletStreak">0/3</span></div>
+            <div class="chip w-item daily" title="Daily streak"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
+          <button class="chip set-btn" id="settingsBtn" title="Settings: sound and controls" aria-label="Settings"><svg><use href="#i-gear" /></svg></button>
+        </div>
+      <div class="home-sidebar">
+      <div class="home-content">
+      <!-- Left column: logo, auto details and race controls. -->
+      <header class="home-top">
         <div class="logo small">
           <div class="logo-top">AUTO</div>
           <div class="logo-main">RUSH</div>
           <div class="logo-sub">GURUGRAM GRAND PRIX</div>
         </div>
 
-        <div class="garage">
+      </header>
+
+      <!-- Choose an auto and city, then start; race details live in Race setup. -->
+      <div class="home-dock">
+        <div class="home-picker">
           <button class="arrow" id="prevAuto" aria-label="Previous auto" data-pad-prev>‹</button>
           <div class="auto-card" id="autoCard">
             <div class="auto-name" id="autoName">Dilli Classic</div>
@@ -266,42 +299,21 @@
           </div>
           <button class="arrow" id="nextAuto" aria-label="Next auto" data-pad-next>›</button>
         </div>
-
-        <div class="options">
-          <div class="opt">
-            <span class="opt-label">Laps</span>
-            <div class="seg" data-opt="laps">
-              <button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button>
-            </div>
-          </div>
-          <div class="opt">
-            <span class="opt-label">Rivals</span>
-            <div class="seg" data-opt="difficulty">
-              <button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button>
-            </div>
-          </div>
-          <div class="opt">
-            <span class="opt-label">Time</span>
-            <div class="seg" data-opt="time">
-              <button data-v="sunset">Sunset</button><button data-v="night">Night</button>
-            </div>
-          </div>
-          <div class="opt">
-            <span class="opt-label">Weather</span>
-            <div class="seg icon-seg" data-opt="weather">
-              <button data-v="clear" aria-label="Clear weather">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>Clear
-              </button><button data-v="rain" aria-label="Rain">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z" /><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8" /></svg>Rain
-              </button>
-            </div>
+        <div class="opt city-opt home-city">
+          <div class="seg city-tabs" data-opt="city" role="group" aria-label="City">
+            <button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button>
           </div>
         </div>
-
+        <button class="race-line hidden" id="raceLine" aria-label="Race setup: laps, rivals, time and weather">
+          <span id="raceLineText">RACE 1/3 · CYBER CITY</span><span class="race-city" id="raceCity">Gurugram ▾</span>
+        </button>
         <div class="go-row">
-          <button class="big-btn" id="startBtn"><span id="startLabel">START RACE</span> <span class="hi">चलो!</span></button>
+          <button class="big-btn" id="startBtn"><span id="startLabel">START RACE</span> <span class="hi">चलो!</span><svg class="go-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg></button>
           <button class="big-btn unlock hidden" id="unlockBtn">UNLOCK <svg class="coin"><use href="#i-coin" /></svg><span id="unlockPrice">0</span></button>
-          <button class="btn mp-btn hidden" id="mpBtn"><svg><use href="#i-friends" /></svg><span><span class="long">PLAY WITH </span>FRIENDS</span></button>
+        </div>
+        <div class="home-row">
+          <button class="btn sec-btn setup-btn" id="setupBtn" aria-haspopup="dialog" aria-controls="setup" aria-expanded="false"><svg><use href="#i-gear" /></svg><span class="secondary-label"><span>Race setup</span><small id="setupSummary">3 laps · Normal</small></span></button>
+          <button class="btn sec-btn mp-btn hidden" id="mpBtn"><svg><use href="#i-friends" /></svg><span>Friends</span></button>
         </div>
         <div class="best" id="bestLap"></div>
 
@@ -317,24 +329,76 @@
         </nav>
       </div>
 
-      <!-- Today's challenges and what the points are heading for (on phones:
-           the target chip in the wallet opens the same thing as a pop-up) -->
+      </div>
+
+      </div>
+
+      <!-- Optional race settings; the homepage starts with the saved defaults. -->
+      <div class="sheet hidden" id="setup" role="dialog" aria-modal="true" aria-labelledby="setupTitle" aria-describedby="setupHint">
+        <div class="panel sheet-panel">
+          <div class="setup-header">
+            <h3 class="sheet-title" id="setupTitle">RACE SETUP</h3>
+            <button class="setup-close" id="setupClose" aria-label="Close race setup">×</button>
+          </div>
+          <p class="setup-hint" id="setupHint">Choose how you race.</p>
+          <div class="options">
+            <div class="opt">
+              <span class="opt-label">Laps</span>
+              <div class="seg" data-opt="laps" role="group" aria-label="Laps">
+                <button data-v="1">1</button><button data-v="3">3</button><button data-v="5">5</button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Rivals</span>
+              <div class="seg" data-opt="difficulty" role="group" aria-label="Rivals">
+                <button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Time</span>
+              <div class="seg" data-opt="time" role="group" aria-label="Time">
+                <button data-v="morning">Morning</button><button data-v="sunset">Sunset</button><button data-v="night">Night</button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Weather</span>
+              <div class="seg icon-seg" data-opt="weather" role="group" aria-label="Weather">
+                <button data-v="clear" aria-label="Clear weather">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" /></svg>Clear
+                </button><button data-v="rain" aria-label="Rain">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z" /><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8" /></svg>Rain
+                </button>
+              </div>
+            </div>
+          </div>
+          <button class="big-btn small" id="setupDone" data-pad-back>DONE</button>
+        </div>
+      </div>
+
+      <!-- Daily challenges and next unlock; compact screens use the wallet chip. -->
       <div class="chal-card" id="chalCard">
         <div class="chal-head"><svg><use href="#i-target" /></svg><span>DAILY CHALLENGES</span><span class="chal-reset" id="chalReset"></span></div>
         <ul class="chal-list" id="chalList"></ul>
         <div class="chal-sweep" id="chalSweep"></div>
         <div class="goal" id="menuGoal"></div>
       </div>
-
-      <!-- Points wallet and streaks -->
-      <div class="wallet-bar">
-        <button class="chip chal-chip" id="chalChip" title="Daily challenges" aria-label="Daily challenges"><svg><use href="#i-target" /></svg><span id="chalChipN">0/3</span><i class="dot"></i></button>
-        <div class="chip pts" title="Rush points"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
-        <div class="chip streak" title="Win 3 races in a row for a bonus"><svg><use href="#i-trophy" /></svg><span id="walletStreak">0/3</span></div>
-        <div class="chip daily" title="Daily streak"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
-        <button class="chip set-btn" id="settingsBtn" title="Settings: sound and controls" aria-label="Settings"><svg><use href="#i-gear" /></svg></button>
-      </div>
     </div>
+
+      <dialog class="city-dialog" id="cityUnlock" aria-labelledby="cityUnlockTitle" aria-describedby="cityUnlockDescription">
+        <div class="panel city-unlock-panel">
+          <div class="setup-header">
+            <h3 class="sheet-title" id="cityUnlockTitle">UNLOCK CITY</h3>
+            <button class="setup-close" id="cityUnlockClose" aria-label="Close city unlock">×</button>
+          </div>
+          <p class="city-unlock-description" id="cityUnlockDescription"></p>
+          <div class="city-price"><span>City unlock</span><span><svg class="coin"><use href="#i-coin" /></svg><b id="cityUnlockPrice">5,000</b></span></div>
+          <div class="city-balance">Your balance <span><svg class="coin"><use href="#i-coin" /></svg><b id="cityUnlockBalance">0</b></span></div>
+          <p class="city-unlock-note" id="cityUnlockNote" role="status"></p>
+          <button class="big-btn small" id="cityUnlockBuy">UNLOCK CITY</button>
+          <button class="btn sec-btn" id="cityUnlockBack" data-pad-back>Keep racing</button>
+        </div>
+      </dialog>
+
 
     <!-- Multiplayer: pick a name and create or join a room, then the room itself -->
     <div id="lobby" class="screen hidden">
@@ -386,11 +450,14 @@
             <button class="arrow" id="mpNextAuto" aria-label="Next auto" data-pad-next>›</button>
           </div>
           <div class="options room-opts" id="roomOpts">
+            <div class="opt wide" id="mpCityOpt">
+              <span class="opt-label">City</span>
+              <div class="seg" data-mp="city"><button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi<i class="new-tag">NEW</i></button></div>
+            </div>
             <div class="opt wide">
               <span class="opt-label">Track</span>
-              <div class="seg" data-mp="track">
-                <button data-v="random">Random</button><button data-v="cyber">Cyber City</button><button data-v="nh48">NH-48</button><button data-v="mahipalpur">Mahipalpur</button>
-              </div>
+              <!-- the city's tracks (lobby.js) -->
+              <div class="seg track-seg" data-mp="track" id="mpTrackSeg"></div>
             </div>
             <div class="opt">
               <span class="opt-label">Laps</span>
@@ -398,7 +465,7 @@
             </div>
             <div class="opt">
               <span class="opt-label">Time</span>
-              <div class="seg" data-mp="time"><button data-v="sunset">Sunset</button><button data-v="night">Night</button></div>
+              <div class="seg" data-mp="time"><button data-v="morning" class="mp-morning">Morning</button><button data-v="sunset">Sunset</button><button data-v="night">Night</button></div>
             </div>
             <div class="opt">
               <span class="opt-label">Weather</span>
@@ -417,10 +484,11 @@
       <button class="pause-btn" id="pauseBtn" aria-label="Pause"><i></i><i></i></button>
 
       <div class="race-info">
-        <div class="ri-pos"><span id="posNum">1</span><small id="posSuffix">st</small><em id="posOf">/8</em></div>
-        <div class="ri-row"><span class="ri-label">LAP</span><span id="lapNum">1/3</span></div>
-        <div class="ri-row"><span class="ri-label">TIME</span><span id="raceTime">0:00.00</span></div>
-        <div class="ri-row dim"><span class="ri-label">BEST</span><span id="bestTime">--:--</span></div>
+        <div class="ri-top">
+          <div class="ri-pos"><span id="posNum">1</span><small id="posSuffix">st</small><em id="posOf">/8</em></div>
+          <div class="ri-lap"><span class="ri-label">LAP</span><span id="lapNum">1/3</span></div>
+        </div>
+        <div class="ri-time"><span id="raceTime">0:00.00</span><span class="ri-best"><span class="ri-label">BEST</span><span id="bestTime">--:--</span></span></div>
       </div>
 
       <canvas id="minimap" width="190" height="190"></canvas>
@@ -431,8 +499,8 @@
           <span class="cm-label">THROTTLE</span>
           <div class="cm-bar"><i id="cleanFill"></i></div>
         </div>
-        <div class="pts-feed" id="ptsFeed"></div>
       </div>
+      <div class="pts-feed" id="ptsFeed"></div>
 
       <div id="carLabel" class="car-label">
         <div class="cl-pos" id="clPos">5</div>
@@ -444,6 +512,10 @@
         <div class="nitro-icon"><span>N<sub>2</sub>O</span></div>
         <div class="key-hint">SPACE</div>
       </div>
+      <div class="hud-btn drift" id="driftBtn">
+        <div class="drift-icon"><span>DRIFT</span></div>
+        <div class="key-hint">SHIFT</div>
+      </div>
       <div class="hud-btn brake" id="brakeBtn"><div class="chev down"></div><div class="key-hint">↓</div></div>
       <div class="hud-btn gas" id="gasBtn"><div class="chev up"></div><div class="key-hint">↑</div></div>
       <div class="steer-zone left" id="steerL"></div>
@@ -452,6 +524,7 @@
       <div class="name-tags" id="nameTags"></div>
       <div id="countdown" class="countdown"></div>
       <div id="toast" class="toast"></div>
+      <div id="driftTag" class="drift-tag hidden" aria-hidden="true"><b id="driftNum">0</b><span id="driftWord">M DRIFT</span></div>
       <div id="wrongWay" class="wrong-way hidden">WRONG WAY!</div>
     </div>
 
@@ -463,17 +536,19 @@
 
     <!-- Pause -->
     <div id="pause" class="screen hidden">
-      <div class="panel">
+      <div class="panel pause-panel">
         <h2 id="pauseTitle">PAUSED</h2>
         <div class="pause-note"><svg class="coin"><use href="#i-coin" /></svg><span id="pausePts">0</span> points banked when you finish</div>
         <div class="pause-note mp-only">The race goes on while this menu is open!</div>
         <!-- the soundtrack is CC BY: its credit has to be somewhere in the game -->
         <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em>CC BY 3.0</em></div>
         <button class="big-btn" id="resumeBtn" data-pad-back>RESUME</button>
-        <button class="btn" id="pauseSettingsBtn"><svg><use href="#i-gear" /></svg>Settings</button>
-        <button class="btn sp-only" id="restartBtn">Restart race</button>
-        <button class="btn sp-only" id="quitBtn">Main menu</button>
-        <button class="btn mp-only" id="mpRetireBtn">Quit to the room</button>
+        <div class="pause-row">
+          <button class="btn sec-btn sp-only" id="restartBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" /><path d="M20.5 3.5v5h-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Restart</span></button>
+          <button class="btn sec-btn" id="pauseSettingsBtn"><svg><use href="#i-gear" /></svg><span>Settings</span></button>
+        </div>
+        <button class="btn link-btn sp-only" id="quitBtn">Main menu</button>
+        <button class="btn link-btn mp-only" id="mpRetireBtn">Quit to the room</button>
       </div>
     </div>
 
@@ -506,12 +581,12 @@
         </div>
         <div class="row sp-only">
           <button class="big-btn" id="againBtn">RACE AGAIN</button>
-          <button class="btn with-dot" id="garageBtn">Garage<i class="dot"></i></button>
-          <button class="btn" id="menuBtn">Main menu</button>
+          <button class="btn sec-btn with-dot" id="garageBtn"><svg><use href="#i-wrench" /></svg><span>Garage</span><i class="dot"></i></button>
+          <button class="btn sec-btn" id="menuBtn"><span>Main menu</span></button>
         </div>
         <div class="row mp-only">
           <button class="big-btn" id="mpRoomBtn">BACK TO ROOM</button>
-          <button class="btn" id="mpQuitBtn">Leave room</button>
+          <button class="btn sec-btn" id="mpQuitBtn"><span>Leave room</span></button>
         </div>
       </div>
 
@@ -604,6 +679,7 @@
             <output class="vol-num" aria-live="polite">80%</output>
           </div>
           <p class="set-note">Effects: engines, horns, crashes and the city.</p>
+          <p class="set-note set-credit">Tyre squeal: “car tire squeal skid loop” by audible-edge (CC BY 3.0). Nitro and coins: Kenney (CC0).</p>
         </section>
 
         <section class="set-controls" aria-label="Controls">
@@ -617,7 +693,8 @@
               <dt>Accelerate</dt><dd><kbd>↑</kbd> or <kbd>W</kbd></dd>
               <dt>Brake / reverse</dt><dd><kbd>↓</kbd> or <kbd>S</kbd></dd>
               <dt>Steer</dt><dd><kbd>←</kbd><kbd>→</kbd> or <kbd>A</kbd><kbd>D</kbd></dd>
-              <dt>Nitro</dt><dd><kbd>Space</kbd> <kbd>Shift</kbd> or <kbd>N</kbd></dd>
+              <dt>Nitro</dt><dd><kbd>Space</kbd> or <kbd>N</kbd></dd>
+              <dt>Drift (hold)</dt><dd><kbd>Shift</kbd></dd>
               <dt>Horn</dt><dd><kbd>H</kbd></dd>
               <dt>Camera</dt><dd><kbd>C</kbd></dd>
               <dt>Back on the road</dt><dd><kbd>R</kbd></dd>
@@ -640,7 +717,8 @@
               <dt>Accelerate</dt><dd><b class="pb sh">RT</b> or <b class="pb xa">A</b></dd><dd><b class="pb sh">R2</b> or <b class="pb ps cross"><svg><use href="#i-ps-cross" /></svg></b></dd>
               <dt>Brake / reverse</dt><dd><b class="pb sh">LT</b> or <b class="pb xb">B</b></dd><dd><b class="pb sh">L2</b> or <b class="pb ps circle"><svg><use href="#i-ps-circle" /></svg></b></dd>
               <dt>Steer</dt><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>L</b> or <b class="pb sh"><svg><use href="#i-dpad" /></svg></b></dd><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>L</b> or <b class="pb sh"><svg><use href="#i-dpad" /></svg></b></dd>
-              <dt>Nitro</dt><dd><b class="pb xx">X</b> or <b class="pb sh">RB</b></dd><dd><b class="pb ps square"><svg><use href="#i-ps-square" /></svg></b> or <b class="pb sh">R1</b></dd>
+              <dt>Nitro</dt><dd><b class="pb xx">X</b></dd><dd><b class="pb ps square"><svg><use href="#i-ps-square" /></svg></b></dd>
+              <dt>Drift (hold)</dt><dd><b class="pb sh">RB</b></dd><dd><b class="pb sh">R1</b></dd>
               <dt>Horn</dt><dd><b class="pb sh">LB</b></dd><dd><b class="pb sh">L1</b></dd>
               <dt>Camera</dt><dd><b class="pb xy">Y</b></dd><dd><b class="pb ps tri"><svg><use href="#i-ps-tri" /></svg></b></dd>
               <dt>Back on the road</dt><dd><b class="pb sh">View</b></dd><dd><b class="pb sh">Create</b></dd>
@@ -658,13 +736,14 @@
             <div class="touch-map" aria-hidden="true">
               <i class="tm-pause"></i>
               <i class="tm-btn tm-left">◀</i><i class="tm-btn tm-right">▶</i>
-              <i class="tm-btn tm-nitro">N₂O</i><i class="tm-btn tm-brake">BRAKE</i><i class="tm-btn tm-gas">GAS</i>
+              <i class="tm-btn tm-nitro">N₂O</i><i class="tm-btn tm-drift">DRIFT</i><i class="tm-btn tm-brake">BRAKE</i><i class="tm-btn tm-gas">GAS</i>
             </div>
             <dl class="ctl-list">
               <dt>Steer</dt><dd><b class="pb sh">◀</b><b class="pb sh">▶</b> bottom left</dd>
               <dt>Accelerate</dt><dd><b class="pb sh">GAS</b> bottom right</dd>
               <dt>Brake / reverse</dt><dd><b class="pb sh">BRAKE</b> beside GAS</dd>
               <dt>Nitro</dt><dd><b class="pb sh">N₂O</b> above GAS, once it glows</dd>
+              <dt>Drift</dt><dd><b class="pb sh">DRIFT</b> above BRAKE: hold it and steer</dd>
               <dt>Pause</dt><dd><b class="pb sh">❚❚</b> top right</dd>
             </dl>
             <p class="set-note">Hold your phone sideways to see more of the road.</p>

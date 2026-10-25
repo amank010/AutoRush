@@ -4,15 +4,17 @@ export const CUP_POINTS = [10, 8, 6, 5, 4, 3, 2, 1];
 export const CUP_BONUS = [1500, 1000, 700, 400, 300, 200, 150, 100];
 
 /**
- * The Gurugram Cup. Every single-player race belongs to one: three races,
- * one on each track in a shuffled order, against the same seven rivals,
+ * A city's cup (the Gurugram Cup, the Delhi Cup). Every single-player race
+ * belongs to one: a race on each of the city's tracks in a shuffled order,
+ * against the same seven rivals,
  * with cup points for every finish and a Rush-points bonus for the final
  * standing. Going back to the menu doesn't end it — START carries on with
  * the next race — and only a finished race counts.
  */
 export class Cup {
-  /** tracks: track index per race; names: the rivals, in the fleet's order. */
-  constructor(tracks, names) {
+  /** tracks: track index per race; names: the rivals, in the fleet's order; city: its id. */
+  constructor(tracks, names, city = 'gurugram') {
+    this.city = city;
     this.tracks = tracks;
     this.names = names;
     this.race = 0; // races finished

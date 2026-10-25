@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeSettings, renderRatio } from './settingsData.js';
+
+test('invalid saved settings and URL overrides cannot break boot or driving', () => {
+  for (const livery of [-1, 0.5, 50, 'x', Infinity]) {
+    const s = normalizeSettings({ livery, laps: -3, difficulty: 'impossible', time: 'oops', musicVol: 'NaN', sfxVol: Infinity, rumble: -1 }, new URLSearchParams('time=unknown'));
+    assert.equal(s.livery, 0);
+    assert.equal(s.laps, 3);
+    assert.equal(s.difficulty, 'normal');
+    assert.equal(s.time, 'sunset');
+    assert.equal(s.musicVol, 8);
+    assert.equal(s.sfxVol, 8);
+    assert.equal(s.rumble, 1);
+  }
+  for (const raw of [null, [], 1, false]) assert.equal(normalizeSettings(raw).livery, 0);
+});
+
+test('valid settings and explicit time overrides are preserved', () => {
+  const s = normalizeSettings({ livery: 7, laps: 5, difficulty: 'hard', time: 'morning', musicVol: 0, sfxVol: 10, rumble: 0.5 }, new URLSearchParams('time=night'));
+  assert.deepEqual([s.livery, s.laps, s.difficulty, s.time, s.musicVol, s.sfxVol, s.rumble], [7, 5, 'hard', 'night', 0, 10, 0.5]);
+});
+
+test('render scale is finite and bounded for malformed and extreme URLs', () => {
+  for (const value of ['NaN', 'Infinity', '-1', '0', '1e999', null]) assert.equal(renderRatio(value, 2, 1.5), 1.5);
+  assert.equal(renderRatio('100', 4, 1.5), 3);
+  assert.equal(renderRatio('0.01', 2, 1.5), 0.5);
+});

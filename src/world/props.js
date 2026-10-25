@@ -9,6 +9,8 @@ const C = (h) => new THREE.Color(h);
 const METAL = C('#4a4a58');
 const CONCRETE = C('#cdbfb2');
 const WHITE = C('#ffffff');
+const IRON = C('#1e2024'); // Delhi's heritage lamp posts: black cast iron, gilt collars
+const GILT = C('#b8913a');
 const CURB_TOP = 0.22;
 
 /** Soft additive point sprites for every light source (one draw call). */
@@ -158,7 +160,8 @@ export function buildPropsPhase2(world) {
   };
   // pools of lamplight laid on whatever is under each lamp
   const lightPools = new LightPools(pools);
-  const addPool = (x, z, hint) => lightPools.onTrack(track, x, z, hint, 5.5, world.highwayY);
+  // (a big pool: a street light throws its light most of the way across the road)
+  const addPool = (x, z, hint) => lightPools.onTrack(track, x, z, hint, 9, world.highwayY);
   const metroCfg = track.layout.metro;
   const metroS0 = metroCfg ? track.cpS[metroCfg.from[0]] + metroCfg.from[1] - 8 : 0;
   const metroS1 = metroCfg ? track.cpS[metroCfg.to[0]] + metroCfg.to[1] + 8 : 0;
@@ -166,6 +169,7 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------------- street lamps
   let lampHint = 0; // track sample the current lamp belongs to (for its pool)
   const clear = world.clear;
+  const heritage = world.env?.lamps === 'heritage';
   const lamp = (px, pz, baseY, armDir, armLen, h, ry) => {
     const ax = px + armDir[0] * armLen * 0.5;
     const az = pz + armDir[1] * armLen * 0.5;
@@ -173,6 +177,10 @@ export function buildPropsPhase2(world) {
     const hz = pz + armDir[1] * armLen;
     // nothing may poke up through a flyover, viaduct or canopy overhead
     if (clear.blocked(px, pz, baseY, baseY + h, 0.3) || clear.blocked(ax, az, baseY + h - 0.3, baseY + h, 0) || clear.blocked(hx, hz, baseY + h - 0.5, baseY + h, 0.4)) return false;
+    if (heritage && baseY < 0.5) {
+      heritageLamp(px, pz, baseY, armDir, ry);
+      return true;
+    }
     cb.get(px, pz, 'plain').box(px, baseY + h / 2, pz, 0.26, h, 0.26, ry, METAL);
     const armRy = Math.atan2(armDir[0], armDir[1]);
     cb.get(ax, az, 'plain').box(ax, baseY + h - 0.1, az, 0.14, 0.14, armLen, armRy, METAL);
@@ -183,7 +191,38 @@ export function buildPropsPhase2(world) {
     addPool(lx, lz, lampHint);
     return true;
   };
-  for (let s = 4; s < track.length; s += 32) {
+  /**
+   * Lutyens' Delhi post: a fluted iron base, a slim shaft with gilt collars,
+   * a scroll bracket and a glass lantern under a black cap (lower than a
+   * highway lamp, and closer together in reality: a warm pool every post).
+   */
+  function heritageLamp(px, pz, baseY, dir, ry) {
+    const H = 6.4;
+    const b = cb.get(px, pz, 'plain');
+    b.box(px, baseY + 0.42, pz, 0.62, 0.84, 0.62, ry, IRON);
+    b.box(px, baseY + 0.9, pz, 0.44, 0.14, 0.44, ry, GILT);
+    b.box(px, baseY + 0.97 + (H - 1) / 2, pz, 0.17, H - 1, 0.17, ry, IRON);
+    b.box(px, baseY + 2.6, pz, 0.26, 0.12, 0.26, ry, GILT);
+    b.box(px, baseY + H - 0.2, pz, 0.24, 0.14, 0.24, ry, GILT);
+    // scroll bracket out over the footpath, the lantern hanging from it
+    const len = 0.85;
+    const bx = px + dir[0] * len * 0.5;
+    const bz = pz + dir[1] * len * 0.5;
+    const bRy = Math.atan2(dir[0], dir[1]);
+    cb.get(bx, bz, 'plain').box(bx, baseY + H - 0.1, bz, 0.08, 0.08, len, bRy, IRON);
+    cb.get(bx, bz, 'plain').box(bx, baseY + H - 0.42, bz, 0.06, 0.5, 0.06, bRy, IRON);
+    const lx = px + dir[0] * len;
+    const lz = pz + dir[1] * len;
+    const l = cb.get(lx, lz, 'plain');
+    l.box(lx, baseY + H - 0.3, lz, 0.5, 0.12, 0.5, ry, IRON);
+    l.box(lx, baseY + H - 0.18, lz, 0.2, 0.14, 0.2, ry, IRON);
+    cb.get(lx, lz, 'lamp').box(lx, baseY + H - 0.72, lz, 0.38, 0.7, 0.38, ry, WHITE);
+    l.box(lx, baseY + H - 1.12, lz, 0.3, 0.1, 0.3, ry, IRON);
+    addGlow(lx, baseY + H - 0.72, lz);
+    addPool(lx, lz, lampHint);
+  }
+
+  for (let s = 4; s < track.length; s += heritage ? 26 : 32) {
     const i = track.indexAt(s);
     lampHint = i;
     track.frameAt(s, fr);
@@ -199,11 +238,16 @@ export function buildPropsPhase2(world) {
     }
     if (zone === 'bazaar') continue; // handled by electric poles below
     const [lx, lz] = P(-(CROSS.walkEnd - 0.6));
-    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], 2.6, 9, fr.heading);
+    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], 3.2, 9, fr.heading);
     const underMetro = !!metroCfg && track.inRange(s, metroS0, metroS1);
     const [mx0, mz0] = P(CROSS.medianCentre);
     const medianFree = !clear.blocked(mx0, mz0, 0.2, 10.5, 3.2);
-    if (track.divided[i] && !underMetro && medianFree) {
+    if (track.divided[i] && !underMetro && medianFree && heritage) {
+      // a pair of heritage posts' lanterns on one iron standard in the median
+      const [mx, mz] = P(CROSS.medianCentre);
+      heritageLamp(mx, mz, 0.22, [fr.rx, fr.rz], fr.heading);
+      heritageLamp(mx, mz, 0.22, [-fr.rx, -fr.rz], fr.heading);
+    } else if (track.divided[i] && !underMetro && medianFree) {
       // double-arm pole in the median
       const [mx, mz] = P(CROSS.medianCentre);
       cb.get(mx, mz, 'plain').box(mx, 5.2, mz, 0.3, 10, 0.3, fr.heading, METAL);
@@ -222,8 +266,12 @@ export function buildPropsPhase2(world) {
       const [fx, fz] = P(CROSS.farWalkEnd - 0.6);
       if (occ.get(fx, fz) < 3) lamp(fx, fz, 0.22, [-fr.rx, -fr.rz], 2.6, 9, fr.heading);
     } else {
+      // the far side too, half a span on (staggered: the pools meet across the road)
+      const half = heritage ? 13 : 16;
+      lampHint = track.indexAt(s + half);
+      track.frameAt(s + half, fr);
       const [rx2, rz2] = P(CROSS.walkEnd - 0.6);
-      if (occ.get(rx2, rz2) < 3 && Math.round(s / 32) % 2) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 2.6, 9, fr.heading);
+      if (!track.sunk?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
     }
   }
   // lamps under the metro viaduct soffit (the road underneath glows)
@@ -247,8 +295,10 @@ export function buildPropsPhase2(world) {
     }
     acc += 1;
     if (acc % 5 !== 1) continue; // one board every 5 m
-    track.frameAt(s, fr);
+    if (track.sunk?.[i]) continue; // (in an underpass: the walls guide you)
     const outer = k > 0 ? 1 : -1; // left bend -> boards on the right edge
+    if (track.mouth?.[i] & (outer < 0 ? 1 : 2)) continue; // (not across a side street's mouth)
+    track.frameAt(s, fr);
     const y = track.y[i];
     const elev = track.elevated[i];
     const d = outer * (CROSS.HW + (elev ? 0.45 : 1.2));
@@ -281,7 +331,7 @@ export function buildPropsPhase2(world) {
     const x = fr.x + fr.rx * mid;
     const z = fr.z + fr.rz * mid;
     cb.get(x, z, 'plain').box(x, 7.8, z, width, 1.8, 0.9, fr.heading, C('#1b1233'));
-    const item = atlas.get('banner_start');
+    const item = atlas.get(track.layout.startBanner || 'banner_start');
     for (const f of [-1, 1]) {
       const ox = x + fr.tx * f * 0.47;
       const oz = z + fr.tz * f * 0.47;

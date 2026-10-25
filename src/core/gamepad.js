@@ -65,7 +65,9 @@ export class Gamepads {
     try {
       pads = navigator.getGamepads();
     } catch {
-      return; // refused by a permissions policy (a portal iframe without allow="gamepad")
+      // A portal's permissions policy can change after a pad was polled.
+      // Treat loss of access like a disconnect, clearing every held value.
+      pads = [];
     }
     const held = new Set();
     let sx = 0;

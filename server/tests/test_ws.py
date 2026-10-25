@@ -11,6 +11,7 @@ from app.rooms import PROTOCOL
 def client():
     main.lobby.rooms.clear()
     main.lobby.fails.clear()
+    main.lobby.creates.clear()
     with TestClient(main.app) as c:
         yield c
 
@@ -186,3 +187,37 @@ def test_a_flood_is_closed_with_its_code(client):
             for _ in range(1000):
                 ws.receive_json()
         assert e.value.code == 1008  # policy violation, not a dropped socket
+
+
+@pytest.mark.parametrize('payload', [
+    '{"t":"ping","c":1e999}',
+    '{"t":"ping","c":-1e999}',
+    '[' * 1000 + '0' + ']' * 1000,
+])
+def test_invalid_numeric_or_deep_json_does_not_kill_the_connection(client, payload):
+    with client.websocket_connect('/ws') as ws:
+        ws.send_text(payload)
+        ws.send_json({'t': 'ping', 'c': 123})
+        assert recv_until(ws, 'pong')['c'] == 123
+
+
+@pytest.mark.parametrize('city', [[], {}, 123, True])
+def test_malformed_settings_keep_host_connected(client, city):
+    with client.websocket_connect('/ws') as ws:
+        ws.send_json({'t': 'create', 'name': 'Host', 'v': PROTOCOL})
+        recv_until(ws, 'welcome')
+        ws.send_json({'t': 'settings', 'city': city, 'laps': True})
+        room = recv_until(ws, 'room')['room']
+        assert room['settings']['city'] == 'gurugram'
+        assert room['settings']['laps'] == 3
+        ws.send_json({'t': 'ping', 'c': 456})
+        assert recv_until(ws, 'pong')['c'] == 456
+
+
+def test_message_limit_is_utf8_bytes_not_character_count(client):
+    from starlette.websockets import WebSocketDisconnect
+    with client.websocket_connect('/ws') as ws:
+        ws.send_text('{"t":"ping","pad":"' + 'अ' * 800 + '"}')
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_json()
+        assert e.value.code == 1009

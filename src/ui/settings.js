@@ -44,6 +44,7 @@ export class SettingsUI {
       const b = e.target.closest('button');
       if (!b) return;
       this.haptics.scale = +b.dataset.v;
+      if (!this.haptics.scale) this.haptics.stop();
       this.haptics.pulse(0.6, 0.8, 260); // feel the new strength (nothing at Off)
       this.onRumble?.(this.haptics.scale);
       this.refresh();
@@ -51,23 +52,42 @@ export class SettingsUI {
     $('setDone').addEventListener('click', () => this.close());
     // clicking the dimmed backdrop closes it too
     this.root.addEventListener('pointerdown', (e) => e.target === this.root && this.close());
+    this.root.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape' || e.code === 'KeyP') {
+        e.preventDefault();
+        this.close();
+      } else if (e.key === 'Tab') {
+        const buttons = [...this.root.querySelectorAll('button:not(:disabled)')].filter(b => b.checkVisibility());
+        const first = buttons[0];
+        const last = buttons.at(-1);
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
+    });
   }
 
   get isOpen() {
     return !this.root.classList.contains('hidden');
   }
 
-  open() {
-    this.returnFocus = document.activeElement;
+  open(opener = document.activeElement) {
+    if (this.isOpen) return;
+    this.returnFocus = opener;
+    this.background = [...document.querySelectorAll('body > .screen, body > #hud')].filter(el => el !== this.root);
+    this.previousInert = this.background.map(el => el.inert);
+    this.background.forEach(el => { el.inert = true; });
     this.root.classList.remove('hidden');
     const touch = document.body.classList.contains('touch');
     this.showTab(this.pads.count ? 'pad' : touch ? 'touch' : 'keys');
     this.refresh();
+    this.root.querySelector('button')?.focus({ preventScroll: true });
   }
 
   close() {
     if (!this.isOpen) return;
     this.root.classList.add('hidden');
+    this.background?.forEach((el, i) => { el.inert = this.previousInert[i]; });
     // back to where the controller (or keyboard) was
     if (this.returnFocus?.isConnected) this.returnFocus.focus({ preventScroll: true });
     this.returnFocus = null;

@@ -1,5 +1,5 @@
 /**
- * Build the zip that goes to CrazyGames and itch.io.
+ * Build the directory to zip for CrazyGames and itch.io.
  *
  * Same Vite build as `npm run build`, then everything that only belongs on
  * autorush.autos is taken back out: the AdSense script tag and its meta tag,
@@ -19,11 +19,14 @@
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync, readFileSync, writeFileSync, existsSync, globSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { createRequire } from 'node:module';
 
 const out = process.argv[2] || 'dist-portal';
 
-execFileSync('npx', ['vite', 'build', '--outDir', out, '--emptyOutDir'], {
+const require = createRequire(import.meta.url);
+const vite = join(dirname(require.resolve('vite/package.json')), 'bin/vite.js');
+execFileSync(process.execPath, [vite, 'build', '--outDir', out, '--emptyOutDir'], {
   stdio: 'inherit',
   env: { ...process.env, AUTORUSH_ADS: 'off' },
 });
@@ -47,6 +50,7 @@ const ADSENSE_SCRIPT = /\s*<script[^>]*googlesyndication[^>]*>\s*<\/script>/g;
 const ADSENSE_META = /\s*<meta name="google-adsense-account"[^>]*\/?>/g;
 const AD_BLOCK = /\s*<aside class="ad"[\s\S]*?<\/aside>/g;
 const SITE_NAV = /\s*<nav class="site"[\s\S]*?<\/nav>|\s*<nav aria-label="Footer">[\s\S]*?<\/nav>/g;
+const MENU_SITE_LINKS = /\s*<nav\b[^>]*\bid="siteLinks"[^>]*>[\s\S]*?<\/nav>/g;
 const AD_SLOT = /\s*<aside class="ad-slot[\s\S]*?<\/aside>/g;
 const PAGE_JS = /\s*<script src="page\.js"><\/script>/g;
 const GOOGLE_TAG = /\s*<!-- google-tag:start[\s\S]*?google-tag:end -->/g;
@@ -87,7 +91,7 @@ function strip(file, extra = []) {
   writeFileSync(path, html);
 }
 
-strip('index.html', [AD_SLOT]);
+strip('index.html', [AD_SLOT, MENU_SITE_LINKS]);
 strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
 // Belt and braces: nothing in the shipped build may mention an ad network,
