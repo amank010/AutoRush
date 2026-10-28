@@ -233,7 +233,8 @@ pause an online race: P / Esc opens a menu while your auto coasts. A dropped
 connection reconnects to the same seat, and reloading the page in a room
 takes you back into it.
 
-The game is served as before (Vercel); the race server runs separately — see
+The game is served by Cloudflare Workers (static assets, see `wrangler.jsonc`);
+the race server runs separately — see
 [server/README.md](server/README.md) for how it works and how to deploy it,
 then set `VITE_MP_URL=wss://<server>/ws` in the game's build environment.
 

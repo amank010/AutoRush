@@ -1,0 +1,3 @@
+# Cloudflare static assets: with html_handling "none" (wrangler.jsonc) the home
+# page needs this rewrite. 200 = serve index.html at "/", not a redirect.
+/ /index.html 200

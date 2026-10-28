@@ -7,6 +7,10 @@
   "name": "autorush",
   "compatibility_date": "2026-10-01",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    // Serve /about.html as it is. The default redirects it to /about, but the
+    // sitemap, canonical tags and links all use the .html addresses. This also
+    // stops "/" finding index.html, so public/_redirects maps it.
+    "html_handling": "none"
   }
 }
