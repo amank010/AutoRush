@@ -16,3 +16,6 @@ qa-artifacts
 
 # raw OpenStreetMap downloads (scripts/geo/fetch-osm.mjs)
 scripts/geo/cache
+
+# Cloudflare Wrangler temp files
+.wrangler

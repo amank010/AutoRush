@@ -1,0 +1,12 @@
+// Cloudflare Workers config: the game is a static site, so this only serves
+// the Vite build. Workers Builds runs `npm run build`, then `npx wrangler deploy`.
+// Keep this file: without it Wrangler auto-configures the project instead
+// (adds a Vite plugin and opens a pull request). The name must match the
+// Worker's name in the Cloudflare dashboard.
+{
+  "name": "autorush",
+  "compatibility_date": "2026-10-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}

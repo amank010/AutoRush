@@ -26,7 +26,10 @@ if (!ownSite()) document.getElementById('siteLinks')?.remove();
 const sdkReady = CG.init();
 const game = new Game(document.getElementById('game'), sdkReady);
 new HomeLayout();
-window.__game = game; // handy for debugging from the console
+// Console handle for debugging and the browser tests (built with VITE_DEBUG=1).
+// Never in a release build: it would let anyone hand their auto to the AI
+// (__game.debugAutopilot()), online races included.
+if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) window.__game = game;
 game.init().catch((err) => {
   console.error(err);
   const t = document.getElementById('loadText');

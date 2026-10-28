@@ -18,7 +18,7 @@ export default defineConfig({
     {
       command: 'npx vite build --outDir dist-test && npx vite preview --outDir dist-test --host 127.0.0.1 --port 4175 --strictPort',
       url: 'http://127.0.0.1:4175',
-      env: { VITE_MP_URL: 'ws://127.0.0.1:8765/ws' },
+      env: { VITE_MP_URL: 'ws://127.0.0.1:8765/ws', VITE_DEBUG: '1' }, // tests drive window.__game
       reuseExistingServer: false,
     },
     {

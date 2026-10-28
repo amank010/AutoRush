@@ -7011,6 +7011,8 @@ body:has(#menu.home:not(.hidden)) .sound-hint,
 }
 
 body:has(#setup:not(.hidden)) :is(.notify, .sound-hint) { display: none; }
+/* On phones the prompt landed on the Daily Bonus subtitle; tapping CLAIM turns the sound on anyway. */
+body:has(#daily:not(.hidden)) :is(.notify, .sound-hint) { display: none; }
 #menu.home .home-row #mpBtn svg { width: 20px; height: 20px; }
 /* Homepage news sits in measured free showroom space, clear of all controls. */
 body:has(#menu.home:not(.hidden)) .notify {
