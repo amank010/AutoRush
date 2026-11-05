@@ -8,6 +8,7 @@ import { CrashBody } from './CrashBody.js';
 import { Crashes } from '../race/Crashes.js';
 import { LIVERIES } from './liveries.js';
 import { mulberry32 } from '../world/textures.js';
+import { AIDriver, RacingData } from './AIDriver.js';
 
 function vehicle(track = new Track(TRACKS[1]), livery = LIVERIES[0], s = 100) {
   const v = new Vehicle({ track, livery, model: {}, isPlayer: true });
@@ -108,4 +109,42 @@ test('crash state round-trips, is deterministic, and returns to an upright finit
   assert.equal(CrashBody.unpack([1, 2]), null);
   assert.equal(CrashBody.unpack(Array(13).fill(NaN)), null);
   assert.equal(CrashBody.unpack(Array(13).fill(0)), null);
+});
+
+test('a rival behind an auto sitting still drives round it (and never parks behind it)', () => {
+  const track = new Track(TRACKS[1]);
+  const data = new RacingData(track);
+  // the player sits still on the grid, rivals behind it in line and off to one side
+  for (const [gap, d] of [[7.5, 0], [4.5, 0], [3.2, 0.5], [7.5, -1.4], [3, 1.2]]) {
+    const p = vehicle(track, LIVERIES[0], 200);
+    p.place(200, 2.7);
+    const v = vehicle(track, LIVERIES[1], 200);
+    v.isPlayer = false;
+    v.place(200 - gap, 2.7 + d);
+    let rescues = 0;
+    const rescue = v.rescue.bind(v);
+    v.rescue = (...a) => {
+      rescues++;
+      return rescue(...a);
+    };
+    const ai = new AIDriver(v, track, data, mulberry32(gap * 10 + 7), 'normal');
+    for (let i = 0; i < 12 * 120 && track.deltaS(v.proj.s, p.proj.s) > -3; i++) {
+      if (i % 2 === 0) ai.update(1 / 60, [p, v], p);
+      v.step(1 / 120);
+      collideVehicles([p, v]);
+    }
+    assert.ok(track.deltaS(v.proj.s, p.proj.s) <= -3, `from ${gap} m back at ${d}: got past`);
+    assert.equal(rescues, 0, `from ${gap} m back at ${d}: drove it, wasn't put back on the road`);
+  }
+});
+
+test('gapTo: how far a point is from the outside of the body, 0 inside it', () => {
+  const v = vehicle();
+  v.renderPos.set(0, 0, 0);
+  v.renderHeading = 0;
+  const at = (x, y, z) => v.gapTo(new THREE.Vector3(x, y, z));
+  assert.equal(at(0, 1, 0), 0);
+  assert.ok(Math.abs(at(v.halfW + 2, 1, 0) - 2) < 1e-9, 'beside it');
+  assert.ok(Math.abs(at(0, 1, v.circleOffset + v.radius + 3) - 3) < 1e-9, 'behind or ahead of it');
+  assert.ok(Math.abs(at(0, v.bodyTop + 1, 0) - 1) < 1e-9, 'above its roof: a car passing under the camera is not inside it');
 });

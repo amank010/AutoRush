@@ -119,22 +119,24 @@ test('controller menu focus, shoulder selection, settings and driving connect en
   await expect(page.locator('#pause')).toBeVisible();
 });
 
-test('sound assets decode, platform mute works and all three cameras render', async ({ page }, info) => {
+test('sound assets decode, platform mute works and all four cameras render', async ({ page }, info) => {
   test.skip(!['chromium', 'webkit'].includes(info.project.name), 'audio and camera integration');
   await boot(page, 'quality=full&dpr=1');
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
   await page.evaluate(async () => { await window.__game.audio.samplesReady; });
-  expect(await page.evaluate(() => Object.keys(window.__game.audio.samples).sort())).toEqual(['coins', 'coins-big', 'nitro-loop', 'tyre-loop']);
+  expect(await page.evaluate(() => Object.keys(window.__game.audio.samples).sort())).toEqual(['coins', 'coins-big', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']);
   await page.evaluate(() => window.__game.audio.setPlatformMuted(true));
   expect(await page.evaluate(() => window.__game.audio.silent)).toBe(true);
   await page.evaluate(() => window.__game.audio.setPlatformMuted(false));
   expect(await page.evaluate(() => window.__game.audio.silent)).toBe(false);
-  for (let mode = 0; mode < 3; mode++) {
+  // Normal (the default), High, Roof, Low, and round again
+  for (const mode of [1, 2, 3, 0, 1]) {
     expect(await page.evaluate(() => window.__game.chase.mode)).toBe(mode);
     await capture(page, info, `camera-${mode}`);
     await page.keyboard.press('c');
   }
+  expect(await page.evaluate(() => window.__game.settings.camera)).toBe(2); // (kept for next time)
   await page.locator('#pauseBtn').click();
   await page.locator('#resumeBtn').click();
   expect(await page.evaluate(() => window.__game.paused)).toBe(false);

@@ -89,6 +89,16 @@ export class Profile {
     this.save();
   }
 
+  /** A police fine: up to `points` off the wallet (never below zero). Returns what was taken. */
+  fine(points) {
+    if (typeof points !== 'number' || !Number.isFinite(points)) return 0;
+    const n = Math.min(this.points, Math.max(0, Math.round(points)));
+    if (!n) return 0;
+    this.points -= n;
+    this.save();
+    return n;
+  }
+
   // ------------------------------------------------------------- garage
   owns(id) {
     return this.owned.has(id);

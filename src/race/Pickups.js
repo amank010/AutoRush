@@ -1,30 +1,9 @@
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture } from '../world/textures.js';
+import { spotsFor } from './nitroSpots.js';
 
 /** Canisters further than this from the camera aren't drawn (6 draw calls each). */
 const DRAW_DISTANCE = 220;
-
-/**
- * Nitro canister spots for a track: the layout's hand-placed list, or one
- * generated along its straights (never on the grid or a tight bend).
- */
-function spotsFor(track) {
-  if (track.layout.nitroSpots) return track.layout.nitroSpots;
-  const spots = [];
-  const pattern = [[-3.5, 3.5], [0], [3.2], [-3.2], [0]];
-  let k = 0;
-  // one group roughly every 125 m (the hand-placed Cyber City lap has the
-  // same density), on straights or gentle bends only
-  for (let s = 80; s < track.length - 60; s += 10) {
-    let gentle = true;
-    for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
-    if (!gentle) continue;
-    for (const d of pattern[k % pattern.length]) spots.push([s, d]);
-    k++;
-    s += 115;
-  }
-  return spots;
-}
 
 function labelTexture() {
   const c = makeCanvas(256, 128);
@@ -73,12 +52,23 @@ export class NitroPickups {
       side: THREE.DoubleSide,
       forceSinglePass: true, // additive: back/front order can't matter (see Rain.js)
     });
+    // (a beam going by close to the lens fades out: it was a hard-edged cyan wall across the picture)
+    beamMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLens;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvLens = mvPosition.xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLens;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= smoothstep(4.0, 14.0, length(vLens));');
+    };
+    beamMat.customProgramCacheKey = () => 'canBeam';
     const glowMat = new THREE.SpriteMaterial({ map: glowTexture, color: 0x46e8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 });
     const bodyGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.95, 20);
     const capGeo = new THREE.CylinderGeometry(0.12, 0.28, 0.22, 16);
     const valveGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.16, 8);
     const ringGeo = new THREE.RingGeometry(1.0, 1.25, 40);
     const beamGeo = new THREE.CylinderGeometry(0.6, 1.0, 5, 16, 1, true);
+    this.focusS = null;
     this.mats = { bodyMat, capMat, ringMat, beamMat, glowMat };
     this.geos = { bodyGeo, capGeo, valveGeo, ringGeo, beamGeo };
     this.setTrack(track);
@@ -127,6 +117,7 @@ export class NitroPickups {
   }
 
   reset() {
+    this.focusS = null;
     for (const it of this.items) {
       it.active = true;
       it.timer = 0;
@@ -143,10 +134,13 @@ export class NitroPickups {
    */
   hideNear(camera) {
     const r = this.hideRadius ?? 2.4; // wider while a cut scene's camera roams the road
+    const at = this.focusS; // (how far round the lap the driver is)
     for (const it of this.items) {
       const dx = camera.position.x - it.root.position.x;
       const dz = camera.position.z - it.root.position.z;
-      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE;
+      // only on the stretch being driven: from another leg of the lap, seen across the
+      // city or the expressway, one looks like a can on a road you can't get to
+      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE && (at === null || Math.abs(this.track.deltaS(at, it.s)) < DRAW_DISTANCE * 1.4);
       const near = dx * dx + dz * dz < r * r && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
       it.beam.visible = !near;
       it.spin.children[1].visible = !near; // glow sprite

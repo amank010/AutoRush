@@ -6,6 +6,7 @@ import { addSignQuad } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 import { geoFrame } from '../track/route.js';
 import { TrackGrid } from './streets.js';
+import { oneRoute, stopAtCrossing, untangle, straightStretch, STATION_LEN } from './metroLine.js';
 
 const C = (h) => new THREE.Color(h);
 export const METRO_H = 12.5; // deck top height
@@ -36,6 +37,7 @@ export function onRoadSurface(track, x, z, margin = 0.8) {
     const d = dx * -track.tz[i] + dz * track.tx[i];
     if (Math.abs(d) < CROSS.HW + CROSS.CURB + margin) return true;
     if (track.divided[i] && d > CROSS.oppStart - margin && d < CROSS.oppEnd + margin) return true;
+    if (track.medianCut?.[i] && d > 0 && d < CROSS.oppStart) return true; // (an opening in the median)
     if (track.elevated[i] && Math.abs(d) < CROSS.parapetOuter + margin) return true;
   }
   return false;
@@ -64,10 +66,12 @@ class Path {
     if (tan) tan.subVectors(this.p[hi], this.p[lo]).normalize();
     return out;
   }
-  nearestU(x, z) {
-    let best = 0;
+  /** Path position nearest (x, z), of those from lo to hi along it. */
+  nearestU(x, z, lo = 0, hi = this.length) {
+    let best = lo;
     let bd = Infinity;
     for (let i = 0; i < this.p.length; i++) {
+      if (this.cum[i] < lo || this.cum[i] > hi) continue;
       const d = (this.p[i].x - x) ** 2 + (this.p[i].z - z) ** 2;
       if (d < bd) {
         bd = d;
@@ -162,10 +166,11 @@ const STATION_KEYS = {
  * is moved out to the verge, so its piers never stand in a carriageway;
  * crossing over a road is fine. Its stations sit on the viaduct.
  */
-function freeLine(world, group, line, raw) {
+function freeLine(world, group, line, route) {
   const { track, mats } = world;
   const cb = new ChunkedBuilder(200);
   const grid = world.trackGrid || (world.trackGrid = new TrackGrid(track));
+  const raw = oneRoute(route);
   // dense polyline
   let P = [];
   for (let k = 1; k < raw.length; k++) {
@@ -220,6 +225,9 @@ function freeLine(world, group, line, raw) {
   });
   for (let pass = 0; pass < 3; pass++) P = smoothPass(pushOut(P));
   P = pushOut(P);
+  // (pushed out to a verge the line can double back on itself: no viaduct does that)
+  P = untangle(P);
+  for (let pass = 0; pass < 4; pass++) P = smoothPass(P);
   // only the part near the city
   const bb = track.layout.cityBounds;
   const inCity = ([x, z]) => x > bb.minX - 120 && x < bb.maxX + 120 && z > bb.minZ - 120 && z < bb.maxZ + 120;
@@ -235,19 +243,21 @@ function freeLine(world, group, line, raw) {
   if (cur.length > best.length) best = cur;
   if (best.length < 10) return;
   const curve = new THREE.CatmullRomCurve3(best.map(([x, z]) => new THREE.Vector3(x, METRO_H, z)), false, 'centripetal');
-  const pts = curve.getSpacedPoints(Math.ceil(curve.getLength() / 2));
+  const pts = stopAtCrossing(curve.getSpacedPoints(Math.ceil(curve.getLength() / 2)));
   const path = viaduct(world, cb, group, pts);
 
-  // stations on the viaduct
+  // stations on the viaduct (those nearest the race road first: they have first call on it)
   const stationUs = [];
-  for (const st of track.geo.stations) {
-    if (st.line !== line.key) continue;
-    const u = path.nearestU(st.x, st.z);
+  const away = (st) => {
+    const i = track._globalNearest(st.x, st.z);
+    return Math.hypot(track.x[i] - st.x, track.z[i] - st.z);
+  };
+  for (const st of track.geo.stations.filter((st) => st.line === line.key).sort((a, b) => away(a) - away(b))) {
+    // (where the loop closes the line passes a station twice: not at the very end)
+    const u = path.nearestU(st.x, st.z, 30, path.length - 60);
     const p = path.at(u, new THREE.Vector3());
-    if (Math.hypot(p.x - st.x, p.z - st.z) > 40 || u < 30 || u > path.length - 30) continue;
-    const key = STATION_KEYS[st.name];
-    viaductStation(world, cb, path, u, key);
-    stationUs.push(u);
+    if (Math.hypot(p.x - st.x, p.z - st.z) > 40) continue;
+    stationUs.push(viaductStation(world, cb, path, u, STATION_KEYS[st.name], st.name, st));
   }
   cb.build(group, {
     plain: mats.plain,
@@ -260,30 +270,286 @@ function freeLine(world, group, line, raw) {
   world.animated.push(trains);
 }
 
-/** A station box on the viaduct at path position u, with name boards at both ends. */
-function viaductStation(world, cb, path, u, key) {
-  const { occ, atlas } = world;
-  const p = path.at(u, new THREE.Vector3());
-  const tan = new THREE.Vector3();
-  path.at(u + 1, new THREE.Vector3(), tan);
+/**
+ * A station box on the viaduct near path position u0, with name boards at
+ * both ends. Returns the path position it ended up at (the trains stop there).
+ */
+/**
+ * A station's body, the way Delhi's are built, in layers from the ground up: a
+ * curved metal belly under the concourse; a band of coloured panels with a joint
+ * between each; the platform's wall behind deep horizontal louvres (dark behind
+ * them, so each slat throws its own line of shade); a coloured fascia; a roof that
+ * overhangs it all; glass at the ends. (x, z): its centre; W, L: its size.
+ */
+function stationBody(cb, x, z, ry, W, L, H, band, roofR, drop = 3.2, rapid = false) {
+  const c = Math.cos(ry);
+  const s = Math.sin(ry);
+  const at = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry);
+  const plain = cb.get(x, z, 'plain');
+  // the belly: a flat soffit curving up to the sides
+  const belly = new THREE.Shape();
+  const hw = W / 2 + 0.5;
+  const y0 = -drop; // (how far it hangs: over a road, not so far that it hides what's behind it)
+  const y1 = 0;
+  belly.moveTo(-hw, y1);
+  belly.quadraticCurveTo(-hw + 0.2, y0, -hw + 2.8, y0);
+  belly.lineTo(hw - 2.8, y0);
+  belly.quadraticCurveTo(hw - 0.2, y0, hw, y1);
+  belly.closePath();
+  const bellyGeo = new THREE.ExtrudeGeometry(belly, { depth: L, bevelEnabled: false, curveSegments: 6 }).translate(0, 0, -L / 2);
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(x, H - 2.2, z), q, new THREE.Vector3(1, 1, 1));
+  plain.addGeometry(bellyGeo, m, C('#d9dcde'));
+  // ribs across the belly: the joints between its sheets
+  for (let lz = -L / 2; lz <= L / 2 + 0.01; lz += L / Math.round(L / 3.2)) {
+    const [rx, rz] = at(0, lz);
+    plain.box(rx, H - 2.16 - drop, rz, W - 3.6, 0.05, 0.1, ry, C('#a9acaf'));
+  }
+  // the panel band
+  const panels = Math.round(L / 3.2);
+  const pw = L / panels;
+  for (const sd of [-1, 1]) {
+    for (let k = 0; k < panels; k++) {
+      const [px, pz] = at(sd * (W / 2 + 0.34), -L / 2 + pw * (k + 0.5));
+      plain.box(px, H - 1.5, pz, 0.14, 1.4, pw - 0.07, ry, band);
+    }
+    // dark behind the joints
+    const [bx, bz] = at(sd * (W / 2 + 0.22), 0);
+    plain.box(bx, H - 1.5, bz, 0.12, 1.4, L, ry, C('#20242c'));
+  }
+  // the platform's wall, dark, behind its louvres (the Rapid Metro's are solid, in
+  // terracotta, with a ribbon of windows along them)
+  plain.box(x, H + 1.9, z, W, 5.4, L, ry, rapid ? TERRACOTTA : C('#3a3e45'), { faces: '+x-x' });
+  for (const sd of [-1, 1]) {
+    if (rapid) {
+      const [gx, gz] = at(sd * 0.02, 0);
+      cb.get(gx, gz, 'glass').box(gx, H + 2.3, gz, W + 0.1, 2, L - 3, ry, C('#bcd6ea'), { faces: '+x-x', tile: [Math.round(L / 3.2), 1] });
+      continue;
+    }
+    for (let y = H - 0.55; y < H + 4.3; y += 0.32) {
+      const [lx, lz] = at(sd * (W / 2 + 0.16), 0);
+      plain.box(lx, y, lz, 0.34, 0.07, L, ry, C('#c8c3b9'));
+    }
+    // posts every few metres through them
+    for (let k = 0; k <= panels / 2; k++) {
+      const [px, pz] = at(sd * (W / 2 + 0.36), -L / 2 + pw * 2 * k);
+      plain.box(px, H + 1.9, pz, 0.14, 5, 0.24, ry, C('#7b7d80'));
+    }
+  }
+  // the fascia and the roof over it
+  plain.box(x, H + 4.75, z, W + 1.5, 0.6, L + 1.5, ry, rapid ? ARCH : C('#a8483a'), { faces: '+x-x+z-z-y' });
+  plain.box(x, H + 5.1, z, W + 1.7, 0.14, L + 1.7, ry, C('#d9d4ca'));
+  const squash = rapid ? 0.42 : 0.2;
+  barrelRoof(plain, x, H + 5.15, z, ry, roofR, L + 1.2, squash, C('#d7d3cb'), rapid ? [at(0, -L / 2), at(0, -L / 6), at(0, L / 6), at(0, L / 2)] : []);
+  // seams along the roof
+  if (!rapid) for (let k = -3; k <= 3; k++) {
+    const a = (k / 3.6) * (Math.PI / 2);
+    const [rx, rz] = at(Math.sin(a) * roofR * 1.003, 0);
+    plain.box(rx, H + 5.15 + Math.cos(a) * roofR * 0.2 + 0.02, rz, 0.1, 0.05, L + 1.2, ry, C('#b5b1a9'));
+  }
+  // glass at the ends, the concourse's slab under it
+  cb.get(x, z, 'glass').box(x, H + 1.9, z, W - 0.2, 5.4, L + 0.05, ry, C('#bcd6ea'), { faces: '+z-z', tile: FACADE_TILE.glass, uvOff: [0, 0.4] });
+  plain.box(x, H - 2.6, z, W, 0.8, L, ry, COL.station);
+}
+
+function viaductStation(world, cb, path, u0, key, name = '', real = null) {
+  const { occ, atlas, track } = world;
+  const spot = straightStretch(path, u0);
+  if (!spot) return u0;
+  const p = new THREE.Vector3(spot.x, METRO_H, spot.z);
+  const tan = new THREE.Vector3(spot.tx, 0, spot.tz);
   const ry = Math.atan2(tan.x, tan.z);
   const H = METRO_H;
-  cb.get(p.x, p.z, 'glass').box(p.x, H + 1.6, p.z, 13, 7.6, 46, ry, C('#bcd6ea'), { faces: '+x-x+z-z', tile: FACADE_TILE.glass, uvOff: [0, 0.4] });
-  cb.get(p.x, p.z, 'plain').box(p.x, H - 2.6, p.z, 13, 0.8, 46, ry, COL.station, { faceColors: { '-y': C('#f4efe6') } });
-  cb.get(p.x, p.z, 'plain').box(p.x, H + 5.6, p.z, 13.6, 0.5, 46.6, ry, COL.stationTrim);
-  const roof = new THREE.CylinderGeometry(7.4, 7.4, 48, 16, 1, false, Math.PI / 2, Math.PI);
-  const m = new THREE.Matrix4().compose(new THREE.Vector3(p.x, H + 5.85, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, ry, 0, 'YXZ')), new THREE.Vector3(1, 1, 0.22));
-  cb.get(p.x, p.z, 'plain').addGeometry(roof, m, C('#f2efe9'));
-  occ.markRect(p.x, p.z, 16, 50, ry, 2);
-  world.clear.markRect(p.x, p.z, 15, 48, ry, H - 3.1, H + 8.2);
-  if (!key) return;
-  const item = atlas.get(key);
-  if (!item) return;
-  for (const f of [-1, 1]) {
-    const bx = p.x + tan.x * f * 23.4;
-    const bz = p.z + tan.z * f * 23.4;
-    addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, H + 3.2, bz, 12, 12 / item.aspect, ry + (f > 0 ? 0 : Math.PI));
+  (world.stationBoxes ||= []).push({ name, x: p.x, z: p.z, ry, u: spot.u, wander: spot.wander, path });
+  const item = key && atlas.get(key);
+  // a real station by the race road stands over it; one name to a track (Sikanderpur's
+  // two lines meet at one station, and the Yellow Line's already has it over the road)
+  const named = !item || world.stationNames.some((n) => n.key === key);
+  const hall = !named && real ? hallPlace(world, real) : null;
+  // (the platform right over the road's station: it mustn't hang down in front of the name)
+  const overhead = !!hall && Math.hypot(hall.x - p.x, hall.z - p.z) < HALL_OVERHEAD;
+  const drop = overhead ? 1 : 3.2;
+  stationBody(cb, p.x, p.z, ry, 13, 46, H, TERRACOTTA, 7.6, drop, true);
+  // round columns in pairs under it, wherever the ground is free
+  const colGeo = new THREE.CylinderGeometry(0.72, 0.8, 1, 18);
+  const c = Math.cos(ry);
+  const s = Math.sin(ry);
+  for (let lz = -19; lz <= 19; lz += 12.6) {
+    for (const lx of [-4.6, 4.6]) {
+      const x = p.x + lx * c + lz * s;
+      const z = p.z - lx * s + lz * c;
+      if (onRoadSurface(track, x, z, 0.9) || world.noPier?.(x, z)) continue;
+      const colH = H - 2.1 - drop;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, colH / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, colH, 1));
+      cb.get(x, z, 'plain').addGeometry(colGeo, m, TERRACOTTA);
+      // (a collar at its foot and head)
+      cb.get(x, z, 'plain').addGeometry(colGeo, new THREE.Matrix4().compose(new THREE.Vector3(x, 0.35, z), new THREE.Quaternion(), new THREE.Vector3(1.22, 0.7, 1.22)), C('#8f8a82'));
+      world.clear.markRect(x, z, 2.2, 2.2, ry, -1, colH);
+      occ.markCircle(x, z, 2.2, 2);
+    }
   }
+  occ.markRect(p.x, p.z, 16, 50, ry, 2);
+  world.clear.markRect(p.x, p.z, 16, 48, ry, H - 2.6 - drop, H + 8.2);
+  if (hall) {
+    stationHall(world, cb, hall, item, overhead ? null : p);
+    world.stationNames.push({ key, x: hall.x, z: hall.z, overRoad: true });
+  } else if (item && !named) {
+    // off the race road: its name along both its long sides, for anyone who can see it from there
+    world.stationNames.push({ key, x: p.x, z: p.z });
+    const off = 13 / 2 + 0.2;
+    for (const sd of [-1, 1]) {
+      const bx = p.x + sd * off * c;
+      const bz = p.z - sd * off * s;
+      addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, H + 0.6, bz, 16, 16 / item.aspect, ry + (sd * Math.PI) / 2);
+    }
+  }
+  return spot.u;
+}
+
+const HALL_REACH = 80; // m from the race road (the map's own position): a station this near stands over it
+const HALL_OVERHEAD = 36; // m: with its platform this near, that is what stands over the road
+const HALL_LEN = 30; // m along the road: long enough to go in under, with rows of columns either side
+const HALL_GAP = 45; // m from any other gantry or station over the road
+const HALL_SLIDE = 66; // m along the road from its real place, at most: further, and it's no longer that station
+const TERRACOTTA = C('#c5683f');
+const ARCH = C('#e8743a');
+
+/** A barrel roof, its axis along z (turned ry), with arches round it at those (x, z) points along it. */
+function barrelRoof(g, x, y, z, ry, R, len, squash, col, arches) {
+  const roof = new THREE.CylinderGeometry(R, R, len, 20, 1, false, Math.PI / 2, Math.PI);
+  g.addGeometry(roof, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, ry, 0, 'YXZ')), new THREE.Vector3(1, 1, squash)), col);
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry);
+  for (const [ax, az] of arches) {
+    const arch = new THREE.TorusGeometry(R + 0.12, 0.3, 6, 22, Math.PI);
+    g.addGeometry(arch, new THREE.Matrix4().compose(new THREE.Vector3(ax, y, az), turn, new THREE.Vector3(1, squash, 1)), ARCH);
+  }
+}
+
+/**
+ * Where on the race road a real station stands over it: as near its point on
+ * the map as the road allows: on the ground, as straight as can be had coming up
+ * to it, no side street or gap in the median under its columns, and clear of
+ * gantries and of the start. Null if the station is off this road. From the
+ * layout alone: every browser in a race builds the same.
+ */
+function hallPlace(world, real) {
+  const { track, clear } = world;
+  const i0 = track._globalNearest(real.x, real.z);
+  if (Math.hypot(track.x[i0] - real.x, track.z[i0] - real.z) > HALL_REACH) return null;
+  const s0 = i0 * track.ds;
+  const taken = [1.5, ...(track.layout.decor?.gantries || []).map((g) => track.cpS[g.cp] + g.off), ...(track.layout.stations || []).map((st) => track.cpS[st.at[0]] + st.at[1]), ...world.stationNames.filter((n) => n.overRoad).map((n) => track._globalNearest(n.x, n.z) * track.ds)];
+  const fr = {};
+  const fits = (s, run, maxCurve) => {
+    if (taken.some((t) => Math.abs(track.deltaS(s, t)) < HALL_GAP)) return false;
+    for (let a = -HALL_LEN / 2 - 3; a <= HALL_LEN / 2 + 3; a += 3) {
+      const k = track.indexAt(s + a);
+      if (track.elevated[k] || track.sunk?.[k] || Math.abs(track.y[k]) > 0.3) return false;
+      if (track.mouth?.[k] || track.medianClear?.[k] || track.medianCut?.[k]) return false;
+      if (Math.abs(track.curv[k]) > 1 / 90) return false;
+    }
+    for (let a = 0; a <= run; a += 6) if (Math.abs(track.curv[track.indexAt(s - a)]) > maxCurve) return false;
+    track.frameAt(s, fr);
+    // no shortcut's lane under a leg, nothing else built up there
+    for (const sc of track.shortcuts || []) {
+      const r = sc.halfWidth + 6;
+      for (let k = 0; k < sc.N; k += 2) if ((sc.x[k] - fr.x) ** 2 + (sc.z[k] - fr.z) ** 2 < (CROSS.walkEnd + r) ** 2) return false;
+    }
+    for (const d of [-CROSS.walkEnd, 0, CROSS.walkEnd]) if (clear.blocked(fr.x + fr.rx * d, fr.z + fr.rz * d, 0, 6.2, 0.5)) return false;
+    return true;
+  };
+  for (const [run, maxCurve] of [[90, 1 / 220], [90, 1 / 110], [55, 1 / 110], [30, 1 / 80]]) {
+    for (let a = 0; a <= HALL_SLIDE; a += 6) {
+      // (coming up to the station rather than past it)
+      for (const t of a ? [s0 - a, s0 + a] : [s0]) {
+        if (fits(t, run, maxCurve)) {
+          track.frameAt(t, fr);
+          return { s: t, x: fr.x, z: fr.z };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The race road goes in under the station: a long deck on rows of columns over
+ * it, the name on a blue band across each end, the beams and lights overhead,
+ * stairs up from the footpaths. With the platform off to one side, the station's
+ * own hall stands on the deck (terracotta, a ribbon of windows, a barrel roof on
+ * arches) and a covered bridge runs across to the platform.
+ */
+function stationHall(world, cb, hall, item, platform) {
+  const { track, occ, clear } = world;
+  const fr = track.frameAt(hall.s, {});
+  const ry = fr.heading;
+  const W = (d, along = 0) => [fr.x + fr.rx * d + fr.tx * along, fr.z + fr.rz * d + fr.tz * along];
+  const divided = track.divided[track.indexAt(hall.s)];
+  const d0 = -CROSS.walkEnd - 1;
+  const d1 = divided ? CROSS.farWalkEnd + 1 : CROSS.walkEnd + 1;
+  const width = d1 - d0;
+  const mid = (d0 + d1) / 2;
+  const L = HALL_LEN;
+  const [x, z] = W(mid);
+  const deck = cb.get(x, z, 'plain');
+  deck.box(x, 8.4, z, width, 4.2, L, ry, TERRACOTTA, { faceColors: { '-y': C('#f4e9dc') } });
+  deck.box(x, 10.6, z, width + 0.6, 0.4, L + 0.6, ry, ARCH);
+  // overhead: beams across the road, strip lights between them
+  for (let al = -L / 2 + 1.5; al <= L / 2 - 1.5; al += 3) {
+    const [bx, bz] = W(mid, al);
+    cb.get(bx, bz, 'plain').box(bx, 6.12, bz, width - 0.6, 0.36, 0.5, ry, C('#d9703f'));
+  }
+  for (let al = -L / 2 + 3; al <= L / 2 - 3; al += 6) {
+    const [lx, lz] = W(mid, al);
+    cb.get(lx, lz, 'emissive').box(lx, 6.27, lz, width - 3, 0.06, 0.35, ry, C('#fff1d6').multiplyScalar(1.2), { faces: '-y' });
+  }
+  // the band across each end, and the name on it, over the lanes
+  for (const f of [-1, 1]) {
+    const [bx, bz] = W(mid, f * (L / 2 + 0.06));
+    cb.get(bx, bz, 'plain').box(bx, 8.1, bz, width, 3.5, 0.14, ry, C('#1c3f92'));
+    const [qx, qz] = W(0, f * (L / 2 + 0.3));
+    addSignQuad(cb.get(qx, qz, 'signBoard'), item, qx, 8.1, qz, 17, 17 / item.aspect, ry + (f < 0 ? Math.PI : 0));
+  }
+  // rows of columns down both sides of the road and its median
+  for (const d of divided ? [d0 + 1.2, CROSS.medianCentre, d1 - 1.2] : [d0 + 1.2, d1 - 1.2]) {
+    for (let al = -L / 2 + 3; al <= L / 2 - 3; al += 8) {
+      const [cx, cz] = W(d, al);
+      cb.get(cx, cz, 'plain').box(cx, 3.15, cz, 1.2, 6.3, 1.2, ry, TERRACOTTA);
+      cb.get(cx, cz, 'plain').box(cx, 0.35, cz, 1.5, 0.7, 1.5, ry, C('#8f8a82'));
+      clear.markRect(cx, cz, 1.9, 1.9, ry, -1, 6.3);
+    }
+  }
+  occ.markRect(x, z, width + 4, L + 4, ry, 2);
+  clear.markRect(x, z, width + 1, L + 1, ry, 6.0, platform ? 20.5 : 10.9);
+  for (const d of [d0 + 2.7, d1 - 2.7]) buildStairs(cb, occ, fr, d, -L / 2, ARCH, clear);
+  if (!platform) return;
+  // ---- the hall on the deck, over the lanes
+  const UW = 26;
+  const UL = L - 8;
+  const [ux, uz] = W(0);
+  const up = cb.get(ux, uz, 'plain');
+  up.box(ux, 12.7, uz, UW, 4.2, UL, ry, TERRACOTTA);
+  cb.get(ux, uz, 'glass').box(ux, 12.6, uz, UW - 3, 2, UL + 0.1, ry, C('#bcd6ea'), { faces: '+z-z', tile: [Math.round(UW / 3.2), 1] });
+  cb.get(ux, uz, 'glass').box(ux, 12.6, uz, UW + 0.1, 2, UL - 3, ry, C('#bcd6ea'), { faces: '+x-x', tile: [Math.round(UL / 3.2), 1] });
+  up.box(ux, 15, uz, UW + 0.8, 0.45, UL + 0.8, ry, ARCH);
+  barrelRoof(up, ux, 15.2, uz, ry, UW / 2, UL + 0.6, 0.36, C('#efe6d6'), [W(0, -UL / 2 - 0.3), W(0, 0), W(0, UL / 2 + 0.3)]);
+  // ---- the covered bridge across to the platform
+  const off = (platform.x - fr.x) * fr.rx + (platform.z - fr.z) * fr.rz;
+  const [ax, az] = W(off > 0 ? d1 : d0);
+  const len = Math.hypot(platform.x - ax, platform.z - az);
+  const rb = Math.atan2(platform.x - ax, platform.z - az);
+  const cx = (platform.x + ax) / 2;
+  const cz = (platform.z + az) / 2;
+  cb.get(cx, cz, 'plain').box(cx, 8.6, cz, 4, 3, len, rb, TERRACOTTA);
+  cb.get(cx, cz, 'plain').box(cx, 10.2, cz, 4.6, 0.25, len, rb, ARCH);
+  cb.get(cx, cz, 'glass').box(cx, 8.8, cz, 4.1, 1.4, len - 1, rb, C('#bcd6ea'), { faces: '+x-x', tile: [Math.max(1, Math.round(len / 3.2)), 1] });
+  for (let t = 9; t < len - 6; t += 12) {
+    const kx = ax + Math.sin(rb) * t;
+    const kz = az + Math.cos(rb) * t;
+    cb.get(kx, kz, 'plain').box(kx, 3.55, kz, 1, 7.1, 1, rb, TERRACOTTA);
+    clear.markRect(kx, kz, 1.6, 1.6, rb, -1, 7.1);
+  }
+  occ.markRect(cx, cz, 6.5, len, rb, 2);
+  clear.markRect(cx, cz, 5, len, rb, 7, 10.5);
 }
 
 /**
@@ -360,7 +626,7 @@ function viaduct(world, cb, group, pts) {
     if (bad()) {
       // try shifting a little along the path
       let placed = false;
-      for (const du of [-5, 5, -9, 9]) {
+      for (const du of [-5, 5, -9, 9, -13, 13, -17, 17]) {
         path.at(u + du, P, tan);
         if (!bad()) {
           placed = true;
@@ -423,26 +689,18 @@ function buildStation(world, cb, s, st) {
   // platform level: glass box around the viaduct
   {
     const [x, , z] = W(off, 0);
-    cb.get(x, z, 'glass').box(x, H + 1.6, z, 19, 7.6, 64, ry, C('#bcd6ea'), { faces: '+x-x+z-z', tile: FACADE_TILE.glass, uvOff: [0, 0.4] });
-    cb.get(x, z, 'plain').box(x, H - 2.6, z, 19, 0.8, 64, ry, COL.station, { faceColors: { '-y': C('#f4efe6') } });
+    // (its belly stays above the concourse's name board, in line behind it from the road)
+    const drop = 1;
+    stationBody(cb, x, z, ry, 19, 64, H, trim, 10.8, drop);
     // recessed light panels on the soffit
     for (let al = -28; al <= 28; al += 7) {
       for (const dl of [-5, 0, 5]) {
         const [lx, , lz] = W(off + dl, al);
-        cb.get(lx, lz, 'emissive').box(lx, H - 3.02, lz, 1.6, 0.06, 1.6, ry, C('#fff4dc').multiplyScalar(1.4), { faces: '-y' });
+        cb.get(lx, lz, 'emissive').box(lx, H - 2.23 - drop, lz, 1.6, 0.06, 1.6, ry, C('#fff4dc').multiplyScalar(1.4), { faces: '-y' });
       }
     }
-    cb.get(x, z, 'plain').box(x, H + 5.6, z, 19.6, 0.5, 64.6, ry, trim);
-    // curved roof: half cylinder squashed
-    const roof = new THREE.CylinderGeometry(10.5, 10.5, 66, 20, 1, false, Math.PI / 2, Math.PI);
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(x, H + 5.85, z),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, ry, 0, 'YXZ')),
-      new THREE.Vector3(1, 1, 0.22)
-    );
-    cb.get(x, z, 'plain').addGeometry(roof, m, C('#f2efe9'));
     occ.markRect(x, z, 22, 68, ry, 2);
-    world.clear.markRect(x, z, 21, 66, ry, H - 3.1, H + 8.2);
+    world.clear.markRect(x, z, 22, 66, ry, H - 2.6 - drop, H + 8.2);
   }
   // concourse spanning the whole road
   const d0 = -CROSS.walkEnd - 1;
@@ -457,8 +715,17 @@ function buildStation(world, cb, s, st) {
       const [lx, , lz] = W((d0 + d1) / 2, al);
       cb.get(lx, lz, 'emissive').box(lx, 6.25, lz, width - 3, 0.1, 0.35, ry, C('#fff1d6').multiplyScalar(1.2), { faces: '-y' });
     }
-    // lit window band on the faces the racers see
+    // lit window band on the faces the racers see, panels under it, with their joints
     cb.get(x, z, 'emissive').box(x, 10.0, z, width - 1, 0.8, 20.15, ry, C('#ffe2a8').multiplyScalar(1.2), { faces: '+z-z' });
+    const panels = Math.round(width / 3.2);
+    for (const f of [-1, 1]) {
+      for (let k = 0; k < panels; k++) {
+        const [px, , pz] = W(d0 + ((k + 0.5) * width) / panels, f * 10.14);
+        cb.get(px, pz, 'plain').box(px, 8.1, pz, width / panels - 0.07, 2.4, 0.14, ry, trim);
+      }
+      const [bx, , bz] = W((d0 + d1) / 2, f * 10.05);
+      cb.get(bx, bz, 'plain').box(bx, 8.1, bz, width, 2.4, 0.1, ry, C('#20242c'));
+    }
     occ.markRect(x, z, width + 4, 24, ry, 2);
     world.clear.markRect(x, z, width + 1, 21, ry, 6.2, 10.9);
   }
@@ -466,8 +733,10 @@ function buildStation(world, cb, s, st) {
   for (const d of [d0 + 1.2, off, d1 - 1.2]) {
     for (const al of [-8.5, 8.5]) {
       const [x, , z] = W(d, al);
-      cb.get(x, z, 'plain').box(x, 3.15, z, 1.1, 6.3, 1.1, ry, COL.column);
-      world.clear.markRect(x, z, 1.5, 1.5, ry, -1, 6.3);
+      const colGeo = new THREE.CylinderGeometry(0.62, 0.68, 6.3, 18);
+      cb.get(x, z, 'plain').addGeometry(colGeo, new THREE.Matrix4().makeTranslation(x, 3.15, z), COL.column);
+      cb.get(x, z, 'plain').addGeometry(new THREE.CylinderGeometry(0.82, 0.82, 0.6, 18), new THREE.Matrix4().makeTranslation(x, 0.3, z), C('#8f8a82'));
+      world.clear.markRect(x, z, 1.8, 1.8, ry, -1, 6.3);
     }
   }
   // staircases up from both footpaths to the concourse
@@ -475,20 +744,18 @@ function buildStation(world, cb, s, st) {
   // name boards facing both directions
   const keyByName = { 'CYBER CITY': 'st_rapid_cyber', SIKANDERPUR: 'st_sikanderpur', 'M.G. ROAD': 'st_mgroad' };
   const item = atlas.get(keyByName[st.name]);
-  const bw = 16;
+  world.stationNames.push({ key: keyByName[st.name], x: fr.x, z: fr.z, overRoad: true });
+  // (the name is the point of a station: these stand proud of the panels, over the
+  // lanes, wide enough to read from afar but short of the stairs' canopies)
+  const bw = 17;
   const bh = bw / item.aspect;
   {
-    const [x, , z] = W(0.5, -10.15);
-    addSignQuad(cb.get(x, z, 'signBoard'), item, x, 7.95, z, bw, bh, ry + Math.PI);
+    const [x, , z] = W(0, -10.3);
+    addSignQuad(cb.get(x, z, 'signBoard'), item, x, 8.1, z, bw, bh, ry + Math.PI);
   }
   {
-    const [x, , z] = W(CROSS.oppStart + 7, 10.15);
-    addSignQuad(cb.get(x, z, 'signBoard'), item, x, 7.95, z, bw, bh, ry);
-  }
-  // board on the platform level too (visible from far away)
-  {
-    const [x, , z] = W(off, -32.2);
-    addSignQuad(cb.get(x, z, 'signBoard'), item, x, H + 3.2, z, 17, 17 / item.aspect, ry + Math.PI);
+    const [x, , z] = W(CROSS.oppStart + 7, 10.3);
+    addSignQuad(cb.get(x, z, 'signBoard'), item, x, 8.1, z, bw, bh, ry);
   }
 }
 

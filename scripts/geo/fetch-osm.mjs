@@ -25,11 +25,13 @@ const LAYERS = {
   rail: '(way["railway"~"^(subway|light_rail|monorail|rail)$"];node["railway"="station"];);',
   green: '(way["leisure"~"^(park|golf_course|garden|stadium)$"];way["landuse"~"^(grass|recreation_ground|forest|meadow)$"];way["natural"~"^(water|wood|scrub)$"];);',
   pois: '(nwr["shop"="mall"];nwr["amenity"="hospital"]["name"];nwr["tourism"="hotel"]["name"];nwr["amenity"="place_of_worship"]["name"];);',
+  // the real traffic lights: at junctions, and the ones that stop the road for a pedestrian crossing
+  signals: '(node["highway"="traffic_signals"];node["crossing"="traffic_signals"];);',
   // named monuments and big buildings, for placing landmarks (only fetched where an area asks for it)
   sights: '(nwr["historic"]["name"];nwr["tourism"~"^(attraction|museum|artwork)$"]["name"];way["building"]["name"];nwr["government"]["name"];nwr["office"="government"]["name"];);',
 };
 const AREA_LAYERS = { delhi: [...Object.keys(LAYERS)] };
-const OUT = { pois: 'out center tags;', sights: 'out geom tags;' };
+const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;' };
 
 async function fetchLayer(area, layer) {
   const bbox = AREAS[area].join(',');

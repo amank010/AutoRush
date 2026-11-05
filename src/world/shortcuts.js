@@ -47,6 +47,9 @@ export function buildShortcuts(world) {
     const n = world.trackGrid.nearest(x, z, near);
     return !!n && Math.abs(n.d) < CROSS.walkEnd + r;
   };
+  // on the race road's carriageway or its kerb (nothing of a lane's may stand there: where a
+  // lane leaves at a shallow angle, the footpath on that side would run out across the lanes)
+  const onCarriage = (x, z) => onRoad(x, z, -CROSS.WALK + 0.45);
 
   for (const sc of track.shortcuts) {
     const hw = sc.halfWidth;
@@ -55,20 +58,27 @@ export function buildShortcuts(world) {
     const R = (k) => [-sc.tz[k], sc.tx[k]];
     const P = (k, d) => [sc.x[k] - sc.tz[k] * d, sc.z[k] + sc.tx[k] * d];
     const off = (k) => onRoad(sc.x[k], sc.z[k], -CROSS.WALK); // (this bit of the lane is the race road's own)
-    // a strip of the lane's cross-section between d0 < d1, at height y
-    const strip = (key, k, d0, d1, y, col, uv = null) => {
+    // how far out from the lane's centre, up to dMax, its side stays off the race road at sample k
+    const reach = (k, side, dMax) => {
+      for (let d = hw; d < dMax; d += 0.25) {
+        if (onCarriage(...P(k, side * d))) return Math.max(hw, d - 0.25);
+      }
+      return dMax;
+    };
+    // a strip of the lane's cross-section between d0 < d1, at height y (d0n, d1n: at sample k + 1, if different)
+    const strip = (key, k, d0, d1, y, col, uv = null, d0n = d0, d1n = d1) => {
       const [ax, az] = P(k, d0);
       const [bx, bz] = P(k, d1);
-      const [cx, cz] = P(k + 1, d1);
-      const [dx, dz] = P(k + 1, d0);
+      const [cx, cz] = P(k + 1, d1n);
+      const [dx, dz] = P(k + 1, d0n);
       const sc2 = key === 'paver' ? 2 : key === 'grass' ? 4 : 0; // (world-planar: pavers 2 m, grass 4 m)
       const UV = uv || (sc2 ? [ax / sc2, az / sc2, bx / sc2, bz / sc2, cx / sc2, cz / sc2, dx / sc2, dz / sc2] : [0, 0, 1, 0, 1, 1, 0, 1]);
       cb.get(ax, az, key).quad([ax, y, az], [bx, y, bz], [cx, y, cz], [dx, y, dz], UV, col);
     };
     // a vertical face along the lane at d, from y0 to y1 (facing +d if out)
-    const face = (key, k, d, y0, y1, out, col) => {
+    const face = (key, k, d, y0, y1, out, col, dn = d) => {
       const [ax, az] = P(k, d);
-      const [bx, bz] = P(k + 1, d);
+      const [bx, bz] = P(k + 1, dn);
       const q = out ? [[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]] : [[bx, y0, bz], [ax, y0, az], [ax, y1, az], [bx, y1, bz]];
       cb.get(ax, az, key).quad(q[0], q[1], q[2], q[3], [0, 0, 1, 0, 1, 1, 0, 1], col);
     };
@@ -80,20 +90,33 @@ export function buildShortcuts(world) {
       const v1 = ((k + 1) * sc.ds) / 12;
       strip('street', k, -hw, hw, 0.03, WHITE, [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1]);
       for (const side of [-1, 1]) {
-        const s = side < 0 ? (a, b) => [-b, -a] : (a, b) => [a, b];
+        // a band of this side from a to b out from the centre, cut back where it would reach the race road
+        const dMax = gali ? hw + FRONT + 0.2 : hw + WALK;
+        const r0 = reach(k, side, dMax);
+        const r1 = reach(k + 1, side, dMax);
+        const band = (key, a, b, y, col, uv = null) => {
+          const a0 = Math.min(a, r0);
+          const b0 = Math.min(b, r0);
+          const a1 = Math.min(a, r1);
+          const b1 = Math.min(b, r1);
+          if (b0 - a0 <= 0 && b1 - a1 <= 0) return;
+          if (side < 0) strip(key, k, -b0, -a0, y, col, uv, -b1, -a1);
+          else strip(key, k, a0, b0, y, col, uv, a1, b1);
+        };
         if (gali) {
-          strip('plain', k, ...s(hw, hw + 0.55), 0.05, DRAIN); // open drain
-          strip('paver', k, ...s(hw + 0.55, hw + FRONT + 0.2), 0.14, WHITE); // paving up to the shops
-          face('plain', k, side * (hw + 0.55), 0.03, 0.14, side < 0, KERB);
+          band('plain', hw, hw + 0.55, 0.05, DRAIN); // open drain
+          band('paver', hw + 0.55, hw + FRONT + 0.2, 0.14, WHITE); // paving up to the shops
+          if (r0 >= hw + 0.55 && r1 >= hw + 0.55) face('plain', k, side * (hw + 0.55), 0.03, 0.14, side < 0, KERB);
         } else {
           const cv0 = (k * sc.ds) / 2;
           const cv1 = ((k + 1) * sc.ds) / 2;
-          face('curb', k, side * hw, 0.03, 0.22, side < 0, WHITE);
-          strip('curb', k, ...s(hw, hw + 0.3), 0.22, WHITE, [0, cv0, 1, cv0, 1, cv1, 0, cv1]);
-          strip('paver', k, ...s(hw + 0.3, hw + WALK), 0.22, WHITE);
-          face('plain', k, side * (hw + WALK), -0.1, 0.22, side > 0, KERB);
+          if (r0 > hw || r1 > hw) face('curb', k, side * hw, 0.03, 0.22, side < 0, WHITE);
+          band('curb', hw, hw + 0.3, 0.22, WHITE, [0, cv0, 1, cv0, 1, cv1, 0, cv1]);
+          band('paver', hw + 0.3, hw + WALK, 0.22, WHITE);
+          // (its outer edge: where it's cut back, along the race road)
+          if (r0 > hw || r1 > hw) face('plain', k, side * r0, -0.1, 0.22, side > 0, KERB, side * r1);
           // the lawn either side
-          strip('grass', k, ...s(hw + WALK, hw + WALK + LAWN), -0.05, WHITE, null);
+          if (r0 >= dMax && r1 >= dMax) strip('grass', k, ...(side < 0 ? [-(hw + WALK + LAWN), -(hw + WALK)] : [hw + WALK, hw + WALK + LAWN]), -0.05, WHITE, null);
         }
       }
     }
@@ -141,6 +164,7 @@ export function buildShortcuts(world) {
       if (off(k)) continue;
       const side = n % 2 ? 1 : -1;
       const ry = Math.atan2(sc.tx[k], sc.tz[k]);
+      if (onCarriage(...P(k, side * (hw + 1)))) continue;
       if (gali) {
         const [px, pz] = P(k, side * (hw + 0.85));
         cb.get(px, pz, 'plain').box(px, 4, pz, 0.24, 8, 0.24, ry, POLE);
@@ -178,6 +202,7 @@ export function buildShortcuts(world) {
         for (const side of [-1, 1]) {
           const [ax, az] = P(k, side * (hw + WALK - 0.15));
           const [bx, bz] = P(k + 2, side * (hw + WALK - 0.15));
+          if (onCarriage(ax, az) || onCarriage(bx, bz)) continue;
           const mx = (ax + bx) / 2;
           const mz = (az + bz) / 2;
           const len = Math.hypot(bx - ax, bz - az);
@@ -191,7 +216,8 @@ export function buildShortcuts(world) {
         if (off(k)) continue;
         for (const side of [-1, 1]) {
           const [tx, tz] = P(k + (side > 0 ? 6 : 0), side * (hw + WALK + 3.5));
-          world.treeRequests.push({ x: tx, z: tz, type: rnd() < 0.5 ? 'round' : 'ashoka' });
+          const type = rnd() < 0.5 ? 'round' : 'ashoka';
+          if (!onRoad(tx, tz, 0.5)) world.treeRequests.push({ x: tx, z: tz, type });
         }
       }
       // the lawns: nothing built on them, the lane's verges clear

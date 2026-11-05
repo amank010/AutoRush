@@ -45,13 +45,17 @@ test('keyboard buttons and settings focus work without accidentally starting a r
   await page.getByRole('button', { name: 'Music quieter' }).click();
   await page.getByRole('tab', { name: 'Controller', exact: true }).click();
   await page.locator('#rumbleSeg [data-v="0"]').click();
+  // the view behind the auto: Normal by default, High picked here
+  await expect(page.locator('#camSeg [data-v="1"]')).toHaveAttribute('aria-checked', 'true');
+  await page.locator('#camSeg [data-v="2"]').click();
+  await expect(page.locator('#camSeg [data-v="2"]')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Escape');
   await expect(page.locator('#settings')).toBeHidden();
   await expect(page.locator('#settingsBtn')).toBeFocused();
   await page.reload();
   await page.waitForFunction(() => window.__game?.booted);
   await checkpointRendering(page);
-  expect(await page.evaluate(() => [window.__game.settings.musicVol, window.__game.settings.rumble])).toEqual([7, 0]);
+  expect(await page.evaluate(() => [window.__game.settings.musicVol, window.__game.settings.rumble, window.__game.settings.camera, window.__game.chase.mode])).toEqual([7, 0, 2, 2]);
 });
 
 test('city and auto purchases, upgrades and saved ownership work through the UI', async ({ page }, info) => {
@@ -111,9 +115,10 @@ test('race restart, camera, nitro, rescue, finish rewards and cup continuation',
   await page.locator('#setupDone').click();
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
+  // Normal (the default view) → High
   await page.keyboard.press('c');
   await page.keyboard.press('h');
-  expect(await page.evaluate(() => window.__game.chase.mode)).toBe(1);
+  expect(await page.evaluate(() => window.__game.chase.mode)).toBe(2);
   await page.evaluate(() => { window.__game.player.nitro = 0.5; });
   await page.keyboard.down('Space');
   await expect.poll(() => page.evaluate(() => window.__game.player.nitroActive)).toBe(true);

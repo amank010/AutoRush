@@ -292,10 +292,12 @@ function stationBoard(name, hindi, line) {
     ctx.fillText('M', h * 0.44, h * 0.43);
     ctx.fillStyle = theme.text;
     ctx.textAlign = 'left';
-    const s1 = fitFont(ctx, name, w * 0.52, h * 0.36, 800, SANS);
+    // (each in its own half of what's left: a long name in one must not run into the other)
+    const room = w - h * 0.85 - w * 0.06;
+    const s1 = fitFont(ctx, name, room * 0.58, h * 0.36, 800, SANS);
     ctx.font = `800 ${s1}px ${SANS}`;
     ctx.fillText(name, h * 0.85, h * 0.43);
-    const s2 = fitFont(ctx, hindi, w * 0.3, h * 0.34, 800, HINDI);
+    const s2 = fitFont(ctx, hindi, room * 0.38, h * 0.34, 800, HINDI);
     ctx.font = `800 ${s2}px ${HINDI}`;
     ctx.textAlign = 'right';
     ctx.fillText(hindi, w - h * 0.25, h * 0.47);
@@ -682,6 +684,9 @@ export function registerSigns(atlas, city = 'gurugram') {
   // a shortcut's way in, off the race road on the left or the right
   atlas.add('shortcut_l', 640, 220, boardText([{ text: '← SHORTCUT', scale: 0.78 }, { text: 'शॉर्टकट', scale: 0.62 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 12 }));
   atlas.add('shortcut_r', 640, 220, boardText([{ text: 'SHORTCUT →', scale: 0.78 }, { text: 'शॉर्टकट', scale: 0.62 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 12 }));
+  // street furniture (streetProps.js)
+  atlas.add('bus_stop', 512, 150, boardText(['BUS STOP', { text: 'बस स्टॉप', scale: 0.72 }], { bg: '#1d5fbf', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+  atlas.add('men_at_work', 512, 150, boardText(['MEN AT WORK', { text: 'काम चालू है', scale: 0.72 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
   atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
   atlas.add('chevron_y', 512, 128, chevronBoard('#ffd23f'));
   if (gurugram) registerGurugramStations(atlas);
@@ -689,6 +694,7 @@ export function registerSigns(atlas, city = 'gurugram') {
   // landmark places from the map: hospitals and hotels (generic, no brands)
   atlas.add('place_hospital', 768, 176, boardText(['HOSPITAL', { text: 'अस्पताल', scale: 0.7 }], { bg: '#ffffff', fg: '#c62828', border: '#c62828', radius: 8 }));
   atlas.add('place_hotel', 1024, 176, neonText('HOTEL', { color: '#ffd27a', weight: 900 }));
+  atlas.add('place_civic', 1024, 176, boardText(['सामुदायिक भवन', { text: 'COMMUNITY HALL', scale: 0.62 }], { bg: '#f7f3e4', fg: '#1b3f92', border: '#7d3323', radius: 6 }));
   atlas.add('temple_hanuman', 512, 144, boardText(['श्री हनुमान मंदिर'], { bg: '#e65100', fg: '#fff8e1', border: '#ffd54f' }));
   atlas.add('temple_shiv', 512, 144, boardText(['ॐ नमः शिवाय'], { bg: '#c62828', fg: '#fff8e1', border: '#ffd54f' }));
   if (gurugram) {
@@ -702,7 +708,7 @@ export function registerSigns(atlas, city = 'gurugram') {
     atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
     atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
   } else registerDelhiSigns(atlas);
-  registerBillboards(atlas);
+  registerBillboards(atlas, gurugram);
 }
 
 function registerGurugramStations(atlas) {
@@ -718,7 +724,7 @@ function registerGurugramStations(atlas) {
 }
 
 /** Billboards (fictional ads), every city. */
-function registerBillboards(atlas) {
+function registerBillboards(atlas, gurugram) {
   // Billboards (fictional ads)
   atlas.add('bb_chai', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
@@ -756,7 +762,7 @@ function registerBillboards(atlas) {
     ctx.font = `400 ${h * 0.22}px "Bangers", Impact, sans-serif`;
     ctx.fillText('from ₹4.99 Cr*', w * 0.06, h * 0.52);
     ctx.font = `600 ${h * 0.08}px ${SANS}`;
-    ctx.fillText('Golf Course Extension  •  Possession 2031', w * 0.06, h * 0.7);
+    ctx.fillText(`${gurugram ? 'Golf Course Extension' : 'Greater Kailash'}  •  Possession 2031`, w * 0.06, h * 0.7);
     ctx.fillStyle = '#9fb3d9';
     ctx.font = `500 ${h * 0.06}px ${SANS}`;
     ctx.fillText('*Terms, conditions & traffic apply', w * 0.06, h * 0.86);
@@ -800,7 +806,7 @@ function registerBillboards(atlas) {
     ctx.fillText('BOLLYWOOD NIGHTS', w / 2, h * 0.45);
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${h * 0.11}px ${SANS}`;
-    ctx.fillText('LIVE @ CYBER ADDA  •  EVERY FRIDAY', w / 2, h * 0.7);
+    ctx.fillText(`LIVE @ ${gurugram ? 'CYBER' : 'CP'} ADDA  •  EVERY FRIDAY`, w / 2, h * 0.7);
   }));
   atlas.add('bb_autorush', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -819,7 +825,7 @@ function registerBillboards(atlas) {
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText('GURUGRAM GRAND PRIX 2026', w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';
@@ -832,9 +838,9 @@ function registerBillboards(atlas) {
     ctx.fillStyle = '#1b1233';
     ctx.textAlign = 'center';
     ctx.font = `800 ${h * 0.26}px ${HINDI}`;
-    ctx.fillText('नमस्ते गुरुग्राम', w * 0.54, h * 0.48);
+    ctx.fillText(gurugram ? 'नमस्ते गुरुग्राम' : 'नमस्ते दिल्ली', w * 0.54, h * 0.48);
     ctx.font = `700 ${h * 0.1}px ${SANS}`;
-    ctx.fillText('The Millennium City welcomes you', w * 0.54, h * 0.74);
+    ctx.fillText(gurugram ? 'The Millennium City welcomes you' : 'The heart of India welcomes you', w * 0.54, h * 0.74);
   }));
 }
 

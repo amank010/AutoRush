@@ -39,6 +39,15 @@ export function ownSite() {
   }
 }
 
+/** A dev server on this machine or the local network, not embedded anywhere. */
+export function localSite() {
+  try {
+    return /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname) && window.top === window.self;
+  } catch {
+    return false;
+  }
+}
+
 let loading = null;
 
 /** Fetch adsbygoogle.js once, on first use. Resolves false if it never lands. */

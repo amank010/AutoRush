@@ -10,6 +10,7 @@ test('every track completes a full simulated race in the actual game scene', asy
     g.renderer.setAnimationLoop(null);
     g.profile.add(5000);
     g.profile.unlockCity('delhi');
+    g.params.set('police', 'off'); // (the autopilot running a red could get itself arrested: see police.spec.js)
   });
   const reports = [];
   const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort'];

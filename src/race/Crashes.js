@@ -77,7 +77,8 @@ export class Crashes {
     if (g.state !== 'race' || !p || p.crash || p.finished || p.remote) return;
     for (const h of hits) {
       const o = h.a === p ? h.b : h.b === p ? h.a : null;
-      if (!o || o.crash || o.absent || o.gone || o.finished || p.sc) continue; // (not in a lane: the wreck would tumble out of it)
+      // (not in a lane: the wreck would tumble out of it; a police unit spins out instead, see Police)
+      if (!o || o.crash || o.absent || o.gone || o.finished || o.police || p.sc) continue;
       if (this._rearEnd(p, o, h.imp)) {
         this.takedown(o, p, h.imp);
         return;
@@ -118,7 +119,34 @@ export class Crashes {
     const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine;
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);
-    if (striker === g.player) g.rewards?.takedown(); // a daily challenge may count it
+    if (striker === g.player) {
+      g.rewards?.takedown(); // a daily challenge may count it
+      g.police?.takedown(); // and the police come for you
+    }
+  }
+
+  /**
+   * An auto that ran nose first into something solid hard enough
+   * (Solids.collide sets v.slam) goes over, as a rammed one does. Online
+   * only our own auto can, and only when the server passes it on to the
+   * room (feature 'wreck'): with an older one it just bounces off.
+   */
+  slam(v) {
+    const g = this.game;
+    const speed = v.slam;
+    v.slam = 0;
+    if (v.crash || v.remote || v.absent || v.sc || v.finished || g.state !== 'race') return;
+    const n = v.slamN;
+    if (g.net) {
+      if (v !== g.player || !g.mp.supports('wreck')) return;
+      const init = CrashBody.slam(v, speed, n.x, n.y, mulberry32((Math.random() * 0x7fffffff) | 0));
+      this._start(v, init, { closing: speed, front: true });
+      g.mp.crash(g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(speed * 100) / 100]);
+    } else this._start(v, CrashBody.slam(v, speed, n.x, n.y, Math.random), { closing: speed, front: true });
+    if (v !== g.player) return;
+    // watch it go over from behind and above (as when a friend flips us)
+    this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
+    g.rewards?.scratch();
   }
 
   _pidOf(v) {
@@ -140,23 +168,25 @@ export class Crashes {
     const age = THREE.MathUtils.clamp((g.mp.serverNow() - at) / 1000, 0, 1.5);
     const closing = THREE.MathUtils.clamp(typeof d[14] === 'number' ? d[14] : 10, 0, 40);
     const by = net.byPid.get(byPid);
-    this._start(v, init, { striker: by, closing, age });
+    // (a racer wrecking their own auto: nobody hit it, its nose met something)
+    this._start(v, init, by === v ? { closing, age, front: true } : { striker: by, closing, age });
     if (v === g.player) {
       g.hud.toast(by?.name ? `FLIPPED BY ${by.name.toUpperCase()}!` : 'FLIPPED!');
       this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
     }
   }
 
-  _start(victim, init, { striker = null, closing = 10, age = 0, cine = false }) {
+  _start(victim, init, { striker = null, closing = 10, age = 0, cine = false, front = false }) {
     const g = this.game;
     const body = new CrashBody(victim, init);
     if (age > 0) body.advance(age, STEP);
     victim.startCrash(body);
     this.trail.delete(victim);
 
-    // where the bumpers met
+    // where the bumpers met (front: its nose met something solid)
     const h = victim.heading;
-    const at = this._v.set(victim.pos.x - Math.sin(h) * 1.3, victim.pos.y + 0.7, victim.pos.z - Math.cos(h) * 1.3).clone();
+    const e = front ? 1.3 : -1.3;
+    const at = this._v.set(victim.pos.x + Math.sin(h) * e, victim.pos.y + 0.7, victim.pos.z + Math.cos(h) * e).clone();
     const dir = striker ? new THREE.Vector3(Math.sin(striker.heading), 0, Math.cos(striker.heading)) : new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
     const vel = new THREE.Vector3(init.vel.x, 0, init.vel.z);
     const lv = victim.livery;
@@ -460,7 +490,7 @@ export class Crashes {
       look = c.fromLook.clone().lerp(onPlayer, smooth(c.phaseT / 0.3)).lerp(g.chase.look, e);
       fov = THREE.MathUtils.lerp(c.fromFov, g.chase.fov, e);
     }
-    // a portrait screen keeps a landscape screen's width of view (as the chase camera does)
+    // this screen's view, as the chase camera has it
     if (c.phase !== 'exit') fov = this._wide(fov);
     // smooth everything a touch (the wreck jolts on every landing)
     const k = c.phase === 'exit' ? 1 : 1 - Math.exp(-dt * 10);
@@ -482,10 +512,7 @@ export class Crashes {
   }
 
   _wide(fov) {
-    const aspect = this.game.width / this.game.height;
-    if (aspect >= 1.3) return fov;
-    const t = Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (1.3 / aspect);
-    return Math.min(88, THREE.MathUtils.radToDeg(2 * Math.atan(t)));
+    return Math.min(88, this.game.chase.screenFov(fov));
   }
 
   /**

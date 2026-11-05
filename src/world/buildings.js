@@ -4,6 +4,7 @@ import { FACADE_TILE, mulberry32 } from './textures.js';
 import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS, CP_SHOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 import { geoFrame } from '../track/route.js';
+import { propModels } from './propModels.js';
 
 const C = (h) => new THREE.Color(h);
 const GLASS_TINTS = ['#8fd3e8', '#8fb8f0', '#a8c4d8', '#9fe0c8', '#e6cfae', '#c8b8f0', '#9cc9ff'].map(C);
@@ -83,6 +84,192 @@ export function buildBuildings(world) {
     return 'brand_' + b.key;
   }
 
+  // ---------------------------------------------------------------- relief
+  let closeUp = false; // (on the road itself: the background blocks stay plain, they're only ever far off)
+  const RING = { faces: '+x-x+z-z+y-y' };
+  /**
+   * What makes a block read as built and not a textured box, in real geometry
+   * and at real depths, as on any real building: a base course it stands on, a
+   * string course standing out at each floor's slab, piers up the corners, a
+   * cornice under the parapet. y0..h: the part of the block to dress; floor: its
+   * storey height; slabAt: where in the storey the slab line falls.
+   */
+  function dress(x, z, ry, w, d, y0, h, { color, floor = 3.2, slabAt = 0.25, every = 1, plinth = 0.9, plinthColor = null, bandOut = 0.1, bandH = 0.22, piers = 1, pierOut = 0.22, cornice = 0.35 } = {}) {
+    if (!closeUp) return;
+    const b = cb.get(x, z, 'plain');
+    const c = color || C('#d8d0c4');
+    const dark = c.clone().multiplyScalar(0.82);
+    if (plinth) b.box(x, y0 + plinth / 2, z, w + 0.36, plinth, d + 0.36, ry, plinthColor || c.clone().multiplyScalar(0.62), RING);
+    for (let k = Math.ceil((y0 + plinth) / floor), n = 0; (k + 1) * floor < h - 1; k++, n++) {
+      if (n % every) continue;
+      b.box(x, k * floor + slabAt, z, w + bandOut * 2, bandH, d + bandOut * 2, ry, dark, RING);
+    }
+    if (cornice) b.box(x, h - 0.3, z, w + cornice * 2, 0.34, d + cornice * 2, ry, dark, RING);
+    if (piers) {
+      const my = (y0 + h) / 2;
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const [px, pz] = L2W(x, z, ry, sx * (w / 2 - 0.2 + pierOut), sz * (d / 2 - 0.2 + pierOut));
+        cb.get(px, pz, 'plain').box(px, my, pz, 0.9, h - y0, 0.9, ry, c.clone().multiplyScalar(0.92));
+      }
+    }
+  }
+
+  /**
+   * A tower's frame, off the glass as a real curtain wall's is: a slab edge at
+   * each floor, fins up the faces every other bay. (Real towers set the glass a
+   * metre or so behind these: that's the whole depth of their look.)
+   */
+  function towerFrame(x, z, ry, w, d, y0, h, color) {
+    if (!closeUp) return;
+    const b = cb.get(x, z, 'plain');
+    const STOREY = FACADE_TILE.glass[1] / 4;
+    for (let k = Math.ceil(y0 / STOREY); k * STOREY + 0.3 < h - 1; k++) b.box(x, k * STOREY + 0.3, z, w + 0.5, 0.42, d + 0.5, ry, color, RING);
+    const fin = color.clone().multiplyScalar(1.05);
+    const my = (y0 + h) / 2;
+    const BAY = (FACADE_TILE.glass[0] / 4) * 2;
+    for (const sz of [-1, 1]) {
+      for (let lx = -w / 2; lx <= w / 2 + 0.01; lx += BAY) {
+        const [fx, fz] = L2W(x, z, ry, lx, sz * (d / 2 + 0.28));
+        cb.get(fx, fz, 'plain').box(fx, my, fz, 0.2, h - y0, 0.56, ry, fin);
+      }
+    }
+    for (const sx of [-1, 1]) {
+      for (let lz = -d / 2; lz <= d / 2 + 0.01; lz += BAY) {
+        const [fx, fz] = L2W(x, z, ry, sx * (w / 2 + 0.28), lz);
+        cb.get(fx, fz, 'plain').box(fx, my, fz, 0.56, h - y0, 0.2, ry, fin);
+      }
+    }
+  }
+
+  /** A row of balconies up the front: slab, solid front and sides, a dark doorway behind. */
+  function balconies(x, z, ry, w, d, h, floor, color, rows = 2) {
+    if (!closeUp) return;
+    const bw = Math.min(5, (w / rows) * 0.7);
+    for (let r = 0; r < rows; r++) {
+      const lx = -w / 2 + (w / rows) * (r + 0.5);
+      for (let fy = floor; fy < h - floor * 0.8; fy += floor) {
+        const [ax, az] = L2W(x, z, ry, lx, d / 2 + 0.6);
+        const bb = cb.get(ax, az, 'plain');
+        bb.box(ax, fy, az, bw, 0.16, 1.25, ry, color);
+        const [fx, fz] = L2W(x, z, ry, lx, d / 2 + 1.18);
+        bb.box(fx, fy + 0.52, fz, bw, 0.9, 0.1, ry, color.clone().multiplyScalar(0.9));
+        for (const s of [-1, 1]) {
+          const [sx, sz] = L2W(x, z, ry, lx + s * (bw / 2 - 0.05), d / 2 + 0.6);
+          bb.box(sx, fy + 0.52, sz, 0.1, 0.9, 1.2, ry, color.clone().multiplyScalar(0.84));
+        }
+      }
+    }
+  }
+
+  /** A roof's life: stair and lift room, water tanks, an air conditioner or two. */
+  function roofStuff(x, z, ry, w, d, h, tint) {
+    if (!closeUp) return;
+    const [qx, qz] = L2W(x, z, ry, range(-w * 0.2, w * 0.2), range(-d * 0.2, d * 0.2));
+    cb.get(qx, qz, 'plain').box(qx, h + 1.4, qz, Math.min(5, w * 0.3), 2.8, Math.min(4, d * 0.3), ry, tint.clone().multiplyScalar(0.88));
+    for (let k = 0; k < 3; k++) {
+      const [ax, az] = L2W(x, z, ry, range(-w * 0.4, w * 0.4), range(-d * 0.4, d * 0.4));
+      cb.get(ax, az, 'plain').box(ax, h + 0.45, az, 1.1, 0.9, 0.7, ry + 0.3, C('#c7c9cb'));
+    }
+  }
+
+  /**
+   * A converted building (propModels): 'tower' or 'office', its frame in the
+   * tint given, its glass mirroring the sky. Long side along the road.
+   */
+  function heroBuilding(kind, x, z, ry, tint, turn = Math.PI / 2) {
+    const lib = propModels();
+    if (!lib) return;
+    (world.heroPlaced ||= []).push([kind, x, z, ry]);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry + turn);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q, new THREE.Vector3(1, 1, 1));
+    cb.get(x, z, 'plain').addGeometry(lib.geo[`${kind}_frame_0`], m, tint);
+    cb.get(x, z, 'heroGlass').addGeometry(lib.geo[`${kind}_glass_0`], m, new THREE.Color(1, 1, 1));
+  }
+
+  /**
+   * A roadside civic block, of the kind every Indian town has, built from
+   * nothing but boxes in layers: limewashed walls on a stained plinth, a drip
+   * moulding round each floor, deep-set windows, a boundary wall with its grimy
+   * coping, a parapet round the roof with a black plastic water tank on it, a
+   * board over the door, the pipes and the meter box of a real one.
+   */
+  function civicBlock(x, z, ry, w, d) {
+    (world.civicPlaced ||= []).push([x, z, ry]);
+    const LIME = pick([C('#d9c35a'), C('#e0c766'), C('#cdbb72')]);
+    const MAROON = C('#7d3323');
+    const GRIME = C('#8f8778');
+    const H1 = 3.4;
+    const H = 6.6;
+    // walls, set back from the front by the forecourt
+    const yard = 3.2;
+    const [wx, wz] = L2W(x, z, ry, 0, -yard / 2);
+    const dd = d - yard;
+    const b = cb.get(wx, wz, 'plain');
+    b.box(wx, H / 2, wz, w, H, dd, ry, LIME);
+    b.box(wx, 0.45, wz, w + 0.14, 0.9, dd + 0.14, ry, GRIME, RING); // the plinth
+    // the drip mouldings: a coloured band standing out at each floor
+    for (const y of [H1, H - 0.3]) b.box(wx, y, wz, w + 0.5, 0.2, dd + 0.5, ry, MAROON, RING);
+    // the parapet round the roof: four low walls, not a block
+    const para = 1.0;
+    const t = 0.22;
+    b.box(wx, H + para / 2, wz, w, para, t, ry, LIME);
+    for (const [lx, lz, sx, sz] of [[0, dd / 2 - t / 2, w, t], [0, -dd / 2 + t / 2, w, t], [w / 2 - t / 2, 0, t, dd], [-w / 2 + t / 2, 0, t, dd]]) {
+      const [px, pz] = L2W(wx, wz, ry, lx, lz);
+      cb.get(px, pz, 'plain').box(px, H + para / 2, pz, sx, para, sz, ry, LIME.clone().multiplyScalar(0.94));
+    }
+    b.box(wx, H + 0.03, wz, w - t * 2, 0.06, dd - t * 2, ry, C('#8e8a80'));
+    // windows: a frame standing proud of the wall, the dark glass well back inside it
+    const front = dd / 2;
+    const win = (lx, y, ww, wh) => {
+      const [fx, fz] = L2W(wx, wz, ry, lx, front + 0.03);
+      const g = cb.get(fx, fz, 'plain');
+      g.box(fx, y, fz, ww, wh, 0.06, ry, C('#1c2028'));
+      for (const s2 of [-1, 1]) {
+        const [sx, sz] = L2W(wx, wz, ry, lx + s2 * (ww / 2 + 0.06), front + 0.09);
+        cb.get(sx, sz, 'plain').box(sx, y, sz, 0.14, wh + 0.28, 0.18, ry, MAROON);
+        const [tx, tz] = L2W(wx, wz, ry, lx, front + 0.09);
+        cb.get(tx, tz, 'plain').box(tx, y + s2 * (wh / 2 + 0.07), tz, ww + 0.28, 0.14, 0.18, ry, MAROON);
+      }
+    };
+    for (const lx of [-w * 0.3, w * 0.3]) win(lx, H1 + 1.5, 1.5, 1.1);
+    for (const lx of [-w * 0.3, w * 0.3]) win(lx, 1.9, 1.3, 1.5);
+    // the doorway: a dark opening, and over it the board
+    const [dx, dz] = L2W(wx, wz, ry, 0, front + 0.03);
+    cb.get(dx, dz, 'plain').box(dx, 1.25, dz, 1.7, 2.5, 0.06, ry, C('#10121a'));
+    const item = atlas.get('place_civic');
+    if (item) {
+      const [bx, bz] = L2W(wx, wz, ry, 0, front + 0.28);
+      addSignQuad(cb.get(bx, bz, 'signBoard'), item, bx, H1 + 0.62, bz, Math.min(6.4, w * 0.8), Math.min(6.4, w * 0.8) / item.aspect, ry);
+    }
+    // the forecourt's boundary wall, rendered and stained, a gap for the gate
+    const W2 = C('#a39a88');
+    const wallZ = d / 2 - 0.12;
+    for (const s2 of [-1, 1]) {
+      const [mx, mz] = L2W(x, z, ry, s2 * (w / 4 + 1.1), wallZ);
+      const g = cb.get(mx, mz, 'plain');
+      g.box(mx, 0.7, mz, w / 2 - 2.2, 1.4, 0.24, ry, W2);
+      g.box(mx, 1.44, mz, w / 2 - 2.0, 0.08, 0.32, ry, C('#6f6a5f'));
+      const [px, pz] = L2W(x, z, ry, s2 * 1.15, wallZ);
+      cb.get(px, pz, 'plain').box(px, 0.95, pz, 0.44, 1.9, 0.44, ry, GRIME);
+      const [sx, sz] = L2W(x, z, ry, s2 * (w / 2 - 0.12), wallZ - yard / 2);
+      cb.get(sx, sz, 'plain').box(sx, 0.7, sz, 0.24, 1.4, yard, ry, W2);
+    }
+    // the black water tank on its stand, ribbed like a real one, and its pipe down the wall
+    const [tx, tz] = L2W(wx, wz, ry, w * 0.18, -dd * 0.12);
+    const tank = new THREE.CylinderGeometry(0.75, 0.82, 1.5, 14);
+    const tg = cb.get(tx, tz, 'plain');
+    tg.box(tx, H + 0.22, tz, 1.9, 0.3, 1.9, ry, C('#7b7a74'));
+    tg.addGeometry(tank, new THREE.Matrix4().makeTranslation(tx, H + 1.15, tz), C('#14151a'));
+    tg.addGeometry(new THREE.CylinderGeometry(0.28, 0.32, 0.16, 12), new THREE.Matrix4().makeTranslation(tx, H + 1.98, tz), C('#1c1d22'));
+    for (const y of [0.75, 1.15, 1.55]) tg.addGeometry(new THREE.TorusGeometry(0.8, 0.03, 4, 18).rotateX(Math.PI / 2), new THREE.Matrix4().makeTranslation(tx, H + y, tz), C('#1a1b20'));
+    const [px, pz] = L2W(wx, wz, ry, w / 2 - 0.5, front + 0.1);
+    cb.get(px, pz, 'plain').box(px, H / 2 + 0.3, pz, 0.1, H, 0.1, ry, C('#a7a59d'));
+    // the meter box and its conduit
+    const [mx, mz] = L2W(wx, wz, ry, -w / 2 + 0.9, front + 0.09);
+    cb.get(mx, mz, 'plain').box(mx, 1.7, mz, 0.5, 0.7, 0.14, ry, C('#5b6066'));
+    cb.get(mx, mz, 'plain').box(mx, 3.1, mz, 0.05, 2.1, 0.05, ry, C('#20222a'));
+  }
+
   /** Glass office tower (Cyber City). incomingSide: +1 if local +x faces oncoming traffic, -1 for -x. */
   function glassTower(x, z, ry, w, d, h, incomingSide, withSign = true) {
     const tint = pick(GLASS_TINTS);
@@ -124,6 +311,7 @@ export function buildBuildings(world) {
       const hL = flip > 0 ? h - slant : h;
       const hR = flip > 0 ? h : h - slant;
       cb.get(x, z, 'glass').slantBox(x, podH, z, tw, td, hL - podH, hR - podH, ry, tint, tile, off, tint.clone().lerp(C('#ffffff'), 0.2));
+      towerFrame(x, z, ry, tw, td, podH, Math.min(hL, hR) - 0.5, C('#b6bcc4'));
       signs.roofL = hL;
       signs.roofR = hR;
     } else if (variant < 0.32) {
@@ -131,6 +319,8 @@ export function buildBuildings(world) {
       const h1 = podH + (h - podH) * 0.6;
       cb.get(x, z, 'glass').box(x, (podH + h1) / 2, z, tw, h1 - podH, td, ry, tint, { faces: '+x-x+z-z', tile, uvOff: off });
       cb.get(x, z, 'glass').box(x, (h1 + h) / 2, z, tw * 0.7, h - h1, td * 0.75, ry, tint, { faces: '+x-x+z-z', tile, uvOff: off });
+      towerFrame(x, z, ry, tw, td, podH, h1 - 0.3, C('#aeb5bd'));
+      towerFrame(x, z, ry, tw * 0.7, td * 0.75, h1 + 0.5, h - 0.3, C('#aeb5bd'));
       cb.get(x, z, 'plain').box(x, h1 + 0.2, z, tw, 0.4, td, ry, C('#dfe6ee'), { faces: '+y+x-x+z-z' });
       cb.get(x, z, 'plain').box(x, h + 0.3, z, tw * 0.7, 0.6, td * 0.75, ry, C('#dfe6ee'), { faces: '+y+x-x+z-z' });
       signs.hw = tw * 0.35;
@@ -154,6 +344,7 @@ export function buildBuildings(world) {
     } else {
       cb.get(x, z, 'glass').box(x, (podH + h) / 2, z, tw, h - podH, td, ry, tint, { faces: '+x-x+z-z', tile, uvOff: off });
       cb.get(x, z, 'plain').box(x, h + 0.4, z, tw + 0.4, 0.8, td + 0.4, ry, C('#dfe6ee'), { faces: '+y+x-x+z-z' });
+      towerFrame(x, z, ry, tw, td, podH, h - 0.2, pick([C('#b6bcc4'), C('#8d8478'), C('#c9cdd2'), C('#6e727a')]));
       // LED crown band
       if (rnd() < 0.6) cb.get(x, z, 'emissive').box(x, h - 0.6, z, tw + 0.1, 0.3, td + 0.1, ry, pick(LED), { faces: '+x-x+z-z' });
       // rooftop plant room
@@ -199,8 +390,10 @@ export function buildBuildings(world) {
       const [tx, tz] = L2W(x, z, ry, range(-w * 0.35, w * 0.35), range(-d * 0.35, d * 0.35));
       cb.get(tx, tz, 'plain').addGeometry(new THREE.CylinderGeometry(0.8, 0.8, 1.5, 10), new THREE.Matrix4().makeTranslation(tx, h + 1.75, tz), TANK);
     }
-    // accent stripe of balconies on the front
-    if (rnd() < 0.6) {
+    dress(x, z, ry, w, d, 0, h, { color: tint, floor: tile[1] / 4 });
+    if (closeUp) balconies(x, z, ry, w, d, h, tile[1] / 4, tint.clone().lerp(WHITE_TINT, 0.35), Math.max(2, Math.round(w / 9)));
+    else if (rnd() < 0.6) {
+      // accent stripe of balconies on the front
       const [bx, bz] = L2W(x, z, ry, w * 0.25, d / 2 + 0.6);
       for (let fy = 3.2; fy < h - 2; fy += 3.2) cb.get(bx, bz, 'plain').box(bx, fy, bz, w * 0.4, 0.25, 1.2, ry, C('#f4efe8'));
     }
@@ -211,6 +404,7 @@ export function buildBuildings(world) {
     const tile = FACADE_TILE.glass;
     cb.get(x, z, 'glass').box(x, (h - 6) / 2, z, w, h - 6, d, ry, C('#ffd9b0'), { faces: '+x-x+z-z', tile, uvOff: [0, 2] });
     cb.get(x, z, 'plain').box(x, h - 3, z, w + 1, 6, d + 1, ry, C(band), { faces: '+x-x+z-z+y' });
+    dress(x, z, ry, w, d, 0, h - 6, { color: C('#c8c0b6'), floor: tile[1] / 4, slabAt: 0.3, bandH: 0.36, bandOut: 0.2, cornice: 0, plinth: 0.7 });
     const [cx, cz] = L2W(x, z, ry, 0, d / 2 + 3);
     cb.get(cx, cz, 'plain').box(cx, 5.5, cz, w * 0.6, 0.5, 6, ry, C('#eeeeee'));
     // the drop-off canopy reaches 6 m over the footpath: no tree or lamp may
@@ -239,6 +433,8 @@ export function buildBuildings(world) {
     const tile = FACADE_TILE.concrete;
     cb.get(x, z, 'concrete').box(x, h / 2, z, w, h, d, ry, C('#f4f4f2'), { faces: '+x-x+z-z', tile });
     cb.get(x, z, 'plain').box(x, h + 0.5, z, w + 0.4, 1, d + 0.4, ry, C('#d9dde2'), { faces: '+y+x-x+z-z' });
+    dress(x, z, ry, w, d, 0, h, { color: C('#e6e8ea'), floor: tile[1] / 4 });
+    roofStuff(x, z, ry, w, d, h + 1, C('#dfe2e6'));
     const item = atlas.get('place_hospital');
     const bw = Math.min(w * 0.6, 16);
     const [bx, bz] = L2W(x, z, ry, 0, d / 2 + 0.25);
@@ -263,6 +459,15 @@ export function buildBuildings(world) {
     cb.get(x, z, SIDES).box(x, h / 2, z, w, h, d, ry, SIDES === 'concrete' ? tint : tint.clone().lerp(WHITE_TINT, 0.6), { faces: '+x-x-z', tile: FACADE_TILE[SIDES] });
     // parapet + roof
     cb.get(x, z, 'plain').box(x, h + 0.45, z, w, 0.9, d, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
+    dress(x, z, ry, w, d, 3.2, h, { color: tint, floor: tile[1] / 3, plinth: 0, piers: 0, cornice: 0.28, slabAt: 0.1 });
+    // a tin awning sloping out over the shutter, on two brackets
+    if (closeUp) {
+      const [ax, az] = L2W(x, z, ry, 0, d / 2 + 0.8);
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.26, ry, 0, 'YXZ'));
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(ax, 3.02, az), q, new THREE.Vector3(1, 1, 1));
+      cb.get(ax, az, 'plain').addGeometry(new THREE.BoxGeometry(w * 0.96, 0.05, 1.7), m, pick([C('#b9c0c4'), C('#a24d38'), C('#3f6e8c'), C('#c79a3e')]));
+      world.clear.markRect(ax, az, w, 2.2, ry, 2.6, 3.4);
+    }
     // shop board over the shutter
     const shop = 'shop_' + (shopIdx++ % SHOPS.length);
     const item = atlas.get(shop);
@@ -291,6 +496,8 @@ export function buildBuildings(world) {
     // (plaster and brick carry their own colour: just a hint of the tint)
     cb.get(x, z, LOW).box(x, h / 2, z, w, h, d, ry, LOW === 'concrete' ? tint : tint.clone().lerp(WHITE_TINT, 0.65), { faces: '+x-x+z-z', tile: lowTile, uvOff: [Math.floor(rnd() * 4), 0] });
     cb.get(x, z, 'plain').box(x, h + 0.4, z, w + 0.2, 0.8, d + 0.2, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
+    dress(x, z, ry, w, d, 0, h, { color: tint, floor: lowTile[1] / (LOW === 'colonial' || LOW === 'brick' ? 3 : 4) });
+    roofStuff(x, z, ry, w, d, h + 0.8, tint);
     if (rnd() < 0.7) {
       const [tx, tz] = L2W(x, z, ry, range(-w * 0.3, w * 0.3), range(-d * 0.3, d * 0.3));
       cb.get(tx, tz, 'plain').addGeometry(new THREE.CylinderGeometry(0.7, 0.7, 1.4, 10), new THREE.Matrix4().makeTranslation(tx, h + 1.5, tz), TANK);
@@ -349,6 +556,13 @@ export function buildBuildings(world) {
     cb.get(x, z, 'sandstone').box(x, plinth + (h - plinth) / 2, z, w - 0.4, h - plinth, d - 0.4, ry, C('#fff6ea'), { faces: '+x-x+z-z', tile: FACADE_TILE.sandstone, uvOff: [Math.floor(rnd() * 4) * 0.25, 0] });
     cb.get(x, z, 'plain').box(x, h + 0.5, z, w + 0.8, 1.0, d + 0.8, ry, C('#c9a878'), { faces: '+y+x-x+z-z' });
     cb.get(x, z, 'plain').box(x, h - 2.2, z, w + 0.2, 0.5, d + 0.2, ry, RED_SANDSTONE, { faces: '+x-x+z-z' });
+    dress(x, z, ry, w - 0.4, d - 0.4, plinth, h, { color: C('#e6cfa8'), floor: FACADE_TILE.sandstone[1] / 4, slabAt: 0.1, plinth: 0, piers: 1, every: 2, bandH: 0.3 });
+    if (closeUp) {
+      // the red plinth's coursing: a band at its foot and a chamfered top
+      const pb = cb.get(x, z, 'plain');
+      pb.box(x, 0.5, z, w + 0.34, 1.0, d + 0.34, ry, RED_SANDSTONE.clone().multiplyScalar(0.84), RING);
+      pb.box(x, plinth, z, w + 0.26, 0.3, d + 0.26, ry, SANDSTONE, RING);
+    }
     // chhatris at the corners: four posts and a little dome
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       const [cx, cz] = L2W(x, z, ry, sx * (w / 2 - 3), sz * (d / 2 - 3));
@@ -465,7 +679,9 @@ export function buildBuildings(world) {
       const lxw = Math.cos(ry) * -fr.tx + -Math.sin(ry) * -fr.tz; // local +x . (-T)
       const incoming = lxw > 0 ? 1 : -1;
       if (occ.rectFree(x, z, spec.w, spec.d, ry, 0.5)) {
+        closeUp = true;
         spec.build(x, z, ry, incoming);
+        closeUp = false;
         occ.markRect(x, z, spec.w + 1, spec.d + 1, ry, 3);
         s += spec.w + (opts.gap ? opts.gap(rnd) : 2);
       } else {
@@ -474,7 +690,30 @@ export function buildBuildings(world) {
     }
   }
 
+  // (the big converted office buildings: a few to a track, long side to the road)
+  let heroes = 0;
+  const heroSpec = (r) => {
+    const lib = propModels();
+    if (!lib || heroes >= 4 || r() > 0.14) return null;
+    const kind = heroes % 2 ? 'office' : 'tower';
+    const [sx, , sz] = lib.meta[kind].size;
+    const long = kind === 'tower';
+    const w = (long ? sz : sx) + 1;
+    const d = (long ? sx : sz) + 1;
+    const tint = pick([C('#d9d2c4'), C('#b8b2a6'), C('#a9b0b8'), C('#c9b9a0')]);
+    // (the tower's long side runs along its z; the office's glass front looks down its -z)
+    return {
+      w,
+      d,
+      build(x, z, ry) {
+        heroes++;
+        heroBuilding(kind, x, z, ry, tint, long ? Math.PI / 2 : Math.PI);
+      },
+    };
+  };
   const cyberSpec = (r) => {
+    const hero = heroSpec(r);
+    if (hero) return hero;
     const w = 24 + r() * 16;
     const d = 20 + r() * 12;
     const h = 38 + r() * 55;
@@ -506,6 +745,12 @@ export function buildBuildings(world) {
     return cyberSpec(r);
   };
   const bazaarSpec = (r) => {
+    // (one of the town's civic blocks every so often)
+    if (r() < 0.05) {
+      const w = 13 + r() * 3;
+      const d = 12;
+      return { w, d, build: (x, z, ry) => civicBlock(x, z, ry, w, d) };
+    }
     const w = 7 + r() * 4;
     const d = 10 + r() * 3;
     const floors = 2 + Math.floor(r() * 3);
@@ -863,8 +1108,9 @@ export function buildBuildings(world) {
       emissive: world.mats.emissiveVC,
       signNeon: world.signMats.neon,
       signBoard: world.signMats.board,
+      heroGlass: world.mats.heroGlass,
     },
-    new Set(['glass', 'concrete', 'shop', 'colonial', 'sandstone', 'brick', 'plain'])
+    new Set(['glass', 'concrete', 'shop', 'colonial', 'sandstone', 'brick', 'plain', 'heroGlass'])
   );
   return group;
 }

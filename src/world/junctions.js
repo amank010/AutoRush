@@ -53,7 +53,7 @@ export function findJunctions(track) {
     const i = m.i;
     const side = m.d < 0 ? -1 : 1;
     if (Math.abs(m.d) > band(cls) + 4 || !level(i)) return;
-    if (side > 0 && divided[i]) return; // (across the opposite carriageway)
+    if (side > 0 && (divided[i] || track.exD?.[i])) return; // (across the opposite carriageway, or the expressway)
     let ux = out[0] - inn[0];
     let uz = out[1] - inn[1];
     const ul = Math.hypot(ux, uz) || 1;
@@ -128,7 +128,7 @@ export function findJunctions(track) {
     let ok = j.span < 26 || j.open;
     for (let ds = -j.span; ok && ds <= j.span; ds += 1) {
       const i = track.indexAt(j.s + ds);
-      if (!level(i) || (j.side > 0 && divided[i])) ok = false;
+      if (!level(i) || (j.side > 0 && (divided[i] || track.exD?.[i]))) ok = false;
     }
     if (!ok) continue;
     track.junctions.push(j);
@@ -141,8 +141,9 @@ export function findJunctions(track) {
 }
 
 /**
- * The barriers across every junction (just off the kerb line, where the
- * road's edge stops the auto anyway) and a NO ENTRY sign at one corner.
+ * The barriers across every junction, right at the road's edge (no auto
+ * goes down a side street: this is where the wall is), and a NO ENTRY
+ * sign at one corner.
  */
 export function buildJunctions(world) {
   const { track } = world;
@@ -151,7 +152,8 @@ export function buildJunctions(world) {
   const delhi = track.layout.city === 'delhi';
   const panel = delhi ? world.atlas.get('barricade') : null;
   const fr = {};
-  const line = CROSS.HW + 0.55;
+  const solids = world.solids;
+  const line = CROSS.HW + CROSS.CURB + 0.35;
   const disc = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20);
   const discQ = new THREE.Quaternion();
   for (const j of track.junctions) {
@@ -164,12 +166,17 @@ export function buildJunctions(world) {
       const px = fr.x + fr.rx * d;
       const pz = fr.z + fr.rz * d;
       const face = fr.heading + Math.PI - j.side * 0.25;
+      solids?.begin({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.07, x: px, y: fr.y + 0.22, z: pz, ry: face, colors: [C('#ffd23f'), POST] });
       for (const o of [-1.1, 1.1]) {
         const qx = px + Math.cos(face) * o;
         const qz = pz - Math.sin(face) * o;
-        cb.get(qx, qz, 'plain').box(qx, fr.y + 1.3, qz, 0.09, 2.6, 0.09, face, POST);
+        // (the posts stop at the board's bottom edge: none of them across its face)
+        cb.get(qx, qz, 'plain').box(qx, fr.y + (2.58 - 1.4 / item.aspect) / 2, qz, 0.09, 2.58 - 1.4 / item.aspect, 0.09, face, POST);
       }
-      addSignQuad(cb.get(px, pz, 'signBoard'), item, px, fr.y + 2.55, pz, 2.8, 2.8 / item.aspect, face, null, true);
+      const h = 2.8 / item.aspect;
+      addSignQuad(cb.get(px, pz, 'signBoard'), item, px, fr.y + 2.55, pz, 2.8, h, face, null, true);
+      solids?.offer(px, pz, 1.4, 0.06, face, fr.y + 2.55 - h / 2, fr.y + 2.55 + h / 2, false, 'sheet');
+      solids?.end();
       continue;
     }
     const open = Math.max(1.2, j.span - 0.8); // all the way across the opening
@@ -183,6 +190,7 @@ export function buildJunctions(world) {
       const y = fr.y;
       if (panel) {
         // a Delhi Police barricade: the panel on steel A-frame legs, facing the road
+        solids?.material('barricade');
         const ry = Math.atan2(-j.side * fr.rx, -j.side * fr.rz);
         const c = Math.cos(ry);
         const sn = Math.sin(ry);
@@ -193,8 +201,10 @@ export function buildJunctions(world) {
           cb.get(lx, lz, 'plain').box(lx, y + 0.05, lz, 0.1, 0.1, 0.9, ry, FOOT);
         }
         addSignQuad(cb.get(x, z, 'signBoard'), panel, x, y + 0.82, z, 2.4, 2.4 / panel.aspect, ry, null, true);
+        solids?.offer(x, z, 1.25, 0.08, ry, y + 0.1, y + 1.3, false, 'barricade'); // (the panel itself)
       } else {
         // a water-filled road barrier, orange and white turn about
+        solids?.material('plastic');
         const col = k % 2 ? WHITE : ORANGE;
         cb.get(x, z, 'plain').box(x, y + 0.24, z, 0.56, 0.48, 1.75, fr.heading, col);
         cb.get(x, z, 'plain').box(x, y + 0.66, z, 0.34, 0.36, 1.6, fr.heading, col);
@@ -207,6 +217,7 @@ export function buildJunctions(world) {
     const px = fr.x + fr.rx * d;
     const pz = fr.z + fr.rz * d;
     const py = fr.y + 0.22;
+    solids?.begin({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.05, x: px, y: py, z: pz, ry: fr.heading, colors: [RED, WHITE, POST] });
     cb.get(px, pz, 'plain').box(px, py + 1.2, pz, 0.08, 2.4, 0.08, fr.heading, POST);
     const face = fr.heading + Math.PI; // towards the oncoming race
     discQ.setFromEuler(new THREE.Euler(Math.PI / 2, face, 0, 'YXZ'));
@@ -215,7 +226,9 @@ export function buildJunctions(world) {
     const bx = px - Math.sin(fr.heading) * 0.03;
     const bz = pz - Math.cos(fr.heading) * 0.03;
     cb.get(bx, bz, 'plain').box(bx, py + 2.45, bz, 0.56, 0.13, 0.02, face, WHITE);
+    solids?.end();
   }
+  solids?.material('concrete');
   const group = new THREE.Group();
   group.name = 'junctions';
   cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board }, new Set(['plain']));

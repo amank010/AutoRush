@@ -46,6 +46,7 @@ export class Gamepads {
     this.brake = 0; // 0..1
     this.nav = null; // 'up' | 'down' | 'left' | 'right' this poll (with key-repeat)
     this.scroll = 0; // right stick, up/down: -1..1 (scrolls a long menu)
+    this.lookY = 0; // the same stick while driving: pulled back (+) looks behind
     this.count = 0; // pads connected
     this.list = []; // the connected Gamepad objects, as of the last poll (for rumble)
     this.name = ''; // the first one's id, for the settings screen
@@ -109,6 +110,7 @@ export class Gamepads {
     this.throttle = Math.max(trigger(rt), held.has(PAD.A) ? 1 : 0);
     this.brake = Math.max(trigger(lt), held.has(PAD.B) ? 1 : 0);
     this.scroll = Math.abs(ry) < DEAD ? 0 : ry;
+    this.lookY = this.scroll;
 
     // menus: one move per press, repeating while held
     const dir =

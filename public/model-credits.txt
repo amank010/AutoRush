@@ -1,0 +1,22 @@
+Auto Rush: 3D models
+
+These shapes were adapted from models published under the Creative Commons
+Attribution 4.0 licence (https://creativecommons.org/licenses/by/4.0/). All
+were changed: reduced to a fraction of their triangles, their textures removed,
+repainted in the game's own colours and shading, and posed or re-proportioned.
+
+Women's figures (kurta, half-sari): "South Indian Women" by alnmathew
+https://sketchfab.com/3d-models/south-indian-women-b41952593518455cb17a996d1428d760
+
+Panipuri cart: "Panipuri Cart (indian appetizers)" by Bongblender
+https://sketchfab.com/3d-models/panipuri-cart-indian-appetizers-b037fdaefe0546f6b485c16253e9429a
+
+Office tower: "[FREE] Atlanta, Corperate Office Building" by 99.Miles
+https://sketchfab.com/3d-models/free-atlanta-corperate-office-building-d96380fb001345cca9a9be121f3e43d5
+
+Office block: "Office building" by Nikitos & 3130
+https://sketchfab.com/3d-models/office-building-af9782245c134c21ae0c8df7f57077e6
+
+Men's figures and the traffic constable (shirt, teenager): "Indian Overweight Man Striped Shirt" and "Indian Teenager" by Nodeaxis Interactive
+https://sketchfab.com/3d-models/indian-overweight-man-striped-shirt-0a6adb6858464e3eb4ffcd2a99d7ba91
+https://sketchfab.com/3d-models/indian-teenager-b2804b40f671431ca7b5cc53b239175e

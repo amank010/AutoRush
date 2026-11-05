@@ -13,5 +13,28 @@ coins.wav, coins-big.wav
   "handleCoins2" and "handleCoins", RPG Audio by Kenney (www.kenney.nl) — CC0
   https://kenney.nl/assets/rpg-audio
 
+impacts.wav (every knock, crash and smash against something beside the road, by material)
+  From "Impact Sounds" by Kenney (www.kenney.nl) — CC0
+  https://kenney.nl/assets/impact-sounds
+    impactMetal_light/heavy, impactPunch_medium/heavy, impactWood_light/medium/heavy,
+    impactGlass_light/medium/heavy, impactGeneric_light, impactSoft_heavy
+  and "75 CC0 breaking / falling / hit sfx" by rubberduck (OpenGameArt) — CC0
+  https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+    bfh1_metal_hit, bfh1_metal_falling, bfh1_rock_breaking, bfh1_wood_breaking,
+    bfh1_glass_breaking, bfh1_breaking
+  Mixed to mono, resampled to 22.05 kHz, silence trimmed, levelled per set and
+  packed into one file (src/core/audio.js IMPACTS lists where each one starts).
+
+metal-hits.wav (crisp steel hits, one set per kind: poles, barricades, sheet metal, frames)
+  From "Impact Sounds" by Kenney (www.kenney.nl) — CC0
+  https://kenney.nl/assets/impact-sounds
+    impactMetal_light/medium/heavy, impactBell_heavy, impactPlate_light/medium/heavy,
+    impactTin_medium, impactMining
+  and "75 CC0 breaking / falling / hit sfx" by rubberduck (OpenGameArt) — CC0
+  https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+    bfh1_metal_hit
+  Layered, brightened, mixed to mono at 44.1 kHz, trimmed, levelled and packed into one
+  file (src/core/audio.js METAL_HITS lists where each one starts).
+
 Trimmed, looped (crossfaded), mixed to mono and level-normalised for the game.
 Every other sound in the game is synthesised at run time (src/core/audio.js).

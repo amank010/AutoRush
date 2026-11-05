@@ -13,8 +13,9 @@
 export const PROTOCOL = 1;
 /** What this build can race beyond the original game (the server keeps old builds out of Delhi). */
 // what this build can race: Delhi, and the roads as rebuilt in October 2026
-// (wider roads, underpasses, jumps); the server keeps older builds apart
-const CAPS = ['delhi', 'roads2'];
+// (roads2: wider roads, underpasses, jumps; roads3: footpaths you can
+// drive up onto, solid scenery); the server keeps older builds apart
+const CAPS = ['delhi', 'roads2', 'roads3'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;

@@ -188,6 +188,10 @@ export class Track {
       this.zoneIndex[i] = found;
     }
 
+    // the expressway the race road runs beside (NH-48): how far its centre line
+    // is off to the driver's right, per sample (0: not beside it). See corridor.js
+    this.exD = expresswayOffsets(this, layout.highway);
+
     // shortcuts: real lanes off the race road (see Shortcut.js); at each of
     // their openings the road's edge on that side moves out to the back of
     // the footpath, tapering in at the ends (openL / openR: how far out)
@@ -352,3 +356,34 @@ export class Track {
 }
 
 const _frame = {};
+
+/**
+ * For each sample of the race road, how far to the driver's right the centre
+ * line of the expressway (layout.highway, as highway.js lays it) is, or 0 if
+ * it isn't right there beside the road.
+ */
+function expresswayOffsets(track, cfg) {
+  const out = new Float32Array(track.N);
+  if (!cfg) return out;
+  const curve = new THREE.CatmullRomCurve3(cfg.axis.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
+  const pts = curve.getSpacedPoints(Math.ceil(curve.getLength() / 3));
+  const half = cfg.median / 2 + 0.35 + cfg.carriageway + 0.35 + cfg.verge;
+  for (let i = 0; i < track.N; i++) {
+    let best = Infinity;
+    let bx = 0;
+    let bz = 0;
+    for (const p of pts) {
+      const d2 = (p.x - track.x[i]) ** 2 + (p.z - track.z[i]) ** 2;
+      if (d2 < best) {
+        best = d2;
+        bx = p.x;
+        bz = p.z;
+      }
+    }
+    const dist = Math.sqrt(best);
+    const side = (bx - track.x[i]) * -track.tz[i] + (bz - track.z[i]) * track.tx[i];
+    // (off to the right, and square on to the road, not round the U-turn's end of it)
+    if (side > 0 && side > dist * 0.97 && dist < half + track.halfWidth + 8) out[i] = dist;
+  }
+  return out;
+}

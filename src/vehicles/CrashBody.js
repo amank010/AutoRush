@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceAt } from '../world/corridor.js';
 
 /**
  * A flipped auto: a rigid body that tumbles, bounces and slides on the road
@@ -134,6 +135,31 @@ export class CrashBody {
     return { pos, q, vel, w };
   }
 
+  /**
+   * Nose first into something solid (a metro pier, a tree, a bollard) at
+   * `speed` m/s: thrown back off it with the tail kicked up over the nose,
+   * rolling. (nx, nz): the face it hit, pointing back out at the auto.
+   */
+  static slam(victim, speed, nx, nz, rnd) {
+    const h = victim.heading;
+    const f = new THREE.Vector3(Math.sin(h), 0, Math.cos(h));
+    const r = new THREE.Vector3(-Math.cos(h), 0, Math.sin(h));
+    const up = new THREE.Vector3(0, 1, 0);
+    const k = THREE.MathUtils.clamp((speed - 20) / 14, 0, 1);
+    const q = new THREE.Quaternion().setFromAxisAngle(up, h);
+    const pos = new THREE.Vector3(victim.pos.x, victim.pos.y, victim.pos.z).add(COM.clone().applyQuaternion(q));
+    const side = rnd() < 0.5 ? -1 : 1;
+    const vel = new THREE.Vector3(nx, 0, nz)
+      .multiplyScalar(3 + speed * 0.12)
+      .addScaledVector(r, side * (0.6 + rnd()))
+      .add(new THREE.Vector3(0, 3 + k * 2.2 + rnd() * 0.8, 0));
+    const w = new THREE.Vector3()
+      .addScaledVector(r, -(2.6 + k * 2.4 + rnd())) // tail over the nose
+      .addScaledVector(f, side * (1.4 + rnd() * 1.6 + k)) // rolling
+      .addScaledVector(up, (rnd() - 0.5) * 2.6); // slewing round
+    return { pos, q, vel, w };
+  }
+
   get done() {
     return this.phase === 'done';
   }
@@ -157,9 +183,13 @@ export class CrashBody {
     v.progress += this.track.deltaS(prevS, this.proj.s);
   }
 
-  /** Road height and normal under (x, z), from the track frame at the COM. */
+  /**
+   * Ground height under (x, z), from the track frame at the COM: the road,
+   * or up on a kerb, the footpath, the median (corridor.js).
+   */
   _ground(x, z, fr) {
-    return fr.y + fr.slope * ((x - fr.x) * fr.tx + (z - fr.z) * fr.tz);
+    const d = (x - fr.x) * fr.rx + (z - fr.z) * fr.rz;
+    return fr.y + fr.slope * ((x - fr.x) * fr.tx + (z - fr.z) * fr.tz) + surfaceAt(this.track, this.proj.index, d);
   }
 
   _frame() {
@@ -325,9 +355,10 @@ export class CrashBody {
       w.multiplyScalar(k);
     }
 
-    // ---- kerb walls (the COM only: good enough for a body this narrow)
-    const lim = this.track.halfWidth - WALL_GAP;
+    // ---- the corridor's walls (the COM only: good enough for a body this narrow)
+    const tr = this.track;
     const d = this.proj.d;
+    const lim = (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.halfWidth) - WALL_GAP;
     if (Math.abs(d) > lim) {
       const side = d > 0 ? 1 : -1;
       const nx = fr.rx * side;
@@ -445,10 +476,10 @@ export class CrashBody {
     return out.copy(COM).applyQuaternion(this.renderQ).negate().add(this.renderPos);
   }
 
-  /** Road height under the drawn body (for its shadow). */
+  /** Ground height under the drawn body (for its shadow). */
   groundY(x, z) {
     this.track.project(x, z, this.proj.index, _proj);
-    return _proj.y; // the road is flat across its width
+    return _proj.y + surfaceAt(this.track, _proj.index, _proj.d);
   }
 }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { makeCanvas, canvasTexture, mulberry32 } from './textures.js';
 
 const skyVert = /* glsl */ `
@@ -10,98 +11,137 @@ const skyVert = /* glsl */ `
   }
 `;
 
-const skyFrag = /* glsl */ `
+/**
+ * The dome, painted into a texture a bit at a time (it drifts too slowly to
+ * need more): a gradient of air, the glow round the sun, and clouds with depth.
+ * Heaps of cumulus lit by marching towards the sun (thick parts go grey-blue
+ * underneath, thin edges light up); a high thin veil of streaks over them. Being
+ * a texture read back smoothed, it's soft by nature, and no phone has to work
+ * out thirty noises a pixel across half the screen.
+ */
+const domeFrag = /* glsl */ `
   uniform vec3 top, mid, horizon, ground, sunColor, sunDir, cloudColor, cloudShade;
-  uniform float time, cloudAmount, stars, overcast, cumulus;
-  varying vec3 vDir;
+  uniform float time, cloudAmount, overcast, cumulus, cloudCover;
+  varying vec2 vUv;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
   }
   float fbm(vec2 p) {
     float v = 0.0, a = 0.5;
-    for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+    for (int i = 0; i < 5; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(1.7, 9.2); a *= 0.5; }
     return v;
+  }
+  float fbm3(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 3; i++) { v += a * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(1.7, 9.2); a *= 0.5; }
+    return v;
+  }
+  // how much cloud there is at p, 0 up (a little domain warp keeps the shapes from looking like noise)
+  float shapeAt(vec2 p, float cover) {
+    vec2 w = vec2(fbm3(p * 1.7 + 3.1), fbm3(p * 1.7 - 5.7)) - 0.5;
+    return fbm(p + w * 0.42) - cover;
   }
 
   void main() {
-    vec3 d = normalize(vDir);
+    float az = (vUv.x - 0.5) * 6.2831853;
+    float alt = -0.12 + 1.6908 * pow(vUv.y, 1.6);
+    vec3 d = vec3(sin(az) * cos(alt), sin(alt), cos(az) * cos(alt));
     float h = d.y;
-    // bands sit low so the whole gradient reads from a race camera
-    vec3 col = mix(horizon, mid, smoothstep(-0.02, 0.16, h));
-    col = mix(col, top, smoothstep(0.12, 0.55, h));
+
+    // the air: bands low enough that the whole gradient reads from a race camera
+    vec3 col = mix(horizon, mid, smoothstep(-0.02, 0.2, h));
+    col = mix(col, top, smoothstep(0.12, 0.62, h));
     col = mix(ground, col, smoothstep(-0.08, 0.0, h));
+    float sd = max(dot(d, sunDir), 0.0);
+    // light scattered round the sun, warm along the horizon
+    float lowSun = 1.0 - smoothstep(0.0, 0.55, h);
+    col += sunColor * (pow(sd, 5.0) * 0.12 * lowSun + pow(sd, 18.0) * 0.12 + pow(sd, 90.0) * 0.3) * (1.0 - overcast * 0.8);
 
-    float sd = max(dot(d, normalize(sunDir)), 0.0);
-    // horizon glow toward the sun
-    col += sunColor * pow(sd, 6.0) * 0.35 * (1.0 - smoothstep(0.0, 0.5, h)) * (1.0 - overcast * 0.7);
-
-    // painterly cloud streaks: stretched fbm on the dome
+    // painterly streaks: stretched noise on the dome, a thin veil high up
     vec2 uv = d.xz / (h + 0.18);
     uv *= vec2(0.9, 2.4);
     float n = fbm(uv * 0.9 + vec2(time * 0.004, 0.0));
     float n2 = fbm(uv * 2.3 - vec2(time * 0.006, 3.0));
-    float cl = smoothstep(0.5, 0.78, n * 0.75 + n2 * 0.35);
-    cl *= smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.45, 0.8, h));
-    // (a clear morning keeps only a few high streaks: the cumulus below take over)
-    cl *= 1.0 - cumulus * 0.75;
+    float cl = smoothstep(0.46, 0.82, n * 0.75 + n2 * 0.35);
+    cl *= smoothstep(0.02, 0.14, h) * (1.0 - smoothstep(0.45, 0.85, h));
+    cl *= 1.0 - cumulus * 0.72;
     float lit = pow(sd, 3.0) * 0.8 + 0.25 + (1.0 - smoothstep(0.0, 0.35, h)) * 0.3;
     vec3 cc = mix(cloudShade, cloudColor, clamp(lit + (n2 - 0.5) * 0.6, 0.0, 1.0));
-    // monsoon: a rolling grey deck of cloud over the whole dome
-    cl = max(cl * cloudAmount, overcast * smoothstep(-0.05, 0.08, h) * (0.55 + 0.45 * smoothstep(0.35, 0.75, n)));
+    // monsoon: a rolling grey deck over the whole dome
+    cl = max(cl * cloudAmount, overcast * smoothstep(-0.05, 0.08, h) * (0.55 + 0.45 * smoothstep(0.3, 0.8, n)));
     col = mix(col, cc, cl);
 
-    // fair-weather cumulus: rounded heaps with a flat-ish base, lit from the
-    // sun's side (density sampled a step towards the sun = self shadow),
-    // bright silver edges near the sun, bluish shade underneath
-    if (cumulus > 0.0) {
-      // projected onto a cloud layer: heaps stay big overhead, shrink to the horizon
-      vec2 cu = d.xz / (h + 0.06) * 0.3 + vec2(time * 0.004, 0.0);
-      float c1 = fbm(cu * 1.1);
-      float c2 = fbm(cu * 3.2 + 7.3);
-      float c3 = fbm(cu * 7.5 - 2.1);
-      // coverage: separate heaps of cloud with clean blue gaps between them
-      float shape = c1 * 0.78 + c2 * 0.26 + c3 * 0.08;
-      float dens = smoothstep(0.54, 0.64, shape);
-      // self-shadowing: density a step towards the sun darkens the far side
-      vec2 toSun = normalize(sunDir.xz + vec2(1e-4)) * 0.09;
-      float sh = fbm((cu + toSun) * 1.1) * 0.78 + c2 * 0.26;
-      float light = clamp(0.55 + (shape - sh) * 6.0, 0.0, 1.0);
-      // flat grey-blue bases, bright billowing tops
-      float core = smoothstep(0.58, 0.78, shape);
-      light = mix(light, light * 0.72, core);
-      vec3 ccu = mix(cloudShade, cloudColor, light);
-      // sunlit rims and a silver lining near the sun
-      ccu += sunColor * (1.0 - core) * (0.12 + pow(sd, 12.0) * 0.6);
-      float band = smoothstep(0.012, 0.08, h) * (1.0 - smoothstep(0.62, 0.95, h));
-      float m = dens * band * cloudAmount * cumulus * (1.0 - overcast);
-      // distant clouds melt into the haze
-      ccu = mix(ccu, horizon, (1.0 - smoothstep(0.012, 0.14, h)) * 0.8);
-      col = mix(col, ccu, m);
-      // morning haze along the horizon, and the soft glow round the sun
-      col = mix(col, horizon * 1.04, (1.0 - smoothstep(0.0, 0.07, h)) * 0.45 * cumulus);
-      col += sunColor * pow(sd, 28.0) * 0.22 * cumulus * (1.0 - overcast);
+    // fair-weather cumulus: rounded heaps projected on a layer, so they're big overhead and small at the horizon
+    if (cumulus > 0.0 && h > -0.01) {
+      vec2 cu = d.xz / (h + 0.08) * 0.34 + vec2(time * 0.0035, time * 0.001);
+      float cover = cloudCover;
+      float shape = shapeAt(cu, cover);
+      float dens = smoothstep(0.0, 0.2, shape);
+      if (dens > 0.001) {
+        // light: how much cloud lies between here and the sun, a few steps along the layer
+        vec2 toSun = normalize(sunDir.xz + vec2(1e-4)) * (0.07 + sunDir.y * 0.03);
+        float acc = 0.0;
+        for (int i = 1; i <= 5; i++) acc += max(0.0, shapeAt(cu + toSun * float(i), cover)) * (1.0 + float(i) * 0.15);
+        float T = exp(-acc * 3.6);
+        // thick parts dark from below, thin wisps lit through
+        float thick = smoothstep(0.02, 0.34, shape);
+        vec3 lit2 = mix(cloudShade, cloudColor, clamp(T * 1.15 + 0.12 - thick * 0.2, 0.0, 1.0));
+        // bright silver edges looking towards the sun
+        lit2 += sunColor * (1.0 - thick) * (0.1 + pow(sd, 7.0) * 0.55);
+        float band = smoothstep(0.01, 0.1, h) * (1.0 - smoothstep(0.72, 0.98, h));
+        float m = dens * band * cloudAmount * cumulus * (1.0 - overcast);
+        // far ones melt into the haze
+        lit2 = mix(lit2, horizon, (1.0 - smoothstep(0.012, 0.2, h)) * 0.72);
+        col = mix(col, lit2, m);
+      }
+      // morning haze along the horizon
+      col = mix(col, horizon * 1.03, (1.0 - smoothstep(0.0, 0.09, h)) * 0.42 * cumulus);
     }
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
 
-    // sun disc on top of everything
+const skyFrag = /* glsl */ `
+  uniform sampler2D tDome;
+  uniform vec3 ground, sunColor, sunDir;
+  uniform float time, stars, overcast;
+  varying vec3 vDir;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+  void main() {
+    vec3 d = normalize(vDir);
+    float h = d.y;
+    float alt = asin(clamp(h, -1.0, 1.0));
+    vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5, pow(clamp((alt + 0.12) / 1.6908, 0.0, 1.0), 1.0 / 1.6));
+    // (textureLod: the seam behind the camera has no usable derivatives)
+    vec3 col = textureLod(tDome, uv, 0.0).rgb;
+    float sd = max(dot(d, sunDir), 0.0);
+    // the sun's disc, on top of everything
     col += sunColor * (smoothstep(0.9993, 0.9997, sd) * 5.0 + pow(sd, 400.0) * 1.5) * (1.0 - overcast);
-
-    // stars
     if (stars > 0.0) {
       vec2 sp = d.xz / (h + 0.05) * 120.0;
       float s = step(0.996, hash(floor(sp))) * smoothstep(0.1, 0.5, h);
       float tw = 0.6 + 0.4 * sin(time * 3.0 + hash(floor(sp)) * 40.0);
       col += vec3(s * tw * stars * 1.6);
     }
+    // (no banding across a wide smooth sky)
+    col += (hash(gl_FragCoord.xy + fract(time)) - 0.5) / 255.0;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
+const DOME_STRIPS = 24; // the dome is repainted a strip a frame
+
 export class Sky {
-  constructor(scene) {
+  constructor(scene, { lite = false } = {}) {
+    const W = lite ? 1024 : 2048;
+    const H = lite ? 320 : 640;
+    this.dome = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.uniforms = {
       top: { value: new THREE.Color() },
       mid: { value: new THREE.Color() },
@@ -112,10 +152,12 @@ export class Sky {
       cloudColor: { value: new THREE.Color() },
       cloudShade: { value: new THREE.Color() },
       cloudAmount: { value: 1 },
+      cloudCover: { value: 0.5 },
       stars: { value: 0 },
       overcast: { value: 0 },
       cumulus: { value: 0 },
       time: { value: 0 },
+      tDome: { value: this.dome.texture },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -129,6 +171,17 @@ export class Sky {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -10;
     scene.add(this.mesh);
+    this.domeMat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: domeFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.domeQuad = new FullScreenQuad(this.domeMat);
+    this.strip = 0;
+    this.domeDirty = true;
+    this.renderer = null; // (World hands it over: the dome is painted with it)
 
     this.skyline = new Skyline(scene);
   }
@@ -144,17 +197,45 @@ export class Sky {
     u.cloudColor.value.set(p.cloudColor);
     u.cloudShade.value.set(p.cloudShade);
     u.cloudAmount.value = p.cloudAmount;
+    u.cloudCover.value = p.cloudCover ?? 0.5;
     u.stars.value = p.stars;
     u.overcast.value = p.overcast || 0;
     u.cumulus.value = p.cumulus || 0;
     this.preset = p;
+    this.domeDirty = true;
     this.skyline.applyPreset(p);
+  }
+
+  /** Repaint the dome: all of it after a change of sky, otherwise one strip. */
+  _paintDome() {
+    const r = this.renderer;
+    if (!r) return;
+    const rt = this.dome;
+    const prev = r.getRenderTarget();
+    const autoClear = r.autoClear;
+    r.autoClear = false;
+    r.setRenderTarget(rt);
+    if (this.domeDirty) {
+      rt.scissorTest = false;
+      this.domeDirty = false;
+    } else {
+      const h = Math.ceil(rt.height / DOME_STRIPS);
+      rt.scissorTest = true;
+      rt.scissor.set(0, this.strip * h, rt.width, h);
+      this.strip = (this.strip + 1) % DOME_STRIPS;
+    }
+    r.setRenderTarget(rt);
+    this.domeQuad.render(r);
+    rt.scissorTest = false;
+    r.setRenderTarget(prev);
+    r.autoClear = autoClear;
   }
 
   update(dt, camera) {
     this.uniforms.time.value += dt;
     this.mesh.position.copy(camera.position);
     this.skyline.update(camera);
+    this._paintDome();
   }
 
   /** The city on the horizon: 'gurugram' (glass towers) or 'delhi' (domes and minarets). */
@@ -176,18 +257,21 @@ class Skyline {
     this.group = new THREE.Group();
     this.layers = [];
     const specs = [
-      { radius: 900, height: 150, seed: 3, dense: 0.8, key: 'skylineFar', yOff: -8 },
-      { radius: 760, height: 120, seed: 8, dense: 1.0, key: 'skylineColor', yOff: -10 },
+      // (the far one always first: left to sort them by their centres, three.js flips them as
+      // the camera tips down, and the near one's depth then cuts the far towers off in mid-air)
+      { radius: 900, height: 150, seed: 3, dense: 0.8, key: 'skylineFar', yOff: -8, order: -9.5 },
+      { radius: 760, height: 120, seed: 8, dense: 1.0, key: 'skylineColor', yOff: -10, order: -9 },
     ];
     for (const sp of specs) {
       const canvas = makeCanvas(4096, 256);
       const tex = canvasTexture(canvas, { repeat: true, aniso: 4 });
       tex.wrapT = THREE.ClampToEdgeWrapping;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, side: THREE.BackSide });
+      // (it writes depth: to the camera passes it's the far city, not open sky, and softens with the rest)
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.05, depthWrite: true, fog: false, side: THREE.BackSide });
       const geo = new THREE.CylinderGeometry(sp.radius, sp.radius, sp.height, 64, 1, true);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.y = sp.height / 2 + sp.yOff;
-      mesh.renderOrder = -9;
+      mesh.renderOrder = sp.order;
       mesh.frustumCulled = false;
       this.group.add(mesh);
       this.layers.push({ ...sp, canvas, tex, mat, mesh });
@@ -228,13 +312,17 @@ class Skyline {
       }
       x += w + (rnd() < 0.3 ? rnd() * 30 : 0);
     }
-    // haze at the base
-    const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /** Haze at the base: low enough that a tower's lit windows carry on down to the city under it. */
+  hazeBase(ctx, W, H, color) {
+    const g = ctx.createLinearGradient(0, H * 0.72, 0, H);
     g.addColorStop(0, 'rgba(0,0,0,0)');
     g.addColorStop(1, color);
     ctx.fillStyle = g;
-    ctx.fillRect(0, H * 0.55, W, H * 0.45);
-    layer.tex.needsUpdate = true;
+    ctx.fillRect(0, H * 0.72, W, H * 0.28);
   }
 
   /** Delhi: low roofs, domes on drums, minaret pairs, chhatris, a tower here and there. */
@@ -287,11 +375,7 @@ class Skyline {
       ctx.fillStyle = color;
       x += w + (rnd() < 0.35 ? rnd() * 40 : 0);
     }
-    const g = ctx.createLinearGradient(0, H * 0.55, 0, H);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, color);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, H * 0.55, W, H * 0.45);
+    this.hazeBase(ctx, W, H, color);
     layer.tex.needsUpdate = true;
   }
 

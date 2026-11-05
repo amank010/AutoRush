@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RAMP_HARD, INSTANCED_DEPTH } from '../world/materials.js';
+import { surfaceAt } from '../world/corridor.js';
 
 /**
  * Bits of a wrecked auto: painted body panels (in the auto's own livery),
@@ -147,7 +148,6 @@ class Kind {
   }
 
   update(dt, track, frame, cam) {
-    const half = track.halfWidth + 0.4;
     for (let i = 0; i < this.count; i++) {
       this.t[i] += dt;
       if (this.t[i] >= this.end[i]) {
@@ -165,12 +165,13 @@ class Kind {
         P[k] += V[k] * dt;
         P[k + 1] += V[k + 1] * dt;
         P[k + 2] += V[k + 2] * dt;
-        // the road under it, and the kerb walls (refreshed every few frames)
+        // the ground under it, and the corridor's walls (refreshed every few frames)
         if ((frame + i) % 4 === 0) {
           track.project(P[k], P[k + 2], this.idx[i], _proj);
           this.idx[i] = _proj.index;
-          this.gy[i] = _proj.y;
-          if (Math.abs(_proj.d) > half) {
+          this.gy[i] = _proj.y + surfaceAt(track, _proj.index, _proj.d);
+          const wall = track.wallL ? (_proj.d < 0 ? track.wallL : track.wallR)[_proj.index] : track.halfWidth;
+          if (Math.abs(_proj.d) > wall + 0.4) {
             track.frameAt(_proj.s, _fr);
             const side = Math.sign(_proj.d);
             const vn = (V[k] * _fr.rx + V[k + 2] * _fr.rz) * side;
@@ -276,7 +277,7 @@ export class Debris {
   burst(track, idx, at, base, dir, colors, amount = 1) {
     const r = Math.random;
     track.project(at.x, at.z, idx, _proj);
-    const gy = _proj.y;
+    const gy = _proj.y + surfaceAt(track, _proj.index, _proj.d);
     const fling = (kind, n, spread, up, along) => {
       for (let i = 0; i < n; i++) {
         const a = r() * Math.PI * 2;
@@ -303,6 +304,32 @@ export class Debris {
     fling('panel', Math.round(30 * amount), 5.5, 7, 7);
     fling('chunk', Math.round(20 * amount), 4.5, 5, 5);
     fling('glass', Math.round(32 * amount), 7.5, 6, 8);
+  }
+
+  /**
+   * Bits of a knocked-down prop: `n` pieces of one kind ('panel' plastic or
+   * sheet metal, 'chunk' wood, stone, fruit, 'glass') from round `at`,
+   * thrown along `vel` (m/s) and up, in the given colours. size scales them.
+   */
+  scatter(track, kind, at, vel, n, colors, { spread = 3, up = 4, size = 1, along = 0.8 } = {}) {
+    const r = Math.random;
+    const K = this.kinds[kind];
+    track.project(at.x, at.z, -1, _proj);
+    const gy = _proj.y + surfaceAt(track, _proj.index, _proj.d);
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const sp = spread * (0.3 + r() * 0.7);
+      const vx = vel.x * along * (0.4 + r() * 0.8) + Math.cos(a) * sp;
+      const vz = vel.z * along * (0.4 + r() * 0.8) + Math.sin(a) * sp;
+      const vy = up * (0.3 + r() * 0.9);
+      const x = at.x + (r() - 0.5) * 0.6;
+      const y = at.y + (r() - 0.3) * 0.5;
+      const z = at.z + (r() - 0.5) * 0.6;
+      const c = colors[Math.floor(r() * colors.length)];
+      const s = size * (0.7 + r() * 0.7);
+      if (kind === 'panel') K.spawn(x, y, z, vx, vy, vz, s, 1, s * (0.8 + r() * 0.6), c, gy, _proj.index);
+      else K.spawn(x, y, z, vx, vy, vz, s, s * (0.7 + r() * 0.5), s, c, gy, _proj.index);
+    }
   }
 
   /** cam: the camera's position (pieces about to hit the lens shrink away). */

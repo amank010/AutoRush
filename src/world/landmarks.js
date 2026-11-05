@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ChunkedBuilder } from '../core/GeoBuilder.js';
+import { ChunkedBuilder, capture } from '../core/GeoBuilder.js';
 import { FACADE_TILE } from './textures.js';
 import { addSignQuad } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
@@ -78,6 +78,8 @@ export function frame(cb, ox, oz, ax, az, fx, fz) {
     if (faces.includes('-z')) quad(b, [q(x1, y0, z0), q(x0, y0, z0), q(x0, y1, z0), q(x1, y1, z0)], uv(x1, x0, y0, y1), c, dir(0, 0, -1));
     if (faces.includes('+y')) quad(b, [q(x0, y1, z1), q(x1, y1, z1), q(x1, y1, z0), q(x0, y1, z0)], uv(x0, x1, z0, z1), c, [0, 1, 0]);
     if (faces.includes('-y')) quad(b, [q(x0, y0, z0), q(x1, y0, z0), q(x1, y0, z1), q(x0, y0, z1)], uv(x0, x1, z0, z1), c, [0, -1, 0]);
+    // (built from quads, so offered as a box here: see capture)
+    if (capture.fn && b.chunked) capture.fn(b, mx, mz, Math.abs(x1 - x0) / 2, Math.abs(z1 - z0) / 2, Math.atan2(-az, ax), Math.min(y0, y1), Math.max(y0, y1), false);
   };
   return { P, dir, quad, box };
 }

@@ -49,8 +49,231 @@ const upFrag = /* glsl */ `
   }
 `;
 
+const DEPTH_HELPERS = /* glsl */ `
+  uniform sampler2D tDepth;
+  uniform float cameraNear;
+  uniform float cameraFar;
+  uniform mat4 invProj;
+  float invZ(float d) { return (cameraFar - d * (cameraFar - cameraNear)) / (cameraFar * cameraNear); }
+  vec3 viewPos(vec2 uv, float d) {
+    vec4 v = invProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    return v.xyz / v.w;
+  }
+`;
+
+/**
+ * Soft ambient shading from the depth buffer: what stands close to something
+ * else gets less of the sky. It's what sits a kerb on the road, a person on the
+ * paving, a window in its wall; half resolution, then smoothed.
+ */
+const aoFrag = /* glsl */ `
+  ${DEPTH_HELPERS}
+  uniform vec2 texel;
+  uniform float pxPerMetre; // at 1 m from the lens
+  varying vec2 vUv;
+  const float RADIUS = 1.1; // m
+  void main() {
+    float d = texture2D(tDepth, vUv).x;
+    if (d >= 0.99999) { gl_FragColor = vec4(1.0); return; }
+    vec3 P = viewPos(vUv, d);
+    float dist = -P.z;
+    vec3 Pr = viewPos(vUv + vec2(texel.x, 0.0), texture2D(tDepth, vUv + vec2(texel.x, 0.0)).x);
+    vec3 Pl = viewPos(vUv - vec2(texel.x, 0.0), texture2D(tDepth, vUv - vec2(texel.x, 0.0)).x);
+    vec3 Pu = viewPos(vUv + vec2(0.0, texel.y), texture2D(tDepth, vUv + vec2(0.0, texel.y)).x);
+    vec3 Pd = viewPos(vUv - vec2(0.0, texel.y), texture2D(tDepth, vUv - vec2(0.0, texel.y)).x);
+    vec3 dx = abs(Pr.z - P.z) < abs(P.z - Pl.z) ? Pr - P : P - Pl;
+    vec3 dy = abs(Pu.z - P.z) < abs(P.z - Pd.z) ? Pu - P : P - Pd;
+    vec3 N = normalize(cross(dx, dy));
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float rPx = clamp(RADIUS * pxPerMetre / dist, 3.0, 60.0);
+    float occ = 0.0;
+    for (int i = 0; i < AO_TAPS; i++) {
+      float fi = float(i) + 0.5;
+      float a = fi * 2.399963 + ign * 6.283185;
+      float r = sqrt(fi / float(AO_TAPS));
+      vec2 uv2 = vUv + vec2(cos(a), sin(a)) * r * rPx * texel;
+      vec3 Q = viewPos(uv2, texture2D(tDepth, uv2).x);
+      vec3 v = Q - P;
+      float vv = dot(v, v);
+      // near things only: a wall far behind the kerb shades nothing
+      float fall = 1.0 - smoothstep(RADIUS * RADIUS, RADIUS * RADIUS * 4.0, vv);
+      occ += max(0.0, dot(v, N) - 0.012 * dist) / (vv + 0.04) * fall;
+    }
+    float ao = 1.0 - clamp(occ * 1.5 * RADIUS / float(AO_TAPS), 0.0, 1.0);
+    // gone by the distance it would only shimmer
+    ao = mix(ao, 1.0, smoothstep(70.0, 160.0, dist));
+    gl_FragColor = vec4(ao, ao, ao, 1.0);
+  }
+`;
+
+const aoBlurFrag = /* glsl */ `
+  ${DEPTH_HELPERS}
+  uniform sampler2D tAO;
+  uniform vec2 texel;
+  varying vec2 vUv;
+  void main() {
+    float z0 = invZ(texture2D(tDepth, vUv).x);
+    float sum = 0.0;
+    float wsum = 0.0;
+    for (int y = -2; y <= 1; y++) {
+      for (int x = -2; x <= 1; x++) {
+        vec2 uv2 = vUv + (vec2(float(x), float(y)) + 0.5) * texel;
+        float z = invZ(texture2D(tDepth, uv2).x);
+        float w = max(0.002, 1.0 - abs(z - z0) / (z0 * 0.06 + 1e-5));
+        sum += texture2D(tAO, uv2).r * w;
+        wsum += w;
+      }
+    }
+    float ao = sum / wsum;
+    gl_FragColor = vec4(ao, ao, ao, 1.0);
+  }
+`;
+
+/**
+ * Focus: the auto and the road round it stay sharp, and the distance softens, by
+ * how far off it is and nothing else. Done as a chain, so a blur has no pattern
+ * to show: half size, quarter size, read back through a tent filter. Each pixel counts
+ * for as much as it is blurred (premultiplied), so nothing sharp bleeds a halo onto the
+ * soft distance behind it, and a bright one is held back (Karis), so a lit window
+ * melts into its wall instead of leaving a square block of light.
+ */
+const COC = /* glsl */ `
+  uniform vec3 focus; // sharp as far as x metres, soft by y, how soft then (0..1) z
+  float coc(float dist) {
+    return smoothstep(focus.x, focus.y, dist) * focus.z + (1.0 - smoothstep(0.7, 2.0, dist)) * 0.5;
+  }
+`;
+
+const dofDownFrag = /* glsl */ `
+  ${DEPTH_HELPERS}
+  ${COC}
+  uniform sampler2D tSrc;
+  uniform vec2 texel;
+  varying vec2 vUv;
+  vec4 tap(vec2 uv) {
+    vec3 c = texture2D(tSrc, uv).rgb;
+    float d = texture2D(tDepth, uv).x;
+    // (open sky has nothing to spread)
+    float w = d >= 0.99999 ? 0.0 : coc(1.0 / invZ(d)) / (1.0 + max(c.r, max(c.g, c.b)));
+    return vec4(c * w, w);
+  }
+  void main() {
+    gl_FragColor = (tap(vUv + texel * vec2(-0.5, -0.5)) + tap(vUv + texel * vec2(0.5, -0.5)) + tap(vUv + texel * vec2(-0.5, 0.5)) + tap(vUv + texel * vec2(0.5, 0.5))) * 0.25;
+  }
+`;
+
+const dofQuarterFrag = /* glsl */ `
+  uniform sampler2D tSrc;
+  uniform vec2 texel;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = (texture2D(tSrc, vUv + texel * vec2(-1.0, -1.0)) + texture2D(tSrc, vUv + texel * vec2(1.0, -1.0)) + texture2D(tSrc, vUv + texel * vec2(-1.0, 1.0)) + texture2D(tSrc, vUv + texel * vec2(1.0, 1.0))) * 0.25;
+  }
+`;
+
+/**
+ * Light shafts: from each pixel towards the sun, how much open sky lies on the
+ * way. Only round the sun itself: over the whole picture this is just a coat of
+ * paint that washes everything out.
+ */
+const shaftFrag = /* glsl */ `
+  uniform sampler2D tDepth;
+  uniform vec2 sunUv;
+  uniform float aspect;
+  varying vec2 vUv;
+  void main() {
+    vec2 step_ = (sunUv - vUv) / 18.0;
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 uv = vUv + step_ * ign;
+    float sum = 0.0;
+    float w = 1.0;
+    float wsum = 0.0;
+    for (int i = 0; i < 18; i++) {
+      float sky = (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0 && texture2D(tDepth, uv).x >= 0.99999) ? 1.0 : 0.0;
+      sum += sky * w;
+      wsum += w;
+      w *= 0.96;
+      uv += step_;
+    }
+    float near = 1.0 - clamp(length((vUv - sunUv) * vec2(aspect, 1.0)) / 0.85, 0.0, 1.0);
+    gl_FragColor = vec4(vec3(sum / wsum * near * near), 1.0);
+  }
+`;
+
+/**
+ * The picture as a camera takes it, before the lens effects of the composite:
+ * ambient shading, the blur of focus, and the air between here and there (a
+ * haze that climbs thin and warms towards the sun: far things go pale and soft).
+ */
+const lensFrag = /* glsl */ `
+  ${DEPTH_HELPERS}
+  ${COC}
+  uniform sampler2D tSrc;
+  uniform sampler2D tAO;
+  uniform sampler2D tDofA;
+  uniform sampler2D tDofB;
+  uniform vec2 texelA;
+  uniform vec2 texelB;
+  uniform float aoAmount;
+  uniform mat4 camWorld;
+  uniform vec3 sunDir;
+  uniform vec3 hazeColor;
+  uniform vec3 hazeSun;
+  uniform float hazeDensity;
+  varying vec2 vUv;
+  vec4 tent(sampler2D t, vec2 k) {
+    return (texture2D(t, vUv + k * vec2(-1.0, -1.0)) + texture2D(t, vUv + k * vec2(1.0, -1.0)) + texture2D(t, vUv + k * vec2(-1.0, 1.0)) + texture2D(t, vUv + k * vec2(1.0, 1.0))) * 0.25;
+  }
+  void main() {
+    vec4 s = texture2D(tSrc, vUv);
+    vec3 col = s.rgb;
+    float d = texture2D(tDepth, vUv).x;
+    float sky = step(0.99999, d);
+    #ifdef USE_AO
+      if (sky < 0.5) {
+        float ao = texture2D(tAO, vUv).r;
+        float lum = max(col.r, max(col.g, col.b));
+        // (a lit sign or lamp isn't shaded by what's beside it)
+        col *= mix(mix(1.0, ao, aoAmount), 1.0, smoothstep(1.2, 3.0, lum));
+      }
+    #endif
+    float dist = sky > 0.5 ? 3000.0 : 1.0 / invZ(d);
+    #ifdef USE_DOF
+      vec4 far = tent(tDofB, texelB);
+      // (the open sky isn't blurred, the stars stay points, but what's soft spreads over it)
+      float c = sky > 0.5 ? clamp(far.a * 3.0, 0.0, 1.0) : coc(dist);
+      if (c > 0.004 && far.a > 0.0005) {
+        vec3 soft = far.rgb / far.a;
+        vec4 mid = tent(tDofA, texelA);
+        if (mid.a > 0.0005) soft = mix(mid.rgb / mid.a, soft, smoothstep(0.2, 0.55, c));
+        col = mix(col, soft, smoothstep(0.0, 0.2, c));
+      }
+    #endif
+    if (hazeDensity > 0.0 && sky < 0.5) {
+      vec3 vp = viewPos(vUv, d);
+      vec3 wp = (camWorld * vec4(vp, 1.0)).xyz;
+      vec3 dir = normalize(wp - camWorld[3].xyz);
+      // thins out with height: a low haze over the city, towers rising out of it
+      float h = max(0.0, 0.5 * (wp.y + camWorld[3].y));
+      float amount = 1.0 - exp(-hazeDensity * dist * exp(-h * 0.018));
+      float toSun = pow(max(dot(dir, sunDir), 0.0), 5.0);
+      col = mix(col, mix(hazeColor, hazeSun, toSun), amount);
+    }
+    gl_FragColor = vec4(col, s.a);
+  }
+`;
+
 const compositeFrag = /* glsl */ `
   uniform sampler2D tScene;
+  uniform sampler2D tShaft;
+  uniform float shaftAmount;
+  uniform vec3 shaftColor;
+  uniform float motion; // shutter time over frame time (0: no motion blur)
+  uniform mat4 prevVP;
+  uniform vec4 uMask[MASKS]; // what moves with the camera: screen centre, radii
+  uniform float uMaskZ[MASKS]; // its distance from the lens (0: unused)
+  uniform float aspect;
+  uniform vec2 inkFade; // ink fades away between these distances (m)
   uniform sampler2D tDepth;
   uniform sampler2D tBloom;
   uniform vec2 resolution;
@@ -133,8 +356,8 @@ const compositeFrag = /* glsl */ `
       vec2 s = toUv(Q);
       if (!onScreen(s)) break;
       float sd = texture2D(tDepth, s).x;
-      if (sd >= 0.99999) {
-        // ray reached open sky: reflect it (skyline silhouettes included)
+      if (sd >= 0.99999 || invZ(sd) < 1.0 / 600.0) {
+        // ray reached open sky, or the far skyline: reflect it
         if (i > 1) { hit = s; sky = true; }
         break;
       }
@@ -202,8 +425,53 @@ const compositeFrag = /* glsl */ `
     vec2 dir = uv - focus;
     float r = length(dir * vec2(resolution.x / resolution.y, 1.0));
 
-    // ---- radial speed blur (stronger toward the edges)
+    // ---- the shutter: while it's open the world slides past the lens. Each
+    // pixel smears along the way its bit of the world moved on screen since the
+    // last frame: fast and long close by, nothing in the distance, nothing on
+    // what moves along with the camera (the auto itself)
     vec3 col;
+    float d00 = texture2D(tDepth, uv).x;
+    float slide = 0.0;
+    #ifdef USE_MOTION
+    if (motion > 0.0) {
+      vec3 vp = viewPos(uv, min(d00, 0.99999));
+      vec3 wp = (camWorld * vec4(vp, 1.0)).xyz;
+      vec4 prev = prevVP * vec4(wp, 1.0);
+      vec2 v = (uv - (prev.xy / prev.w * 0.5 + 0.5)) * motion;
+      float z0 = -vp.z;
+      float still = 0.0;
+      for (int k = 0; k < MASKS; k++) {
+        if (uMaskZ[k] <= 0.0) continue;
+        vec2 q = (uv - uMask[k].xy) / uMask[k].zw;
+        float e = 1.0 - smoothstep(0.75, 1.3, dot(q, q));
+        float gate = 1.0 - smoothstep(1.8, 4.0, abs(z0 - uMaskZ[k]));
+        still = max(still, e * gate);
+      }
+      v *= 1.0 - still;
+      float len = length(v * vec2(aspect, 1.0));
+      if (len > 0.045) v *= 0.045 / len;
+      slide = min(len, 0.045);
+      if (slide > 0.0006) {
+        float jit = hash(uv * resolution + fract(time) * 3.0);
+        vec3 acc = vec3(0.0);
+        float wsum = 0.0;
+        for (int i = 0; i < BLUR_TAPS; i++) {
+          vec2 uv2 = uv + v * ((float(i) + jit) / float(BLUR_TAPS) - 0.5);
+          // (nothing nearer than this pixel smears over it: an auto stays crisp against the blurred road)
+          float near2 = 1.0 / invZ(texture2D(tDepth, uv2).x);
+          float w = near2 < z0 - 1.5 ? 0.0 : 1.0;
+          acc += texture2D(tScene, uv2).rgb * w;
+          wsum += w;
+        }
+        col = wsum > 0.0 ? acc / wsum : texture2D(tScene, uv).rgb;
+      } else {
+        col = texture2D(tScene, uv).rgb;
+      }
+    } else {
+      col = texture2D(tScene, uv).rgb;
+    }
+    #else
+    // ---- radial speed blur (stronger toward the edges)
     float blurAmt = speedBlur * smoothstep(0.12, 0.75, r);
     if (blurAmt > 0.0005) {
       vec3 acc = vec3(0.0);
@@ -218,11 +486,14 @@ const compositeFrag = /* glsl */ `
     } else {
       col = texture2D(tScene, uv).rgb;
     }
+    #endif
+    #ifndef USE_MOTION
     if (aberration > 0.0005) {
       float ab = aberration * r;
       col.r = texture2D(tScene, uv - dir * ab).r * 0.7 + col.r * 0.3;
       col.b = texture2D(tScene, uv + dir * ab).b * 0.7 + col.b * 0.3;
     }
+    #endif
 
     // ---- ink outlines from the depth buffer (comic look)
     float d0 = texture2D(tDepth, uv).x;
@@ -236,7 +507,9 @@ const compositeFrag = /* glsl */ `
       float lap = abs(l + rr + dn + up - 4.0 * c0) / c0;
       float e = smoothstep(0.06, 0.22, lap);
       float dist = 1.0 / c0;
-      e *= 1.0 - smoothstep(40.0, 160.0, dist);
+      e *= 1.0 - smoothstep(inkFade.x, inkFade.y, dist);
+      // (it would stand out sharp on a blurred wall)
+      e *= 1.0 - smoothstep(0.004, 0.018, slide);
       col *= 1.0 - e * outlineStrength;
     }
 
@@ -245,8 +518,11 @@ const compositeFrag = /* glsl */ `
     float wetMask = (1.0 - texture2D(tScene, uv).a) * wet;
     if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask);
 
-    // ---- bloom + exposure + tone map
+    // ---- bloom + the sun's shafts + exposure + tone map
     col += texture2D(tBloom, uv).rgb * bloomStrength;
+    #ifdef USE_SHAFTS
+      if (shaftAmount > 0.001) col += shaftColor * texture2D(tShaft, uv).r * shaftAmount;
+    #endif
     col *= 1.0 + lightning * 1.6;
     col *= exposure;
     col = aces(col);
@@ -281,14 +557,109 @@ const compositeFrag = /* glsl */ `
 `;
 
 /**
+ * Edge smoothing, for the renderer without MSAA (after Timothy Lottes' FXAA):
+ * find the edge through this pixel, walk along it a few steps both ways, and
+ * shift the lookup across it by how near the edge's end this pixel lies. Works
+ * on the finished picture, so the ink lines come out smooth too. Flat pixels
+ * leave after five reads.
+ */
+const edgesFrag = /* glsl */ `
+  varying vec2 vUv;
+  uniform sampler2D tPic;
+  uniform vec2 texel;
+  const int STEPS = 5;
+  float luma(vec2 uv) { return dot(texture2D(tPic, uv).rgb, vec3(0.299, 0.587, 0.114)); }
+  void main() {
+    vec3 mid = texture2D(tPic, vUv).rgb;
+    float m = dot(mid, vec3(0.299, 0.587, 0.114));
+    float n = luma(vUv + vec2(0.0, texel.y));
+    float s = luma(vUv - vec2(0.0, texel.y));
+    float e = luma(vUv + vec2(texel.x, 0.0));
+    float w = luma(vUv - vec2(texel.x, 0.0));
+    float hi = max(m, max(max(n, s), max(e, w)));
+    float lo = min(m, min(min(n, s), min(e, w)));
+    float range = hi - lo;
+    if (range < max(0.05, hi * 0.125)) {
+      gl_FragColor = vec4(mid, 1.0);
+      return;
+    }
+    float ne = luma(vUv + texel);
+    float sw = luma(vUv - texel);
+    float se = luma(vUv + vec2(texel.x, -texel.y));
+    float nw = luma(vUv + vec2(-texel.x, texel.y));
+    // which way the edge runs, and which side of this pixel it's on
+    float across = abs(n + s - 2.0 * m) * 2.0 + abs(ne + se - 2.0 * e) + abs(nw + sw - 2.0 * w);
+    float along = abs(e + w - 2.0 * m) * 2.0 + abs(ne + nw - 2.0 * n) + abs(se + sw - 2.0 * s);
+    bool level = across >= along;
+    float a = level ? s : w;
+    float b = level ? n : e;
+    float ga = abs(a - m);
+    float gb = abs(b - m);
+    float side = level ? texel.y : texel.x;
+    float edgeLuma = 0.5 * (b + m);
+    if (ga >= gb) {
+      side = -side;
+      edgeLuma = 0.5 * (a + m);
+    }
+    float enough = 0.25 * max(ga, gb);
+    // walk along it, either way, to where it ends
+    vec2 at = vUv + (level ? vec2(0.0, side * 0.5) : vec2(side * 0.5, 0.0));
+    vec2 walk = level ? vec2(texel.x, 0.0) : vec2(0.0, texel.y);
+    vec2 p1 = at - walk;
+    vec2 p2 = at + walk;
+    float e1 = luma(p1) - edgeLuma;
+    float e2 = luma(p2) - edgeLuma;
+    bool end1 = abs(e1) >= enough;
+    bool end2 = abs(e2) >= enough;
+    float grow = 1.5;
+    for (int i = 0; i < STEPS && !(end1 && end2); i++) {
+      if (!end1) {
+        p1 -= walk * grow;
+        e1 = luma(p1) - edgeLuma;
+        end1 = abs(e1) >= enough;
+      }
+      if (!end2) {
+        p2 += walk * grow;
+        e2 = luma(p2) - edgeLuma;
+        end2 = abs(e2) >= enough;
+      }
+      grow *= 1.5;
+    }
+    float d1 = level ? vUv.x - p1.x : vUv.y - p1.y;
+    float d2 = level ? p2.x - vUv.x : p2.y - vUv.y;
+    bool nearer1 = d1 < d2;
+    // (only when the edge's end is on the far side of the luma this pixel has)
+    bool good = ((nearer1 ? e1 : e2) < 0.0) != (m < edgeLuma);
+    float off = good ? 0.5 - min(d1, d2) / (d1 + d2) : 0.0;
+    // what's thinner than a pixel: by how far this pixel is from its neighbours' mean
+    float avg = (2.0 * (n + s + e + w) + ne + se + nw + sw) / 12.0;
+    float sub = clamp(abs(avg - m) / range, 0.0, 1.0);
+    sub = (3.0 - 2.0 * sub) * sub * sub;
+    off = max(off, sub * sub * 0.6);
+    vec2 uv = vUv + (level ? vec2(0.0, off * side) : vec2(off * side, 0.0));
+    gl_FragColor = vec4(texture2D(tPic, uv).rgb, 1.0);
+  }
+`;
+
+/**
  * Sample counts of the composite's loops. The light set (phones and tablets)
  * traces the wet-road reflections in half the steps, each one longer, so the
  * rays still reach the far streetlights; their edges are a little rougher.
  */
 const TAPS = {
-  full: { RAY_STEPS: 28, RAY_REFINE: 5, RAY_GROWTH: '1.2', RAY_SCALE: '1.0', GLOW_TAPS: 7, BLUR_TAPS: 10 },
-  lite: { RAY_STEPS: 14, RAY_REFINE: 4, RAY_GROWTH: '1.44', RAY_SCALE: '1.3', GLOW_TAPS: 4, BLUR_TAPS: 6 },
+  full: { RAY_STEPS: 28, RAY_REFINE: 5, RAY_GROWTH: '1.2', RAY_SCALE: '1.0', GLOW_TAPS: 7, BLUR_TAPS: 10, MASKS: 6 },
+  lite: { RAY_STEPS: 14, RAY_REFINE: 4, RAY_GROWTH: '1.44', RAY_SCALE: '1.3', GLOW_TAPS: 4, BLUR_TAPS: 6, MASKS: 6 },
 };
+const MASKS = 6;
+
+/**
+ * How much of the camera work each graphics tier runs (Game._adaptQuality steps
+ * down through them if the frame rate suffers; phones start at the bottom):
+ *  2: everything: ambient shading, focus, motion blur, light shafts, the air;
+ *  1: focus off, shading off (the two half-size passes), the rest stays;
+ *  0: the plain renderer: the radial speed blur and bloom.
+ */
+export const TIER = { TOP: 2, MID: 1, BASE: 0 };
 
 /**
  * Custom render pipeline: HDR scene -> bloom mip chain -> composite with
@@ -296,14 +667,24 @@ const TAPS = {
  *
  * lite (phones and tablets): no MSAA. Resolving a 4x multisampled HDR
  * target and its depth every frame is the heaviest memory traffic in the
- * frame for a tile-based mobile GPU, and on a 2x-density screen the jaggies
- * it removes are hard to see. It also frees ~60 MB of GPU memory, which iOS
- * counts against the tab.
+ * frame for a tile-based mobile GPU. It also frees ~60 MB of GPU memory, which
+ * iOS counts against the tab. A last pass over the finished picture smooths
+ * the edges instead (setEdges), for ~5 MB and a few reads a pixel: without it
+ * the auto, a hundred-odd pixels wide on a phone, is all stair-steps.
  */
 export class PostFX {
-  constructor(renderer, { lite = false } = {}) {
+  constructor(renderer, { lite = false, tier } = {}) {
     this.renderer = renderer;
     this.enabled = true;
+    this.lite = lite;
+    this.tier = tier ?? (lite ? TIER.BASE : TIER.TOP);
+    this.prevVP = new THREE.Matrix4();
+    this.lastCam = new THREE.Vector3();
+    this.lastFwd = new THREE.Vector3();
+    this.hadFrame = false;
+    this.masks = Array.from({ length: MASKS }, () => new THREE.Vector4());
+    this.maskZ = new Float32Array(MASKS);
+    this._vp = new THREE.Matrix4();
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType,
       samples: lite ? 0 : 4,
@@ -360,9 +741,23 @@ export class PostFX {
       wet: 0,
       lightning: 0,
       focus: new THREE.Vector2(0.5, 0.55),
+      // the camera: where it's focused (m), how far the world has gone soft, the air, the sun
+      focusFar: 60,
+      focusRange: 340,
+      dof: 0.6,
+      dofScale: 1, // (how much of it this view wants: see Game)
+      ao: 0.75,
+      hazeDensity: 0,
+      hazeColor: new THREE.Color(0.8, 0.85, 0.9),
+      hazeSun: new THREE.Color(1, 0.9, 0.7),
+      sunDir: new THREE.Vector3(0, 1, 0),
+      sunColor: new THREE.Color(1, 0.95, 0.8),
+      shafts: 0,
+      shutter: 1 / 100, // s: how long the shutter stays open
     };
+    this._buildCameraPasses();
     this.compMat = new THREE.ShaderMaterial({
-      defines: TAPS[lite ? 'lite' : 'full'],
+      defines: { ...TAPS[lite ? 'lite' : 'full'], ...(this.tier >= TIER.MID ? { USE_MOTION: 1, USE_SHAFTS: 1 } : {}) },
       uniforms: {
         tScene: { value: this.rtScene.texture },
         tDepth: { value: this.rtScene.depthTexture },
@@ -392,6 +787,15 @@ export class PostFX {
         viewMat: { value: new THREE.Matrix4() },
         camWorld: { value: new THREE.Matrix4() },
         tNoise: { value: null },
+        tShaft: { value: this.rtShaft?.texture ?? null },
+        shaftAmount: { value: 0 },
+        shaftColor: { value: new THREE.Color() },
+        motion: { value: 0 },
+        prevVP: { value: new THREE.Matrix4() },
+        uMask: { value: this.masks },
+        uMaskZ: { value: this.maskZ },
+        aspect: { value: 1 },
+        inkFade: { value: new THREE.Vector2(40, 160) },
       },
       vertexShader: quadVert,
       fragmentShader: compositeFrag,
@@ -401,6 +805,125 @@ export class PostFX {
     this.quad = new FullScreenQuad(this.downMat);
     this.time = 0;
     this.noiseTexture = null; // tiling greyscale noise for the wet-road ripples
+    this.edges = false;
+    this.edgesMat = new THREE.ShaderMaterial({
+      uniforms: { tPic: { value: null }, texel: { value: new THREE.Vector2() } },
+      vertexShader: quadVert,
+      fragmentShader: edgesFrag,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.setEdges(lite);
+  }
+
+  /**
+   * The last pass that smooths edges (the light renderer). It stays on however
+   * slow the phone: it's a sliver of the frame, resolution is the lever that
+   * pays, and at a lower resolution the edges need it all the more.
+   */
+  setEdges(on) {
+    if (on === this.edges) return;
+    this.edges = on;
+    if (on) {
+      const { width, height } = this.rtScene;
+      this.rtPicture = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+      this.edgesMat.uniforms.tPic.value = this.rtPicture.texture;
+      this.edgesMat.uniforms.texel.value.set(1 / width, 1 / height);
+    } else {
+      this.rtPicture.dispose();
+      this.rtPicture = null;
+    }
+  }
+
+  /** The half-size passes and the lens pass. Only when this tier can use them. */
+  _buildCameraPasses() {
+    const color = (type = THREE.HalfFloatType) => new THREE.WebGLRenderTarget(4, 4, { type, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    const depthUniforms = () => ({
+      tDepth: { value: this.rtScene.depthTexture },
+      cameraNear: { value: 0.3 },
+      cameraFar: { value: 2000 },
+      invProj: { value: new THREE.Matrix4() },
+    });
+    const pass = (fragmentShader, uniforms, defines = {}) => new THREE.ShaderMaterial({ uniforms, defines, vertexShader: quadVert, fragmentShader, depthTest: false, depthWrite: false });
+    if (this.tier < TIER.MID) {
+      this.lensMat = null;
+      return;
+    }
+    this.rtLit = color();
+    this.rtShaft = new THREE.WebGLRenderTarget(4, 4, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.shaftMat = pass(shaftFrag, { tDepth: { value: this.rtScene.depthTexture }, sunUv: { value: new THREE.Vector2() }, aspect: { value: 1 } });
+    const top = this.tier >= TIER.TOP;
+    if (top) {
+      this.rtAO = color(THREE.UnsignedByteType);
+      this.rtAO2 = color(THREE.UnsignedByteType);
+      this.rtDofA = color();
+      this.rtDofB = color();
+      this.aoMat = pass(aoFrag, { ...depthUniforms(), texel: { value: new THREE.Vector2() }, pxPerMetre: { value: 500 } }, { AO_TAPS: 10 });
+      this.aoBlurMat = pass(aoBlurFrag, { ...depthUniforms(), tAO: { value: this.rtAO.texture }, texel: { value: new THREE.Vector2() } });
+      this.dofDownMat = pass(dofDownFrag, { ...depthUniforms(), tSrc: { value: this.rtScene.texture }, texel: { value: new THREE.Vector2() }, focus: { value: new THREE.Vector3() } });
+      this.dofQuarterMat = pass(dofQuarterFrag, { tSrc: { value: this.rtDofA.texture }, texel: { value: new THREE.Vector2() } });
+    }
+    this.lensMat = pass(
+      lensFrag,
+      {
+        ...depthUniforms(),
+        tSrc: { value: this.rtScene.texture },
+        tAO: { value: top ? this.rtAO2.texture : null },
+        tDofA: { value: top ? this.rtDofA.texture : null },
+        tDofB: { value: top ? this.rtDofB.texture : null },
+        texelA: { value: new THREE.Vector2() },
+        texelB: { value: new THREE.Vector2() },
+        aoAmount: { value: 0.75 },
+        camWorld: { value: new THREE.Matrix4() },
+        sunDir: { value: new THREE.Vector3() },
+        hazeColor: { value: new THREE.Color() },
+        hazeSun: { value: new THREE.Color() },
+        hazeDensity: { value: 0 },
+        focus: { value: new THREE.Vector3() },
+      },
+      top ? { USE_AO: 1, USE_DOF: 1 } : {}
+    );
+  }
+
+  /**
+   * Things moving along with the camera (the player's auto, those racing beside
+   * it): no motion blur on them. list: [{ x, y, z, r }] world positions and sizes.
+   */
+  setCameraRiders(list, camera) {
+    if (this.tier < TIER.MID) return;
+    const v = _tmp;
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    for (let k = 0; k < MASKS; k++) {
+      const o = list[k];
+      this.maskZ[k] = 0;
+      if (!o) continue;
+      v.set(o.x, o.y, o.z).applyMatrix4(camera.matrixWorldInverse);
+      if (v.z > -0.5) continue;
+      const z = -v.z;
+      v.applyMatrix4(camera.projectionMatrix);
+      const ry = (o.r / (z * halfTan)) * 0.5;
+      this.masks[k].set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, ry / camera.aspect, ry);
+      this.maskZ[k] = z;
+    }
+  }
+
+  /** Quality tier (TIER): rebuilds what that tier needs. */
+  setTier(tier) {
+    if (tier === this.tier) return;
+    const size = this.size;
+    for (const rt of [this.rtLit, this.rtShaft, this.rtAO, this.rtAO2, this.rtDofA, this.rtDofB]) rt?.dispose();
+    for (const m of [this.lensMat, this.shaftMat, this.aoMat, this.aoBlurMat, this.dofDownMat, this.dofQuarterMat]) m?.dispose();
+    this.rtLit = this.rtShaft = this.rtAO = this.rtAO2 = this.rtDofA = this.rtDofB = null;
+    this.lensMat = this.shaftMat = this.aoMat = this.aoBlurMat = this.dofDownMat = this.dofQuarterMat = null;
+    this.tier = tier;
+    this._buildCameraPasses();
+    const defines = this.compMat.defines;
+    delete defines.USE_MOTION;
+    delete defines.USE_SHAFTS;
+    if (tier >= TIER.MID) Object.assign(defines, { USE_MOTION: 1, USE_SHAFTS: 1 });
+    this.compMat.uniforms.tShaft.value = this.rtShaft?.texture ?? null;
+    this.compMat.needsUpdate = true;
+    if (size) this.setSize(...size);
   }
 
   setSize(w, h, pixelRatio) {
@@ -415,7 +938,95 @@ export class PostFX {
       m.setSize(mw, mh);
     }
     this.compMat.uniforms.resolution.value.set(W, H);
-    this.compMat.uniforms.pixelRatio.value = Math.max(1, pixelRatio);
+    // (ink lines a thinner share of what's on screen: the phone's auto has few pixels to spare)
+    this.compMat.uniforms.pixelRatio.value = this.lite ? 1 : Math.max(1, pixelRatio);
+    if (this.rtPicture) {
+      this.rtPicture.setSize(W, H);
+      this.edgesMat.uniforms.texel.value.set(1 / W, 1 / H);
+    }
+    this.compMat.uniforms.aspect.value = W / H;
+    this.size = [w, h, pixelRatio];
+    const half = [Math.max(1, W >> 1), Math.max(1, H >> 1)];
+    this.rtLit?.setSize(W, H);
+    this.rtShaft?.setSize(Math.max(1, W >> 2), Math.max(1, H >> 2));
+    const quarter = [Math.max(1, W >> 2), Math.max(1, H >> 2)];
+    for (const rt of [this.rtAO, this.rtAO2, this.rtDofA]) rt?.setSize(half[0], half[1]);
+    this.rtDofB?.setSize(quarter[0], quarter[1]);
+    this.aoMat?.uniforms.texel.value.set(1 / half[0], 1 / half[1]);
+    this.aoBlurMat?.uniforms.texel.value.set(1 / half[0], 1 / half[1]);
+    this.dofDownMat?.uniforms.texel.value.set(1 / W, 1 / H);
+    this.dofQuarterMat?.uniforms.texel.value.set(1 / half[0], 1 / half[1]);
+    if (this.lensMat) {
+      this.lensMat.uniforms.texelA.value.set(1 / half[0], 1 / half[1]);
+      this.lensMat.uniforms.texelB.value.set(1 / quarter[0], 1 / quarter[1]);
+    }
+  }
+
+  /** The camera's own passes, between the scene and the bloom. */
+  _renderCamera(camera, dt) {
+    const r = this.renderer;
+    const q = this.quad;
+    const p = this.params;
+    const setDepth = (u) => {
+      u.cameraNear.value = camera.near;
+      u.cameraFar.value = camera.far;
+      u.invProj.value.copy(camera.projectionMatrixInverse);
+    };
+    const run = (mat, target) => {
+      q.material = mat;
+      r.setRenderTarget(target);
+      q.render(r);
+    };
+    if (this.tier >= TIER.TOP) {
+      setDepth(this.aoMat.uniforms);
+      setDepth(this.aoBlurMat.uniforms);
+      setDepth(this.dofDownMat.uniforms);
+      // px per metre at one metre: half the half-size picture's height over tan(fov/2)
+      this.aoMat.uniforms.pxPerMetre.value = (this.rtAO.height * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      run(this.aoMat, this.rtAO);
+      run(this.aoBlurMat, this.rtAO2);
+      this.dofDownMat.uniforms.focus.value.set(p.focusFar, p.focusFar + p.focusRange, p.dof * p.dofScale);
+      run(this.dofDownMat, this.rtDofA);
+      run(this.dofQuarterMat, this.rtDofB);
+    }
+    // (a crisp ink line on a soft wall gives the blur away)
+    this.compMat.uniforms.inkFade.value.set(this.tier >= TIER.TOP ? Math.min(40, p.focusFar) : 40, this.tier >= TIER.TOP ? Math.min(160, p.focusFar + 70) : 160);
+    const lu = this.lensMat.uniforms;
+    setDepth(lu);
+    lu.aoAmount.value = p.ao;
+    lu.camWorld.value.copy(camera.matrixWorld);
+    lu.sunDir.value.copy(p.sunDir);
+    lu.hazeColor.value.copy(p.hazeColor);
+    lu.hazeSun.value.copy(p.hazeSun);
+    lu.hazeDensity.value = p.hazeDensity;
+    lu.focus.value.set(p.focusFar, p.focusFar + p.focusRange, p.dof * p.dofScale);
+    run(this.lensMat, this.rtLit);
+    // the shafts: only with the sun in or near the picture
+    const cu = this.compMat.uniforms;
+    cu.shaftAmount.value = 0;
+    if (p.shafts > 0) {
+      const sun = _tmp.copy(camera.position).addScaledVector(p.sunDir, 1000).project(camera);
+      const facing = -p.sunDir.dot(_tmp2.setFromMatrixColumn(camera.matrixWorld, 2));
+      if (facing > 0.1) {
+        this.shaftMat.uniforms.sunUv.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5);
+        this.shaftMat.uniforms.aspect.value = camera.aspect;
+        run(this.shaftMat, this.rtShaft);
+        const on = Math.abs(sun.x) < 2.2 && Math.abs(sun.y) < 2.2 ? 1 - Math.max(0, Math.max(Math.abs(sun.x), Math.abs(sun.y)) - 1) / 1.2 : 0;
+        cu.shaftAmount.value = p.shafts * on * THREE.MathUtils.smoothstep(facing, 0.1, 0.6);
+        cu.shaftColor.value.copy(p.sunColor);
+      }
+    }
+    // motion blur: how far this frame's view is from the last, in shutter times
+    this._vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const fwd = _tmp2.setFromMatrixColumn(camera.matrixWorld, 2);
+    // (a cut to another shot, or the very first frame: no streak across the screen)
+    const cut = !this.hadFrame || camera.position.distanceTo(this.lastCam) > 18 || fwd.dot(this.lastFwd) < 0.8;
+    cu.motion.value = cut || dt <= 0 ? 0 : Math.min(p.shutter * (1 + p.speedBlur * 7) / Math.max(dt, 1 / 240), 2.5);
+    cu.prevVP.value.copy(this.prevVP);
+    this.prevVP.copy(this._vp);
+    this.lastCam.copy(camera.position);
+    this.lastFwd.copy(fwd);
+    this.hadFrame = true;
   }
 
   /**
@@ -444,9 +1055,11 @@ export class PostFX {
     r.setRenderTarget(this.rtScene);
     r.clear();
     r.render(scene, camera);
+    const q = this.quad;
+    if (this.lensMat) this._renderCamera(camera, dt);
+    this.compMat.uniforms.tScene.value = this.lensMat ? this.rtLit.texture : this.rtScene.texture;
 
     // bloom: prefilter + downsample chain
-    const q = this.quad;
     q.material = this.downMat;
     let src = this.rtScene.texture;
     let sw = this.rtScene.width;
@@ -503,7 +1116,15 @@ export class PostFX {
     cu.focus.value.copy(p.focus);
     cu.time.value = this.time;
     q.material = this.compMat;
-    r.setRenderTarget(null);
+    r.setRenderTarget(this.rtPicture ?? null);
     q.render(r);
+    if (this.rtPicture) {
+      q.material = this.edgesMat;
+      r.setRenderTarget(null);
+      q.render(r);
+    }
   }
 }
+
+const _tmp = new THREE.Vector3();
+const _tmp2 = new THREE.Vector3();

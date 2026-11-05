@@ -35,10 +35,11 @@ CITIES = {
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
 CITY_CAP = {"gurugram": None, "delhi": "delhi"}
-# builds that changed the tracks themselves (road widths, underpasses, jumps):
-# one with the change and one without would race different roads, so they
-# can't share a race (builds from before the change never send it)
-BUILD_CAPS = ("roads2",)
+# builds that changed the tracks themselves: roads2 (road widths,
+# underpasses, jumps), roads3 (footpaths an auto can drive up onto, solid
+# scenery). One with a change and one without would race different roads,
+# so they can't share a race (builds from before a change never send it)
+BUILD_CAPS = ("roads2", "roads3")
 LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger")
 LAPS = (1, 3, 5)
 TIMES = ("morning", "sunset", "night")
@@ -59,7 +60,10 @@ STATE_FIELDS = 16  # numbers in one pose update
 STATE_LIMIT = 1e6  # no pose field but the time stamp (d[0]) is ever this big
 CRASH_FIELDS = 15  # a takedown: [time, the flipped auto's starting state (13), closing speed]
 CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
-FEATURES = ("crash", "cities")  # beyond the original protocol; clients only use what is listed
+# beyond the original protocol; clients only use what is listed ("wreck": a
+# racer's own auto going over after hitting something solid, sent as a crash
+# whose victim is the sender)
+FEATURES = ("crash", "cities", "wreck")
 
 
 def now_ms() -> float:
@@ -409,11 +413,14 @@ class Room:
         self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
 
     def _relay_crash(self, player: Player, victim_pid: Any, d: Any, now: float) -> None:
-        """A racer rammed another's auto and flipped it: every browser plays the same flip."""
+        """
+        A racer rammed another's auto and flipped it, or wrecked their own on
+        something solid: every browser plays the same flip.
+        """
         if not player.in_race or self.phase != "racing" or player.status != "racing":
             return
         victim = self.players.get(victim_pid) if isinstance(victim_pid, str) else None
-        if victim is None or victim is player or not victim.in_race:
+        if victim is None or not victim.in_race:
             return
         if not isinstance(d, list) or len(d) != CRASH_FIELDS:
             return

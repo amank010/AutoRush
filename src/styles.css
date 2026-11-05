@@ -2286,6 +2286,9 @@ svg.coin {
   paint-order: stroke fill;
   text-anchor: middle;
 }
+@media (max-height: 340px) {
+  .gar-lines .part-name { display: none; } /* (they run into each other: the dots stay) */
+}
 .gar-lines g:not(.ready) .pulse {
   display: none;
 }
@@ -4891,8 +4894,23 @@ body.mp .sp-only {
   }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  /* (laps, time, weather: the three words of the time need the room) */
   .room-opts {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.8fr) minmax(0, 1fr);
+  }
+  .room-opts .seg[data-mp='time'] button {
+    flex: 1 1 auto;
+    padding-inline: 3px;
+  }
+}
+/* the smallest phones sideways: not even so, so the time gets a row of its own */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) and (max-width: 700px) {
+  .room-opts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .room-opts .opt-time {
+    order: 1;
+    grid-column: 1 / -1;
   }
 }
 
@@ -4929,6 +4947,27 @@ body.touch .privacy-link::after {
 body.touch .arrow::after {
   inset: -9px;
   border-radius: 50%;
+}
+/* the home's top row, the × and the volume steps */
+body.touch :where(button.chip, .setup-close, .vol-btn, .site-links a) {
+  position: relative;
+}
+body.touch :where(button.chip, .setup-close, .vol-btn, .site-links a)::after {
+  content: '';
+  position: absolute;
+  inset: -10px -3px;
+}
+body.touch .chip.set-btn::after {
+  inset: -10px -8px;
+}
+body.touch .setup-close::after {
+  inset: -5px;
+}
+body.touch .vol-btn::after {
+  inset: -7px;
+}
+body.touch .site-links a::after {
+  inset: -13px -4px;
 }
 /* COPY LINK over SHARE, a few px apart: a little taller, and their tap areas
    grow outwards rather than into each other */
@@ -5211,8 +5250,8 @@ body.touch .hud-btn.nitro .nitro-icon sub {
   touch-action: pan-y; /* the body blocks touch scrolling for the game */
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  grid-template-areas: 'title title' 'sound controls' 'done controls';
-  grid-template-rows: auto auto 1fr;
+  grid-template-areas: 'title title' 'sound controls' 'view controls' 'done controls';
+  grid-template-rows: auto auto auto 1fr;
   align-items: start;
   gap: 14px 30px;
   padding: 22px 28px 26px;
@@ -5227,6 +5266,26 @@ body.touch .hud-btn.nitro .nitro-icon sub {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.set-view {
+  grid-area: view;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.set-view .seg button {
+  padding: 7px 4px 3px;
+  font-size: 19px;
+}
+/* phones held sideways: the camera buttons right under SOUND (the hints can
+   go, never the credit line, which the tyre sound's CC BY licence needs) */
+@media (max-height: 420px) {
+  .set-view .set-note { display: none; }
+  .set-view .seg button { padding: 5px 3px 2px; font-size: 17px; }
+}
+@media (max-height: 360px) {
+  .set-sound .set-note:not(.set-credit) { display: none; }
+  .set-panel #setDone { padding: 5px 10px; font-size: 22px; }
 }
 .set-controls {
   grid-area: controls;
@@ -5554,7 +5613,7 @@ body.touch .hud-btn.nitro .nitro-icon sub {
 @media (max-width: 760px) {
   .panel.set-panel {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'title' 'sound' 'controls' 'done';
+    grid-template-areas: 'title' 'sound' 'view' 'controls' 'done';
     grid-template-rows: none;
     gap: 14px;
     padding: 18px 16px 20px;
@@ -5598,7 +5657,8 @@ body.touch .hud-btn.nitro .nitro-icon sub {
     text-shadow: 3px 3px 0 var(--pink);
   }
   .set-sound,
-  .set-controls {
+  .set-controls,
+  .set-view {
     gap: 7px;
   }
   .set-head {
@@ -6765,13 +6825,14 @@ body:has(#menu.home:not(.hidden)) .sound-hint,
 .panel .row { min-width: 0; flex-wrap: wrap; }
 .panel .row > * { min-width: 0; }
 .panel.set-panel { width: min(980px, 100%); }
-.set-controls, .set-sound, .set-tab, .ctl-list dd { min-width: 0; }
+.set-controls, .set-sound, .set-view, .set-tab, .ctl-list dd { min-width: 0; }
 .set-note, .pad-status { overflow-wrap: anywhere; }
 #setDone { position: sticky; bottom: 0; z-index: 1; }
+.panel.set-panel { scroll-padding-bottom: 84px; } /* (a control scrolled to, or focused by a controller, stays clear of DONE) */
 @media (max-width: 760px) {
   .hud-clean .panel h2 { font-size: clamp(30px, 7vw, 44px); }
   .panel.set-panel { padding: 14px 12px; gap: 12px; }
-  .set-sound, .set-controls { gap: 8px; }
+  .set-sound, .set-controls, .set-view { gap: 8px; }
   .set-head { font-size: 17px; }
   .set-note { font-size: 14px; line-height: 1.25; }
   .vol { grid-template-columns: minmax(52px, 1fr) 36px minmax(40px, 1fr) 36px 40px; gap: 5px; }
@@ -6800,12 +6861,24 @@ body:has(#menu.home:not(.hidden)) .sound-hint,
   .dday { min-width: 0; }
   .chal-text { white-space: normal; }
   .up-pop { min-width: 0; width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 64px); overflow-y: auto; touch-action: pan-y; }
+  /* (this box scrolls, so a badge hung over its top edge would be cut in half: it comes inside) */
+  .up-pop { padding-top: 14px; }
+  .up-pop-badge { position: relative; top: 0; left: auto; flex-shrink: 0; width: 52px; height: 52px; margin: 0; }
+  .up-pop-badge svg { width: 28px; height: 28px; }
+}
+/* and with no height to spare, the title says it */
+@media (max-width: 760px) and (max-height: 400px) {
+  .up-pop-badge { display: none; }
+}
+/* phones sideways: a toast under the banners at the top, over the auto */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .toast { top: 44%; }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) {
   .panel.set-panel {
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-    grid-template-areas: 'title title' 'sound controls' 'done controls';
-    grid-template-rows: auto auto 1fr;
+    grid-template-areas: 'title title' 'sound controls' 'view controls' 'done controls';
+    grid-template-rows: auto auto auto 1fr;
     gap: 8px 14px;
     padding: 10px 12px;
   }
@@ -7101,8 +7174,10 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
     flex-wrap: nowrap; justify-content: center;
   }
   .home-content { width: min(400px, calc(62vw - 24px)); }
-  #menu.home .stats { display: none; }
-  #menu.home .card-foot { flex-wrap: nowrap; }
+  /* no height for three rows of stats: all three in one */
+  #menu.home .stats { grid-template-columns: repeat(3, auto minmax(0, 1fr)); gap: 0 6px; margin-top: 4px; font-size: 11px; letter-spacing: 0.04em; }
+  #menu.home .stat-bar { height: 6px; }
+  #menu.home .card-foot { flex-wrap: nowrap; margin-top: 6px; }
 }
 @media (max-height: 380px) and (min-aspect-ratio: 4/5) {
   #menu.home .best, #menu.home .site-links { display: none; }
@@ -7136,3 +7211,465 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
 @media (min-width: 761px) and (max-width: 1100px) and (min-height: 521px) {
   #menu.home[data-home-layout="landscape"] > .wallet-bar { top: max(50px, env(safe-area-inset-top)); }
 }
+
+/* ======================================================= police chase
+   The siren pill at the top middle (ui/police.js): the light bar flashing
+   either side of POLICE with the heat lamps beside it, and a bar under it
+   filling blue towards an escape or red towards an arrest. During a chase
+   the screen's edges pulse red and blue and the race banners drop below
+   the pill. */
+.police {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 14px 6px;
+  border: 3px solid var(--cream);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--ink);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.police.bump {
+  animation: polBump 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+@keyframes polBump {
+  0% { transform: translateX(-50%) scale(0.6); }
+  60% { transform: translateX(-50%) scale(1.08); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+.pol-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.pol-bar b {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: #fff;
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+}
+.police.warn .pol-bar b {
+  color: var(--yellow);
+}
+.pol-lamp {
+  width: 34px;
+  height: 14px;
+  border-radius: 7px;
+  border: 2px solid var(--ink);
+  background: #4a1820;
+}
+.pol-lamp.b {
+  background: #172457;
+}
+/* red twice, then blue twice: the light bars' pattern (policeModel.flashPattern) */
+.police.on .pol-lamp.r {
+  animation: polRed 0.53s steps(1) infinite;
+}
+.police.on .pol-lamp.b {
+  animation: polBlue 0.53s steps(1) infinite;
+}
+@keyframes polRed {
+  0%, 18% { background: #ff2a2a; box-shadow: 0 0 12px 3px rgba(255, 42, 42, 0.85); }
+  11%, 29%, 100% { background: #4a1820; box-shadow: none; }
+}
+@keyframes polBlue {
+  0%, 49%, 61%, 79%, 100% { background: #172457; box-shadow: none; }
+  50%, 68% { background: #3a7bff; box-shadow: 0 0 12px 3px rgba(58, 123, 255, 0.85); }
+}
+.pol-heat {
+  display: flex;
+  gap: 4px;
+  margin-left: 2px;
+}
+.pol-heat i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--cream);
+  background: rgba(255, 255, 255, 0.12);
+}
+.pol-heat i.on {
+  background: var(--pink);
+  box-shadow: 0 0 6px var(--pink);
+}
+.police.warn .pol-heat {
+  display: none;
+}
+.pol-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 18px/1 var(--hud);
+  letter-spacing: 0.1em;
+}
+.pol-meter span {
+  min-width: 84px;
+  padding-top: 2px;
+}
+.police.bust .pol-meter span {
+  color: #ff6b78;
+}
+.police.evade .pol-meter span {
+  color: #7fc4ff;
+}
+.pol-track {
+  width: 112px;
+  height: 10px;
+  border-radius: 5px;
+  border: 2px solid var(--ink);
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.pol-track i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #3a7bff, #7fe0ff);
+  transition: width 0.12s linear;
+}
+.police.bust .pol-track i {
+  background: linear-gradient(90deg, #ff8a3d, #ff2a3a);
+}
+.police.warn .pol-track i {
+  background: var(--grad);
+}
+.police.pursuit .pol-track {
+  opacity: 0.35;
+}
+.pol-meter em {
+  min-width: 30px;
+  padding-top: 2px;
+  font-style: normal;
+  text-align: right;
+}
+.police.bust {
+  border-color: #ff6b78;
+  animation: polAlarm 0.5s steps(1) infinite;
+}
+@keyframes polAlarm {
+  50% { border-color: var(--cream); }
+}
+.pol-edge {
+  position: fixed;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.5s;
+  pointer-events: none;
+}
+body.chase .pol-edge {
+  opacity: 0.6;
+  animation: polEdge 1.06s steps(1) infinite;
+}
+body.busting .pol-edge {
+  opacity: 1;
+  animation-duration: 0.5s;
+}
+@keyframes polEdge {
+  0% { box-shadow: inset 0 0 80px 4px rgba(255, 36, 48, 0.55); }
+  50% { box-shadow: inset 0 0 80px 4px rgba(44, 104, 255, 0.55); }
+}
+/* (nothing moving behind the pause menu) */
+body:has(#pause:not(.hidden)) .pol-edge {
+  opacity: 0.25;
+  animation-play-state: paused;
+}
+/* the banners and the points ticker make way for the pill */
+body.pol-up.racing .notify {
+  top: 96px;
+}
+body.pol-up.hud-clean .pts-feed {
+  top: 96px;
+}
+body.pol-up .toast {
+  top: 186px;
+}
+.notify.cop .notify-icon {
+  background: linear-gradient(135deg, #ff2a3a 0%, #2c68ff 100%);
+}
+/* a red (or amber) signal coming up: a little traffic light beside the speed */
+.cl-sig {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px;
+  border: 2px solid var(--ink);
+  border-radius: 9px;
+  background: #1c2a22;
+  box-shadow: 0 0 0 2px var(--yellow);
+}
+.cl-sig i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #2c332e;
+}
+.cl-sig.red i:nth-child(1) {
+  background: #ff2a2a;
+  box-shadow: 0 0 9px 2px rgba(255, 42, 42, 0.9);
+  animation: sigBlink 0.6s steps(1) infinite;
+}
+.cl-sig.amber i:nth-child(2) {
+  background: #ffb000;
+  box-shadow: 0 0 9px 2px rgba(255, 176, 0, 0.9);
+}
+@keyframes sigBlink {
+  50% { box-shadow: 0 0 2px 0 rgba(255, 42, 42, 0.5); }
+}
+/* the arrest and the getaway, popped in the middle like WINNER! */
+.countdown.busted {
+  font-size: 170px;
+  color: #ff3b4f;
+  text-shadow: 10px 10px 0 #2c68ff;
+}
+.countdown.escaped {
+  font-size: 160px;
+  color: #7ff3ff;
+  text-shadow: 10px 10px 0 #2c68ff;
+}
+.toast.cop {
+  color: #fff;
+  text-shadow: 5px 5px 0 #2c68ff;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .police {
+    top: 6px;
+    gap: 2px;
+    padding: 4px 9px 4px;
+    border-width: 2px;
+    border-radius: 12px;
+    box-shadow: 3px 3px 0 var(--ink);
+  }
+  .pol-bar {
+    gap: 6px;
+  }
+  .pol-bar b {
+    font-size: 19px;
+    -webkit-text-stroke: 1.5px var(--ink);
+  }
+  .pol-lamp {
+    width: 20px;
+    height: 10px;
+    border-width: 1.5px;
+  }
+  .pol-heat {
+    gap: 3px;
+  }
+  .pol-heat i {
+    width: 8px;
+    height: 8px;
+    border-width: 1.5px;
+  }
+  .pol-meter {
+    gap: 5px;
+    font-size: 13px;
+  }
+  .pol-meter span {
+    min-width: 56px;
+  }
+  .pol-track {
+    width: 62px;
+    height: 7px;
+    border-width: 1.5px;
+  }
+  .pol-meter em {
+    min-width: 22px;
+  }
+  body.pol-up.racing .notify {
+    top: 62px;
+  }
+  body.pol-up.hud-clean .pts-feed {
+    top: 62px;
+  }
+  body.pol-up .toast {
+    top: 122px;
+  }
+  .countdown.busted,
+  .countdown.escaped {
+    font-size: 96px;
+  }
+  .toast.cop {
+    text-shadow: 3px 3px 0 #2c68ff;
+  }
+  .cl-sig {
+    right: calc(100% + 5px);
+    gap: 2px;
+    padding: 3px;
+  }
+  .cl-sig i {
+    width: 9px;
+    height: 9px;
+  }
+}
+/* phones upright: race banners sit above the pedals, the pill stays narrow */
+@media (max-aspect-ratio: 4/5) {
+  body.pol-up.racing .notify {
+    top: auto;
+  }
+  body.pol-up .toast {
+    top: 46%;
+  }
+  .countdown.busted,
+  .countdown.escaped {
+    font-size: calc(100 * var(--u));
+  }
+}
+/* the results after an arrest: the fine in red, the lost race points struck through */
+.rw-list li.fine,
+.rw-list li.fine b {
+  color: #ff6b78;
+}
+.rw-list li.lost span,
+.rw-list li.lost b {
+  opacity: 0.6;
+}
+.rw-list li.lost b {
+  color: var(--cream);
+  text-decoration: line-through;
+}
+#results.busted h2 {
+  color: #ff3b4f;
+  text-shadow: 4px 4px 0 #2c68ff;
+}
+#results.busted .rw-num b {
+  color: #ff6b78;
+}
+.busted-tag {
+  color: #ff6b78;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+/* caught: the race is over, no speed or pedals over the arrest */
+#hud.over .car-label,
+#hud.over .hud-btn,
+#hud.over .steer-zone {
+  visibility: hidden;
+}
+/* phones upright: no room in the middle (the race info is wide), so a slimmer
+   pill sits in the right-hand column, under the minimap and the points (the
+   banners are down above the pedals, the toasts mid-screen) */
+@media (max-aspect-ratio: 4/5) and (max-width: 500px) {
+  .police {
+    top: 207px; /* (.hud-clean .pts-box: 162 px down, 37 tall) */
+    left: auto;
+    right: 12px;
+    transform: none;
+    padding: 4px 7px 4px;
+  }
+  .police.bump {
+    animation-name: polBumpUp;
+    transform-origin: 100% 0; /* (it pops out from its corner, never off the screen) */
+  }
+  /* (and the drift count and WRONG WAY, a third of the way down, make way for it) */
+  body.pol-up .drift-tag {
+    top: max(31%, 262px);
+  }
+  body.pol-up .wrong-way {
+    top: max(30%, 262px);
+  }
+  body.pol-up .toast {
+    top: max(46%, 332px); /* (and on a short screen the toasts, under those) */
+  }
+  @keyframes polBumpUp {
+    0% { transform: scale(0.6); }
+    60% { transform: scale(1.08); }
+    100% { transform: scale(1); }
+  }
+  .pol-bar {
+    gap: 4px;
+  }
+  .pol-bar b {
+    font-size: 17px;
+  }
+  .pol-lamp {
+    width: 12px;
+    height: 8px;
+  }
+  .pol-heat i {
+    width: 7px;
+    height: 7px;
+  }
+  .pol-meter {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .pol-meter span {
+    min-width: 48px;
+  }
+  .pol-track {
+    width: 50px;
+  }
+}
+
+/* ---- the room's options, at every size: laps, time and weather share a row
+   while they fit, sized by what they hold (the time's three words need the
+   most); what doesn't fit wraps to the next row rather than being cut off. */
+.room-opts,
+.lobby-panel .room-opts { display: flex; flex-flow: row wrap; }
+.room-opts .opt { flex: 1 1 24%; min-width: min-content; }
+.room-opts .opt-time { flex: 1.9 1 44%; order: 0; }
+.room-opts .opt.wide { flex: 1 1 100%; min-width: 0; }
+.lobby-panel .room-opts .seg { flex-wrap: nowrap; }
+.room-opts .seg[data-mp='time'] button,
+.room-opts .seg[data-mp='laps'] button,
+.room-opts .seg[data-mp='weather'] button { flex: 1 1 auto; min-width: min-content; padding-inline: 4px; white-space: nowrap; }
+/* four names fit in a row; five go three and two, no name left alone on its row */
+.lobby-panel .room-opts .track-seg { flex-wrap: wrap; }
+.room-opts .track-seg button,
+.lobby-panel .track-seg button { flex: 1 1 20%; min-width: min-content; white-space: nowrap; padding-inline: 6px; }
+.room-opts .track-seg button:first-child:nth-last-child(5),
+.room-opts .track-seg button:first-child:nth-last-child(5) ~ button { flex-basis: 30%; }
+.room-opts .track-seg button + button { box-shadow: inset 1px 0 0 rgba(255, 244, 232, 0.14); }
+/* waiting for friends: plainly not a button yet, still easy to read */
+#mpStart:disabled {
+  filter: none;
+  color: var(--cream);
+  background: rgba(24, 14, 48, 0.82);
+  border-color: rgba(255, 244, 232, 0.4);
+  border-style: dashed;
+  box-shadow: none;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  opacity: 1;
+}
+/* the footer links under the menu: quiet, but plain to see over any backdrop */
+.site-links a { opacity: 0.82; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75); }
+.site-links a:hover,
+.site-links a:focus-visible { opacity: 1; }
+#menu.home .site-links { font-size: 13px; gap: 3px 10px; }
+
+/* ---------------------------------------------------- a festival's greeting */
+/* (shown only while it's on: core/festival.js puts the class on the body) */
+.logo-festive { display: none; }
+body.festive-diwali .logo-festive {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 12px 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #a51d4a, #d9531e 55%, #f09a12);
+  color: #fff6dc;
+  font: 700 14px/1.25 "Baloo 2", system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 0 14px rgba(255, 170, 60, 0.55);
+}
+.notify.festive { border-color: #ffb31a; }
+@media (max-width: 720px), (max-height: 520px) {
+  body.festive-diwali .logo-festive { font-size: 11px; margin-top: 4px; padding: 2px 9px 1px; }
+}
+@media (max-height: 380px) {
+  body.festive-diwali .logo-festive { display: none; }
+}
+

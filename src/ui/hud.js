@@ -35,6 +35,7 @@ export class HUD {
       time: $('raceTime'),
       best: $('bestTime'),
       label: $('carLabel'),
+      sig: $('clSig'),
       clPos: $('clPos'),
       clSpd: $('clSpd'),
       nitroRing: $('nitroRing'),
@@ -93,6 +94,8 @@ export class HUD {
     this.el.toast.className = 'toast';
     for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
+    this.signalCue(null);
+    this.root.classList.remove('over'); // (an arrest hid the speed and pedals)
     this.el.driftTag.className = 'drift-tag hidden';
     this._driftOn = false;
     this._driftEndAt = 0;
@@ -114,12 +117,26 @@ export class HUD {
     }
   }
 
-  countdown(text, go = false) {
+  countdown(text, go = false, cls = '') {
     const c = this.el.countdown;
     c.textContent = text;
     c.className = 'countdown';
     void c.offsetWidth; // restart animation
-    c.className = 'countdown pop' + (go ? ' go' : '');
+    c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
+  }
+
+  /**
+   * A red or amber signal coming up (race/Police.js): a little traffic
+   * light by the speed, lit the way the real one is. state: LAMP.red /
+   * LAMP.amber, or null for none.
+   */
+  signalCue(state) {
+    if (state === this._cue) return;
+    this._cue = state;
+    const el = this.el.sig;
+    el.classList.toggle('hidden', state == null);
+    el.classList.toggle('red', state === 2);
+    el.classList.toggle('amber', state === 1);
   }
 
   /** Comic onomatopoeia near a world position (horns, crashes). */
@@ -519,6 +536,21 @@ export class HUD {
       ctx.arc(this.map.toX(v.pos.x), this.map.toY(v.pos.z), 5 * k, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+    }
+    // police with their lights on: dots flashing red and blue
+    const units = this.police?.units;
+    if (units?.length) {
+      const red = Math.floor(performance.now() / 260) % 2 === 0;
+      units.forEach((u, i) => {
+        if (!u.siren) return;
+        ctx.fillStyle = (i % 2 === 0) === red ? '#ff2a3a' : '#2f6bff';
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2 * k;
+        ctx.beginPath();
+        ctx.arc(this.map.toX(u.pos.x), this.map.toY(u.pos.z), 4.5 * k, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
     }
     const p = this.player;
     const x = this.map.toX(p.pos.x);

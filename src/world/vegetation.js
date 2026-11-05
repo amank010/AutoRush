@@ -4,6 +4,7 @@ import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_SOFT, INSTANCED_DEPTH, paintWorld } from './materials.js';
 import { mulberry32 } from './textures.js';
 import { CROSS } from '../track/roadMesh.js';
+import { TrackGrid } from './streets.js';
 
 const C = (h) => new THREE.Color(h);
 const M = new THREE.Matrix4();
@@ -380,7 +381,7 @@ function bushGeometry(lo = false) {
 /** Trees whose shadows can land on screen are all within this of the camera. */
 const SHADOW_NEAR = 160;
 /** Re-pick the trees once the camera has moved this far (m) or turned this much (cos). */
-const REPICK_MOVE = 3;
+const REPICK_MOVE = 1.5;
 const REPICK_TURN = Math.cos(0.04);
 /** View-frustum slack, as a share of the distance, so a turn between re-picks shows no gap. */
 const MARGIN = 0.07;
@@ -425,12 +426,25 @@ class Grove {
     this.castShadow = castShadow;
   }
 
+  /** Every tree in the plainest level, for one drawing from above (cityAmbient.js); pick() sets it back. */
+  fillAll() {
+    const im = this.meshes[2];
+    im.count = this.n;
+    im.visible = this.n > 0;
+    im.instanceMatrix.array.set(this.matrices);
+    im.instanceMatrix.clearUpdateRanges();
+    im.instanceMatrix.needsUpdate = true;
+    _lastCam.set(1e9, 0, 0);
+  }
+
   pick(cam, view, shadow, fogCut, lodNear, fwd) {
     const counts = [0, 0, 0];
     for (let k = 0; k < this.n; k++) {
       const s = this.spheres[k];
       const c = s.center;
       const d = c.distanceTo(cam) - s.radius;
+      // the camera inside a tree (following an auto along the footpath): no leaves over the lens
+      if (d < -0.4) continue;
       const depth = (c.x - cam.x) * fwd.x + (c.y - cam.y) * fwd.y + (c.z - cam.z) * fwd.z - s.radius;
       _s.center.copy(c);
       _s.radius = s.radius + MARGIN * Math.max(0, d) + 1;
@@ -478,8 +492,9 @@ export function buildVegetation(world) {
   const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
-  const add = (type, x, z, s = 1, y = 0) => lists[type].push({ x, y, z, s: s * (0.85 + rnd() * 0.3) * (type === 'bush' ? 1 : grow), r: rnd() * Math.PI * 2, t: rnd() });
   const fr = {};
+  // (tx, tz: along the road here, the way to move it if it has to give way to a lamp post)
+  const add = (type, x, z, s = 1, y = 0) => lists[type].push({ x, y, z, s: s * (0.85 + rnd() * 0.3) * (type === 'bush' ? 1 : grow), r: rnd() * Math.PI * 2, t: rnd(), tx: fr.tx ?? 1, tz: fr.tz ?? 0 });
   const N = track.N;
   // Delhi's avenue trees by neighbourhood: [species, share] (Lutyens' neem,
   // jamun and arjun are 'round', the great spreading ones 'peepal')
@@ -527,6 +542,8 @@ export function buildVegetation(world) {
       if (track.divided[i]) {
         const [x2, z2] = P(CROSS.farWalkEnd - 1.0);
         if (free(x2, z2)) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
+      } else if (track.exD?.[i]) {
+        // (beside the expressway: no solid row of trunks in the way of crossing to it; its verge has its own trees)
       } else if ((zone !== 'bazaar' && zone !== 'oldDelhi' && zone !== 'paharganj') || k % 68 === 42) {
         const [x2, z2] = P(CROSS.walkEnd - 1.0);
         if (free(x2, z2)) add(DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round', x2, z2, 1.05);
@@ -536,10 +553,12 @@ export function buildVegetation(world) {
     if (track.divided[i]) {
       if (k % 3 === 0) {
         const [x, z] = P(CROSS.medianCentre + (rnd() - 0.5) * 1.2);
-        if (occ.get(x, z) < 2) add('bush', x, z, 0.9);
+        // (an opening in it, and the way back across at its end, are kept clear)
+        if (occ.get(x, z) < 2 && !track.medianClear?.[i]) add('bush', x, z, 0.9);
       }
       const underMetro = !!metro && track.inRange(s, metroS0 - 10, metroS1 + 10);
-      if (!underMetro && k % 22 === 11) {
+      // (a tree every so often, with room between to cross a two-way road's median)
+      if (!underMetro && k % 44 === 11 && !track.medianClear?.[i]) {
         const [x, z] = P(CROSS.medianCentre);
         add(zone === 'cyber' || zone === 'aerocity' ? 'palm' : 'ashoka', x, z, 1.1);
       }
@@ -580,6 +599,14 @@ export function buildVegetation(world) {
     }
     return false;
   };
+  // nor stand where an auto over on the far carriageway is eased back across (corridor.js)
+  const nearest = {};
+  const inFunnel = (x, z) => {
+    if (!track.medianClear) return false;
+    world.trackGrid ||= new TrackGrid(track);
+    const hit = world.trackGrid.nearest(x, z, nearest);
+    return !!hit && hit.d > 0 && hit.d < CROSS.oppStart && !!track.medianClear[hit.i];
+  };
   // no tree may grow up through a flyover, the metro viaduct, a canopy or a building
   for (const [type, list] of Object.entries(lists)) {
     const g = geos[type];
@@ -590,10 +617,25 @@ export function buildVegetation(world) {
     lists[type] = list.filter((it) => {
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
       if (type !== 'bush' && it.y < 0.5 && !it.lawn && hitsBuilding(it.x, it.z, radius * it.s)) return false;
-      return !world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s);
+      if (world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s)) return false;
+      // … and nothing tall stands up through its crown: it moves along the road
+      // for a lamp post, a gantry's leg or a signal mast, or isn't planted
+      const poles = world.solids;
+      if (type !== 'bush' && inFunnel(it.x, it.z)) return false;
+      if (type === 'bush' || !poles?.poleNear(it.x, it.z, radius * it.s)) return true;
+      for (const off of [2, -2, 4, -4, 6, -6]) {
+        const x = it.x + it.tx * off;
+        const z = it.z + it.tz * off;
+        if (occ.get(x, z) < 2 && !poles.poleNear(x, z, radius * it.s) && (it.lawn || !hitsBuilding(x, z, radius * it.s))) {
+          it.x = x;
+          it.z = z;
+          return true;
+        }
+      }
+      return false;
     });
   }
-  const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.9, grime: 0, rim: 1.4 });
+  const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.5, grime: 0, rim: 1.2, leaf: true });
   // foliage by place (layout.env.foliage): Lutyens' deep green, dusty villages
   material.color.setRGB(...(track.layout.env?.foliage || [1, 1, 1]));
   const group = new THREE.Group();
@@ -613,7 +655,14 @@ export function buildVegetation(world) {
     });
     groves.push(new Grove(items, geos[type], geosLo[type], material, type !== 'bush', group));
   }
+  world.groves = groves;
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
+  // trunks an auto can run into (a hedge or bush it just pushes through)
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3 };
+  for (const [type, list] of Object.entries(lists)) {
+    if (!TRUNK[type]) continue;
+    for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');
+  }
   // re-pick when the camera has moved or turned enough, its lens changed (a
   // phone turned sideways, the garage's offset view) or the fog changed
   let fog = -1;

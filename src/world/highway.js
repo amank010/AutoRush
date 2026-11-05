@@ -123,8 +123,10 @@ export function buildHighway(world) {
     }
   }
   world.treeRequests = world.treeRequests || [];
+  // (spaced out on the verges: the race can cross them, to and from the expressway's lanes)
   for (let i = 2; i < n; i += 5) {
     for (const s of [-1, 1]) {
+      if (i % 2) continue;
       const d = s * (laneOut + CURB + cfg.verge * 0.5 + ((i * 7) % 5 - 2) * 0.15);
       const x = P[i].x + Nr[i].x * d, z = P[i].z + Nr[i].z * d;
       world.treeRequests.push({ x, z, type: (i + (s > 0 ? 1 : 0)) % 3 === 0 ? 'ashoka' : 'round' });

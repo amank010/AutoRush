@@ -4,8 +4,8 @@
 //   node scripts/geo/build-geo.mjs
 //
 // For every track it keeps what lies within reach of the lap: streets by
-// class, metro lines and stations, parks and water, and the positions of
-// malls, hotels, hospitals and temples. Geometry is in the real-metre frame
+// class, metro lines and stations, parks and water, the positions of malls,
+// hotels, hospitals and temples, and the real traffic lights. Geometry is in the real-metre frame
 // of src/track/route.js (whole metres, simplified, delta-encoded); the game
 // maps it with the track's own origin and scale. The HUD draws it as the
 // minimap, the world builds side streets, parks and the Rapid Metro from it.
@@ -196,6 +196,7 @@ function area(name) {
     green: ways(load(name, 'green')),
     sights: load(name, 'sights').filter((e) => e.tags?.name && e.type !== 'node'),
     pois: load(name, 'pois').map((e) => ({ tags: e.tags || {}, p: e.center ? lonLatToReal(e.center.lon, e.center.lat) : e.lon ? lonLatToReal(e.lon, e.lat) : null })).filter((e) => e.p),
+    signals: load(name, 'signals').map((e) => lonLatToReal(e.lon, e.lat)),
   };
   const rapid = a.rail.filter((w) => lineOf(w.tags) === 'rapid');
   a.rapidPath = rapid.length ? routeRail(rapid, RAPID_VIA) : null;
@@ -289,6 +290,7 @@ for (const layout of TRACKS) {
     if (!P.some(inBox)) continue;
     sights[key] = encode(simplifyRing(P, 1.5));
   }
+  const signals = A.signals.filter(inBox).map(([x, z]) => [Math.round(x), Math.round(z)]);
   const metro = {};
   if (A.rapidPath) {
     const runs = clip(A.rapidPath, box);
@@ -305,10 +307,11 @@ for (const layout of TRACKS) {
     stations,
     green,
     pois,
+    signals,
     metro,
     sights,
   };
   const json = JSON.stringify(out);
   writeFileSync(join(OUT, `${layout.id}.json`), json);
-  console.log(`${layout.id}: ${roads.length} roads, ${rail.length} rail, ${stations.length} stations, ${green.length} green, ${pois.length} places, ${Object.keys(sights).length} sights — ${(json.length / 1024).toFixed(0)} KB`);
+  console.log(`${layout.id}: ${roads.length} roads, ${rail.length} rail, ${stations.length} stations, ${green.length} green, ${pois.length} places, ${Object.keys(sights).length} sights, ${signals.length} signals — ${(json.length / 1024).toFixed(0)} KB`);
 }

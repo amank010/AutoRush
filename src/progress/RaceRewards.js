@@ -14,6 +14,7 @@ export const REWARD = {
   lapLeader: 50, // complete a lap in 1st
   noScratch: 150, // finish without hitting a wall or a rival hard (3 laps; scales with laps)
   streak: 750, // STREAK_WINS wins in a row
+  escape: 150, // got away from the police: this x (1 + the heat level)
 };
 /** Finishing bonus by position, for a 3-lap race. */
 export const PLACE = [500, 300, 200, 120, 80, 60, 40, 20];
@@ -44,7 +45,7 @@ export class RaceRewards {
     this.onStat = onStat; // anything a daily challenge counts went up
     this.total = 0;
     this.tally = new Map(); // kind -> { count, points }
-    this.counts = { takedown: 0, triple: 0 }; // counted for the challenges, worth no points
+    this.counts = { takedown: 0, triple: 0, escape: 0 }; // counted for the challenges (escapes pay too)
     this.throttleDist = 0;
     this.offThrottle = 0;
     this.combo = 0;
@@ -186,6 +187,14 @@ export class RaceRewards {
     this.onStat?.();
   }
 
+  /** Got away from a police chase at heat `level`. Returns the points (after the multiplier). */
+  escape(level) {
+    this.counts.escape++;
+    const before = this.total;
+    this._award('escape', REWARD.escape * (1 + level), 'ESCAPED!');
+    return this.total - before;
+  }
+
   /**
    * What the daily challenges count, so far in this race. With a finishing
    * position, the finish itself too (the race is only counted once finished).
@@ -238,8 +247,29 @@ export class RaceRewards {
     add('perfectStart', 'Perfect start');
     add('drift', 'Drifts');
     add('air', 'Air time');
+    add('escape', 'Police escapes');
     add('nitro', 'N₂O collected');
     add('noScratch', 'No scratch');
     return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty };
+  }
+
+  /**
+   * Caught by the police: the race's points are lost (they bank only at the
+   * finish) and the fine comes off the wallet instead. fine: what was
+   * actually taken (Profile.fine); cup: { position, points } when this race
+   * ended a cup (its bonus still pays). The total is what to add (it can be
+   * below zero: the fine is already gone from the wallet).
+   */
+  busted(fine, cup = null) {
+    const lines = [];
+    let total = 0;
+    if (cup) {
+      const pts = Math.round(cup.points * this.mult);
+      lines.push({ kind: 'cup', label: `Cup bonus · ${cup.position}${ordinal(cup.position)} overall`, count: 1, points: pts });
+      total += pts;
+    }
+    if (this.total > 0) lines.push({ kind: 'lost', label: 'Race points lost', count: 1, points: -this.total, lost: true });
+    lines.push({ kind: 'fine', label: 'Police fine', count: 1, points: -fine });
+    return { lines, total, fine, mult: this.mult, difficulty: this.difficulty };
   }
 }

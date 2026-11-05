@@ -29,6 +29,7 @@ export class Input {
       ArrowRight: 'right', KeyD: 'right',
       Space: 'nitro', KeyN: 'nitro',
       ShiftLeft: 'drift', ShiftRight: 'drift',
+      KeyB: 'back',
     };
     const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter' };
     // in a portal's iframe these would scroll the page around the game
@@ -143,10 +144,14 @@ export class Input {
   get drift() {
     return this.keys.has('drift') || this.touch.drift || this._pad.held.has(PAD.RB);
   }
+  /** Held: look out of the back, at what is chasing you (B, or the controller's right stick). */
+  get lookBack() {
+    return this.keys.has('back') || this._pad.held.has(PAD.R3) || this._pad.lookY > 0.6;
+  }
   /** Steering target: -1 (left) .. +1 (right); a controller's stick is analogue. */
   get steer() {
     return (this.right ? 1 : 0) - (this.left ? 1 : 0) || this._pad.steer;
   }
 }
 
-const IDLE_PAD = { throttle: 0, brake: 0, steer: 0, held: new Set() };
+const IDLE_PAD = { throttle: 0, brake: 0, steer: 0, lookY: 0, held: new Set() };

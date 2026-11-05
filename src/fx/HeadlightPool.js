@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture } from '../world/textures.js';
+import { surfaceAt } from '../world/corridor.js';
 
 const ROWS = 16; // along the beam
 const COLS = 9; // across it
@@ -77,12 +78,15 @@ export class HeadlightPool {
         const lat = (k / (COLS - 1) - 0.5) * 2 * half;
         const x = base.x + fx * along + rx * lat;
         const z = base.z + fz * along + rz * lat;
-        // only the carriageway is lit (not a wall, a parapet or the air off a deck)
+        // only where an auto can drive is lit: the road, the kerbs and
+        // footpaths up to the walls (not a parapet, or the air off a deck)
         const d = (x - fr.x) * fr.rx + (z - fr.z) * fr.rz;
-        const lit = Math.abs(d) < track.halfWidth + 0.2 ? 1 : 0;
+        const i = track.indexAt(s0 + along * dir);
+        const wall = track.wallL ? (d < 0 ? track.wallL : track.wallR)[i] : track.halfWidth;
+        const lit = Math.abs(d) < wall + 0.2 ? 1 : 0;
         const o = (j * COLS + k) * 3;
         P[o] = x;
-        P[o + 1] = fr.y + 0.035;
+        P[o + 1] = fr.y + surfaceAt(track, i, d) + 0.035;
         P[o + 2] = z;
         Cc[o] = Cc[o + 1] = Cc[o + 2] = lit;
       }

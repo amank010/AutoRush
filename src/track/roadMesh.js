@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markOpenings } from '../world/corridor.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { ROAD_TEX_LENGTH, laneCount } from '../world/textures.js';
 
@@ -81,6 +82,8 @@ export function buildRoad(track, mats, occ) {
   const roofed = track.roofed || new Uint8Array(N);
   // A divided road never continues onto a ramp (or down into an underpass).
   for (let i = 0; i < N; i++) if (elev[i] || sunk[i]) divided[i] = 0;
+  markOpenings(track);
+  const cut = track.medianCut;
 
   const rx = (i) => -track.tz[i % N];
   const rz = (i) => track.tx[i % N];
@@ -279,7 +282,7 @@ export function buildRoad(track, mats, occ) {
       }
       // where the cutting begins and ends: the ends of its walls
       if (sunk[i] !== sunk[next]) {
-        const k = sunk[next] ? next : i;
+        const k = sunk[next] ? i : next; // (the walls run this whole stretch)
         for (const f of [true, false]) {
           capAbs('plain', k, -T1, -T0, track.y[k] + CURB_H, PARA, f, COL.parapet);
           capAbs('plain', k, T0, T1, track.y[k] + CURB_H, PARA, f, COL.parapet);
@@ -308,12 +311,21 @@ export function buildRoad(track, mats, occ) {
       }
 
       // ---- right side
+      // (an opening in the median: asphalt right across, its nose at either end)
+      const open = !mR && divided[i] && divided[next] && cut[i] && cut[next];
       if (mR) flat('roadOld', i, HW, out, 0.004, 'street', white);
-      else {
+      else if (open) {
+        flat('roadOld', i, HW, CROSS.oppStart, 0.004, 'street', white);
+        flat('road', i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
+        wall('curb', i, CROSS.oppEnd, 0, CURB_H, false, white);
+        flat('curb', i, CROSS.oppEnd, CROSS.oppEnd + CURB, CURB_H, 'curb', white);
+        flat('paver', i, CROSS.oppEnd + CURB, CROSS.farWalkEnd, CURB_H, 'paver', white);
+        wall('plain', i, CROSS.farWalkEnd, -0.12, CURB_H, true, COL.walkEdge, 'unit');
+      } else {
         wall('curb', i, HW, 0, CURB_H, false, white);
         flat('curb', i, HW, HW + CURB, CURB_H, 'curb', white);
       }
-      if (mR) {
+      if (mR || open) {
         // (opened above)
       } else if (divided[i] && divided[next]) {
         const m0 = HW + CURB;
@@ -329,6 +341,14 @@ export function buildRoad(track, mats, occ) {
       } else {
         flat('paver', i, HW + CURB, CROSS.walkEnd, CURB_H, 'paver', white);
         wall('plain', i, CROSS.walkEnd, -0.12, CURB_H, true, COL.walkEdge, 'unit');
+      }
+      // the median's noses, where an opening starts and ends
+      {
+        const after = (next + 1) % N;
+        const openNext = divided[next] && divided[after] && cut[next] && cut[after];
+        if (!!open !== !!openNext && divided[i] && divided[after]) {
+          for (const f of [true, false]) cap('plain', next, HW, CROSS.oppStart, 0, CURB_H + 0.04, f, COL.medianEdge);
+        }
       }
       // caps where the divided section starts / ends (both facings; cheap)
       if (divided[i] !== divided[next]) {
@@ -384,8 +404,9 @@ export function buildRoad(track, mats, occ) {
         for (const f of [true, false]) {
           cap('plain', k, -CROSS.walkEnd, -HW, -0.1, CURB_H, f, COL.walkEdge);
           cap('plain', k, HW, CROSS.walkEnd, -0.1, CURB_H, f, COL.walkEdge);
-          cap('plain', i, -CROSS.parapetOuter, -HW, -0.1, PARAPET_H, f, COL.parapet);
-          cap('plain', i, HW, CROSS.parapetOuter, -0.1, PARAPET_H, f, COL.parapet);
+          // (the parapets run the whole of this stretch: they end where the footpath starts)
+          cap('plain', k, -CROSS.parapetOuter, -HW, -0.1, PARAPET_H, f, COL.parapet);
+          cap('plain', k, HW, CROSS.parapetOuter, -0.1, PARAPET_H, f, COL.parapet);
         }
       }
     }

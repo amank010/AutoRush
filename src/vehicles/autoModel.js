@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
-import { RAMP_HARD } from '../world/materials.js';
+import { RAMP_HARD, withCityAO } from '../world/materials.js';
 import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
 
@@ -44,8 +44,8 @@ const PATTERN_SLOTS = [SLOT.body, SLOT.mask];
 // Shared materials
 // ---------------------------------------------------------------------------
 let shared = null;
-// A touch of self-illumination keeps the autos readable at night.
-const selfLight = { value: 0.06 };
+// A touch of self-illumination keeps the autos (and the police) readable at night.
+export const selfLight = { value: 0.06 };
 export function setAutoSelfLight(v) {
   selfLight.value = v;
 }
@@ -59,16 +59,72 @@ function withSelfLight(mat) {
   mat.customProgramCacheKey = () => 'selfLight';
   return mat;
 }
-function sharedMaterials() {
+/**
+ * Whatever passes right by the camera dissolves, a fragment at a time, a
+ * few metres from the lens: never a wall of paint in the shot, and it never
+ * pops out of sight either (uLens 0: the player's own, which doesn't).
+ */
+export const LENS_FADE = /* glsl */ `
+  if (uLens > 0.5) {
+    float lensD = length(vViewPosition);
+    if (lensD < 2.6 && smoothstep(0.7, 2.6, lensD) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  }`;
+
+/** The materials every auto shares (people, glass, ink); the police vehicles use them too. */
+export function sharedMaterials() {
   if (shared) return shared;
   shared = {
-    people: peopleMaterial(),
+    people: withCityAO(peopleMaterial()),
     glass: glassMaterial(),
     head: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.95, 0.8).multiplyScalar(4) }),
     outline: makeOutlineMaterial(0.022),
     outlineThin: makeOutlineMaterial(0.014),
   };
   return shared;
+}
+
+let GARLAND = null;
+/**
+ * A marigold garland, the way autos are dressed for a festival: tied at the two top corners
+ * of the windscreen and hanging on the outside of the glass, every flower of it lying
+ * on the glass's own curve (measured from the model: it bows out to the middle and
+ * leans out to its foot), so none of it passes through. One set of flowers, shared by every auto.
+ */
+function festiveGarland() {
+  if (GARLAND) return GARLAND;
+  const cols = ['#f58a0c', '#ffb31a', '#ef7a00', '#ffc42e'].map((c) => new THREE.Color(c));
+  const RED = new THREE.Color('#d6246e');
+  const LEAF = new THREE.Color('#2f7d32');
+  const parts = [];
+  const R = 0.04;
+  const flower = new THREE.IcosahedronGeometry(1, 1);
+  // the windscreen's outside at (x, y)
+  const glassZ = (x, y) => 0.652 - 0.337 * x * x + (1.6 - y) * 0.42;
+  const add = (x, y, c, size = 1) => {
+    const g = flower.clone().scale(R * size, R * size, R * size * 0.8).translate(x, y, glassZ(x, y) + R * size * 0.8 + 0.012);
+    const n = g.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    parts.push(g);
+  };
+  const N = 24;
+  const half = 0.49;
+  const top = 1.565;
+  const sag = 0.17;
+  for (let k = 0; k <= N; k++) {
+    const t = k / N;
+    add(-half + 2 * half * t, top - sag * 4 * t * (1 - t), k % 6 === 0 ? LEAF : cols[k % cols.length], k % 6 === 0 ? 0.78 : 1);
+  }
+  // the knots it's tied by, up at the corners
+  for (const x of [-half, half]) add(x, top + 0.012, LEAF, 1.05);
+  // and a short string hanging from the middle
+  for (let q = 1; q <= 3; q++) add(0, top - sag - q * 0.062, q === 3 ? RED : cols[q % cols.length], q === 3 ? 1.15 : 0.92);
+  flower.dispose();
+  const geometry = mergeGeometries(parts);
+  for (const g of parts) g.dispose();
+  GARLAND = { geometry, material: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD }) };
+  return GARLAND;
 }
 
 /** Inverted-hull ink outline (comic look from the design references). */
@@ -89,6 +145,9 @@ export function makeOutlineMaterial(thickness, color = '#140f1f') {
         float t = thickness * clamp(dist / 7.0, 0.8, 3.0);
         vec3 n = normalize(normalMatrix * normal);
         mvPosition.xyz += n * t;
+        // a little behind the body: past its silhouette it still shows, but it
+        // can't poke through small details as black shards
+        mvPosition.z -= 0.06;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }
@@ -107,7 +166,7 @@ export function makeOutlineMaterial(thickness, color = '#140f1f') {
 }
 
 /** Smooth-normal hull so the outline has no cracks at hard edges. */
-function outlineGeometry(geom) {
+export function outlineGeometry(geom) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', geom.attributes.position.clone());
   g.setIndex(geom.index ? geom.index.clone() : null);
@@ -142,9 +201,11 @@ function paintMaterial(livery) {
     uSlotFx: { value: SLOTS.map((s) => new THREE.Vector2(...SLOT_FX[s])) },
     uTrim: { value: col(livery.trim) },
     uStripe: { value: col(livery.stripe) },
+    uLens: { value: 1 },
     selfLight,
   };
   const m = new THREE.MeshToonMaterial({ gradientMap: RAMP_HARD });
+  m.userData.lens = uniforms.uLens;
   const N = SLOTS.length;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -175,6 +236,7 @@ function paintMaterial(livery) {
         uniform vec3 uTrim;
         uniform vec3 uStripe;
         uniform float selfLight;
+        uniform float uLens;
         varying vec3 vPaint;
         varying vec3 vObj;
         varying vec3 vFx;
@@ -201,11 +263,14 @@ function paintMaterial(livery) {
         /* glsl */ `#include <lights_toon_pars_fragment>
         // hard-edged painted highlight on top of the toon diffuse
         void RE_Direct_Painted(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight) {
-          RE_Direct_Toon(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+          // (no stronger than the midday sun: our headlamp on the back of the auto just ahead burnt it white)
+          IncidentLight capped = directLight;
+          capped.color = min(directLight.color, vec3(3.6));
+          RE_Direct_Toon(capped, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
           vec3 h = normalize(directLight.direction + geometryViewDir);
           float nh = max(dot(geometryNormal, h), 0.0);
           float spec = smoothstep(0.95, 0.962, nh) + smoothstep(0.84, 0.855, nh) * 0.22;
-          reflectedLight.directSpecular += directLight.color * spec * vFx.x * 0.42;
+          reflectedLight.directSpecular += capped.color * spec * vFx.x * 0.42;
         }
         #undef RE_Direct
         #define RE_Direct RE_Direct_Painted`
@@ -229,7 +294,8 @@ function paintMaterial(livery) {
         float n = vnoise(vObj * vec3(5.0, 9.0, 5.0)) * 0.6 + vnoise(vObj * 21.0) * 0.4;
         paint *= 0.9 + 0.2 * n;
         paint *= mix(0.72, 1.0, smoothstep(0.18, 0.62, vObj.y + n * 0.08));
-        diffuseColor.rgb *= paint;`
+        diffuseColor.rgb *= paint;
+        ${LENS_FADE}`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -241,6 +307,8 @@ function paintMaterial(livery) {
         #if NUM_HEMI_LIGHTS > 0
           float fres = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
           reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * diffuseColor.rgb * smoothstep(0.55, 0.82, fres) * 0.5;
+          // a soft fill from the camera's side: with the sun ahead, all we ever see of an auto is its shaded back
+          reflectedLight.indirectDiffuse += dot(hemisphereLights[0].skyColor, vec3(0.333)) * diffuseColor.rgb * (1.0 - fres) * (1.0 - fres) * 0.3;
         #endif`
       )
       .replace(
@@ -256,7 +324,7 @@ function paintMaterial(livery) {
 function glassMaterial() {
   // one pass (see Rain.js): the panes are one faint tint, so the order
   // they blend in barely shows, and the draw calls halve
-  const m = new THREE.MeshBasicMaterial({ color: 0x9fc8e8, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const m = new THREE.MeshBasicMaterial({ color: 0x6f96b8, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
@@ -284,10 +352,7 @@ let loading = null;
 
 /** Load and prepare the auto model. Call (and await) before buildAuto(). */
 export function loadAutoModel() {
-  loading ||= new GLTFLoader()
-    .setMeshoptDecoder(MeshoptDecoder)
-    .loadAsync(autoUrl)
-    .then((gltf) => (template = prepareTemplate(gltf)));
+  loading ||= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(autoUrl).then((gltf) => (template = prepareTemplate(gltf)));
   return loading;
 }
 
@@ -582,15 +647,15 @@ function decalTexture(livery) {
 // ---------------------------------------------------------------------------
 // Driver and passengers (procedural, vertex coloured)
 // ---------------------------------------------------------------------------
-// Each part carries a cloth kind in uv.x (the people material has no map) so
-// the shader can weave checks into shirts, twill into trousers and strands
-// into hair; uv.y is a per-person pattern seed.
+// Modelled sitting down, so nothing has to bend to fit a seat (the real bodies
+// stand, and stay on the street). Each part carries a cloth kind in uv.x (the
+// people material has no map) so the shader can weave checks into shirts,
+// twill into trousers and strands into hair; uv.y is a per-person pattern seed.
 const KIND = { skin: 0, shirt: 1, pants: 2, hair: 3, plain: 4 };
 const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34'];
 const HAIRS = ['#15110f', '#15110f', '#2a1c14', '#15110f', '#6f6a66'];
+const TROUSERS = ['#3a3a48', '#4a4034', '#2c3444', '#57524a'];
 const PASSENGER_SHIRTS = ['#d8452f', '#3b7dd8', '#f2c14e', '#7e57c2', '#26a69a', '#e86a9a'];
-
-/** Cel-shaded skin and cloth: toon ramp plus woven patterns and brush grain. */
 function peopleMaterial() {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD });
   m.onBeforeCompile = (shader) => {
@@ -714,39 +779,50 @@ function torsoFront(y) {
   return 0;
 }
 
-function buildPeople(livery, opts) {
+/**
+ * People sitting down, for one mesh: addPerson() each (it returns the centre
+ * of their head), wear() anything on top, then geometry() and ink().
+ * lod 1: the same people for far off, without what a few pixels can't show.
+ */
+export function seatedPeople(seed = 0, lod = 0) {
   const people = new GeoBuilder();
-  const ink = new GeoBuilder();
-  const seed = opts.seed || 0;
+  const outline = new GeoBuilder();
   const rnd = mulberry32(9173 + seed * 131);
+  const fine = lod === 0;
   let variant = 0;
-  const add = (geom, m, c, kind, outline = false) => {
+  const add = (geom, m, c, kind, inked = false) => {
     people.addGeometry(geom, m, c, [0, 0], [kind, variant]);
-    if (outline) ink.addGeometry(geom, m, c);
+    if (inked) outline.addGeometry(geom, m, c);
   };
   // shared primitives (scaled by the placement matrices)
-  const sphere = new THREE.SphereGeometry(1, 16, 12);
-  const ball = new THREE.SphereGeometry(1, 8, 6);
+  const sphere = new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 12 : 6);
+  const ball = new THREE.SphereGeometry(1, fine ? 8 : 5, fine ? 6 : 4);
   const cube = new THREE.BoxGeometry(1, 1, 1);
-  const capsule = (r, a, b, c, kind, outline, radial = 10) => {
+  const hairGeo = new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 10 : 5, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  const torsoGeo = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), fine ? 16 : 8);
+  const capsule = (r, a, b, c, kind, inked, radial = 10) => {
     const t = between(a, b);
-    add(new THREE.CapsuleGeometry(r, t.len, 3, radial), t.m, c, kind, outline);
+    add(new THREE.CapsuleGeometry(r, t.len, fine ? 3 : 1, fine ? radial : 6), t.m, c, kind, inked);
   };
-  const cone = (r0, r1, a, b, c, kind, outline) => {
+  const cone = (r0, r1, a, b, c, kind, inked) => {
     const t = between(a, b);
-    add(new THREE.CylinderGeometry(r1, r0, t.len, 10, 1, false), t.m, c, kind, outline);
+    add(new THREE.CylinderGeometry(r1, r0, t.len, fine ? 10 : 6, 1, false), t.m, c, kind, inked);
   };
-  const skin = col(opts.skin || SKINS[seed % SKINS.length]);
+  const seedSkin = SKINS[seed % SKINS.length];
+  const seedLegs = TROUSERS[seed % TROUSERS.length];
   const dark = col('#1a1418');
-  const pants = col(['#3a3a48', '#4a4034', '#2c3444', '#57524a'][seed % 4]);
-  const FLOOR_Y = 0.42;
 
   /**
-   * One seated person. (x, z): seat position; lean: forward tilt of the
-   * torso (radians); arms: 'bar' (hands on the handlebar) or 'lap'.
+   * One seated person. (x, z): seat position; lean: forward tilt of the torso
+   * (radians); arms: 'bar' (hands on the handlebar, or at hands: [+x, -x]) or
+   * 'lap'. knees, feet: [+x, -x] where a seat wants them other than an auto's;
+   * shoes: their colour, for chappals' bare feet; plain: no checks or stripes.
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, cap, female, hair }) => {
-    variant = rnd();
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain }) => {
+    const pattern = rnd();
+    variant = plain ? 0.9 : pattern;
+    const skin = col(skinTone);
+    const pants = col(legs);
     const hairCol = col(hair);
     const hip = V3(x, seatY + 0.06, z);
     const body = new THREE.Matrix4().compose(hip, new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), lean), V3(1, 1, 1));
@@ -754,23 +830,24 @@ function buildPeople(livery, opts) {
     const shirtHi = shirt.clone().multiplyScalar(1.12);
 
     // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
-    const torsoGeo = new THREE.LatheGeometry(TORSO.map(([r, y]) => new THREE.Vector2(r, y)), 16);
     add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
     for (const sx of [-1, 1]) add(sphere, place(body, sx * 0.168, 0.405, -0.005, 0, 0, 0, 0.072, 0.066, 0.07), shirt, KIND.shirt, true);
     if (female) {
       // kurta falls over the lap
-      add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, 16, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
+      add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, fine ? 16 : 8, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
     } else {
-      add(new THREE.CylinderGeometry(1, 1, 1, 16, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
-      add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
-      // placket buttons and a breast pocket with a pen, as every auto-wallah has
-      for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
-      add(cube, place(body, -0.075, 0.305, torsoFront(0.305) - 0.004, 0.08, 0.28, 0, 0.068, 0.072, 0.014), shirtHi, KIND.shirt);
-      add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 6), place(body, -0.058, 0.335, torsoFront(0.335) + 0.008), col('#1f4fb8'), KIND.plain);
+      add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
+      if (fine) {
+        add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
+        // placket buttons and a breast pocket with a pen, as every auto-wallah has
+        for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
+        add(cube, place(body, -0.075, 0.305, torsoFront(0.305) - 0.004, 0.08, 0.28, 0, 0.068, 0.072, 0.014), shirtHi, KIND.shirt);
+        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 6), place(body, -0.058, 0.335, torsoFront(0.335) + 0.008), col('#1f4fb8'), KIND.plain);
+      }
     }
     // collar: band round the neck plus two points folded onto the chest
-    add(new THREE.TorusGeometry(0.058, 0.017, 6, 16), place(body, 0, 0.49, 0.008, Math.PI / 2 - 0.25, 0, 0, 1.05, 1, 1), shirtHi, KIND.shirt, true);
-    if (!female) {
+    add(new THREE.TorusGeometry(0.058, 0.017, fine ? 6 : 4, fine ? 16 : 8), place(body, 0, 0.49, 0.008, Math.PI / 2 - 0.25, 0, 0, 1.05, 1, 1), shirtHi, KIND.shirt, true);
+    if (!female && fine) {
       for (const sx of [-1, 1]) add(cube, place(body, sx * 0.038, 0.452, 0.067, -0.55, sx * -0.35, sx * 0.55, 0.06, 0.012, 0.05), shirtHi, KIND.shirt);
     }
 
@@ -784,33 +861,38 @@ function buildPeople(livery, opts) {
     add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
     for (const sx of [-1, 1]) {
       add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
-      add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
-      add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
-      add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
+      if (fine) {
+        add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
+        add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
+        add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
+      }
     }
-    add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
-    if (!female) {
-      // the mustache: bushy, drooping at the ends
-      const mu = hairCol.clone().multiplyScalar(0.9);
-      capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
-      for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
-    } else {
-      add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
+    if (fine) {
+      add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
+      if (!female) {
+        // the mustache: bushy, drooping at the ends
+        const mu = hairCol.clone().multiplyScalar(0.9);
+        capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
+        for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
+      } else {
+        add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
+      }
+      add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
     }
-    add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
 
     // hair (or cap): a cap of hair tilted back to show the forehead
-    const hairGeo = new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.56);
     if (cap) {
-      const capCol = col(opts.capColor || '#e9e2cf');
+      const capCol = col(capColor);
       add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
-      add(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
-      add(new THREE.CylinderGeometry(1, 1, 1, 16, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
+      add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
+      add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
     } else {
       add(hairGeo, place(head, 0, 0.012, -0.01, -0.8, 0, 0, 0.1, 0.113, 0.108), hairCol, KIND.hair, true);
-      // side parting sweep and sideburns
-      add(sphere, place(head, -0.035, 0.07, 0.035, 0.3, 0, 0.4, 0.055, 0.03, 0.06), hairCol, KIND.hair);
-      for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
+      if (fine) {
+        // side parting sweep and sideburns
+        add(sphere, place(head, -0.035, 0.07, 0.035, 0.3, 0, 0.4, 0.055, 0.03, 0.06), hairCol, KIND.hair);
+        for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
+      }
       if (female) {
         add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
         // long hair pulled back over the ears
@@ -824,7 +906,7 @@ function buildPeople(livery, opts) {
       let hand;
       let E;
       if (arms === 'bar') {
-        hand = V3(sx * 0.29, 1.08, 0.56);
+        hand = hands ? V3(...hands[sx > 0 ? 0 : 1]) : V3(sx * 0.29, 1.08, 0.56);
         E = S.clone().lerp(hand, 0.48).add(V3(sx * 0.075, -0.1, -0.05));
       } else {
         hand = V3(x + sx * 0.11, seatY + 0.15, z + 0.3);
@@ -832,7 +914,7 @@ function buildPeople(livery, opts) {
       }
       const cuff = S.clone().lerp(E, 0.62);
       capsule(0.062, S, cuff, shirt, KIND.shirt, true);
-      cone(0.066, 0.066, S.clone().lerp(E, 0.56), S.clone().lerp(E, 0.66), shirtHi, KIND.shirt); // sleeve hem
+      if (fine) cone(0.066, 0.066, S.clone().lerp(E, 0.56), S.clone().lerp(E, 0.66), shirtHi, KIND.shirt); // sleeve hem
       capsule(0.043, cuff, E, skin, KIND.skin, true);
       const wrist = E.clone().lerp(hand, 0.84);
       cone(0.042, 0.034, E, wrist, skin, KIND.skin, true);
@@ -841,33 +923,56 @@ function buildPeople(livery, opts) {
       const fa = between(E, hand);
       const fist = fa.m.clone().setPosition(hand);
       add(sphere, fist.clone().multiply(place(null, 0, 0, 0, 0, 0, 0, 0.042, 0.055, 0.047)), skin, KIND.skin, true);
-      add(ball, fist.clone().multiply(place(null, sx * -0.012, 0.012, 0.03, 0.4, 0, 0, 0.016, 0.03, 0.016)), skin, KIND.skin);
+      if (fine) add(ball, fist.clone().multiply(place(null, sx * -0.012, 0.012, 0.03, 0.4, 0, 0, 0.016, 0.03, 0.016)), skin, KIND.skin);
     }
 
-    // ---- legs: trousers, bare ankles, chappals
+    // ---- legs: trousers, bare ankles, chappals (or shoes)
     for (const sx of [-1, 1]) {
+      const at = sx > 0 ? 0 : 1;
       const Hp = V3(x + sx * 0.085, seatY + 0.07, z);
-      const K = V3(x + sx * 0.12, seatY + 0.12, z + 0.37);
-      const A = V3(x + sx * 0.13, FLOOR_Y + 0.09, z + 0.44);
+      const K = knees ? V3(...knees[at]) : V3(x + sx * 0.12, seatY + 0.12, z + 0.37);
+      const A = feet ? V3(...feet[at]) : V3(x + sx * 0.13, floorY + 0.09, z + 0.44);
+      const floor = A.y - 0.09;
       capsule(0.08, Hp, K, pants, KIND.pants, true);
       capsule(0.064, K, A, pants, KIND.pants, true);
-      cone(0.069, 0.069, A.clone().add(V3(0, 0.02, 0)), A.clone().add(V3(0, 0.055, 0)), pants.clone().multiplyScalar(0.9), KIND.pants); // hem
-      capsule(0.034, A, V3(A.x, FLOOR_Y + 0.045, A.z + 0.12), skin, KIND.skin);
-      add(cube, place(null, A.x, FLOOR_Y + 0.012, A.z + 0.06, 0, 0, 0, 0.1, 0.022, 0.25), col('#3b2a20'), KIND.plain);
-      add(cube, place(null, A.x, FLOOR_Y + 0.05, A.z + 0.085, 0, 0, 0, 0.085, 0.022, 0.03), col(female ? '#c2182b' : '#6b4a2e'), KIND.plain);
+      if (fine) cone(0.069, 0.069, A.clone().add(V3(0, 0.02, 0)), A.clone().add(V3(0, 0.055, 0)), pants.clone().multiplyScalar(0.9), KIND.pants); // hem
+      if (shoes) {
+        capsule(0.05, A, V3(A.x, floor + 0.05, A.z + 0.13), col(shoes), KIND.plain, true);
+      } else {
+        capsule(0.034, A, V3(A.x, floor + 0.045, A.z + 0.12), skin, KIND.skin);
+        add(cube, place(null, A.x, floor + 0.012, A.z + 0.06, 0, 0, 0, 0.1, 0.022, 0.25), col('#3b2a20'), KIND.plain);
+        if (fine) add(cube, place(null, A.x, floor + 0.05, A.z + 0.085, 0, 0, 0, 0.085, 0.022, 0.03), col(female ? '#c2182b' : '#6b4a2e'), KIND.plain);
+      }
       if (female) capsule(0.083, Hp.clone().add(V3(0, 0.01, 0.02)), K.clone().lerp(Hp, 0.25).add(V3(0, 0.015, 0)), shirt, KIND.shirt); // kurta over the thighs
     }
+    return H;
   };
 
+  return {
+    addPerson,
+    /** Something plain worn on top (a helmet); m places it. */
+    wear: (geom, m, c, inked = true) => add(geom, m, c, KIND.plain, inked),
+    geometry: () => people.toGeometry(),
+    ink: () => outlineGeometry(outline.toGeometry()),
+  };
+}
+
+function buildPeopleAt(livery, opts, lod) {
+  const seed = opts.seed || 0;
+  const crew = seatedPeople(seed, lod);
   // driver on the front seat, hands on the handlebar grips
-  const seatY = 0.78;
-  addPerson({ x: 0, z: 0, seatY, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: opts.cap, hair: HAIRS[seed % HAIRS.length] });
+  crew.addPerson({ x: 0, z: 0, seatY: 0.78, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: opts.cap, capColor: opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length] });
   for (let p = 0; p < (opts.passengers || 0); p++) {
     const x = p === 0 ? 0.28 : -0.28;
     const female = (seed + p) % 3 === 1;
-    addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
+    crew.addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, skinTone: opts.skin, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
   }
-  return { geo: people.toGeometry(), ink: outlineGeometry(ink.toGeometry()) };
+  return crew;
+}
+
+function buildPeople(livery, opts) {
+  const near = buildPeopleAt(livery, opts, 0);
+  return { geo: near.geometry(), far: buildPeopleAt(livery, opts, 1).geometry(), ink: near.ink() };
 }
 
 // ---------------------------------------------------------------------------
@@ -891,9 +996,25 @@ export function setAutoDetail(model, dist) {
   const level = dist > SMALL_FAR ? 3 : dist > SHADOW_FAR ? 2 : dist > INK_FAR ? 1 : 0;
   if (level === d.level) return;
   d.level = level;
-  for (const m of d.inks) m.visible = level < 1;
+  for (const m of d.inks) m.visible = level < 1 && !d.atLens;
   for (const m of d.casters) m.castShadow = level < 2;
   for (const m of d.small) m.visible = level < 3;
+  // (the people: in full up close, a simple version off past the ink's reach, gone far off)
+  if (d.peopleNear) {
+    d.peopleNear.visible = level < 1;
+    d.peopleFar.visible = level >= 1 && level < 3;
+  }
+}
+
+/**
+ * Right at the lens, the ink shell goes: dissolving paint would show its
+ * black inside. model: buildAuto's or a police model; at: so near.
+ */
+export function setLensInk(model, at) {
+  const d = model.detail;
+  if (!!d.atLens === at) return;
+  d.atLens = at;
+  for (const m of d.inks) m.visible = d.level < 1 && !at;
 }
 
 /**
@@ -905,7 +1026,7 @@ export function buildAuto(livery, opts = {}) {
   if (!template) throw new Error('buildAuto: call loadAutoModel() first');
   const T = template;
   const mats = sharedMaterials();
-  const paint = paintMaterial(livery);
+  const paint = withCityAO(paintMaterial(livery));
 
   const root = new THREE.Group();
   root.name = 'auto';
@@ -958,7 +1079,9 @@ export function buildAuto(livery, opts = {}) {
   const people = buildPeople(livery, opts);
   const peopleMesh = caster(new THREE.Mesh(people.geo, mats.people));
   chassis.add(peopleMesh);
-  small.push(peopleMesh);
+  const peopleFar = new THREE.Mesh(people.far, mats.people);
+  peopleFar.visible = false;
+  chassis.add(peopleFar);
   chassis.add(ink(new THREE.Mesh(people.ink, mats.outlineThin)));
 
   // ---- handlebar (rotates with steering)
@@ -1019,6 +1142,13 @@ export function buildAuto(livery, opts = {}) {
     }
   }
 
+  if (opts.garland) {
+    const g = festiveGarland();
+    const m = new THREE.Mesh(g.geometry, g.material);
+    m.name = 'garland';
+    small.push(m);
+    chassis.add(m);
+  }
   // contact shadow blob (always under the auto)
   let blob = null;
   if (opts.shadowMaterial) {
@@ -1043,14 +1173,16 @@ export function buildAuto(livery, opts = {}) {
     headGlow: headGlows[0] || null,
     headGlows,
     lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, 0.96),
+    lens: paint.userData.lens,
     exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
-    detail: { inks, casters, small, level: 0 },
+    detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar },
     dispose() {
       decalTex.dispose();
       decalMat.dispose();
       tailMat.dispose();
       paint.dispose();
       people.geo.dispose();
+      people.far.dispose();
       people.ink.dispose();
     },
   };

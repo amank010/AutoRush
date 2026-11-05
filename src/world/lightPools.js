@@ -25,6 +25,7 @@ export class LightPools {
   /** Emit one row-major grid of vertices (rows x cols) as quads. */
   _grid(rows, cols, verts) {
     const b = this.b;
+    b.note(); // (a lamp knocked down takes its pool of light with it: see Solids._fold)
     const base = b.count;
     for (const [x, y, z, lit, u, v] of verts) b.vert(x, y, z, 0, 1, 0, u, v, lit ? LIT : DARK);
     for (let j = 0; j < rows - 1; j++) {

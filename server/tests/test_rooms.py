@@ -381,6 +381,20 @@ def test_welcome_lists_the_crash_relay():
     assert "crash" in conns[1].last("welcome")["features"]
 
 
+def test_a_racers_own_wreck_is_relayed_too():
+    lobby, room, players, conns = make_room(3)
+    assert "wreck" in conns[0].last("welcome")["features"]
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 4000
+    me = players[0].pid
+    room.handle(players[0], crash_msg(me, t), t)  # nose first into a pier
+    for c in conns[1:]:
+        assert c.last("crash") == {"t": "crash", "p": me, "by": me, "d": crash_msg(me, t)["d"]}
+    assert conns[0].last("crash") is None
+    room.handle(players[0], crash_msg(me, t + 100), t + 100)  # (no faster than any other crash)
+    assert len(conns[1].of("crash")) == 1
+
+
 def test_a_takedown_is_relayed_to_the_whole_race_but_the_sender():
     lobby, room, players, conns = make_room(3)
     race_id, go_at = start_race(room, players, conns)
@@ -399,7 +413,6 @@ def test_takedowns_need_a_race_a_real_victim_and_sane_numbers():
     race_id, go_at = start_race(room, players, conns)
     t = go_at + 3000
     bad = [
-        crash_msg(players[0].pid, t),  # yourself
         crash_msg("p99", t),  # nobody
         {"t": "crash", "p": victim, "d": [t, 1, 2]},  # too short
         {"t": "crash", "p": victim, "d": crash_msg(victim, t)["d"] + [1]},  # too long
@@ -520,9 +533,16 @@ def test_old_builds_together_still_race_gurugram():
     assert room.race["track"] in ("cyber", "nh48", "mahipalpur")
 
 
+def test_builds_without_the_solid_footpaths_cannot_race_with_ones_that_have_them():
+    lobby, room, players, conns = make_city_room([["delhi", "roads2", "roads3"], ["delhi", "roads2"]])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and room.phase == "lobby"
+
+
 def test_new_builds_together_race():
-    lobby, room, players, conns = make_city_room([["delhi", "roads2"], ["delhi", "roads2"]])
-    assert players[1].caps == frozenset({"delhi", "roads2"})
+    lobby, room, players, conns = make_city_room([["delhi", "roads2", "roads3"], ["delhi", "roads2", "roads3"]])
+    assert players[1].caps == frozenset({"delhi", "roads2", "roads3"})
     room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
     room.handle(players[0], {"t": "start"}, 0)
     assert room.race["track"] in ("sansad", "cp", "kartavya", "redfort")

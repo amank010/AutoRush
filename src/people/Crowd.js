@@ -1,0 +1,257 @@
+import * as THREE from 'three';
+import { peopleLib } from './People.js';
+import { personMaterial, personDepthMaterial, packColor } from './material.js';
+import { CLIPS, CLIP_FRAMES } from './clips.js';
+import { MEN, WOMEN } from './faces.js';
+import { mulberry32 } from '../world/textures.js';
+
+/** Where each level of detail starts (m). */
+const LOD_FAR = [15, 62, 300];
+const LOD_FAR_LITE = [7, 34, 170];
+const REPICK = 4; // m the camera moves before the people in view are chosen again
+const LITE_SHARE = 0.55; // of the people a phone draws
+
+const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34', '#94603f', '#c08a62'].map((c) => new THREE.Color(c));
+const HAIRS = ['#15110f', '#15110f', '#2a1c14', '#15110f', '#1d1512', '#5e5a56'].map((c) => new THREE.Color(c));
+// what people really wear: washed cottons, nothing out of a paint tin
+const SHIRTS = ['#ece7dc', '#e6dfd0', '#d8cfc0', '#c9733a', '#4f7a55', '#54749e', '#a85a48', '#c9a85c', '#b98295', '#6f6390', '#3a3d47', '#8aa6bb'].map((c) => new THREE.Color(c));
+const SAREES = ['#a8324a', '#c9743a', '#2f7f70', '#6b3a86', '#b98f33', '#2f5596', '#b95478', '#4a8650', '#8f2d2a'].map((c) => new THREE.Color(c));
+const TROUSERS = ['#2c2f3c', '#3a3a46', '#4a4034', '#57524a', '#23262e', '#e4dfd2', '#6a5f4d'].map((c) => new THREE.Color(c));
+const GREY = new THREE.Color('#9a958c');
+const KHAKI = new THREE.Color('#a68a56');
+const BELT = new THREE.Color('#2a1c12');
+export const POLICE_CAP = new THREE.Color('#1c2740');
+
+const MEN_BODIES = ['man_kurta', 'man_shirt', 'teen'];
+const WOMEN_BODIES = ['saree', 'woman_kurta', 'woman_lehenga'];
+
+/**
+ * An animated crowd: everyone at once on the GPU. Each person is an instance of
+ * one of the bodies at a level of detail for their distance, playing a clip from
+ * the bone texture at their own phase, in their own colours and face. No per-frame
+ * work on the CPU except choosing, every few metres, who's in view at what detail.
+ */
+export class Crowd {
+  /**
+   * Phones draw only some of the people (lite). Everyone still counts where they
+   * stand, and the crowd rolls its own dice: online, every browser knocks down what a
+   * friend's auto runs into on its own copy of the street, so what gets built round
+   * people must come out the same on a phone as on a desktop.
+   */
+  constructor({ lite = false, seed = 4111 } = {}) {
+    this.items = [];
+    this.spots = []; // [x, z] of everyone, drawn or not
+    this.lite = lite;
+    this.rnd = mulberry32(seed);
+    this.thin = mulberry32(seed + 1);
+  }
+
+  /**
+   * opts: body (a key), clip (name), color (their clothes), bottom, trim, skin, hair,
+   * face (atlas cell), speed (x the clip's own). The rest picked at random.
+   * Returns the person, or null if a phone leaves this one out.
+   */
+  add(x, y, z, ry, s, opts) {
+    this.spots.push([x, z]);
+    if (this.lite && this.thin() > LITE_SHARE) return null;
+    const rnd = this.rnd;
+    const pick = (a) => a[Math.floor(rnd() * a.length)];
+    const police = opts.body === 'police';
+    // (nobody's cloth is posed sitting on the ground but men's: skinned, a sari, a skirt or a long
+    // kurta would part and tear over crossed legs)
+    const female = (opts.female ?? (opts.body ? WOMEN_BODIES.includes(opts.body) : rnd() < 0.4)) && opts.clip !== 'sit';
+    const body = opts.body || (female ? pick(WOMEN_BODIES) : pick(MEN_BODIES));
+    // (a colour asked for is what they wear, a little dulled by the wash)
+    const top = opts.color ? opts.color.clone().lerp(GREY, 0.2) : body === 'saree' || body === 'woman_lehenga' ? pick(SAREES) : pick(SHIRTS);
+    this.items.push({
+      x, y, z, ry, s, body,
+      clip: opts.clip || 'idle',
+      skin: opts.skin || pick(SKINS),
+      hair: opts.hair || pick(HAIRS),
+      top: police ? KHAKI : top,
+      bottom: police ? KHAKI : opts.bottom || (female ? pick(SAREES) : pick(TROUSERS)),
+      trim: police ? BELT : opts.trim || (female ? pick(SAREES) : BELT),
+      face: opts.face ?? (female ? pick(WOMEN) : pick(MEN)),
+      seed: rnd(),
+      phase: rnd(),
+      speed: (opts.speed ?? 1) * (0.85 + rnd() * 0.3),
+    });
+    return this.items[this.items.length - 1];
+  }
+
+  /** Add the meshes to group; world gets the update hook. Everyone's position goes to world.people. */
+  build(world, group) {
+    for (const sp of this.spots) world.people.push(sp);
+    const n = this.items.length;
+    if (!n) return;
+    const lib = peopleLib();
+    this.far = world.lite ? LOD_FAR_LITE : LOD_FAR;
+    const { mats, depths, time } = crowdMaterials(lib, world);
+    // per person, once: the transform as a sphere and a matrix, the look as packed numbers
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const v = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const UP = new THREE.Vector3(0, 1, 0);
+    const counts = {};
+    this.data = { matrix: new Float32Array(n * 16), colors: new Float32Array(n * 4), more: new Float32Array(n * 4), anim: new Float32Array(n * 4) };
+    this.items.forEach((it, k) => {
+      q.setFromAxisAngle(UP, it.ry);
+      m4.compose(v.set(it.x, it.y, it.z), q, sc.setScalar(it.s));
+      m4.toArray(this.data.matrix, k * 16);
+      this.data.colors.set([packColor(it.skin), packColor(it.top), packColor(it.bottom), packColor(it.hair)], k * 4);
+      this.data.more.set([packColor(it.trim), it.face, it.seed, 0], k * 4);
+      const clip = CLIPS[it.clip];
+      this.data.anim.set([lib.rowOf[it.body][it.clip], CLIP_FRAMES, clip.speed * it.speed, it.phase], k * 4);
+      counts[it.body] = (counts[it.body] || 0) + 1;
+    });
+    this.meshes = {};
+    for (const key of Object.keys(counts)) {
+      const cap = counts[key];
+      this.meshes[key] = [0, 1, 2].map((l) => {
+        const g = lib.bodies[key].lods[l];
+        // (a geometry of its own for the per-instance attributes; the body's buffers are shared)
+        const geo = new THREE.BufferGeometry();
+        for (const k of Object.keys(g.attributes)) geo.setAttribute(k, g.attributes[k]);
+        geo.setIndex(g.index);
+        geo.setAttribute('iColors', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
+        geo.setAttribute('iMore', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
+        geo.setAttribute('iAnim', new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage));
+        const im = new THREE.InstancedMesh(geo, mats[l], cap);
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        im.count = 0;
+        im.visible = false;
+        im.frustumCulled = false; // (pick() does it person by person)
+        im.castShadow = l < 2 || !world.lite;
+        im.receiveShadow = true;
+        im.customDepthMaterial = depths[l === 2 ? 1 : 0];
+        im.matrixAutoUpdate = false;
+        im.name = 'crowd';
+        group.add(im);
+        return im;
+      });
+    }
+    group.userData.geometries = [...(group.userData.geometries || []), ...Object.values(this.meshes).flat().map((m) => m.geometry)];
+    // (a track can have several: the protest's, the pedestrians')
+    world.crowdCount += n;
+    world.crowds.push(this);
+    this.world = world;
+    this.lastCam = new THREE.Vector3(1e9, 0, 0);
+    this.lastFwd = new THREE.Vector3();
+    world.animated.push({
+      update: (dt, t, camera) => {
+        time.value = t;
+        if (camera) this.pick(camera);
+      },
+    });
+  }
+
+  /**
+   * One of everybody in the next frame drawn: their shaders (the shadow pass's
+   * too, which nothing else builds) and buffers are ready before anyone is seen.
+   */
+  warm() {
+    const D = this.data;
+    for (const meshes of Object.values(this.meshes || {})) {
+      for (const im of meshes) {
+        im.count = 1;
+        im.visible = true;
+        for (let j = 0; j < 16; j++) im.instanceMatrix.array[j] = D.matrix[j];
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.needsUpdate = true;
+        const g = im.geometry.attributes;
+        for (let j = 0; j < 4; j++) {
+          g.iColors.array[j] = D.colors[j];
+          g.iMore.array[j] = D.more[j];
+          g.iAnim.array[j] = D.anim[j];
+        }
+        for (const a of ['iColors', 'iMore', 'iAnim']) {
+          g[a].clearUpdateRanges();
+          g[a].needsUpdate = true;
+        }
+      }
+    }
+    this.lastCam?.set(1e9, 0, 0);
+  }
+
+  /** Who is in view (or in the shadow map), and how close: fills each mesh's instance buffers. */
+  pick(camera) {
+    const cam = _cam.setFromMatrixPosition(camera.matrixWorld);
+    camera.getWorldDirection(_fwd);
+    if (cam.distanceToSquared(this.lastCam) < REPICK * REPICK && _fwd.dot(this.lastFwd) > 0.985) return;
+    this.lastCam.copy(cam);
+    this.lastFwd.copy(_fwd);
+    _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _view.setFromProjectionMatrix(_pm);
+    const sun = this.world.sun;
+    sun?.shadow?.camera.updateMatrixWorld();
+    _pm2.multiplyMatrices(sun.shadow.camera.projectionMatrix, sun.shadow.camera.matrixWorldInverse);
+    _shadow.setFromProjectionMatrix(_pm2);
+    const [f0, f1, f2] = this.far;
+    const D = this.data;
+    const used = {};
+    for (const key of Object.keys(this.meshes)) used[key] = [0, 0, 0];
+    this.items.forEach((it, k) => {
+      const dx = it.x - cam.x, dz = it.z - cam.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > f2 * f2) return;
+      _sph.center.set(it.x, it.y + 0.9, it.z);
+      _sph.radius = 1.3 * REPICK;
+      const inView = _view.intersectsSphere(_sph);
+      _sph.radius = 1.5;
+      const inShadow = !inView && d2 < 120 * 120 && _shadow.intersectsSphere(_sph);
+      if (!inView && !inShadow) return;
+      const l = d2 < f0 * f0 ? 0 : d2 < f1 * f1 ? 1 : 2;
+      const im = this.meshes[it.body][l];
+      const i = used[it.body][l]++;
+      const mm = im.instanceMatrix.array;
+      for (let j = 0; j < 16; j++) mm[i * 16 + j] = D.matrix[k * 16 + j];
+      const g = im.geometry.attributes;
+      for (let j = 0; j < 4; j++) {
+        g.iColors.array[i * 4 + j] = D.colors[k * 4 + j];
+        g.iMore.array[i * 4 + j] = D.more[k * 4 + j];
+        g.iAnim.array[i * 4 + j] = D.anim[k * 4 + j];
+      }
+    });
+    for (const key of Object.keys(this.meshes)) {
+      this.meshes[key].forEach((im, l) => {
+        const c = used[key][l];
+        im.count = c;
+        im.visible = c > 0;
+        if (!c) return;
+        im.instanceMatrix.clearUpdateRanges();
+        im.instanceMatrix.addUpdateRange(0, c * 16);
+        im.instanceMatrix.needsUpdate = true;
+        for (const a of ['iColors', 'iMore', 'iAnim']) {
+          const at = im.geometry.attributes[a];
+          at.clearUpdateRanges();
+          at.addUpdateRange(0, c * 4);
+          at.needsUpdate = true;
+        }
+      });
+    }
+  }
+}
+
+let shared = null;
+/** One set for every crowd on every track: their shaders are kept, and a new city needn't build them again. */
+function crowdMaterials(lib, world) {
+  if (!shared) {
+    const time = { value: 0 };
+    shared = {
+      time,
+      mats: [0, 1, 2].map((l) => personMaterial({ far: l === 2, faces: lib.faces, bones: lib.bones, time })),
+      depths: [personDepthMaterial({ far: false, bones: lib.bones, time }), personDepthMaterial({ far: true, bones: lib.bones, time })],
+    };
+  }
+  for (const m of shared.mats) world.shared.add(m);
+  return shared;
+}
+
+const _cam = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _pm = new THREE.Matrix4();
+const _pm2 = new THREE.Matrix4();
+const _view = new THREE.Frustum();
+const _shadow = new THREE.Frustum();
+const _sph = new THREE.Sphere();

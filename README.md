@@ -10,7 +10,9 @@ Connaught Place and New Delhi station, Kartavya Path and India Gate, and the Red
 Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
 style 3D model, simplified to ~15k triangles and stored as a compressed glTF
 (`src/vehicles/models/auto-rickshaw.glb`, 220 KB); each livery repaints it in a
-cel shader. The city, trees, signage and textures are generated in code.
+cel shader. People and a few props are compressed models too (see *People and
+converted models* below). The rest of the city, trees, signage and textures are
+generated in code.
 Audio combines synthesised engines and ambience with recorded tyre, nitro and
 coin effects. The music is three Creative Commons tracks (see the credits below).
 
@@ -73,7 +75,8 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | Space / N | Nitro (fill the tank by driving through N₂O canisters) |
 | Shift (hold) | Drift: the rear lets go and the auto slides; steer to hold the slide angle |
 | H | Horn |
-| C | Camera: chase / far / roof |
+| C | Camera: low / normal / high / roof (also in Settings) |
+| B (hold) | Look behind, at what's chasing you |
 | P / Esc | Pause |
 | M | Mute |
 | R | Put the auto back on the road |
@@ -89,6 +92,7 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | RB (hold) | R1 (hold) | Drift |
 | LB | L1 | Horn |
 | Y | △ | Camera |
+| Right stick: pull back or click (hold) | same | Look behind |
 | View | Create | Put the auto back on the road |
 | Menu | Options | Pause (settings, on the home screen) |
 
@@ -118,7 +122,14 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   Chennai Sunshine) are yours from the start; the better ones are unlocked with points.
 - **Points, upgrades and streaks** (see below).
 - **CPU rivals** (Raju, Pappu, Bunty…) that follow a racing line, brake for corners,
-  overtake, grab nitro, and honk at you. Easy / Normal / Hard.
+  overtake, grab nitro, and honk at you. Easy / Normal / Hard. They hold lanes across the
+  whole road, and on two-way roads they race both carriageways, crossing through the
+  gaps in the median (`vehicles/lanes.js`), often for the nitro on the far side.
+- **Nitro on both sides of a divided road**: a planted median has proper U-turn gaps
+  (`markOpenings` in `world/corridor.js`), and the far carriageway's canisters sit just
+  past them (`race/nitroSpots.js`), so you can see the way to them and going over pays.
+  A can goes only where the asphalt plainly leads: none on NH-48's expressway, which has
+  a kerb, a footpath and a strip of grass between it and the race road, with no gap.
 - **Takedowns**: ram an auto from behind at speed (75+ km/h, closing faster than
   ~23 km/h, nitro or not) and it flips: real tumbling physics, painted body panels,
   glass and parts flying, a fireball, black smoke and road dust. A few seconds
@@ -127,6 +138,57 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   flipping auto from behind to the front as everyone swerves past and your auto
   bursts out of the smoke; later ones are the crash alone. Online the flip
   happens in every friend's game (no slow motion: nobody's race can pause).
+- **Police chases** (single-player): cross a stop line on red (0.5 s after it turned)
+  or flip a rival and a chase starts; smashed props and hard shunts into rivals build
+  heat until one does. Four-wheel-drive jeeps (a white and a navy livery) and big yellow
+  motorbikes, all painted on canvases at load (`src/vehicles/policeLivery.js`, generic:
+  POLICE / पुलिस / 112, no real crest or maker's badge; sirens, flashing light bars),
+  come from behind, pull out of side streets, shove, swipe and cut in and brake, work
+  together in a rolling block, and park across the road with one gap at high heat. They
+  outrun an auto flat out (1.12 / 1.22 / 1.32 x, Easy / Normal / Hard), though not one on
+  nitro, and work as a squad (`Police._formation`), in waves with a breather between.
+  What they dare rises with the heat (`TACTICS` in `src/race/Police.js`): they aim where
+  you are going, slide through corners, burn nitro and come sideways across your road;
+  bikes wheelie and stoppie. All on their wheels: they never jump or flip. Heat also rises the longer they have you in sight. Out of sight for 3.5 / 4.5 / 5.5 s
+  (Easy / Normal / Hard): escaped, 150 × (heat + 1) points. Stopped with police on you
+  for 3 s: BUSTED, the race ends, the race's points lost and a fine of
+  150 / 250 / 400 × heat off the wallet. A busted race doesn't count for the cup: no cup
+  points, and the button is RETRY RACE (the same track) until it is finished. Rivals
+  ignore the signals. On a two-way road up to half the squad runs the other carriageway
+  alongside you, in turns (`Police._sides`), and comes back over the median at you.
+  Upgrades don't leave them behind: their engine, tyres, sight and catch-up distances follow your
+  auto's (`PoliceUnit.tuneTo`, `paceOf`), and on Normal and Hard a tuned auto has backup from the
+  start (`tuned` in `POLICE`). A stock auto gets none of that.
+  Tuning is `POLICE`, `TACTICS` and `HEAT` in `src/race/Police.js`.
+- **Traffic signals** stand where the real map has them: OpenStreetMap's traffic lights within
+  50 real metres of the race road, at street level, one to a junction
+  (`src/world/realSignals.js`). OpenStreetMap maps few of them around Gurugram, so those tracks
+  have 1 or 2 a lap, Delhi's 3 to 8.
+- **People** stand where there's a reason to: round a fruit or panipuri cart, a food stall or a
+  bus stop, at a metro station, waiting at a signal's crossing (`src/world/streetProps.js`), or at
+  Delhi's set pieces. Nobody just stands about on the footpath.
+- **Where an auto can drive**: the road's edge is a wall (no driving onto the
+  footpath). On a two-way road (the service roads beside the NH-48 expressway too, over their
+  grass strip onto the expressway's lanes, up to its crash barrier) an auto can cross the planted median, slower on the
+  grass and with a kerb to bump over each side, to the far carriageway and back; red
+  and white barriers ease it back over where that carriageway ends. Everything in
+  reach is solid (median trees, metro piers, gantry legs), and nobody standing about
+  can be reached. Tuning is in `src/world/corridor.js`.
+- **Things to knock down**: lamp posts (they go dark in a shower of sparks),
+  chevron boards, road signs, twin dustbins, fruit carts (fruit everywhere),
+  traffic signals, hoardings, road works'
+  water barriers and cones, plastic posts on median noses. Each stands up to a
+  nudge and goes down to a real hit, costing you some speed; a copy of it falls
+  over, lies there a while and then sinks away (fewer at once on phones).
+- **Wrecks**: run nose first into something that doesn't give way (a pier, a
+  tree, a bollard) at 72+ km/h into it, and the auto goes over, tumbles and is
+  heaved back onto its wheels, as a rammed one is. Online, friends see it too
+  (with a server that lists the `wreck` feature).
+- **Every knock sounds like what was hit**: recorded metal, concrete, wood,
+  glass and plastic knocks and breaks, and autos' tin bodies, louder and
+  heavier the harder the hit, several takes of each.
+- **Camera**: Low (the old view), Normal (higher, the default), High and Roof,
+  picked in Settings or cycled with C / Y.
 - **Drifting** (hold Shift / RB / DRIFT): the auto slides at the angle the steering
   asks for (up to ~40°), carves round tighter than it can grip, and scrubs a
   little speed. Dust and tyre smoke roll off the rear wheels, rubber marks are
@@ -212,6 +274,94 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   squeal, the nitro flame and the coins for points are recordings (credits
   below and in `sfx/CREDITS.txt`).
 
+## People and converted models
+
+Crowds and pedestrians are real body shapes
+(`src/people/models/people.glb`, 7 bodies with 3 levels of detail each). Only a
+reference model's shape is kept: its textures, UVs and face are thrown away, hidden
+surfaces are cut, hair and shoes are rebuilt as solids, and the game paints everything
+itself (`faces.js`: 16 faces drawn in canvas strokes; `material.js`: clothes, skin, hair).
+
+- **Cloth that can't tear.** A sari and a long skirt are one solid surface (`solid` in `bodies.js`: no layers left to
+  poke through), nothing under them but feet. Only men sit on the ground.
+- **Heads** are one smooth closed surface (no slits for mouth or eyelids), lit nearly as a ball (`shadeHead`), with the
+  face painted on (`faces.js`). Skin and cloth take the light softly, and which side of a surface you see goes by its normal,
+  not its triangle's winding (`material.js`): simplifying a mesh flips the odd triangle.
+- **Poses** are set by where things should be, not by joint angles (`Rig.js`, `clips.js`),
+  so the same clip fits a body standing in a T or in an A.
+- **Crowds** (`Crowd.js`) play those clips on the GPU from a texture of skin matrices,
+  each person with their own colours, face and phase; they cast real shadows.
+- **People in vehicles** aren't these bodies: they are modelled sitting down, from solid parts (`seatedPeople` in
+  `autoModel.js`, used by the police too), so nothing has to bend to fit a seat. A standing body forced into a seat loses
+  its thighs in the cushion and tears at the lap.
+- **Who stands where:** nobody on ground an auto can drive over (`person` in
+  `streetProps.js`): the corridor walls people off, which would close the road there.
+- **Phones draw about half of them** (`Crowd.add`), but everyone still counts where they
+  stand, and crowds roll their own dice. A phone and a desktop must lay out the same
+  street: online, each browser knocks down what a friend's auto runs into on its own
+  copy. So nothing `lite` decides may touch a city builder's shared `rnd`.
+
+Props and buildings work the same way (`src/world/models/props.glb`, `propModels.js`):
+the panipuri cart, the office tower and the office block, in vertex colours.
+
+To change them, put the reference files in `../People:NPC` and `../Environment`, then:
+
+```bash
+cd scripts/assets && npm i
+node people/build.mjs     # src/people/models/people.glb
+node props/build.mjs      # src/world/models/props.glb
+```
+
+**Check a model's licence before adding it.** Sketchfab writes it into the GLB's
+`asset.extras`. Restyling a model doesn't clear its licence: CC-BY needs a credit
+(`public/model-credits.txt`, `about.html`, the Settings note), and NC or ND models
+can't be used on this site at all, however much they're changed.
+
+## How the picture is made
+
+`fx/PostFX.js` runs the scene through camera passes, by tier (`TIER`). Phones start at
+the bottom; `Game._adaptQuality` steps down if frames run long, the extras first, then
+resolution.
+
+| Tier | What runs |
+| --- | --- |
+| 2 | Ambient shading from depth, focus blur, everything in tier 1 |
+| 1 | Per-pixel motion blur, light shafts round the sun, haze that thins with height |
+| 0 | The plain renderer: radial speed blur and bloom |
+
+Measured on an M3 Pro at 2400x1350, GPU included: 9.7 ms a frame at tier 2, 7.9 ms at tier 0.
+
+**On a phone** the auto is what the screen is for, so a phone frames it closer and tighter
+than a laptop (`setScreen` in `core/ChaseCamera.js`: portrait about 60% wider on screen, and
+it keeps the kick of speed and nitro). There's no MSAA on phones (too much memory traffic for
+their GPUs); a last pass over the finished picture smooths the edges instead (`setEdges` in
+`fx/PostFX.js`), ink lines included. Ink is drawn thinner there too, in proportion to what's on
+screen. To see what a real phone is doing, open the dev server with `?stats=1`: its GPU, frame
+rate, render resolution and draw calls in the corner (dev builds only).
+
+- **Motion blur** reprojects each pixel with last frame's camera. What rides along with
+  the camera (`setCameraRiders`: the player's auto, those beside it) stays sharp.
+- **Focus blur** softens by distance alone, so a wall and the skyline behind it blur alike:
+  half then quarter size, each sample weighted by how far out of focus it is. The skyline
+  writes depth for this. Ink fades with focus, or a crisp line would give the blur away.
+- **City ambient** (`world/cityAmbient.js`, all tiers): one top-down height render per
+  track, blurred into a map of how much sky each spot sees. Paint reads it per pixel, autos
+  and people per vertex: one lookup a pixel, no measurable cost on the frame.
+- **The sky** (`world/sky.js`) is painted into a texture a strip per frame: clouds with
+  light marched towards the sun, soft by nature. Glass reflects the same texture.
+- **Facades** (`RELIEF` in `world/materials.js`) have depth without triangles: the window
+  set back behind the wall, a reveal that catches the sun, the room behind the glass in
+  true perspective, blinds, each window different. Off on phones.
+- **Stations** stand where they really are, once to a track, and no name goes up without a
+  station under it. Gurugram's lines run overhead: a station within 80 m of the race road on
+  the map stands over it (`stationHall` in `world/metro.js`): you drive in under a deck on rows
+  of columns with the name on a band across it; with the platform off to one side the hall
+  has its own terracotta floor, ribbon of windows and arched roof, and a bridge across to the
+  platform. Delhi's run underground, so there it's the entrance on the pavement, turned towards
+  a driver coming up to it (`metroEntrances` in `world/delhi.js`).
+- **Buildings** get real geometry near the road (`dress`, `towerFrame`, `balconies` in
+  `buildings.js`), and metro stations are built in layers (`stationBody` in `metro.js`).
+
 ## Play with friends
 
 **PLAY WITH FRIENDS** on the main menu (shown when the build knows a race
@@ -251,6 +401,7 @@ they are banked only when you cross the finish line (quitting mid-race pays noth
 | No scratch (no hard wall or rival hits, scales with laps) | 150 |
 | Beating your lap record on a track | 100 |
 | Leading a lap | 50 |
+| Escaping the police | 150 × (heat level + 1) |
 | Perfect start | 50 |
 | N₂O canister | 10 |
 | 3 wins in a row (and every 3rd after) | 750 |
@@ -355,12 +506,22 @@ src/
   Game.js            game loop, states (menu / garage → countdown → race → results)
   track/             layouts/ (one file per track + the TRACKS list), Track queries, road mesh
   world/             city builders: buildings, landmarks, expressway, metro, temples,
-                     vegetation, props, lamp light pools, signs, sky
+                     vegetation, props, street furniture (streetProps.js), lamp
+                     light pools, signs, sky; corridor.js (where an auto can drive:
+                     walls, kerbs, footpaths), solids.js (what it can hit, and the
+                     props it can knock down)
   vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers,
+                     lanes.js (lanes, carriageways, the way over a median),
                      CrashBody.js (a flipped auto's rigid-body tumble)
-  race/Pickups.js    nitro canisters
+  people/            NPC bodies: Rig (poses), clips, faces, Crowd (GPU crowds)
+  race/Pickups.js    nitro canisters (race/nitroSpots.js: where, far carriageways included)
   race/Crashes.js    takedowns: when a hit flips an auto, its effects, the slow-motion cut scene
-  fx/                post-processing, particles, rain, speed ring, crash debris
+  race/Police.js     police chases: heat, units, roadblocks, line of sight, escape and arrest
+                     (vehicles/PoliceUnit.js, PoliceDriver.js, policeModel.js, policeLights.js;
+                     ui/police.js the siren pill; world/signals.js the traffic signals,
+                     world/realSignals.js where they stand)
+  fx/                post-processing, particles, rain, speed ring, crash debris,
+                     Wreckage.js (knocked-down props falling)
   core/              input, chase camera, audio + music tracks, geometry builder
   progress/          player profile (points, unlocks, upgrades, streaks), race rewards,
                      daily challenges
@@ -405,7 +566,23 @@ old hand-drawn layouts are kept apart.
 - `?room=1234` — open straight into multiplayer room 1234 (this is the invite link).
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the
   random weather roll. `?dpr=1` — force the render resolution scale.
+- `?police=off` — no police (tests of whole autopilot races use it: an autopilot that
+  runs a red light can get itself arrested).
 - In the console: `__game.debugAutopilot()` lets the AI drive your auto.
+
+## 3D model credits
+
+Adapted (simplified, textures removed, repainted) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
+credited on the About page, in Settings and in `public/model-credits.txt`:
+
+- [South Indian Women](https://sketchfab.com/3d-models/south-indian-women-b41952593518455cb17a996d1428d760) by alnmathew
+- [Panipuri Cart (indian appetizers)](https://sketchfab.com/3d-models/panipuri-cart-indian-appetizers-b037fdaefe0546f6b485c16253e9429a) by Bongblender
+- [[FREE] Atlanta, Corperate Office Building](https://sketchfab.com/3d-models/free-atlanta-corperate-office-building-d96380fb001345cca9a9be121f3e43d5) by 99.Miles
+- [Office building](https://sketchfab.com/3d-models/office-building-af9782245c134c21ae0c8df7f57077e6) by Nikitos & 3130
+- [Indian Overweight Man Striped Shirt](https://sketchfab.com/3d-models/indian-overweight-man-striped-shirt-0a6adb6858464e3eb4ffcd2a99d7ba91) and [Indian Teenager](https://sketchfab.com/3d-models/indian-teenager-b2804b40f671431ca7b5cc53b239175e) by Nodeaxis Interactive
+
+Two more bodies ("Indian Man In Kurta", "Indian Woman in Saree", Nodeaxis Interactive) are under Sketchfab's
+Standard licence, which asks for no credit. The CC BY credits above are the licence's condition: they stay.
 
 ## Sound effect credits
 
@@ -415,6 +592,10 @@ Trimmed, looped and levelled for the game.
   [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) — credited on the About page and in `sfx/CREDITS.txt`
 - Nitro flame: "thrusterFire" from [Sci-Fi Sounds](https://kenney.nl/assets/sci-fi-sounds) by Kenney (CC0)
 - Coins: "handleCoins" from [RPG Audio](https://kenney.nl/assets/rpg-audio) by Kenney (CC0)
+- Impacts (`sfx/impacts.wav`: metal, concrete, wood, glass and plastic knocks, and things
+  breaking): [Impact Sounds](https://kenney.nl/assets/impact-sounds) by Kenney (CC0) and
+  [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx)
+  by rubberduck (CC0)
 
 ## Music credits
 

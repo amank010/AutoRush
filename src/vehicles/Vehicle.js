@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { wrapAngle } from '../track/Track.js';
 import { COM } from './CrashBody.js';
+import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, ~165 with nitro.
 export const PHYS = {
@@ -31,6 +32,7 @@ export const PHYS = {
 };
 
 const tmpV = new THREE.Vector3();
+const KERB_MID = 0.11; // m: half a kerb's height
 
 export class Vehicle {
   constructor({ track, model, livery, name, isPlayer = false }) {
@@ -40,6 +42,14 @@ export class Vehicle {
     this.name = name;
     this.isPlayer = isPlayer;
     this.stats = livery.stats;
+    // size and weight (an auto's; a police jeep or bike sets its own)
+    this.halfW = PHYS.halfWidth;
+    this.radius = PHYS.radius;
+    this.circleOffset = PHYS.circleOffset;
+    this.bodyTop = 1.9; // m: its roof, above the ground
+    this.driftMax = null; // rad: how far round it can slide, if not PHYS's
+    this.planted = false; // stays on the road over any crest (a heavy police jeep)
+    this.mass = 1;
     this.pos = new THREE.Vector3();
     this.vx = 0;
     this.vz = 0;
@@ -57,6 +67,10 @@ export class Vehicle {
     this.renderHeading = 0;
     this.prevPos = new THREE.Vector3();
     this.prevHeading = 0;
+    // what it last ran into beside the road (world/solids.js)
+    this.solidAt = new THREE.Vector3();
+    this.solidSide = new THREE.Vector2();
+    this.slamN = new THREE.Vector2(); // (the face it slammed into, facing out)
     this.reset();
   }
 
@@ -116,6 +130,17 @@ export class Vehicle {
     this.wallTimer = 0;
     this.wallImpact = 0;
     this.hitImpact = 0;
+    this.solidImpact = 0; // m/s: hardest hit on something solid this frame (read and cleared by the game)
+    this.solidMat = 'concrete';
+    this.solidTimer = 0; // > 0 while pressed against something solid
+    this.solidMatNow = null;
+    this.slam = 0; // m/s: ran head-on into something solid hard enough to go over (read and cleared by the game)
+    // the ground under it: height above the road (kerb, footpath, median), what it is
+    this.surf = 0;
+    this.ground = 'road';
+    this.groundY = 0;
+    this.stepLag = 0; // (visual) the body catching up with a kerb it just went up or down
+    this.kerbHit = 0; // 0..1: how hard it went over a kerb this frame (read and cleared by the game)
     this.wrongWay = 0;
     this.visualSteer = 0;
     this.frozen = false;
@@ -132,6 +157,15 @@ export class Vehicle {
     this.vy = 0;
   }
 
+  /** Standing on whatever is under it now (after a teleport: no kerb to bump over). */
+  _settle() {
+    this.surf = surfaceAt(this.track, this.proj.index, this.proj.d);
+    this.ground = SURF.kind;
+    this.groundY = this.proj.y + this.surf;
+    this.pos.y = this.groundY;
+    this.stepLag = 0;
+  }
+
   /** Place on the track at arc length s, lateral d, facing along the track. */
   place(s, d) {
     const fr = this.track.frameAt(s);
@@ -141,6 +175,7 @@ export class Vehicle {
     this._ground();
     this.sc = null;
     this.track.project(this.pos.x, this.pos.z, -1, this.proj, fr.y);
+    this._settle();
     this.progress = this.track.deltaS(0, this.proj.s);
     this.snapRender();
     this.syncModel(0);
@@ -148,6 +183,20 @@ export class Vehicle {
 
   get speedAbs() {
     return Math.hypot(this.vx, this.vz);
+  }
+
+  /** Metres from point c (the camera) to the outside of the body (0: inside it). */
+  gapTo(c) {
+    if (this.crash) return Math.max(0, this.crash.renderPos.distanceTo(c) - 1.6);
+    const rp = this.renderPos;
+    const dx = c.x - rp.x;
+    const dz = c.z - rp.z;
+    const sn = Math.sin(this.renderHeading);
+    const cs = Math.cos(this.renderHeading);
+    const ax = Math.max(0, Math.abs(dx * cs - dz * sn) - this.halfW);
+    const az = Math.max(0, Math.abs(dx * sn + dz * cs) - this.circleOffset - this.radius);
+    const ay = Math.max(0, c.y - rp.y - this.bodyTop);
+    return Math.hypot(ax, ay, az);
   }
 
   /** Fixed-step physics update. */
@@ -179,8 +228,9 @@ export class Vehicle {
     this.nitroActive = nitroOn;
     if (nitroOn) this.nitro = Math.max(0, this.nitro - P.nitroDrain * dt);
 
-    // ---- longitudinal
-    const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill;
+    // ---- longitudinal (paving stones and grass are slower than asphalt)
+    const G = GROUNDS[this.ground] || GROUNDS.road;
+    const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill * G.speed;
     const accel = (nitroOn ? P.nitroAccel : P.accel) * st.accel * (0.92 + 0.08 * this.skill);
     let a = 0;
     // (in the air the wheels have nothing to push on)
@@ -195,6 +245,7 @@ export class Vehicle {
       else if (vf > -P.reverseTop) a -= P.reverseAccel * brake;
     }
     if (throttle === 0 && brake === 0 && !nitroOn && !this.air) a -= Math.sign(vf) * P.coast;
+    if (G.drag && !this.air) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, G.drag);
     if (vf > vmax) a -= (vf - vmax) * 0.9; // bleed off after nitro
     if (throttle > 0 && vf < -0.5) a += P.brake * 0.8; // throttle while rolling back = brake
     // slope: gravity along the road
@@ -212,7 +263,7 @@ export class Vehicle {
 
     // ---- steering: grip-limited yaw (understeer when too fast); sliding,
     // the nose can swing round past what the tyres would hold
-    const handling = st.handling * this.gripMul * (this.air ? 0.12 : 1);
+    const handling = st.handling * this.gripMul * (this.air ? 0.12 : 1) * G.grip;
     const steerYaw = (this.steerSmooth * P.maxYaw * handling * Math.min(1, absV / 4.5)) / (1 + Math.pow(absV / 26, 2) * 0.85);
     const gripLimit = (P.grip * P.surfaceGrip * handling) / Math.max(absV, 1);
     const yaw = THREE.MathUtils.clamp(steerYaw, -gripLimit, gripLimit);
@@ -246,10 +297,18 @@ export class Vehicle {
     this.pos.x += this.vx * dt;
     this.pos.z += this.vz * dt;
 
-    // ---- stay on the track: walls at the kerbs / parapets (or a shortcut's)
+    // ---- anything solid beside the road: posts, trees, piers… (first:
+    // the face where a footpath ends at a flyover's ramp stops an auto
+    // on it before the walls below see it past the end)
+    tr.solids?.collide(this);
+    this.solidTimer = Math.max(0, this.solidTimer - dt);
+
+    // ---- stay inside the corridor: the walls at the back of the footpath,
+    // the median's far kerb, a flyover's parapets (or a shortcut's)
     tr.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
-    const limit = tr.halfWidth - P.halfWidth;
     const d = this.proj.d;
+    const wall = tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.halfWidth;
+    const limit = wall - this.halfW;
     const lane = this._shortcut(limit);
     // (the player can pull into a shortcut's opening: the road's edge is further out there)
     const open = this.isPlayer ? (d < 0 ? tr.openL : tr.openR)?.[this.proj.index] || 0 : 0;
@@ -269,15 +328,16 @@ export class Vehicle {
         this.vz -= nz * vn * 1.3;
         this.wallImpact = Math.max(this.wallImpact, vn);
       }
-      // scraping friction
-      const fric = Math.min(1, (1.6 + vn * 0.35) * dt);
+      // scraping friction (where a two-way road's far side ends, it just eases the auto across)
+      const glide = tr.eased?.[this.proj.index] && vn < 1;
+      const fric = Math.min(1, (glide ? 0.15 : 1.6 + vn * 0.35) * dt);
       this.vx *= 1 - fric;
       this.vz *= 1 - fric;
       // steer the nose back along the wall
       const along = Math.sign(Math.sin(this.heading) * fr.tx + Math.cos(this.heading) * fr.tz) || 1;
       const wallHeading = along > 0 ? fr.heading : wrapAngle(fr.heading + Math.PI);
       this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, 4 * dt));
-      this.wallTimer = 0.12;
+      if (!glide) this.wallTimer = 0.12;
       this.driftWall = true; // (a drift that hits a wall scores nothing)
       this.proj.d = side * edge;
     }
@@ -287,6 +347,9 @@ export class Vehicle {
       this.pos.y = 0;
       this.vy = 0;
       this.air = false;
+      this.surf = 0;
+      this.ground = 'road';
+      this.groundY = 0;
     } else this._vertical(dt);
 
     // ---- progress along the lap
@@ -372,7 +435,19 @@ export class Vehicle {
     const P = PHYS;
     const tr = this.track;
     const i = this.proj.index;
-    const ry = this.proj.y;
+    // the ground under it: the road, or up on a kerb, the footpath, the median
+    const surf = surfaceAt(tr, i, this.proj.d);
+    this.ground = SURF.kind;
+    const was = this.surf;
+    this.surf = surf;
+    const ry = this.proj.y + surf;
+    this.groundY = ry;
+    if (!this.air) {
+      // (crossed fast, a kerb is one step up: draw the body catching up)
+      if (surf - was > 0.02 || surf - was < -0.02) this.stepLag -= surf - was;
+      // over the kerb's middle: up onto it, or down off it
+      if (was < KERB_MID !== surf < KERB_MID) this._kerbJolt(surf > was);
+    }
     // the road under the auto: how fast it rises (slope x speed along it),
     // and how fast that changes (vertical curvature x speed²)
     const along = this.vx * tr.tx[i] + this.vz * tr.tz[i];
@@ -392,7 +467,7 @@ export class Vehicle {
     }
     // a crest falling away faster than gravity can pull the auto after it:
     // it takes off with the road's rise (or fall) under it
-    if (roadAy < -P.gravity * 1.02 && this.speedAbs > 12 && !this.frozen) {
+    if (roadAy < -P.gravity * 1.02 && this.speedAbs > 12 && !this.frozen && !this.planted) {
       this.air = true;
       this.airTime = 0;
       this.vy = roadVy;
@@ -401,6 +476,21 @@ export class Vehicle {
     }
     this.pos.y = ry;
     this.vy = roadVy;
+  }
+
+  /**
+   * Over a kerb: going up, a jolt through the springs and a little speed
+   * lost; coming down, the springs stretch and catch it.
+   */
+  _kerbJolt(up) {
+    const k = Math.min(1, this.speedAbs / 14);
+    if (up) {
+      const keep = 1 - 0.06 * k;
+      this.vx *= keep;
+      this.vz *= keep;
+      this.suspVel -= 0.5 + 1.2 * k;
+    } else this.suspVel += 0.25 + 0.5 * k;
+    this.kerbHit = Math.max(this.kerbHit, (up ? 0.6 : 0.4) * k);
   }
 
   /**
@@ -417,7 +507,7 @@ export class Vehicle {
     const P = PHYS;
     const V0 = Math.hypot(vx0, vz0);
     const psi = Math.atan2(vx0, vz0);
-    const want = -this.steerSmooth * P.driftMaxAngle;
+    const want = -this.steerSmooth * (this.driftMax ?? P.driftMaxAngle);
     const swing = THREE.MathUtils.clamp(wrapAngle(psi + want - h) * P.driftNose, -3.4, 3.4);
     const hN = wrapAngle(h + (swing * D + gripYaw * (1 - D)) * dt);
     let beta = wrapAngle(hN - psi);
@@ -465,18 +555,23 @@ export class Vehicle {
     this.snapRender();
   }
 
-  /** Put the vehicle back on the racing line (R key / stuck). */
-  rescue() {
+  /**
+   * Put the vehicle back on the racing line (R key / stuck). ahead, d: put it
+   * that far on up the road, at that lateral offset (out the far side of a
+   * police roadblock it has jammed in).
+   */
+  rescue(ahead = 0, d = THREE.MathUtils.clamp(this.proj.d, -3, 3)) {
     if (this.crash) return; // still tumbling: it gets up by itself
-    const s = this.proj.s;
+    const s = this.proj.s + ahead;
     const fr = this.track.frameAt(s);
-    const d = THREE.MathUtils.clamp(this.proj.d, -3, 3);
+    this.progress += ahead;
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
     this.vx = this.vz = 0;
     this._ground();
     this.sc = null;
     this.track.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
+    this._settle();
     this.snapRender();
   }
 
@@ -507,15 +602,19 @@ export class Vehicle {
     this.suspVel += (-this.susp * 140 - this.suspVel * 13) * dt;
     this.susp = THREE.MathUtils.clamp(this.susp + this.suspVel * dt, -0.16, 0.08);
     m.root.position.y += this.susp;
+    // (a kerb it just went up or down: the body catches up with it)
+    this.stepLag *= Math.exp(-dt * 16);
+    if (Math.abs(this.stepLag) < 0.002) this.stepLag = 0;
+    m.root.position.y += this.stepLag;
     m.root.rotation.set(-(this.bodyPitch + this.pitch) + this.susp * 0.5, h + this.drift, 0, 'YXZ');
-    // the contact shadow stays on the road under a flying auto
+    // the contact shadow stays on the ground under a flying auto
     const blob = m.blob;
     if (blob) {
-      const lift = this.renderPos.y - this.proj.y;
+      const lift = this.renderPos.y - this.groundY;
       if (lift > 0.03) {
         m.root.updateMatrix();
         const k = Math.max(0.5, 1 - lift * 0.35);
-        _crashM.compose(_crashP.set(this.renderPos.x, this.proj.y + 0.03, this.renderPos.z), _crashQ.setFromEuler(_crashE.set(-Math.PI / 2, 0, -h, 'YXZ')), _crashS.set(k, k, 1));
+        _crashM.compose(_crashP.set(this.renderPos.x, this.groundY + 0.03, this.renderPos.z), _crashQ.setFromEuler(_crashE.set(-Math.PI / 2, 0, -h, 'YXZ')), _crashS.set(k, k, 1));
         blob.matrix.copy(m.root.matrix).invert().multiply(_crashM);
         blob.matrixAutoUpdate = false;
       } else if (!blob.matrixAutoUpdate) blob.matrixAutoUpdate = true;
@@ -596,36 +695,44 @@ const _crashS = new THREE.Vector3();
  * Circle-based collisions between vehicles (two circles each). In an online
  * race a friend's auto (`remote`) is only ever moved by their own browser,
  * so here it is an immovable body and the local auto takes the whole push.
- * So is a tumbling wreck (`crash`): its flight is the same in every browser,
- * so nothing bumping into it may change it.
+ * So is a tumbling wreck (`crash`), whose flight is the same in every
+ * browser, and a police roadblock (`fixed`): nothing bumping into them may
+ * move them. A heavier vehicle (a police jeep) shoves a lighter one about.
  */
 export function collideVehicles(vehicles, onHit) {
-  const P = PHYS;
   const n = vehicles.length;
   for (let a = 0; a < n; a++) {
     const A = vehicles[a];
     if (A.absent) continue;
-    const fixedA = A.remote || !!A.crash;
+    const fixedA = A.remote || !!A.crash || !!A.fixed;
+    const reachA = A.circleOffset + A.radius;
     for (let b = a + 1; b < n; b++) {
       const B = vehicles[b];
-      const fixedB = B.remote || !!B.crash;
+      const fixedB = B.remote || !!B.crash || !!B.fixed;
       if (B.absent || (fixedA && fixedB)) continue;
       if (Math.abs(A.pos.y - B.pos.y) > 2) continue;
-      const wa = fixedA ? 0 : fixedB ? 1 : 0.5; // share of the push
-      const wb = fixedB ? 0 : fixedA ? 1 : 0.5;
+      // share of the push, and of the impulse (1 each for two autos: an
+      // equal half)
+      const mA = A.mass;
+      const mB = B.mass;
+      const wa = fixedA ? 0 : fixedB ? 1 : mB / (mA + mB);
+      const wb = fixedB ? 0 : fixedA ? 1 : mA / (mA + mB);
+      const ka = (2 * mB) / (mA + mB);
+      const kb = (2 * mA) / (mA + mB);
       const dx0 = B.pos.x - A.pos.x;
       const dz0 = B.pos.z - A.pos.z;
-      if (dx0 * dx0 + dz0 * dz0 > 16) continue;
+      const reach = reachA + B.circleOffset + B.radius;
+      if (dx0 * dx0 + dz0 * dz0 > reach * reach) continue;
+      const minD = A.radius + B.radius;
       for (const ca of [-1, 1]) {
         for (const cbb of [-1, 1]) {
-          const ax = A.pos.x + Math.sin(A.heading) * P.circleOffset * ca;
-          const az = A.pos.z + Math.cos(A.heading) * P.circleOffset * ca;
-          const bx = B.pos.x + Math.sin(B.heading) * P.circleOffset * cbb;
-          const bz = B.pos.z + Math.cos(B.heading) * P.circleOffset * cbb;
+          const ax = A.pos.x + Math.sin(A.heading) * A.circleOffset * ca;
+          const az = A.pos.z + Math.cos(A.heading) * A.circleOffset * ca;
+          const bx = B.pos.x + Math.sin(B.heading) * B.circleOffset * cbb;
+          const bz = B.pos.z + Math.cos(B.heading) * B.circleOffset * cbb;
           let dx = bx - ax;
           let dz = bz - az;
           const d2 = dx * dx + dz * dz;
-          const minD = P.radius * 2;
           if (d2 >= minD * minD || d2 < 1e-6) continue;
           const d = Math.sqrt(d2);
           dx /= d;
@@ -637,20 +744,20 @@ export function collideVehicles(vehicles, onHit) {
           B.pos.z += dz * pen * wb;
           const rv = (B.vx - A.vx) * dx + (B.vz - A.vz) * dz;
           if (rv < 0) {
-            // restitution-ish, equal mass: each auto takes its own half of
-            // the impulse (a remote one gets its half in its own browser)
+            // restitution-ish: each vehicle takes its own share of the
+            // impulse (a remote auto gets its half in its own browser)
             const j = -rv * 0.6;
             // a little spin for drama
             const spin = THREE.MathUtils.clamp(-rv * 0.012, 0, 0.06);
             if (wa) {
-              A.vx -= dx * j;
-              A.vz -= dz * j;
-              A.heading = wrapAngle(A.heading + spin * ca * cbb);
+              A.vx -= dx * j * ka;
+              A.vz -= dz * j * ka;
+              A.heading = wrapAngle(A.heading + spin * ca * cbb * ka);
             }
             if (wb) {
-              B.vx += dx * j;
-              B.vz += dz * j;
-              B.heading = wrapAngle(B.heading - spin * ca * cbb);
+              B.vx += dx * j * kb;
+              B.vz += dz * j * kb;
+              B.heading = wrapAngle(B.heading - spin * ca * cbb * kb);
             }
             A.hitImpact = Math.max(A.hitImpact, -rv);
             B.hitImpact = Math.max(B.hitImpact, -rv);

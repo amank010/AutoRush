@@ -5,41 +5,45 @@
 export const PRESETS = {
   morning: {
     label: 'Morning',
-    skyTop: '#2f6fd0',
-    skyMid: '#7fb2ea',
-    skyHorizon: '#f1e3c8',
-    skyGround: '#d8c8ae',
-    sunColor: '#fff2d2',
-    sunDir: [0.74, 0.42, -0.52], // low in the east (+X), climbing
-    sunIntensity: 3.5,
-    sunLightColor: '#fff0d8',
-    hemiSky: '#c4d6ea', // a pale blue fill: shadows cool, asphalt stays grey
-    hemiGround: '#bba27f',
-    hemiIntensity: 1.45,
-    fogColor: '#d6dde4',
-    fogDensity: 0.0021, // a light morning haze over the city
-    cloudColor: '#ffffff',
-    cloudShade: '#9fb0c8',
-    cloudAmount: 0.8,
+    skyTop: '#2f71c8',
+    skyMid: '#78abe2',
+    skyHorizon: '#ece6dc',
+    skyGround: '#d4ccbe',
+    sunColor: '#fff7ea',
+    sunDir: [0.74, 0.36, -0.52], // low in the east (+X), climbing: long soft shadows
+    sunIntensity: 3.55,
+    sunLightColor: '#fff3e2', // barely warm: a clear morning's sun is close to white
+    hemiSky: '#b7cbe6', // a pale blue fill: shadows go cool, asphalt stays grey
+    hemiGround: '#9c9080',
+    hemiIntensity: 1.42,
+    fogColor: '#dfe3e6',
+    fogDensity: 0.0012, // (a light one: the camera's own haze does most of the air)
+    cloudColor: '#fff9ee',
+    cloudShade: '#8ea1bd',
+    cloudAmount: 0.9,
+    cloudCover: 0.5,
     cumulus: 1,
     stars: 0.0,
-    windowGlow: 0.12, // daylight: the glass reflects, it doesn't glow
+    windowGlow: 0.1, // daylight: the glass reflects, it doesn't glow
     lampGlow: 0.0, // street lights off
     lampPool: 0,
     neon: 0.35,
     exposure: 1.0,
-    autoSelfLight: 0.03,
-    skylineColor: '#9aaec4',
-    skylineFar: '#c3d0dd',
+    autoSelfLight: 0.02,
+    skylineColor: '#9fb0c2',
+    skylineFar: '#c8d2da',
     skyReflect: '#b6d0ea',
     grade: { saturation: 1.06, contrast: 1.05, warm: 0.02 },
     // daylight realism
     smoothLight: true, // smooth shading instead of painted bands
-    paint: 0.5, // half the brush grain and hue strokes
+    paint: 0.42, // less of the brush grain and hue strokes
     shadowSoft: 2.6, // PCF radius (texels): softer edges
     shadowReach: 105, // metres each way: shadows further out
-    asphalt: [1.16, 1.1, 0.93], // the painted purple-blue tarmac reads as grey by day
-    post: { outlineStrength: 0.26, vignette: 0.14, saturation: 1.02, contrast: 1.07, warm: 0.015, exposure: 1.05, bloomStrength: 0.3, threshold: 1.2 },
+    asphalt: [1.84, 1.76, 1.26], // the painted purple-blue tarmac reads as grey by day
+    post: { outlineStrength: 0.22, vignette: 0.16, saturation: 1.04, contrast: 1.1, warm: 0, exposure: 0.98, bloomStrength: 0.18, threshold: 1.7, dof: 0.6, ao: 0.85, shafts: 0.3 },
+    hazeColor: '#e2e6ea',
+    hazeSun: '#fbf3e6',
+    hazeDensity: 0.0018,
     headlight: { intensity: 0 }, // broad daylight
   },
   sunset: {
@@ -61,6 +65,7 @@ export const PRESETS = {
     cloudColor: '#ffc27a',
     cloudShade: '#b0406f',
     cloudAmount: 0.85,
+    cloudCover: 0.5,
     stars: 0.0,
     windowGlow: 0.9,
     lampGlow: 1.0,
@@ -75,6 +80,10 @@ export const PRESETS = {
     particleLight: 0.78, // smoke and dust (unlit sprites) in the low light
     studGlow: 1.4,
     beam: 0.6,
+    post: { dof: 0.6, ao: 0.7, shafts: 0.5 },
+    hazeColor: '#f2a57a',
+    hazeSun: '#ffcf8e',
+    hazeDensity: 0.0016,
   },
   night: {
     // a city night (after the Forza reference): a dark navy sky with a warm
@@ -107,7 +116,7 @@ export const PRESETS = {
     exposure: 1.0,
     autoSelfLight: 0.14,
     skylineColor: '#0d1018',
-    skylineFar: '#161a26',
+    skylineFar: '#11131d',
     skyReflect: '#232836',
     grade: { saturation: 1.0, contrast: 1.1, warm: 0.0 },
     smoothLight: true,
@@ -117,7 +126,7 @@ export const PRESETS = {
     glowSize: 0.55, // lamp halos: small and tight (they were big soft blobs)
     particleLight: 0.3, // smoke and dust: lit by lamps and headlights, not glowing
     headlight: { intensity: 24, distance: 75, angle: 0.7, penumbra: 1, decay: 1.1 },
-    post: { outlineStrength: 0.3, vignette: 0.24, saturation: 1.0, contrast: 1.08, warm: 0.0, exposure: 1.2, bloomStrength: 0.3, threshold: 1.35 },
+    post: { outlineStrength: 0.3, vignette: 0.24, saturation: 1.0, contrast: 1.08, warm: 0.0, exposure: 1.2, bloomStrength: 0.3, threshold: 1.35, dof: 0.6, ao: 0.55, shafts: 0 },
   },
 };
 
@@ -134,7 +143,7 @@ export const RAIN = {
     sunLightColor: '#eef0f2',
     hemiSky: '#c3cad6',
     hemiGround: '#7d7a78',
-    hemiIntensity: 1.75,
+    hemiIntensity: 1.5,
     fogColor: '#b9bec5',
     fogDensity: 0.006,
     cloudColor: '#d8dbe0',

@@ -12,8 +12,54 @@ export const VOL_DEFAULT = 8;
 const volGain = (step) => (step / VOL_DEFAULT) ** 2;
 
 /**
- * Auto-rickshaw engines, horn, impacts and city ambience are synthesised.
- * Recorded tyre, nitro and coin effects augment them (public/sfx/CREDITS.txt).
+ * Recorded impacts, all in one sprite (public/sfx/impacts.wav, see
+ * CREDITS.txt): [start, length] in seconds of each variant, by material
+ * and how hard: soft knocks, hard hits, something giving way (break) and
+ * a knocked-down post landing (fall).
+ */
+export const IMPACTS = {
+  'metal-soft': [[0,  0.3498],  [0.3898,  0.2489],  [0.6787,  0.2329]],
+  'metal-hard': [[0.9516,  0.1648],  [1.1563,  0.3564],  [1.5527,  0.1144],  [1.7071,  0.204]],
+  'metal-break': [[1.9512,  0.4899],  [2.4811,  0.2977],  [2.8188,  0.284]],
+  'metal-fall': [[3.1428,  0.2317],  [3.4146,  0.2649],  [3.7195,  0.3231]],
+  'concrete-soft': [[4.0825,  0.2971],  [4.4196,  0.2882],  [4.7478,  0.3576]],
+  'concrete-hard': [[5.1454,  0.55],  [5.7355,  0.4958],  [6.2712,  0.4288]],
+  'concrete-break': [[6.74,  0.5231],  [7.3031,  0.4381]],
+  'wood-soft': [[7.7812,  0.1602],  [7.9815,  0.3298],  [8.3512,  0.3298]],
+  'wood-hard': [[8.721,  0.3102],  [9.0712,  0.3102],  [9.4214,  0.3102]],
+  'wood-break': [[9.7715,  0.1554],  [9.9669,  0.2842],  [10.2912,  0.2428]],
+  'glass-soft': [[10.574,  0.2075],  [10.8215,  0.45],  [11.3115,  0.2383]],
+  'glass-break': [[11.5898,  0.5212],  [12.1511,  0.6238],  [12.8149,  0.6166],  [13.4715,  0.766]],
+  'plastic-soft': [[14.2775,  0.1379],  [14.4553,  0.1146],  [14.6099,  0.1379]],
+  'plastic-hard': [[14.7878,  0.45],  [15.2778,  0.45],  [15.7678,  0.45]],
+  'plastic-break': [[16.2579,  0.4068],  [16.7046,  0.393]],
+};
+/**
+ * Crisp metal hits, at full bandwidth (public/sfx/metal-hits.wav): each kind
+ * of steel beside the road its own sound. pole: a lamp post, a signal or a
+ * gantry leg, a hard strike and the steel ringing on; barricade: hollow pipe
+ * and mesh, a clatter that rattles after it; sheet: a road sign's ping, a
+ * hoarding's wobble; frame: a rack or a bus stop's frame, a short dry clank.
+ */
+export const METAL_HITS = {
+  'pole-soft': [[0, 0.2444],  [0.2744, 0.1223],  [0.4267, 0.1107]],
+  'pole-hard': [[0.5675, 0.75],  [1.3475, 0.75],  [2.1275, 0.4623]],
+  'pole-break': [[2.6198, 0.4987],  [3.1485, 0.3149]],
+  'barricade-soft': [[3.4933, 0.45],  [3.9733, 0.45],  [4.4533, 0.4037]],
+  'barricade-hard': [[4.8871, 0.6398],  [5.5568, 0.6325],  [6.2193, 0.6122]],
+  'sheet-soft': [[6.8615, 0.4],  [7.2915, 0.4],  [7.7215, 0.4],  [8.1515, 0.4]],
+  'sheet-hard': [[8.5815, 0.55],  [9.1615, 0.55],  [9.7415, 0.503],  [10.2746, 0.55]],
+  'sheet-break': [[10.8546, 0.3637],  [11.2482, 0.5572]],
+  'frame-soft': [[11.8354, 0.2854],  [12.1508, 0.2489],  [12.4298, 0.2315],  [12.6913, 0.35]],
+  'frame-hard': [[13.0713, 0.2041],  [13.3053, 0.131],  [13.4663, 0.2511],  [13.7474, 0.1066]],
+};
+export const MAX_IMPACTS = 10; // voices at once (a run through a row of chevrons)
+
+/**
+ * Auto-rickshaw engines, horn and city ambience are synthesised. Recorded
+ * tyre, nitro, coin and impact effects augment them (public/sfx/CREDITS.txt):
+ * every knock sounds like what was hit (metal, concrete, wood, glass,
+ * plastic, another auto's body), louder and heavier the harder it was.
  * Three CC BY songs are streamed and shuffled by the Jukebox.
  *
  * Browsers only let a page make sound after the visitor has interacted with
@@ -352,7 +398,7 @@ export class AudioEngine {
    * until they arrive (or if they can't) those sounds just stay quiet.
    */
   _loadSamples() {
-    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big'];
+    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits'];
     this.samples = {};
     this.samplesReady = Promise.all(
       names.map(async (n) => {
@@ -452,6 +498,151 @@ export class AudioEngine {
     this.setSqueal(0);
     this.setTunnel(0);
     this.windNoise.gain.gain.setTargetAtTime(0, this.now, 0.1);
+    this.stopSirens();
+  }
+
+  // ---------------------------------------------------------------- police
+  /**
+   * A police siren, as the real ones are: an electronic tone through a horn
+   * speaker (a sawtooth and a square, clipped and band-passed), swept up
+   * and down by a slow "wail" (the jeeps) or a fast "yelp" (the bikes).
+   */
+  _sirenVoice() {
+    const ctx = this.ctx;
+    const saw = ctx.createOscillator();
+    saw.type = 'sawtooth';
+    const sq = ctx.createOscillator();
+    sq.type = 'square';
+    sq.detune.value = 9;
+    const sweep = ctx.createOscillator();
+    sweep.type = 'triangle';
+    const depth = ctx.createGain();
+    sweep.connect(depth);
+    depth.connect(saw.frequency);
+    depth.connect(sq.frequency);
+    const mix = ctx.createGain();
+    mix.gain.value = 0.55;
+    const sqMix = ctx.createGain();
+    sqMix.gain.value = 0.3;
+    const horn = ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) curve[i] = Math.tanh(((i / 255) * 2 - 1) * 2.2);
+    horn.curve = curve;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 1350;
+    band.Q.value = 0.65;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 380;
+    const g = ctx.createGain();
+    g.gain.value = 0;
+    const pan = ctx.createStereoPanner();
+    saw.connect(mix).connect(horn);
+    sq.connect(sqMix).connect(horn);
+    horn.connect(band).connect(hp).connect(g).connect(pan).connect(this.sfx);
+    const send = ctx.createGain();
+    send.gain.value = 0.25; // (off the facades)
+    g.connect(send).connect(this.spaceIn);
+    for (const o of [saw, sq, sweep]) o.start();
+    const v = { saw, sq, sweep, depth, g, pan, kind: null, level: 0 };
+    this._sirenKind(v, 'jeep');
+    return v;
+  }
+
+  _sirenKind(v, kind) {
+    if (v.kind === kind) return;
+    v.kind = kind;
+    const t = this.now;
+    const yelp = kind === 'bike';
+    v.sweep.frequency.setTargetAtTime(yelp ? 3.3 : 0.24, t, 0.05);
+    v.depth.gain.setTargetAtTime(yelp ? 360 : 430, t, 0.05);
+    for (const o of [v.saw, v.sq]) o.frequency.setTargetAtTime(yelp ? 1080 : 1020, t, 0.05);
+  }
+
+  /**
+   * One of the two nearest police units' sirens: slot 0 / 1; level 0..1
+   * (0: silent); pan -1..1; rate: doppler pitch (above 1 coming closer);
+   * kind: 'jeep' (wail) | 'bike' (yelp).
+   */
+  setSiren(slot, level, pan = 0, rate = 1, kind = 'jeep') {
+    if (!this.ready) return;
+    const v = (this.sirens ||= [])[slot];
+    if (level < 0.01 && (!v || v.level < 0.01)) return; // (quiet, and staying quiet)
+    const s = v || (this.sirens[slot] = this._sirenVoice());
+    const t = this.now;
+    if (level > 0.01) this._sirenKind(s, kind);
+    s.g.gain.setTargetAtTime(Math.min(1, level) * 0.2, t, level > s.level ? 0.05 : 0.15);
+    s.level = level;
+    s.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)) * 0.85, t, 0.08);
+    const cents = 1200 * Math.log2(rate * this.warp);
+    for (const o of [s.saw, s.sq]) o.detune.setTargetAtTime(cents + (o === s.sq ? 9 : 0), t, 0.1);
+  }
+
+  stopSirens() {
+    for (const v of this.sirens || []) {
+      v.g.gain.setTargetAtTime(0, this.now, 0.12);
+      v.level = 0;
+    }
+  }
+
+  /** "Whoop whoop": a unit lighting up (a chase starts, the heat goes up). */
+  sirenBlip(vol = 1) {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    for (const k of [0, 0.32]) {
+      o.frequency.setValueAtTime(520, t + k);
+      o.frequency.exponentialRampToValueAtTime(1500, t + k + 0.2);
+      o.frequency.exponentialRampToValueAtTime(700, t + k + 0.3);
+    }
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 1300;
+    band.Q.value = 0.7;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32 * vol, t + 0.03);
+    g.gain.setValueAtTime(0.32 * vol, t + 0.56);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.66);
+    o.connect(band).connect(g).connect(this._out(0, 0.3));
+    o.start(t);
+    o.stop(t + 0.7);
+  }
+
+  /** Caught: the siren winds down over a clank of the cuffs and a heavy low hit. */
+  busted() {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(1350, t);
+    o.frequency.exponentialRampToValueAtTime(260, t + 1.1);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 1100;
+    band.Q.value = 0.6;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.3, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+    o.connect(band).connect(g).connect(this.cine);
+    o.start(t);
+    o.stop(t + 1.2);
+    this._tone(55, 'sine', t, 1.2, 0.8, this.cine, 30);
+    this._noiseBurst(t, 0.4, 0.35, 'lowpass', 900, 0.8, this.cine);
+    this._sprite('metal-hard', 0.9, 1.25, 0, 0.3);
+    this._clink(t + 0.18, 1.6, 0.5, this.cine);
+  }
+
+  /** Got away: the tension lets go in a rising rush and a bright chime. */
+  escaped() {
+    if (!this.live) return;
+    this.whoosh();
+    const t = this.now + 0.12;
+    for (const [k, f] of [[0, 784], [0.09, 1047], [0.18, 1319]]) this._tone(f, 'triangle', t + k, 0.5, 0.16, this.cine);
   }
 
   // --------------------------------------------------------------- one-shots
@@ -572,6 +763,101 @@ export class AudioEngine {
       for (const f of [233, 409, 677]) this._tone(f * j() * (wall ? 0.8 : 1), 'triangle', t + 0.004, 0.07 + v * 0.2, 0.02 + (0.03 + 0.06 * v) * Math.random(), out);
     }
     if (wall) this._noiseBurst(t, 0.16 + v * 0.12, 0.04 + 0.12 * v, 'highpass', 2600, 0.6, out);
+  }
+
+  /**
+   * Something hit, sounding like what it is made of ('pole', 'barricade',
+   * 'sheet', 'frame' or 'metal', 'concrete', 'stone', 'wood', 'glass',
+   * 'plastic', or 'body': another auto's tin body). strength: how fast it was hit (m/s); harder is louder and picks
+   * the heavy recordings. vol / pan place it in the world. fall: a
+   * knocked-down prop landing. Until the recordings arrive, the synthesised
+   * knock stands in.
+   */
+  impact(mat, strength = 5, vol = 1, pan = 0, fall = false) {
+    if (!this.live || vol < 0.02) return;
+    // two autos' tin bodies coming together: the crunch, not a recording of something else
+    if (mat === 'body') return this.hit(strength * vol);
+    const k = Math.min(1, strength / 14);
+    if (!this.samples?.impacts) {
+      this.hit(strength * vol, true);
+      return;
+    }
+    const steel = METAL_HITS[mat + '-soft'] ? mat : mat === 'metal' ? 'frame' : null;
+    const M = steel ? 'metal' : mat === 'stone' ? 'concrete' : IMPACTS[mat + '-soft'] ? mat : 'concrete';
+    const hard = k > 0.42;
+    const strike = steel ? `${steel}-${hard ? 'hard' : 'soft'}` : M + (hard && IMPACTS[M + '-hard'] ? '-hard' : '-soft');
+    const key = fall && IMPACTS[M + '-fall'] ? M + '-fall' : strike;
+    const gain = vol * (0.22 + 0.78 * k) * (fall ? 0.7 : 1);
+    // (the harder it is hit, the deeper it rings)
+    this._sprite(key, gain, (0.96 + Math.random() * 0.14) * (1.04 - 0.1 * k), pan);
+    // whatever it hit, the auto's own tin body takes it too
+    if (!steel && !fall && k > 0.3) this._sprite('frame-hard', gain * 0.45 * (k - 0.2), 0.95 + Math.random() * 0.1, pan);
+  }
+
+  /**
+   * A prop giving way: a lamp post folding, glass shattering, a cart's
+   * planks splitting, a bin bursting. lamp: it was lit, and shorts out.
+   */
+  smash(mat, strength = 10, vol = 1, pan = 0, lamp = false) {
+    if (!this.live || vol < 0.02) return;
+    const k = Math.min(1, strength / 16);
+    if (!this.samples?.impacts) {
+      this.hit(strength * vol, true);
+      return;
+    }
+    const key = METAL_HITS[mat + '-break'] || IMPACTS[mat + '-break'] ? mat + '-break' : mat === 'stone' ? 'concrete-break' : 'metal-break';
+    this._sprite(key, vol * (0.55 + 0.45 * k), 0.94 + Math.random() * 0.12, pan, 0.22);
+    this.impact(mat, strength * 0.8, vol * 0.8, pan);
+    if (lamp) this._fizz(vol, pan);
+  }
+
+  /** Over a kerb: a rubbery thump through the tyres (k 0..1: how hard). */
+  kerb(k = 0.5) {
+    if (!this.live) return;
+    const t = this.now;
+    const out = this._out(0, 0.1);
+    this._tone(78 * (0.9 + Math.random() * 0.2), 'sine', t, 0.12 + 0.06 * k, 0.18 + 0.32 * k, out, 42);
+    this._noiseBurst(t, 0.06 + 0.04 * k, 0.08 + 0.16 * k, 'lowpass', 520, 0.7, out);
+    if (this.samples?.impacts) this._sprite('plastic-soft', 0.15 + 0.25 * k, 0.75, 0, 0.05);
+  }
+
+  /** A street lamp shorting out as it goes dark: crackles, and the hum dying. */
+  _fizz(vol, pan) {
+    const t = this.now;
+    const out = this._out(pan, 0.2);
+    for (let i = 0; i < 10; i++) this._noiseBurst(t + Math.random() * 0.4, 0.012 + Math.random() * 0.03, (0.06 + Math.random() * 0.08) * vol, 'highpass', 3200 + Math.random() * 3500, 0.8, out);
+    this._tone(110, 'sawtooth', t, 0.45, 0.05 * vol, out, 55);
+  }
+
+  /** One variant (not the last one played) of a recorded impact from the sprite. */
+  _sprite(key, gain = 1, rate = 1, pan = 0, wet = 0.15) {
+    let list = IMPACTS[key];
+    let buf = this.samples?.impacts;
+    if (METAL_HITS[key]) {
+      // (until that file has arrived, the old metal knock stands in)
+      if (this.samples?.['metal-hits']) {
+        list = METAL_HITS[key];
+        buf = this.samples['metal-hits'];
+      } else list = IMPACTS[key.endsWith('-soft') ? 'metal-soft' : 'metal-hard'];
+    }
+    if (!list || !buf || gain < 0.01) return;
+    const t = this.now;
+    // never a pile-up: a run through a row of chevron boards is a dozen hits
+    this._voices = (this._voices || []).filter((end) => end > t);
+    if (this._voices.length >= MAX_IMPACTS) return;
+    const last = (this._lastHit ||= {});
+    let i = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && i === last[key]) i = (i + 1) % list.length;
+    last[key] = i;
+    const [t0, len] = list[i];
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate * this.warp;
+    const g = this.ctx.createGain();
+    g.gain.value = Math.min(1.4, gain);
+    src.connect(g).connect(this._out(pan, wet));
+    src.start(t, t0, len);
+    this._voices.push(t + len / (rate * this.warp));
   }
 
   /**

@@ -7,6 +7,10 @@ export const test = base.extend({
   page: async ({ page }, use) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    // (a shader that doesn't compile only says so on the console, and the picture just goes wrong)
+    page.on('console', (m) => {
+      if (/THREE\.WebGLProgram|Shader Error|INVALID_OPERATION|INVALID_VALUE|INVALID_ENUM|GL_INVALID/.test(m.text())) errors.push(m.text().slice(0, 600));
+    });
     // Test races must not send analytics or advertising conversions.
     await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, route => route.fulfill({ status: 200, body: '' }));
     await use(page);
@@ -49,4 +53,94 @@ export async function expectInViewport(page, selector) {
     return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1 ? [{ id: e.id, text: e.textContent.trim(), x: r.x, y: r.y, width: r.width, height: r.height }] : [];
   }));
   expect(bad, `off-screen controls: ${selector}`).toEqual([]);
+}
+
+// phones either way up, small tablets, tablets, laptops, a big desktop
+export const SCREEN_SIZES = [[320, 568], [360, 640], [390, 844], [412, 915], [568, 320], [640, 360], [844, 390], [932, 430], [768, 1024], [1024, 768], [1280, 720], [1366, 768], [1920, 1080]];
+
+/**
+ * Every control under root, as a player would have to reach it: on the screen
+ * (once any scrolling panel has been scrolled to it) and not under something
+ * else; and the page itself no wider than the screen. Returns what fails.
+ */
+export function reachable(page, root) {
+  return page.evaluate((root) => {
+    const out = [];
+    const de = document.documentElement;
+    if (de.scrollWidth > innerWidth + 1) out.push({ why: 'page wider than the screen', width: de.scrollWidth, of: innerWidth });
+    for (const el of document.querySelector(root).querySelectorAll('button, a[href], input, select, [role=button], [role=tab], [role=radio]')) {
+      if (!el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
+      const style = getComputedStyle(el);
+      if (style.pointerEvents === 'none') continue;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const name = el.id || el.getAttribute('aria-label') || el.textContent.trim().slice(0, 28) || el.className;
+      if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) {
+        out.push({ name, why: 'off the screen', rect: [r.left, r.top, r.right, r.bottom].map(Math.round) });
+        continue;
+      }
+      // a word that doesn't fit: past its button's sides, or past a box round it that clips
+      // a segmented control's button sticking out of its frame (touch screens don't clip it: it shows)
+      const seg = el.closest('.seg');
+      if (seg && el.parentElement === seg) {
+        const box = seg.getBoundingClientRect();
+        if (r.right > box.right + 1 || r.left < box.left - 1) out.push({ name, why: 'past its segmented frame', rect: [r.left, r.right, box.left, box.right].map(Math.round) });
+      }
+      // (the text itself: badges and tap areas may stick out)
+      if (el.tagName === 'BUTTON') {
+        let left = r.left;
+        let right = r.right;
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          if (getComputedStyle(up).overflowX !== 'hidden' && getComputedStyle(up).overflowX !== 'clip') continue;
+          const box = up.getBoundingClientRect();
+          left = Math.max(left, box.left);
+          right = Math.min(right, box.right);
+        }
+        const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = words.nextNode(); n; n = words.nextNode()) {
+          if (!n.textContent.trim() || getComputedStyle(n.parentElement).position === 'absolute') continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const t = range.getBoundingClientRect();
+          if (t.width && (t.left < left - 1 || t.right > right + 1)) {
+            out.push({ name, why: 'text cut off', text: [Math.round(t.left), Math.round(t.right)], room: [Math.round(left), Math.round(right)] });
+            break;
+          }
+        }
+      }
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      if (!hit || !(el === hit || el.contains(hit) || hit.closest('label')?.contains(el))) {
+        out.push({ name, why: 'covered', by: hit ? hit.id || hit.className || hit.tagName : 'nothing' });
+      }
+    }
+    return out;
+  }, root);
+}
+
+/** Any of the race HUD's parts on top of each other. Returns the clashing pairs. */
+export function hudClashes(page) {
+  return page.evaluate(() => {
+    const parts = ['#pauseBtn', '#minimap', '.race-info', '#ptsBox', '#police', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#steerL', '#steerR'];
+    const boxes = [];
+    for (const sel of parts) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
+        if (/steer/.test(sel) && !document.body.classList.contains('touch')) continue; // (invisible without a touch screen)
+        const r = el.getBoundingClientRect();
+        if (r.width && r.height) boxes.push({ sel, r });
+      }
+    }
+    const out = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i].r;
+        const b = boxes[j].r;
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 2 && h > 2) out.push({ clash: [boxes[i].sel, boxes[j].sel], w: Math.round(w), h: Math.round(h) });
+      }
+    }
+    return out;
+  });
 }

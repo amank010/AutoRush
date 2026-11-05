@@ -120,3 +120,25 @@ test('haptics scales pulses, stops motors, and tolerates unsupported devices', (
   assert.equal(effects.length, 1);
   assert.doesNotThrow(() => new Haptics({ count: 1, list: [{}] }).pulse(1, 1, 100));
 });
+
+test('looking back: B held, the right stick pulled back or clicked, and no button on the screen', () => {
+  const { setPads } = setup();
+  const input = new Input();
+  assert.equal(input.lookBack, false);
+  dispatch(window, 'keydown', { code: 'KeyB', target: new ElementStub('div') });
+  assert.equal(input.lookBack, true);
+  dispatch(window, 'keyup', { code: 'KeyB' });
+  assert.equal(input.lookBack, false);
+  // the controller only looks back while driving (in a menu that stick scrolls)
+  setPads([pad([], [0, 0, 0, 0.9])]);
+  input.poll(1 / 60, false);
+  assert.equal(input.lookBack, false);
+  input.poll(1 / 60, true);
+  assert.equal(input.lookBack, true);
+  setPads([pad([PAD.R3])]);
+  input.poll(1 / 60, true);
+  assert.equal(input.lookBack, true);
+  setPads([pad()]);
+  input.poll(1 / 60, true);
+  assert.equal(input.lookBack, false);
+});

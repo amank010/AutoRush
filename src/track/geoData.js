@@ -27,7 +27,8 @@ function decode(enc, from, frame) {
 /**
  * { roads: [{ cls, bridge, tunnel, link, name, pts }], rail: [{ line, bridge, tunnel, pts }],
  *   stations: [{ name, line, x, z }], green: [{ kind: 'park'|'water'|'golf', pts }],
- *   places: [{ kind, x, z }], metro: { rapid: [[x, z]...] } } in game metres,
+ *   places: [{ kind, x, z }], signals: [[x, z]...] (the real traffic lights),
+ *   metro: { rapid: [[x, z]...] } } in game metres,
  * or null if the track has no map data.
  */
 export async function loadGeo(layout) {
@@ -57,6 +58,7 @@ export async function loadGeo(layout) {
       const [gx, gz] = g(x, z);
       return { kind: raw.poiKinds[k], x: gx, z: gz };
     }),
+    signals: (raw.signals || []).map(([x, z]) => g(x, z)),
     metro: Object.fromEntries(Object.entries(raw.metro || {}).map(([k, pts]) => [k, pts.map(([x, z]) => g(x, z))])),
     // monument outlines (Delhi), closed rings in game metres
     sights: Object.fromEntries(Object.entries(raw.sights || {}).map(([k, enc]) => [k, decode(enc, 0, f)])),

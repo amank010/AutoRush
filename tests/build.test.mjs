@@ -30,9 +30,10 @@ for (const dir of ['dist', 'dist-portal']) {
     const assets = readdirSync(join(dir, 'assets'));
     assert.ok(assets.some(f => f.endsWith('.glb')));
     for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort']) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
-    for (const sfx of ['coins', 'coins-big', 'nitro-loop', 'tyre-loop']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.wav')).subarray(0, 4).toString(), 'RIFF');
+    for (const sfx of ['coins', 'coins-big', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.wav')).subarray(0, 4).toString(), 'RIFF');
     assert.equal(readdirSync(join(dir, 'music')).filter(f => f.endsWith('.m4a')).length, 3);
     assert.ok(existsSync(join(dir, 'map-data-credits.txt')));
+    assert.ok(existsSync(join(dir, 'model-credits.txt')));
   });
 }
 

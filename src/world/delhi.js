@@ -6,6 +6,8 @@ import { addSignQuad, DELHI_STATIONS, stationKey, PLACARDS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 import { geoFrame } from '../track/route.js';
 import { TrackGrid } from './streets.js';
+import { Crowd } from '../people/Crowd.js';
+import { openWall } from './corridor.js';
 
 const C = (h) => new THREE.Color(h);
 const TERRACOTTA = C('#c4583a');
@@ -39,14 +41,15 @@ export function buildDelhi(world) {
   const cb = new ChunkedBuilder(200);
   const rnd = mulberry32(1947);
   const G = geoFrame(track.layout.geo);
-  const ctx = { world, track, cb, rnd, G, crowd: new Crowd(), toGame: ([x, z]) => G.toGame(x, z) };
+  const ctx = { world, track, cb, rnd, G, crowd: new CrowdScene(world.lite), toGame: ([x, z]) => G.toGame(x, z) };
   FLAGS = world.flags;
   const group = new THREE.Group();
   group.name = 'delhi';
 
   if (cfg.jantarMantar) jantarMantar(ctx, cfg.jantarMantar);
-  if (cfg.protest) protest(ctx, cfg.protest);
+  // (the police posts first: the protest claims the whole pavement round them)
   for (const p of cfg.police || []) policePost(ctx, p);
+  if (cfg.protest) protest(ctx, cfg.protest);
   for (const b of cfg.barricades || []) barricadeRun(ctx, b);
   if (cfg.parliament) parliament(ctx, cfg.parliament);
   if (cfg.gurdwara) gurdwara(ctx, cfg.gurdwara);
@@ -248,117 +251,50 @@ function chhatri(L, lx, y, lz, size, stone, domeCol) {
 // ---------------------------------------------------------------- people
 
 /**
- * Instanced crowd: protesters, police, people at the monuments. Two meshes
- * per pose share instance matrices: clothes (tinted per person) and
- * skin/hair/trousers (vertex coloured). A shader bob makes the crowd move —
- * fists pump, heads bob — without any per-frame work on the CPU.
+ * Who stands where, in the terms the scenes below think in: their pose here, and
+ * a person from people/Crowd.js there (a real body, a clip to play, their own
+ * clothes). 0 standing about, 1 shouting, 2 a woman among them, 3 sitting on the
+ * ground, 4 holding up a placard or a flag.
  */
-class Crowd {
-  constructor() {
-    this.items = [[], [], [], [], []]; // standing, fist up, sari/salwar, sitting, holding a placard
+class CrowdScene {
+  constructor(lite) {
+    this.rnd = mulberry32(8123); // (its own dice: see Crowd)
+    this.crowd = new Crowd({ lite, seed: 8124 });
   }
 
   add(pose, x, z, ry, color, y = 0, s = 1) {
-    this.items[pose].push({ x, y, z, ry, color, s });
+    const r = this.rnd;
+    const pick = (a) => a[Math.floor(r() * a.length)];
+    const opts = { color };
+    if (color === KHAKI) {
+      opts.body = 'police';
+      opts.color = null;
+      opts.clip = r() < 0.75 ? 'atEase' : 'idle';
+    } else if (pose === 0) {
+      opts.female = r() < 0.2;
+      opts.clip = pick(['idle', 'idle', 'folded', 'talk', 'phone', 'clap']);
+    } else if (pose === 1) {
+      opts.female = r() < 0.25;
+      opts.clip = pick(['cheer', 'cheer', 'shout', 'clap', 'wave']);
+    } else if (pose === 2) {
+      opts.female = true;
+      opts.color = null;
+      opts.clip = pick(['idle', 'clap', 'talk', 'wave', 'folded']);
+    } else if (pose === 3) {
+      opts.female = r() < 0.4;
+      opts.clip = 'sit';
+    } else {
+      opts.female = false;
+      opts.clip = 'hold';
+    }
+    if (opts.female && opts.color && r() < 0.7) opts.color = null;
+    return this.crowd.add(x, y, z, ry, s, opts);
   }
 
   build(world, group) {
-    const total = this.items.reduce((a, l) => a + l.length, 0);
-    if (!total) return;
-    const uTime = { value: 0 };
-    // motion per pose: bob = the whole person bounces (head, hair and body
-    // together), pump = a raised right fist punches the air. Placard holders
-    // stay still: their placards are part of the static city.
-    const MOTION = [[1, 0], [1, 1], [0.6, 0], [0, 0], [0, 0]];
-    const mat = ([bob, pump]) => {
-      const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT });
-      m.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = uTime;
-        shader.uniforms.uBob = { value: bob };
-        shader.uniforms.uPump = { value: pump };
-        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime, uBob, uPump;').replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          #ifdef USE_INSTANCING
-            float ph = instanceMatrix[3].x * 0.71 + instanceMatrix[3].z * 1.37;
-            transformed.y += max(0.0, sin(uTime * 4.2 + ph)) * 0.04 * uBob;
-            // the raised arm (right of the body, above the shoulder) pumps
-            transformed.y += step(0.2, position.x) * step(1.6, position.y) * sin(uTime * 7.0 + ph * 2.0) * 0.07 * uPump;
-          #endif`
-        );
-      };
-      m.customProgramCacheKey = () => 'crowd';
-      return m;
-    };
-    // (clothes carry per-person colours, skin doesn't: separate materials, so
-    // three never switches one material between the two program variants)
-    const clothMats = MOTION.map(mat);
-    const skinMats = MOTION.map(mat);
-    const parts = POSES.map((p) => p());
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const v = new THREE.Vector3();
-    const sc = new THREE.Vector3();
-    this.items.forEach((list, pose) => {
-      if (!list.length) return;
-      const { cloth, skin } = parts[pose];
-      const a = new THREE.InstancedMesh(cloth, clothMats[pose], list.length);
-      const b = new THREE.InstancedMesh(skin, skinMats[pose], list.length);
-      list.forEach((it, k) => {
-        q.setFromAxisAngle(UP, it.ry);
-        m4.compose(v.set(it.x, it.y, it.z), q, sc.setScalar(it.s));
-        a.setMatrixAt(k, m4);
-        b.setMatrixAt(k, m4);
-        a.setColorAt(k, it.color);
-      });
-      for (const mesh of [a, b]) {
-        mesh.receiveShadow = true;
-        mesh.castShadow = false;
-        mesh.matrixAutoUpdate = false;
-        mesh.computeBoundingSphere();
-        mesh.name = 'crowd';
-        group.add(mesh);
-      }
-    });
-    group.userData.geometries = [...(group.userData.geometries || []), ...parts.flatMap((p) => [p.cloth, p.skin])];
-    world.animated.push({ update: (dt, t) => (uTime.value = t) });
-    world.crowdCount = total;
+    this.crowd.build(world, group);
   }
 }
-
-const SKIN = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58'].map(C);
-const HAIR = C('#17110e');
-const PYJAMA = C('#efeae0');
-const TROUSER = C('#3a3a46');
-
-function person({ armUp = false, sari = false, sitting = false }) {
-  const cloth = new GeoBuilder();
-  const skin = new GeoBuilder();
-  const W = new THREE.Color(1, 1, 1);
-  const sk = SKIN[(armUp ? 1 : 0) + (sari ? 2 : 0)];
-  const hip = sitting ? 0.48 : 0.9;
-  if (sitting) {
-    skin.box(0, 0.12, 0.22, 0.4, 0.24, 0.5, 0, PYJAMA); // crossed legs
-  } else if (sari) {
-    const g = new THREE.CylinderGeometry(0.2, 0.3, 1.0, 7);
-    cloth.addGeometry(g, new THREE.Matrix4().makeTranslation(0, 0.5, 0), W);
-  } else {
-    skin.box(-0.1, 0.45, 0, 0.15, 0.9, 0.17, 0, armUp ? PYJAMA : TROUSER);
-    skin.box(0.1, 0.45, 0, 0.15, 0.9, 0.17, 0, armUp ? PYJAMA : TROUSER);
-  }
-  cloth.box(0, hip + 0.32, 0, 0.42, 0.64, 0.24, 0, W); // kurta / shirt
-  cloth.box(-0.27, hip + 0.35, 0, 0.1, 0.55, 0.12, 0, W);
-  if (armUp) {
-    cloth.box(0.27, hip + 0.86, 0, 0.1, 0.62, 0.12, 0, W); // right arm raised
-    skin.box(0.27, hip + 1.2, 0, 0.11, 0.12, 0.11, 0, sk); // fist
-  } else cloth.box(0.27, hip + 0.35, 0, 0.1, 0.55, 0.12, 0, W);
-  const head = new THREE.SphereGeometry(0.12, 8, 6);
-  skin.addGeometry(head, new THREE.Matrix4().makeTranslation(0, hip + 0.8, 0), sk);
-  if (sari) skin.addGeometry(new THREE.SphereGeometry(0.13, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.6), new THREE.Matrix4().makeTranslation(0, hip + 0.82, -0.01), HAIR);
-  else skin.box(0, hip + 0.9, -0.01, 0.23, 0.06, 0.23, 0, HAIR);
-  return { cloth: cloth.toGeometry(), skin: skin.toGeometry() };
-}
-const POSES = [() => person({}), () => person({ armUp: true }), () => person({ sari: true }), () => person({ sitting: true }), () => person({ armUp: true })];
 
 // protest colours: white kurtas, saffron, green, the odd blue and red
 const CROWD_COLS = ['#f4f1ea', '#f4f1ea', '#f4f1ea', '#ff9a2e', '#2e8b3e', '#3b6fd1', '#d8452f', '#f2c14e', '#e86a9a', '#7e57c2'].map(C);
@@ -603,7 +539,6 @@ function protest(ctx, cfg) {
   const { world, track, cb, rnd, crowd } = ctx;
   const { s0, len } = span(track, cfg.from, cfg.to);
   const fr = {};
-  const lite = world.lite;
   const atlas = world.atlas;
   const kerb = CROSS.HW + CROSS.CURB + 0.45; // barricade line on the pavement edge
   const walk = CROSS.walkEnd;
@@ -621,7 +556,7 @@ function protest(ctx, cfg) {
       world.occ.markRect(x, z, 8.6, 7.6, ry, 3);
       world.clear.markRect(x, z, 8.6, 7.6, ry, 2.2, 4.4);
       // people sitting under it, facing the road
-      for (let k = 0; k < (lite ? 5 : 10); k++) {
+      for (let k = 0; k < 10; k++) {
         const L = local(cb, x, z, ry);
         const [px, pz] = L.W((rnd() - 0.5) * 7, (rnd() - 0.5) * 6);
         crowd.add(3, px, pz, ry + (rnd() - 0.5) * 0.8, CROWD_COLS[Math.floor(rnd() * CROWD_COLS.length)]);
@@ -637,20 +572,32 @@ function protest(ctx, cfg) {
   // the pavements and the strip behind them are the protest's: no side
   // street or building row cuts through the crowd
   for (const side of [-1, 1]) world.occ.markTrackBand(track, s0, s0 + len, side < 0 ? -(walk + 10) : walk + 0.3, side < 0 ? -(walk + 0.3) : walk + 10, 3);
+  // ---- constables along the barricades, keeping an eye on the crowd
+  for (let s = 8; s < len - 8; s += 22) {
+    track.frameAt(s0 + s, fr);
+    const i = track.indexAt(s0 + s);
+    for (const side of [-1, 1]) {
+      if (openWall(track, i, side) > track.halfWidth + 1) continue; // (nobody on ground an auto can reach)
+      const d = side * (kerb + 0.75);
+      const x = fr.x + fr.rx * d + fr.tx * (rnd() - 0.5) * 3;
+      const z = fr.z + fr.rz * d + fr.tz * (rnd() - 0.5) * 3;
+      crowd.add(0, x, z, Math.atan2(side * fr.rx, side * fr.rz) + (rnd() - 0.5) * 0.6, KHAKI, 0.22);
+    }
+  }
   // ---- the crowd on the pavements and among the tents
-  const density = lite ? 0.55 : 1;
   for (let s = 1; s < len - 1; s += 1.25) {
     track.frameAt(s0 + s, fr);
     // thickest near the stage
     const stageS = cfg.stage ? track.cpS[cfg.stage[0]] + cfg.stage[1] : s0 + len / 2;
     const near = Math.max(0, 1 - Math.abs(track.deltaS(s0 + s, stageS)) / 90);
     for (const side of [-1, 1]) {
-      const n = Math.round((1 + near * 2) * density * (0.6 + rnd() * 0.8));
+      const n = Math.round((1 + near * 2) * (0.6 + rnd() * 0.8));
       for (let k = 0; k < n; k++) {
         const deep = rnd() < 0.35;
         const d = side * (deep ? walk + 0.6 + rnd() * 9 : kerb + 0.6 + rnd() * (walk - kerb - 0.9));
         const x = fr.x + fr.rx * d + fr.tx * (rnd() - 0.5) * 1.2;
         const z = fr.z + fr.rz * d + fr.tz * (rnd() - 0.5) * 1.2;
+        if ((ctx.policeAt || []).some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < p.r * p.r)) continue; // (not in a van)
         if (world.occ.get(x, z) > 1 && !deep) continue;
         if (deep && world.occ.get(x, z) === 2) continue;
         const face = Math.atan2(-side * fr.rx, -side * fr.rz) + (rnd() - 0.5) * 0.9;
@@ -659,15 +606,19 @@ function protest(ctx, cfg) {
         // placards and flags held up (those people stand still, see Crowd)
         const holds = pose === 1 && rnd() < 0.55;
         if (holds) pose = 4;
-        crowd.add(pose, x, z, face, CROWD_COLS[Math.floor(rnd() * CROWD_COLS.length)], 0.22, 0.92 + rnd() * 0.16);
+        const who = crowd.add(pose, x, z, face, CROWD_COLS[Math.floor(rnd() * CROWD_COLS.length)], 0.22, 0.92 + rnd() * 0.16);
         if (holds) {
+          // (rolled whoever it is: what a phone leaves out mustn't move what's built after it)
+          const flag = rnd() < 0.25;
+          const placard = Math.floor(rnd() * PLACARDS.length);
+          if (!who) continue;
           const L = local(cb, x, z, face);
-          if (rnd() < 0.25) {
+          if (flag) {
             L.box('plain', 0.27, 2.5, 0, 0.04, 1.6, 0.04, C('#8a6a3a'));
             L.flag(0.27, 3.28, 0, 0.9, 0.6);
           } else {
             L.box('plain', 0.27, 2.2, 0, 0.03, 0.7, 0.03, C('#8a6a3a'));
-            L.sign('signBoard', atlas.get('placard_' + Math.floor(rnd() * PLACARDS.length)), 0.27, 2.55, 0.03, 0.85, 0, true);
+            L.sign('signBoard', atlas.get('placard_' + placard), 0.27, 2.55, 0.03, 0.85, 0, true);
           }
         }
       }
@@ -754,11 +705,15 @@ function barricade(ctx, x, z, ry) {
   const { cb, world } = ctx;
   if (world.clear.blocked(x, z, 0, 1.5, 0.5)) return;
   const L = local(cb, x, z, ry);
+  world.solids?.material('barricade');
   for (const sx of [-1.15, 1.15]) {
     L.box('plain', sx, 0.6, 0, 0.07, 1.2, 0.07, C('#8a6a1a'));
     L.box('plain', sx, 0.05, 0, 0.1, 0.1, 0.9, C('#5a4a1a'));
   }
   L.sign('signBoard', world.atlas.get('barricade'), 0, 0.82, 0, 2.4, 0, true);
+  // the panel itself (a sign is flat: not solid by itself); they hold back a crowd
+  world.solids?.offer(x, z, 1.25, 0.08, ry, 0.1, 1.35, false, 'barricade');
+  world.solids?.material('stone');
 }
 
 /** Police vans (and a water cannon) parked off the road, with constables and barricades. */
@@ -778,6 +733,7 @@ function policePost(ctx, cfg) {
   if (cfg.cannon) waterCannon(L);
   else policeVan(L, world.atlas);
   world.occ.markRect(x, z, 3.4, len + 1.4, ry, 3);
+  (ctx.policeAt ||= []).push({ x, z, r: len / 2 + 2 });
   // constables in a line on the pavement, and a run of barricades
   for (let k = 0; k < 6; k++) {
     const dd = cfg.side * (base - 1.5 - rnd() * 2);
@@ -1052,7 +1008,7 @@ function indiaGate(ctx, cfg) {
     world.occ.markCircle(mx, mz, 19, 3);
   }
   // visitors on the lawns
-  for (let k = 0; k < (world.lite ? 30 : 70); k++) {
+  for (let k = 0; k < 70; k++) {
     const a = rnd() * Math.PI * 2;
     const r = 24 + rnd() * 40;
     const px = x + Math.cos(a) * r;
@@ -1538,20 +1494,28 @@ function metroEntrances(ctx) {
   if (!geo) return;
   const bb = track.layout.cityBounds;
   const seen = new Set();
+  // no gate on a shortcut's lane (or its lawns and railings): those are laid after the city's set pieces
+  const onLane = (x, z) => (track.shortcuts || []).some((sc) => {
+    const r = sc.halfWidth + 4.5 + Math.hypot(KIOSK.W, KIOSK.D) / 2;
+    for (let k = 0; k < sc.N; k += 2) if ((sc.x[k] - x) ** 2 + (sc.z[k] - z) ** 2 < r * r) return true;
+    return false;
+  });
   for (const st of geo.stations) {
     if (seen.has(st.name) || !DELHI_STATIONS[st.name] || st.line === 'rail') continue;
-    if (st.x < bb.minX || st.x > bb.maxX || st.z < bb.minZ || st.z > bb.maxZ) continue;
     seen.add(st.name);
+    if (st.x < bb.minX || st.x > bb.maxX || st.z < bb.minZ || st.z > bb.maxZ) continue;
     const item = world.atlas.get(stationKey(st.name));
     const i = track._globalNearest(st.x, st.z);
     const dist = Math.hypot(track.x[i] - st.x, track.z[i] - st.z);
-    // a station near the race road gets gates on both pavements, spread
-    // along it (Rajiv Chowk has gates all round Central Park)
-    const gates = dist > 260 ? 0 : st.name === 'Rajiv Chowk' ? 4 : 2;
+    // a station near the race road gets one gate on its pavement (one name to a
+    // track), on the side it's really on where that side's pavement is by the road
+    const gates = dist > 260 ? 0 : 1;
     let placed = 0;
     const offsets = [0, 70, -70, 140, -140, 35, -35, 105, -105];
+    const nf = track.frameAt(i * track.ds, {});
+    const realSide = (st.x - nf.x) * nf.rx + (st.z - nf.z) * nf.rz > 0 && !track.divided[i] ? 1 : -1;
     for (let g = 0; placed < gates && g < offsets.length; g++) {
-      const side = g % 2 ? 1 : -1;
+      const side = g % 2 ? -realSide : realSide;
       for (const nudge of [0, 14, -14, 28, -28]) {
         const s = i * track.ds + offsets[g] + nudge;
         const k = track.indexAt(s);
@@ -1559,15 +1523,27 @@ function metroEntrances(ctx) {
         const f = track.frameAt(s, {});
         const base = side > 0 && track.divided[k] ? CROSS.farWalkEnd : CROSS.walkEnd;
         // (just clear of the band the race road reserves past its footpath)
-        const d = side * (base + 6.3);
+        const d = side * (base + (KIOSK.D / 2) * GATE_SIZE + 4.8);
         const x = f.x + f.rx * d;
         const z = f.z + f.rz * d;
-        const r = Math.atan2(-side * f.rx, -side * f.rz);
-        if (!world.occ.rectFree(x, z, 8, 7.4, r, 0.3)) continue;
-        metroKiosk(local(cb, x, z, r), item, world.atlas.get('metro_m'), 6.3);
-        world.occ.markRect(x, z, 9, 10, r, 3);
-        world.clear.markRect(x, z, 9, 10, r, 0, 9);
+        // (turned towards a driver coming up to it, so its name reads from the road)
+        const nx = -side * f.rx * GATE_TURN[0] - f.tx * GATE_TURN[1];
+        const nz = -side * f.rz * GATE_TURN[0] - f.tz * GATE_TURN[1];
+        const r = Math.atan2(nx, nz);
+        const gw = KIOSK.W * GATE_SIZE;
+        const gd = KIOSK.D * GATE_SIZE;
+        if (!world.occ.rectFree(x, z, gw + 2, gd + 0.4, r, 0.3) || onLane(x, z)) continue;
+        metroKiosk(local(cb, x, z, r, GATE_SIZE), item, world.atlas.get('metro_m'), KIOSK.D / 2 + 2.8);
+        world.occ.markRect(x, z, gw + 3, gd + 3, r, 3);
+        world.clear.markRect(x, z, gw + 3, gd + 3, r, 0, KIOSK.H * GATE_SIZE + 7);
+        // (no tree or building on this side of the road for the stretch a driver reads it from)
+        for (let back = 6; back <= 66; back += 6) {
+          const fb = track.frameAt(s - back, {});
+          for (const dd of [base - 2, base + 4, base + 10]) world.solids?.pole(fb.x + fb.rx * side * dd, fb.z + fb.rz * side * dd, 5);
+          world.occ.markRect(fb.x + fb.rx * side * (base + 6), fb.z + fb.rz * side * (base + 6), 13, 7, fb.heading, 2);
+        }
         world.landmarks.push({ name: st.name + ' gate', x, z });
+        world.stationNames.push({ key: stationKey(st.name), x, z, gate: true });
         placed++;
         break;
       }
@@ -1575,11 +1551,11 @@ function metroEntrances(ctx) {
     if (!placed) {
       // off the race road: one gate by the station itself
       const ry = faceTrack(track, st.x, st.z);
-      const spot = fitRect(world, st.x, st.z, 8, 9.5, ry, 30, 0.3);
-      if (!spot) continue;
+      const spot = fitRect(world, st.x, st.z, KIOSK.W + 2, KIOSK.D + 2.5, ry, 30, 0.3);
+      if (!spot || onLane(spot[0], spot[1])) continue;
       metroKiosk(local(cb, spot[0], spot[1], ry), item, world.atlas.get('metro_m'));
-      world.occ.markRect(spot[0], spot[1], 9, 10, ry, 3);
-      world.clear.markRect(spot[0], spot[1], 9, 10, ry, 0, 9);
+      world.occ.markRect(spot[0], spot[1], KIOSK.W + 3, KIOSK.D + 3, ry, 3);
+      world.clear.markRect(spot[0], spot[1], KIOSK.W + 3, KIOSK.D + 3, ry, 0, KIOSK.H + 7);
     }
     world.landmarks.push({ name: st.name + ' metro', x: st.x, z: st.z });
   }
@@ -1622,55 +1598,59 @@ function vaultGeometry(w, rise, len, n = 14) {
   return flat;
 }
 
-function metroKiosk(L, item, roundel, toPath = 4.9) {
-  const W = 6;
-  const D = 7;
-  const H = 3.3;
+const KIOSK = { W: 10.5, D: 12, H: 5 }; // m: a real station entrance, an auto (2.8 x 1.8) dwarfed in front of it
+const GATE_TURN = [Math.cos(0.75), Math.sin(0.75)]; // how far round from the road it faces, towards the traffic coming up
+const GATE_SIZE = 1.4; // the one by the race road: big enough to read as a station from a racing auto
+
+function metroKiosk(L, item, roundel, toPath = KIOSK.D / 2 + 1.4) {
+  const { W, D, H } = KIOSK;
+  const STAIR = 5.2; // the stairwell's width
   const apron = toPath - D / 2 + 0.4; // (the forecourt runs out over the footpath's edge)
   const GRANITE = C('#b9b4ab');
   const STEEL = C('#9aa3ad');
   const CREAM = C('#e9e4da');
   // the forecourt, out to the footpath, and the plinth
-  L.box('paver', 0, 0.11, D / 2 + apron / 2, W + 2.4, 0.22, apron, C('#ffffff'), { faces: '+y+z+x-x' });
+  L.box('paver', 0, 0.11, D / 2 + apron / 2, W + 3.4, 0.22, apron, C('#ffffff'), { faces: '+y+z+x-x' });
   L.box('plain', 0, 0.1, 0, W + 0.4, 0.2, D + 0.4, GRANITE);
   // the stairs: treads and risers getting darker as they go down
-  const steps = 11;
+  const steps = 18;
   for (let i = 0; i < steps; i++) {
     const t = i / (steps - 1);
-    const z = D / 2 - 0.55 - i * 0.48;
+    const z = D / 2 - 0.7 - i * 0.48;
     const g = 0.62 * Math.pow(1 - t, 1.6) + 0.02;
-    L.box('plain', 0, 0.215, z, 3.2, 0.02, 0.26, new THREE.Color(g, g, g * 1.02), { faces: '+y' });
-    L.box('plain', 0, 0.215, z - 0.24, 3.2, 0.02, 0.22, new THREE.Color(g * 0.55, g * 0.55, g * 0.58), { faces: '+y' });
+    L.box('plain', 0, 0.215, z, STAIR, 0.02, 0.26, new THREE.Color(g, g, g * 1.02), { faces: '+y' });
+    L.box('plain', 0, 0.215, z - 0.24, STAIR, 0.02, 0.22, new THREE.Color(g * 0.55, g * 0.55, g * 0.58), { faces: '+y' });
   }
-  L.box('plain', 0, 1.2, D / 2 - 0.55 - steps * 0.48, 3.2, 2.0, 0.1, DARK, { faces: '+z' }); // the bottom, in shadow
+  L.box('plain', 0, 1.9, D / 2 - 0.7 - steps * 0.48, STAIR, 3.4, 0.1, DARK, { faces: '+z' }); // the bottom, in shadow
   // balustrades either side of the stairwell: granite, glass, a steel rail
+  const bx = STAIR / 2 + 0.15;
   for (const sx of [-1, 1]) {
-    L.box('plain', sx * 1.75, 0.65, -0.1, 0.3, 0.9, D - 0.6, GRANITE);
-    L.box('glass', sx * 1.75, 1.6, -0.1, 0.06, 1.0, D - 0.6, C('#bfe0ee'), { faces: '+x-x', tile: [3, 1] });
-    L.box('plain', sx * 1.62, 1.05, -0.1, 0.06, 0.06, D - 0.6, STEEL);
-    for (let z = -D / 2 + 0.5; z <= D / 2 - 0.6; z += 1.6) L.box('plain', sx * 1.75, 1.6, z, 0.08, 1.0, 0.08, STEEL);
+    L.box('plain', sx * bx, 0.75, -0.1, 0.34, 1.1, D - 0.6, GRANITE);
+    L.box('glass', sx * bx, 1.85, -0.1, 0.06, 1.1, D - 0.6, C('#bfe0ee'), { faces: '+x-x', tile: [3, 1] });
+    L.box('plain', sx * (bx - 0.13), 1.2, -0.1, 0.06, 0.06, D - 0.6, STEEL);
+    for (let z = -D / 2 + 0.5; z <= D / 2 - 0.6; z += 1.6) L.box('plain', sx * bx, 1.85, z, 0.08, 1.1, 0.08, STEEL);
   }
   // glazed sides and a solid back wall
   for (const sx of [-1, 1]) {
     L.box('glass', sx * (W / 2 - 0.08), H / 2 + 0.2, -0.4, 0.1, H - 0.2, D - 1.2, C('#a8d0e6'), { faces: '+x-x', tile: [4, 2] });
-    for (let z = -D / 2 + 0.2; z <= D / 2 - 0.9; z += 1.5) L.box('plain', sx * (W / 2 - 0.08), H / 2 + 0.2, z, 0.14, H - 0.2, 0.14, STEEL);
+    for (let z = -D / 2 + 0.2; z <= D / 2 - 0.9; z += 1.8) L.box('plain', sx * (W / 2 - 0.08), H / 2 + 0.2, z, 0.18, H - 0.2, 0.18, STEEL);
   }
   L.box('plain', 0, H / 2 + 0.2, -D / 2 + 0.1, W, H - 0.2, 0.2, CREAM);
   // the roof: a slab with a low vault on top, lights underneath
-  L.box('plain', 0, H + 0.2, 0, W + 0.6, 0.28, D + 0.5, C('#f1f3f4'));
-  L.geo('plain', vaultGeometry(W + 0.2, 0.95, D + 0.3), 0, H + 0.34, 0, C('#e8eef2'));
-  for (const sx of [-1, 1]) L.box('emissive', sx * 1.2, H + 0.04, 0, 0.3, 0.05, D - 1.2, C('#ffffff').multiplyScalar(0.95));
+  L.box('plain', 0, H + 0.2, 0, W + 0.9, 0.34, D + 0.7, C('#f1f3f4'));
+  L.geo('plain', vaultGeometry(W + 0.4, 1.35, D + 0.5), 0, H + 0.36, 0, C('#e8eef2'));
+  for (const sx of [-1, 1]) L.box('emissive', sx * 1.9, H + 0.02, 0, 0.42, 0.05, D - 1.2, C('#ffffff').multiplyScalar(0.95));
   // the red fascia and the station's name over the way in (and at the back)
-  L.box('plain', 0, H - 0.05, D / 2 + 0.22, W + 0.6, 0.55, 0.12, C('#d7262f'), { faces: '+z-z+y-y' });
-  L.sign('signBoard', item, 0, H + 0.8, D / 2 + 0.3, W - 0.4);
-  L.sign('signBoard', item, 0, H + 0.8, -D / 2 - 0.3, W - 0.4, Math.PI);
-  L.sign('signBoard', roundel, -W / 2 + 0.5, H - 0.05, D / 2 + 0.3, 0.5, 0, false);
+  L.box('plain', 0, H - 0.3, D / 2 + 0.3, W + 0.9, 0.85, 0.14, C('#d7262f'), { faces: '+z-z+y-y' });
+  L.sign('signBoard', item, 0, H + 1.15, D / 2 + 0.42, W - 0.6);
+  L.sign('signBoard', item, 0, H + 1.15, -D / 2 - 0.42, W - 0.6, Math.PI);
+  L.sign('signBoard', roundel, -W / 2 + 0.75, H - 0.3, D / 2 + 0.4, 0.74, 0, false);
   // bollards along the forecourt's edge
-  for (const bx of [-3.4, -1.7, 1.7, 3.4]) L.box('plain', bx, 0.45, D / 2 + apron - 0.8, 0.18, 0.7, 0.18, C('#3b4048'));
+  for (const b of [-5, -2.8, 2.8, 5]) L.box('plain', b, 0.45, D / 2 + apron - 0.8, 0.18, 0.7, 0.18, C('#3b4048'));
   // the tall pylon with the lit roundel, seen from far down the road
-  L.box('plain', W / 2 + 0.9, 3.4, D / 2 - 0.4, 0.6, 6.8, 0.6, C('#3b4048'));
-  L.box('emissive', W / 2 + 0.9, 7.6, D / 2 - 0.4, 1.9, 1.9, 0.3, C('#ffffff').multiplyScalar(0.9));
-  L.sign('signBoard', roundel, W / 2 + 0.9, 7.6, D / 2 - 0.23, 1.8, 0, false);
-  L.sign('signBoard', roundel, W / 2 + 0.9, 7.6, D / 2 - 0.57, 1.8, Math.PI, false);
+  L.box('plain', W / 2 + 1.1, 4.8, D / 2 - 0.6, 0.7, 9.6, 0.7, C('#3b4048'));
+  L.box('emissive', W / 2 + 1.1, 10.4, D / 2 - 0.6, 2.6, 2.6, 0.34, C('#ffffff').multiplyScalar(0.9));
+  L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.41, 2.45, 0, false);
+  L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.79, 2.45, Math.PI, false);
 }
 

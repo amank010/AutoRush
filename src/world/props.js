@@ -12,6 +12,8 @@ const WHITE = C('#ffffff');
 const IRON = C('#1e2024'); // Delhi's heritage lamp posts: black cast iron, gilt collars
 const GILT = C('#b8913a');
 const CURB_TOP = 0.22;
+/** A street lamp as a breakable (Solids.begin): steel, it takes a real hit to fold one. */
+const LAMP_SPEC = (x, y, z, ry) => ({ kind: 'lamp', mat: 'pole', strength: 6.5, mass: 0.3, x, y, z, ry, lamp: true, colors: [METAL, C('#9a9a9a')] });
 
 /** Soft additive point sprites for every light source (one draw call). */
 export function makeGlowPoints(positions, colors, size, texture) {
@@ -153,11 +155,29 @@ export function buildPropsPhase2(world) {
   const glowPos = [];
   const glowCol = [];
   const pools = new GeoBuilder();
+  pools.key = 'pool'; // (a knocked-down lamp's pool just goes out: see Wreckage)
   const lampCol = C('#ffd28a');
+  const solids = world.solids;
   const addGlow = (x, y, z, c = lampCol) => {
+    solids?.glow(glowPos.length / 3); // (a lamp being recorded goes dark with it)
     glowPos.push(x, y, z);
     glowCol.push(c.r, c.g, c.b);
   };
+  /**
+   * A prop an auto can knock down: build() adds its geometry (see
+   * Solids.begin). spec: what it is (kind, mat, strength, mass, colors),
+   * foot at (x, y, z), turned ry.
+   */
+  const breakable = (spec, build) => {
+    solids?.begin(spec);
+    try {
+      return build();
+    } finally {
+      solids?.end();
+    }
+  };
+  // a flat board on posts (quads aren't solid by themselves): its footprint
+  const board = (x, z, w, ry, y0, y1, mat = 'sheet') => solids?.offer(x, z, w / 2, 0.06, ry, y0, y1, false, mat);
   // pools of lamplight laid on whatever is under each lamp
   const lightPools = new LightPools(pools);
   // (a big pool: a street light throws its light most of the way across the road)
@@ -170,7 +190,7 @@ export function buildPropsPhase2(world) {
   let lampHint = 0; // track sample the current lamp belongs to (for its pool)
   const clear = world.clear;
   const heritage = world.env?.lamps === 'heritage';
-  const lamp = (px, pz, baseY, armDir, armLen, h, ry) => {
+  const lamp = (px, pz, baseY, armDir, armLen, h, ry, knock = true) => {
     const ax = px + armDir[0] * armLen * 0.5;
     const az = pz + armDir[1] * armLen * 0.5;
     const hx = px + armDir[0] * armLen;
@@ -178,11 +198,18 @@ export function buildPropsPhase2(world) {
     // nothing may poke up through a flyover, viaduct or canopy overhead
     if (clear.blocked(px, pz, baseY, baseY + h, 0.3) || clear.blocked(ax, az, baseY + h - 0.3, baseY + h, 0) || clear.blocked(hx, hz, baseY + h - 0.5, baseY + h, 0.4)) return false;
     if (heritage && baseY < 0.5) {
-      heritageLamp(px, pz, baseY, armDir, ry);
+      if (knock) heritageLamp(px, pz, baseY, armDir, ry);
+      else heritageBody(px, pz, baseY, armDir, ry);
       return true;
     }
-    cb.get(px, pz, 'plain').box(px, baseY + h / 2, pz, 0.26, h, 0.26, ry, METAL);
     const armRy = Math.atan2(armDir[0], armDir[1]);
+    if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy));
+    return lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy);
+  };
+  const lampBody = (px, pz, baseY, armDir, armLen, h, ry, armRy) => {
+    const ax = px + armDir[0] * armLen * 0.5;
+    const az = pz + armDir[1] * armLen * 0.5;
+    cb.get(px, pz, 'plain').box(px, baseY + h / 2, pz, 0.26, h, 0.26, ry, METAL);
     cb.get(ax, az, 'plain').box(ax, baseY + h - 0.1, az, 0.14, 0.14, armLen, armRy, METAL);
     const lx = px + armDir[0] * armLen;
     const lz = pz + armDir[1] * armLen;
@@ -197,6 +224,9 @@ export function buildPropsPhase2(world) {
    * highway lamp, and closer together in reality: a warm pool every post).
    */
   function heritageLamp(px, pz, baseY, dir, ry) {
+    return breakable({ ...LAMP_SPEC(px, baseY, pz, Math.atan2(dir[0], dir[1])), strength: 7, colors: [IRON, GILT] }, () => heritageBody(px, pz, baseY, dir, ry));
+  }
+  function heritageBody(px, pz, baseY, dir, ry) {
     const H = 6.4;
     const b = cb.get(px, pz, 'plain');
     b.box(px, baseY + 0.42, pz, 0.62, 0.84, 0.62, ry, IRON);
@@ -241,26 +271,30 @@ export function buildPropsPhase2(world) {
     if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], 3.2, 9, fr.heading);
     const underMetro = !!metroCfg && track.inRange(s, metroS0, metroS1);
     const [mx0, mz0] = P(CROSS.medianCentre);
-    const medianFree = !clear.blocked(mx0, mz0, 0.2, 10.5, 3.2);
+    const medianFree = !clear.blocked(mx0, mz0, 0.2, 10.5, 3.2) && !track.medianClear?.[i];
     if (track.divided[i] && !underMetro && medianFree && heritage) {
       // a pair of heritage posts' lanterns on one iron standard in the median
       const [mx, mz] = P(CROSS.medianCentre);
-      heritageLamp(mx, mz, 0.22, [fr.rx, fr.rz], fr.heading);
-      heritageLamp(mx, mz, 0.22, [-fr.rx, -fr.rz], fr.heading);
+      breakable({ ...LAMP_SPEC(mx, 0.22, mz, Math.atan2(fr.rx, fr.rz)), strength: 7.5, colors: [IRON, GILT] }, () => {
+        heritageBody(mx, mz, 0.22, [fr.rx, fr.rz], fr.heading);
+        heritageBody(mx, mz, 0.22, [-fr.rx, -fr.rz], fr.heading);
+      });
     } else if (track.divided[i] && !underMetro && medianFree) {
       // double-arm pole in the median
       const [mx, mz] = P(CROSS.medianCentre);
-      cb.get(mx, mz, 'plain').box(mx, 5.2, mz, 0.3, 10, 0.3, fr.heading, METAL);
-      for (const sd of [-1, 1]) {
-        const ax = mx + fr.rx * sd * 1.4;
-        const az = mz + fr.rz * sd * 1.4;
-        cb.get(ax, az, 'plain').box(ax, 10.1, az, 2.8, 0.14, 0.14, fr.heading, METAL);
-        const hx = mx + fr.rx * sd * 2.7;
-        const hz = mz + fr.rz * sd * 2.7;
-        cb.get(hx, hz, 'lamp').box(hx, 9.9, hz, 0.9, 0.16, 0.45, fr.heading, WHITE);
-        addGlow(hx, 9.75, hz);
-        addPool(hx, hz, i);
-      }
+      breakable({ ...LAMP_SPEC(mx, 0.22, mz, Math.atan2(fr.rx, fr.rz)), strength: 8, mass: 0.35 }, () => {
+        cb.get(mx, mz, 'plain').box(mx, 5.2, mz, 0.3, 10, 0.3, fr.heading, METAL);
+        for (const sd of [-1, 1]) {
+          const ax = mx + fr.rx * sd * 1.4;
+          const az = mz + fr.rz * sd * 1.4;
+          cb.get(ax, az, 'plain').box(ax, 10.1, az, 2.8, 0.14, 0.14, fr.heading, METAL);
+          const hx = mx + fr.rx * sd * 2.7;
+          const hz = mz + fr.rz * sd * 2.7;
+          cb.get(hx, hz, 'lamp').box(hx, 9.9, hz, 0.9, 0.16, 0.45, fr.heading, WHITE);
+          addGlow(hx, 9.75, hz);
+          addPool(hx, hz, i);
+        }
+      });
     } else if (track.divided[i]) {
       // (also when the median is under a structure: light the far side instead)
       const [fx, fz] = P(CROSS.farWalkEnd - 0.6);
@@ -271,7 +305,7 @@ export function buildPropsPhase2(world) {
       lampHint = track.indexAt(s + half);
       track.frameAt(s + half, fr);
       const [rx2, rz2] = P(CROSS.walkEnd - 0.6);
-      if (!track.sunk?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
+      if (!track.sunk?.[lampHint] && !track.medianClear?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
     }
   }
   // lamps under the metro viaduct soffit (the road underneath glows)
@@ -310,10 +344,14 @@ export function buildPropsPhase2(world) {
     const item = atlas.get(zone === 'bazaar' ? 'chevron_y' : 'chevron');
     const base = y + (elev ? 1.05 : CURB_TOP);
     if (clear.blocked(x, z, base, base + 1.9, 1.6)) continue;
-    cb.get(x, z, 'plain').box(x, base + 0.35, z, 0.1, 0.7, 0.1, ry, METAL);
-    // flip arrows for left bends so they always point the way the road goes
-    const uv = outer > 0 ? { uv: [item.uv[2], item.uv[1], item.uv[0], item.uv[3]] } : item;
-    addSignQuad(cb.get(x, z, 'chevron'), uv, x, base + 1.25, z, 3.4, 1.1, ry);
+    // (on a flyover's parapet nothing can reach it: Solids.end drops it)
+    breakable({ kind: 'chevron', mat: 'sheet', strength: 1.5, mass: 0.04, x, y: base, z, ry, colors: [C('#ff3fae'), C('#1b1233'), METAL] }, () => {
+      cb.get(x, z, 'plain').box(x, base + 0.35, z, 0.1, 0.7, 0.1, ry, METAL);
+      // flip arrows for left bends so they always point the way the road goes
+      const uv = outer > 0 ? { uv: [item.uv[2], item.uv[1], item.uv[0], item.uv[3]] } : item;
+      addSignQuad(cb.get(x, z, 'chevron'), uv, x, base + 1.25, z, 3.4, 1.1, ry);
+      board(x, z, 3.4, ry, base + 0.7, base + 1.8);
+    });
   }
 
   // ------------------------------------------------ start / finish gantry
@@ -331,7 +369,7 @@ export function buildPropsPhase2(world) {
     const x = fr.x + fr.rx * mid;
     const z = fr.z + fr.rz * mid;
     cb.get(x, z, 'plain').box(x, 7.8, z, width, 1.8, 0.9, fr.heading, C('#1b1233'));
-    const item = atlas.get(track.layout.startBanner || 'banner_start');
+    const item = atlas.get(world.festival === 'diwali' ? 'banner_diwali' : track.layout.startBanner || 'banner_start');
     for (const f of [-1, 1]) {
       const ox = x + fr.tx * f * 0.47;
       const oz = z + fr.tz * f * 0.47;
@@ -364,6 +402,8 @@ export function buildPropsPhase2(world) {
     }
     const mid = (dL + dR) / 2;
     const width = dR - dL;
+    // (no tree grows up round its legs or through its beam)
+    for (let d = dL; d <= dR; d += 2) world.solids?.pole(fr.x + fr.rx * d, fr.z + fr.rz * d, 0.7);
     const mx = fr.x + fr.rx * mid;
     const mz = fr.z + fr.rz * mid;
     cb.get(mx, mz, 'plain').box(mx, base + 7.4, mz, width, 0.5, 0.5, fr.heading, C('#9aa0aa'));
@@ -387,8 +427,12 @@ export function buildPropsPhase2(world) {
     const z = fr.z + fr.rz * d;
     if (occ.get(x, z) >= 3 || clear.blocked(x, z, 0, 3.2, 1.6)) continue;
     const ry = fr.heading + Math.PI - 0.5;
-    for (const o of [-1.4, 1.4]) cb.get(x + Math.cos(ry) * o, z - Math.sin(ry) * o, 'plain').box(x + Math.cos(ry) * o, 1.2, z - Math.sin(ry) * o, 0.1, 2.4, 0.1, ry, METAL);
-    addSignQuad(cb.get(x, z, 'signToon'), atlas.get(b.key), x, 2.5, z, 3.6, 0.75, ry, null, true);
+    breakable({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.06, x, y: 0.22, z, ry, colors: [C('#f4f1ea'), METAL] }, () => {
+      // (its posts stop at the board's bottom edge: none of them across its face)
+      for (const o of [-1.4, 1.4]) cb.get(x + Math.cos(ry) * o, z - Math.sin(ry) * o, 'plain').box(x + Math.cos(ry) * o, 1.07, z - Math.sin(ry) * o, 0.1, 2.14, 0.1, ry, METAL);
+      addSignQuad(cb.get(x, z, 'signToon'), atlas.get(b.key), x, 2.5, z, 3.6, 0.75, ry, null, true);
+      board(x, z, 2.9, ry, 0.22, 2.1);
+    });
   }
   for (const [cp, off] of decor.speedSigns || []) {
     const s = track.cpS[cp] + off;
@@ -398,8 +442,10 @@ export function buildPropsPhase2(world) {
     const z = fr.z + fr.rz * d;
     if (occ.get(x, z) >= 3 || track.elevated[track.indexAt(s)] || clear.blocked(x, z, 0, 3.7, 0.6)) continue;
     const ry = fr.heading + Math.PI - 0.35;
-    cb.get(x, z, 'plain').box(x, 1.4, z, 0.1, 2.8, 0.1, ry, METAL);
-    addSignQuad(cb.get(x, z, 'signToon'), atlas.get('speed40'), x, 3.1, z, 0.95, 0.95, ry, null, true);
+    breakable({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.05, x, y: 0.22, z, ry, colors: [C('#f4f1ea'), C('#d3202a'), METAL] }, () => {
+      cb.get(x, z, 'plain').box(x, 1.32, z, 0.1, 2.64, 0.1, ry, METAL);
+      addSignQuad(cb.get(x, z, 'signToon'), atlas.get('speed40'), x, 3.1, z, 0.95, 0.95, ry, null, true);
+    });
   }
 
   // ----------------------------- bazaar: electric poles, wires, fairy lights
@@ -432,7 +478,7 @@ export function buildPropsPhase2(world) {
       if ((n + (side > 0 ? 1 : 0)) % 3 === 0) cb.get(x, z, 'plain').box(x - fr.rx * side * 0.4, 5.2, z - fr.rz * side * 0.4, 0.7, 1.0, 0.5, fr.heading, C('#5a6a5a'));
       poles[side].push(new THREE.Vector3(x, 8.2, z));
       // lamp bracket towards the road
-      if ((n + (side > 0 ? 0 : 1)) % 2 === 0) lamp(x, z, 0, [-side * fr.rx, -side * fr.rz], 1.4, 7.2, fr.heading);
+      if ((n + (side > 0 ? 0 : 1)) % 2 === 0) lamp(x, z, 0, [-side * fr.rx, -side * fr.rz], 1.4, 7.2, fr.heading, false);
     }
     // cross-road wires & fairy lights
     const a = poles[-1][poles[-1].length - 1];
@@ -476,9 +522,12 @@ export function buildPropsPhase2(world) {
   }, new Set(['plain']));
   group.add(wires);
   const poolMesh = pools.toMesh(mats.lightPool, { receiveShadow: false });
+  pools.release();
   poolMesh.renderOrder = -1; // first of the see-through things: it multiplies what is behind it
   group.add(poolMesh);
-  group.add(makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow));
+  const glows = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);
+  group.add(glows);
+  solids?.setGlows(glows);
   if (fairyPos.length) group.add(makeGlowPoints(fairyPos, fairyCol, 0.55, mats.tex.glow));
   if (world.diyas?.length) {
     const dp = [];

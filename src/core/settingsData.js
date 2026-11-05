@@ -1,4 +1,5 @@
 import { LIVERIES } from '../vehicles/liveries.js';
+import { CAMERA_MODES, CAMERA_DEFAULT } from './ChaseCamera.js';
 
 const pick = (value, choices, fallback) => choices.includes(value) ? value : fallback;
 const volume = value => Number.isFinite(value) ? Math.max(0, Math.min(10, Math.round(value))) : 8;
@@ -16,6 +17,7 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     musicVol: volume(s.musicVol),
     sfxVol: volume(s.sfxVol),
     rumble: pick(s.rumble, [0, 0.5, 1], 1),
+    camera: Number.isInteger(s.camera) && s.camera >= 0 && s.camera < CAMERA_MODES.length ? s.camera : CAMERA_DEFAULT,
   };
 }
 

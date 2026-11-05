@@ -6,17 +6,25 @@ import { TRACKS, CITIES, trackIndex, cityTracks, cityOf } from './track/layouts/
 // layouts (rev 2) start new tables rather than compare with the old ones
 const recordId = (layout) => (layout.rev > 1 ? `${layout.id}@${layout.rev}` : layout.id);
 import { World } from './world/World.js';
-import { PostFX } from './fx/PostFX.js';
+import { festivalNow } from './core/festival.js';
+import { PostFX, TIER } from './fx/PostFX.js';
 import { Particles } from './fx/Particles.js';
 import { SkidMarks } from './fx/SkidMarks.js';
 import { HeadlightPool } from './fx/HeadlightPool.js';
 import { SpeedRing } from './fx/SpeedRing.js';
-import { buildAuto, loadAutoModel, setAutoDetail } from './vehicles/autoModel.js';
+import { buildAuto, loadAutoModel, setAutoDetail, setLensInk } from './vehicles/autoModel.js';
+import { loadPeople } from './people/People.js';
+import { loadProps } from './world/propModels.js';
+import { METALS } from './world/solids.js';
+import { surfaceAt, SURF } from './world/corridor.js';
+import { buildPoliceJeep, buildPoliceBike, buildPoliceCones } from './vehicles/policeModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
+import { Police } from './race/Police.js';
+import { Wreckage } from './fx/Wreckage.js';
 import { Cup } from './race/Cup.js';
 import { Input } from './core/input.js';
 import { normalizeSettings, renderRatio } from './core/settingsData.js';
@@ -25,9 +33,10 @@ import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
 import { CG } from './core/crazygames.js';
 import { SLOTS, showAd, ownSite } from './core/ads.js';
-import { conversion } from './core/gtag.js';
+import { conversion, track } from './core/gtag.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { PointsHUD, fmtPts } from './ui/points.js';
+import { PoliceHUD } from './ui/police.js';
 import { GarageUI } from './ui/garage.js';
 import { LobbyUI } from './ui/lobby.js';
 import { SettingsUI } from './ui/settings.js';
@@ -45,6 +54,7 @@ import { wrapAngle } from './track/Track.js';
 import { WORLD_FX } from './world/materials.js';
 
 const ICONS = {
+  diya: '<svg viewBox="0 0 24 24"><path class="fill" d="M3 13h18c-.8 4.6-4.4 7-9 7s-8.2-2.4-9-7z"/><path class="fill" d="M12 2.5c2.3 3 3.3 4.7 3.3 6.3a3.3 3.3 0 0 1-6.6 0c0-1.6 1-3.3 3.3-6.3z"/></svg>',
   rain: '<svg viewBox="0 0 24 24"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/></svg>',
   music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
   road: '<svg viewBox="0 0 24 24"><path d="M9 3 6 21M15 3l3 18"/><path d="M12 5v3M12 11v3M12 17v3"/></svg>',
@@ -53,6 +63,7 @@ const ICONS = {
   friends: '<svg viewBox="0 0 24 24"><circle class="fill" cx="9" cy="8" r="3.2"/><path class="fill" d="M3 19.5c.4-3.4 2.8-5.4 6-5.4s5.6 2 6 5.4z"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M18 14.4c1.8.7 2.8 2.4 3 5"/></svg>',
   pad: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4z"/></svg>',
   target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="12" r="4.4"/><circle class="fill" cx="12" cy="12" r="1.6"/></svg>',
+  siren: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 17v-5a5 5 0 0 1 10 0v5z"/><path d="M4 20.5h16M12 3v1.6M4.6 6.2l1.2 1.2M19.4 6.2l-1.2 1.2"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
 const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
@@ -147,7 +158,11 @@ export class Game {
   async init() {
     // everything that only waits on the network runs side by side
     const sdk = this.sdkReady.then(() => CG.loadingStart());
+    // (asked for here, before the renderer: phones get the smaller face atlas)
+    const quality0 = this.params.get('quality');
+    const peopleModel = loadPeople({ lite: quality0 ? quality0 === 'lite' : matchMedia('(pointer: coarse)').matches });
     const autoModel = loadAutoModel(); // downloads while the city is built
+    const propsModel = loadProps();
     const fonts = loadFonts();
     const renderer = (this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -173,12 +188,21 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
     this.post = new PostFX(renderer, { lite: this.lite });
 
-    this.world = new World(this.scene, { lite: this.lite });
+    this.festival = festivalNow(this.params);
+    if (this.festival) document.body.classList.add('festive-' + this.festival);
+    this.world = new World(this.scene, { lite: this.lite, renderer, festival: this.festival });
     // each time of day grades the picture its own way (palette `post`)
     const postBase = { ...this.post.params };
     const HEAD = { intensity: 60, distance: 45, angle: 0.55, penumbra: 0.6, decay: 1.2 };
     this.world.onPreset = (p) => {
-      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm']) this.post.params[k] = p.post?.[k] ?? postBase[k];
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts']) this.post.params[k] = p.post?.[k] ?? postBase[k];
+      // the air and the sun, for the camera passes
+      const pp = this.post.params;
+      pp.sunDir.set(...p.sunDir).normalize();
+      pp.sunColor.set(p.sunColor);
+      pp.hazeColor.set(p.hazeColor || p.fogColor);
+      pp.hazeSun.set(p.hazeSun || p.sunColor);
+      pp.hazeDensity = p.hazeDensity ?? 0;
       // the player's headlight: a broad soft beam at night, off by day
       if (this.headlight) Object.assign(this.headlight, HEAD, p.headlight || {});
       // (what an underpass's gloom eases away from, see frame())
@@ -205,6 +229,8 @@ export class Game {
     };
     await fonts; // signboards are lettered in the game fonts
     await this.world.init(progress(0, 0.2));
+    await peopleModel; // (the crowds in the city)
+    await propsModel;
 
     // ---- the autos: one per livery (the showroom line-up and the
     // single-player grid). Built while the SDK is still starting up, so
@@ -255,6 +281,7 @@ export class Game {
       musicVol: saved.musicVol ?? VOL_DEFAULT,
       sfxVol: saved.sfxVol ?? VOL_DEFAULT,
       rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
+      camera: saved.camera, // the view behind the auto (CAMERA_MODES)
     };
     if (requestedCity !== city) this._saveSettings();
     this.audio.setVolume('music', this.settings.musicVol, { unmute: false });
@@ -273,10 +300,21 @@ export class Game {
     this.skids = new SkidMarks(this.scene);
     this.beam = new HeadlightPool(this.scene, this.world.mats.lightPool);
     this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
+    // lamp posts, signs, bins… knocked flat (world/solids.js decides what breaks);
+    // a lamp's lit glass falls as plain painted glass: it has gone out
+    this.wreckage = new Wreckage(this.scene, { lite: this.lite, lampOff: this.world.mats.plain });
     this.pickups = new NitroPickups(this.scene, this.track, this.world.mats.tex.glow);
+    // chases: heat, the jeeps and bikes, roadblocks, getting caught
+    const mats = this.world.mats;
+    this.police = new Police(this, {
+      build: (kind, seed) => (kind === 'jeep' ? buildPoliceJeep : buildPoliceBike)({ glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed }),
+      cones: buildPoliceCones(),
+      report: track,
+    });
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
-    this.chase.aspect = this.camera.aspect;
+    this.chase.setMode(this.settings.camera);
+    this.chase.setScreen(window.innerWidth, window.innerHeight);
     this.input = new Input();
     this.input.onAction = (a) => this.onAction(a);
     this.input.onPadMenu = (cmd) => this._onPadMenu(cmd);
@@ -286,6 +324,8 @@ export class Game {
     this.haptics = new Haptics(this.input.pads);
     this.haptics.scale = this.settings.rumble;
     this.hud = new HUD(this.track);
+    this.hud.police = this.police; // (its units on the minimap)
+    this.policeHud = new PoliceHUD(this.hud);
     this.pointsHud = new PointsHUD();
     this.garage = new GarageUI(this.profile, {
       onUpgrade: (key) => this._onUpgraded(key),
@@ -342,6 +382,7 @@ export class Game {
       seed,
       cap: seed % 3 === 1,
       lite: this.lite,
+      garland: this.festival === 'diwali',
     };
     const model = buildAuto(lv, opts);
     this.scene.add(model.root);
@@ -354,6 +395,11 @@ export class Game {
   }
 
   _bootNotes() {
+    // a greeting, once a visit (tests that ask for no pop-ups get none of it)
+    if (this.festival === 'diwali' && !this.greeted && !this.params.get('nodaily')) {
+      this.greeted = true;
+      this.notify({ icon: 'diya', cls: 'festive', title: 'HAPPY DIWALI!', text: 'शुभ दीपावली — the whole city is lit up for you', duration: 4.5 });
+    }
     if (!this.bootRainNote) return;
     this.bootRainNote = false;
     this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`);
@@ -367,8 +413,9 @@ export class Game {
    */
   async _warmUp() {
     this.update(1 / 60); // pose the camera for the current screen
-    await this.crashes.debris.precompile(() => this.post.compileAsync(this.scene, this.camera));
+    await this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera)));
     // one frame with the (empty) crash debris drawn builds its shadow shaders too
+    for (const c of this.world.crowds) c.warm(); // (and the crowds' too)
     this.crashes.debris.precompile(() => this.post.render(this.scene, this.camera, 1 / 60));
     await new Promise((r) => requestAnimationFrame(() => r()));
   }
@@ -430,6 +477,8 @@ export class Game {
         s.rumble = scale;
         this._saveSettings();
       },
+      camera: this.chase,
+      onCamera: (mode) => this._setCamera(mode),
     });
     $('settingsBtn').addEventListener('click', (e) => {
       this.audio.init();
@@ -478,10 +527,18 @@ export class Game {
       this.mp?.retire();
       this.enterLobby();
     });
-    // after the finish line a tap (or Enter) jumps straight to the leaderboard
+    // after the finish line (or the arrest) a tap (or Enter) jumps straight to the leaderboard
     window.addEventListener('pointerdown', (e) => {
-      if (this.state === 'finished' && !e.target.closest('button')) this._showResults();
+      if ((this.state === 'finished' || (this.state === 'busted' && this.bustT > 1)) && !e.target.closest('button')) this._showResults();
     });
+  }
+
+  /** A camera view picked (Settings, or C / Y in a race): kept for next time. */
+  _setCamera(mode) {
+    this.chase.setMode(mode);
+    this.settings.camera = this.chase.mode;
+    this._saveSettings();
+    this.settingsUI?.refresh();
   }
 
   _saveSettings() {
@@ -556,7 +613,10 @@ export class Game {
     this.hud.setTrack(this.track);
     this._saveSettings();
     loadText.textContent = 'Warming up the engine…';
-    await this.crashes.debris.precompile(() => this.post.compileAsync(this.scene, this.camera));
+    await this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera)));
+    // (a new city's crowds: their buffers up to the GPU before anyone is seen)
+    for (const c of this.world.crowds) c.warm();
+    this.post.render(this.scene, this.camera, 1 / 60);
     el.classList.add('hidden');
   }
 
@@ -708,6 +768,7 @@ export class Game {
       'Tip: lift over the New Delhi station flyover crest',
       'Tip: Kartavya Path is the longest straight in Delhi — save your nitro',
       'Four races, four tracks: win the Delhi Cup for a big bonus',
+      'Tip: run a red light and the police come after you — lose them for a bonus, or get caught and fined',
       'Tip: press H to honk — every auto driver does',
       'Tip: hold DRIFT (Shift) round the India Gate hexagon — long drifts pay points',
       'Tip: a yellow SHORTCUT board by the Red Fort marks a lane across the lawns',
@@ -719,12 +780,19 @@ export class Game {
       'Tip: burn nitro on the long NH-48 straights',
       'Tip: press H to honk — every auto driver does',
       'Three races, three tracks: win the Gurugram Cup for a big bonus',
+      'Tip: run a red light and the police come after you — lose them for a bonus, or get caught and fined',
       'Tip: brake before the NH-48 U-turn flyovers, they are tight',
       'Tip: hold DRIFT (Shift) and steer to slide round corners — long drifts pay points',
       'Tip: in Mahipalpur, the SHORTCUT through the village galis is tight but short',
       'Tip: take the Sikanderpur Underpass flat out for some air',
     ];
     const tip = tips[Math.floor(Math.random() * tips.length)];
+    // (the first thing this line says during a festival: a phone on its side has no logo to carry it)
+    if (this.festival === 'diwali' && !this.tipGreeted) {
+      this.tipGreeted = true;
+      $('bestLap').textContent = 'शुभ दीपावली! Happy Diwali from Auto Rush';
+      return;
+    }
     $('bestLap').textContent = bests.length ? 'BEST LAPS  ' + bests.map(([n, b]) => `${n} ${fmtTime(b)}`).join('  •  ') : tip;
   }
 
@@ -847,6 +915,9 @@ export class Game {
     this.audio.silenceEngines();
     this._soundHint();
     this.crashes.reset();
+    this.police.reset();
+    this.policeHud.set(null);
+    this.hud.signalCue(null);
     this.particles.clear();
     this.skids.clear();
     this.beam.mesh.visible = false;
@@ -959,6 +1030,7 @@ export class Game {
   /** Line `order` up on the grid (front to back) and start the countdown. */
   _startGrid(order, laps, difficulty) {
     ['menu', 'lobby', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
+    for (const v of this._allAutos()) v.model.lens.value = v === this.player ? 0 : 1; // (ours never dissolves)
     order.forEach((v, k) => {
       v.reset();
       const row = Math.floor(k / 2);
@@ -976,6 +1048,10 @@ export class Game {
 
     this.pickups.reset();
     this.crashes.reset();
+    this.police.reset(); // (after this.vehicles is set: the police steer round them)
+    this.policeHud.set(null);
+    this.world.solids?.reset(); // every lamp post back up
+    this.wreckage.clear();
     this.particles.clear();
     this.skids.clear();
     this.laps = laps;
@@ -1121,6 +1197,7 @@ export class Game {
       }
     } else if (a === 'camera') {
       const name = this.chase.cycle();
+      this._setCamera(this.chase.mode);
       this.hud.toast(name.toUpperCase() + ' CAM');
     } else if (a === 'reset' && this.state === 'race') {
       this.player.rescue();
@@ -1128,7 +1205,7 @@ export class Game {
     } else if (a === 'enter' && this.state === 'results') {
       if (this.net) this.enterLobby();
       else this.startRace();
-    } else if (a === 'enter' && this.state === 'finished') {
+    } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1))) {
       this._showResults();
     }
   }
@@ -1196,7 +1273,9 @@ export class Game {
     this.canvas.style.height = h + 'px';
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    if (this.chase) this.chase.aspect = w / h;
+    this.chase?.setScreen(w, h);
+    // (the auto is bigger on a phone: the ring hugs it rather than take up the screen)
+    this.speedRing?.mesh.scale.setScalar(Math.min(w, h) < 500 ? 0.78 : 1);
     this.post.setSize(w, h, this.pixelRatio);
     this.particles?.setViewport(h * this.pixelRatio, this.camera.fov);
     this.hud?.resized();
@@ -1223,7 +1302,64 @@ export class Game {
     this._autoDetail();
     this.post.params.wet = WORLD_FX.uWet.value;
     this.post.params.lightning = this.world.lightning;
+    this._cameraWork();
     this.post.render(this.scene, this.camera, dt);
+    if (import.meta.env.DEV && this.params.get('stats')) this._showStats(raw);
+  }
+
+  /** Dev server, ?stats=1: what a real phone is doing, for a screenshot (emulators can't tell). */
+  _showStats(raw) {
+    const s = (this.statsBox ||= { el: Object.assign(document.createElement('pre'), { style: 'position:fixed;left:4px;top:30%;z-index:99;margin:0;padding:4px 6px;font:11px monospace;color:#fff;background:#000a;pointer-events:none' }), sum: 0, n: 0 });
+    if (!s.el.isConnected) document.body.append(s.el);
+    // (the post passes are renders of their own: count the whole frame)
+    const info = this.renderer.info;
+    info.autoReset = false;
+    s.calls = info.render.calls;
+    s.tris = info.render.triangles;
+    info.reset();
+    s.sum += raw;
+    s.n++;
+    if (s.sum < 0.5) return;
+    const gl = this.renderer.getContext();
+    const gpu = gl.getExtension('WEBGL_debug_renderer_info');
+    s.el.textContent = [
+      gpu ? gl.getParameter(gpu.UNMASKED_RENDERER_WEBGL) : 'gpu ?',
+      `${Math.round(s.n / s.sum)} fps  ${((s.sum / s.n) * 1000).toFixed(1)} ms`,
+      `render ${this.pixelRatio}x of ${window.devicePixelRatio}x  ${this.renderer.domElement.width}x${this.renderer.domElement.height}`,
+      `${this.lite ? 'lite' : 'full'} tier ${this.post.tier}  ${s.calls} calls  ${Math.round(s.tris / 1000)}k tris`,
+    ].join('\n');
+    s.sum = s.n = 0;
+  }
+
+  /** What the camera passes need to know: what rides along with it, where it's focused. */
+  _cameraWork() {
+    const post = this.post;
+    if (post.tier < TIER.MID || !this.fleet) return;
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const c = cam.position;
+    const riders = (this._riders ||= []);
+    riders.length = 0;
+    const racing = this.state === 'race' || this.state === 'countdown' || this.state === 'results';
+    const push = (v) => {
+      if (!v || v.absent || !v.model?.root?.visible) return;
+      const p = v.renderPos || v.pos;
+      riders.push({ x: p.x, y: p.y + 0.9, z: p.z, r: 2.3, d: (p.x - c.x) ** 2 + (p.z - c.z) ** 2 });
+    };
+    if (racing) {
+      for (const v of this.vehicles) push(v);
+      for (const u of this.police?.units || []) push(u);
+      riders.sort((a, b) => a.d - b.d);
+    }
+    post.setCameraRiders(riders, cam);
+    // the showroom's camera is close: past the auto it softens like a photo. In a race the city stays
+    // sharp to the far towers, with only a touch of softness very far off: a blur no wider than
+    // a tower's windows turns their grid into soft blocks, and it's the night view that shows it
+    const p = post.params;
+    const show = this.state === 'menu' || this.state === 'lobby' || this.state === 'garage';
+    p.focusFar = show ? 20 : 150;
+    p.focusRange = show ? 220 : 650;
+    p.dofScale = show ? 1 : 0.27;
   }
 
   /** Distant autos drop outlines, shadows and passengers (setAutoDetail). */
@@ -1250,10 +1386,23 @@ export class Game {
     const trial = this.qTrial;
     this.qTrial = null;
     if (trial && ft > trial.ft * 0.9) {
-      this.pixelRatio = trial.from;
-      this.qDone = true;
-      this.resize();
-    } else if (ft > 0.022 && this.pixelRatio > 1) {
+      // no faster for it: put it back, for good (a phone on battery saver is slow at any setting)
+      if (trial.tier === undefined) {
+        this.pixelRatio = trial.from;
+        this.qDone = true;
+        this.resize();
+      } else {
+        this.post.setTier(trial.tier);
+        this.qTierDone = true;
+      }
+      return;
+    }
+    if (ft <= 0.022) return;
+    // the camera's extras go first, then resolution
+    if (this.post.tier > TIER.BASE && !this.qTierDone) {
+      this.qTrial = { tier: this.post.tier, ft };
+      this.post.setTier(this.post.tier - 1);
+    } else if (this.pixelRatio > 1) {
       this.qTrial = { from: this.pixelRatio, ft };
       this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);
       this.resize();
@@ -1264,6 +1413,7 @@ export class Game {
     this.time += dt;
     if (this.params.get('view')) {
       if (this.camera.view?.enabled) this.camera.clearViewOffset();
+      this.pickups.focusS = null;
       const focus = this.debugCamera(this.time);
       this.pickups.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
@@ -1315,6 +1465,7 @@ export class Game {
       if (input.throttle && !race.perfectWindow) race.jumpedStart = true;
       if (race.countdown <= 0.9) {
         this.state = 'race';
+        this.world.signals?.restart(); // (the first few the pack reaches are green)
         this.hud.countdown('चलो!', true);
         this.audio.beep(true);
         this.haptics.pulse(0.45, 0.6, 200);
@@ -1342,10 +1493,12 @@ export class Game {
     // ---- controls
     if (!this.autopilot && !this.crashes.pilot) {
       const wasNitro = p.nitroActive;
-      // online the race goes on behind the menu: coast (and nobody drives a flipped auto)
-      const live = !this.netMenu && !p.crash;
+      // online the race goes on behind the menu: coast (and nobody drives a flipped
+      // auto, or one the police have stopped)
+      const busted = this.state === 'busted';
+      const live = !this.netMenu && !p.crash && !busted;
       p.controls.throttle = live ? input.throttle : 0;
-      p.controls.brake = live ? input.brake : 0;
+      p.controls.brake = live ? input.brake : busted && p.speed > 0.5 ? 1 : 0;
       p.controls.steer = live ? input.steer : 0;
       p.controls.nitro = live && input.nitro;
       p.controls.drift = live && input.drift;
@@ -1355,8 +1508,9 @@ export class Game {
       }
     } else p.controls.drift = false; // (the autopilot doesn't drift)
     const onHorn = (v) => this._rivalHorn(v);
-    for (const ai of this.ai.values()) ai.update(dt, this.vehicles, p, onHorn);
-    if (this.autopilot) this.autopilot.update(dt, this.vehicles, null);
+    const traffic = this.police.traffic; // (the autos, and any police: everyone steers round them)
+    for (const ai of this.ai.values()) ai.update(dt, traffic, p, onHorn, this.pickups);
+    if (this.autopilot) this.autopilot.update(dt, traffic, null);
     this.crashes.drive(dt);
     if (this.net) {
       const now = this.mp.serverNow();
@@ -1371,7 +1525,8 @@ export class Game {
       // a flipped auto tumbles in every browser (see CrashBody), even a friend's
       for (const v of this.vehicles) if (v.crash) v.crash.step(STEP);
       else if (!v.remote) v.step(STEP);
-      collideVehicles(this.vehicles, (a, b, imp, at) => hits.push({ a, b, imp, at: at.clone() }));
+      this.police.physics(STEP);
+      collideVehicles(traffic, (a, b, imp, at) => hits.push({ a, b, imp, at: at.clone() }));
       this.acc -= STEP;
       steps++;
     }
@@ -1379,7 +1534,11 @@ export class Game {
     // draw every auto part-way between its last two physics steps
     const alpha = this.acc / STEP;
     for (const v of this.vehicles) v.interpolate(alpha);
+    for (const u of this.police.units) u.interpolate(alpha);
     this.crashes.checkHits(hits);
+    this.police.checkHits(hits);
+    for (const v of this.vehicles) if (v.slam) this.crashes.slam(v); // (nose first into a pier or a tree)
+    this._smashes();
 
     // ---- laps & finishing
     const L = this.track.length;
@@ -1437,7 +1596,9 @@ export class Game {
       this.particles.sparks(h.at, Math.min(14, Math.round(h.imp)));
       if (h.a === p || h.b === p) {
         if (h.imp > 5) this.rewards.scratch();
-        this.audio.hit(h.imp);
+        const other = h.a === p ? h.b : h.a;
+        if (!other.police) this.police.ram(other, h.imp); // (the police see a shunt into a rival)
+        this.audio.hit(h.imp); // (tin on tin)
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
         // a nudge is a tap, a side-swipe a thump (imp: closing speed, m/s)
         if (feel) this.haptics.pulse(Math.min(1, h.imp / 12), Math.min(1, 0.2 + h.imp / 9), Math.min(320, 90 + h.imp * 16));
@@ -1445,9 +1606,32 @@ export class Game {
     }
     if (p.wallImpact > 3) {
       if (p.wallImpact > 4.5) this.rewards.scratch();
-      this.audio.hit(p.wallImpact * 0.8, true);
+      // (it sounds like what is there: a barricade across a side street, a chevron board, or just the kerb)
+      const sd = Math.sign(p.proj.d) || 1;
+      const k = p.proj.index;
+      const bang = this.world.solids?.matNear(p.pos.x - this.track.tz[k] * sd * 1.1, p.pos.z + this.track.tx[k] * sd * 1.1, 1.4);
+      this.audio.impact(bang || 'concrete', p.wallImpact * 0.8);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
       if (feel) this.haptics.pulse(Math.min(1, p.wallImpact / 10), 0.6, Math.min(340, 120 + p.wallImpact * 18));
+    }
+    // posts, trees, piers, barriers…: each sounds like what it is made of
+    for (const v of this.vehicles) {
+      const imp = v.solidImpact;
+      if (imp < 2) continue;
+      const near = v === p ? { vol: 1, pan: 0 } : this.crashes._near(v.solidAt);
+      if (near.vol > 0.05) this.audio.impact(v.solidMat, imp, near.vol, near.pan);
+      if (METALS.has(v.solidMat) || v.solidMat === 'concrete' || v.solidMat === 'stone') this.particles.sparks(v.solidAt, Math.min(16, Math.round(imp * 1.2)));
+      if (!METALS.has(v.solidMat)) this.particles.dustCloud(v.solidAt, Math.round(4 + Math.min(8, imp)), 0.4);
+      if (v !== p) continue;
+      if (imp > 4.5) this.rewards.scratch();
+      this.chase.addShake(Math.min(0.9, imp * 0.07));
+      if (feel) this.haptics.pulse(Math.min(1, imp / 10), 0.6, Math.min(340, 120 + imp * 18));
+    }
+    // over a kerb: a thump through the tyres
+    if (p.kerbHit > 0.12) {
+      this.audio.kerb(p.kerbHit);
+      this.chase.addShake(p.kerbHit * 0.12);
+      if (feel) this.haptics.pulse(0.2 * p.kerbHit, 0.45 * p.kerbHit, 70);
     }
     // landings: a thump, a squash on the springs, a puff of dust, and points for the air time
     for (const v of this.vehicles) {
@@ -1465,7 +1649,7 @@ export class Game {
       }
       if (this.state === 'race') this.rewards.air(v.airTime);
     }
-    const scrape = p.wallTimer > 0 && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
+    const scrape = (p.wallTimer > 0 || p.solidTimer > 0) && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
     const grind = Math.max(scrape, this.crashes.scrapeLevel * 0.45);
     this.audio.setScrape(grind);
     // held rumble: grinding along a wall (or our own wreck sliding), nitro burning
@@ -1492,10 +1676,25 @@ export class Game {
         this.track.frameAt(v.proj.s, fr);
         this.particles.sparks(new THREE.Vector3(v.pos.x + fr.rx * side * 0.75, v.pos.y + 0.35, v.pos.z + fr.rz * side * 0.75), 2);
       }
+      // grinding along a post or a pier
+      if (v.solidTimer > 0 && Math.abs(v.speed) > 6 && Math.random() < 0.6) {
+        const at = new THREE.Vector3(v.pos.x + v.solidSide.x * 0.75, v.pos.y + 0.35, v.pos.z + v.solidSide.y * 0.75);
+        if (METALS.has(v.solidMatNow) || v.solidMatNow === 'concrete' || v.solidMatNow === 'stone') this.particles.sparks(at, 2);
+        else this.particles.dust(at, new THREE.Vector3(v.vx, 0, v.vz));
+      }
       v.wallImpact = 0;
       v.hitImpact = 0;
+      v.solidImpact = 0;
+      v.kerbHit = 0;
+    }
+    // knocked-down props falling, sliding, being kicked about
+    this.wreckage.update(dt, this.track, this.vehicles);
+    for (const e of this.wreckage.drain()) {
+      const near = this.crashes._near(e);
+      if (near.vol > 0.05) this.audio.impact(e.mat, e.imp * 0.8, near.vol * 0.8, near.pan, true);
     }
     this.crashes.update(dt, realDt);
+    this.police.update(dt, realDt);
 
     // ---- per-vehicle visuals & particles
     const camPos = this.camera.position;
@@ -1505,7 +1704,9 @@ export class Game {
       v.syncModel(dt);
       if (v.pos.distanceToSquared(camPos) > 70 * 70) continue;
       vel.set(v.vx, 0, v.vz);
-      if (Math.random() < dt * (v === p ? (v.controls.throttle ? 12 : 4) : 3)) {
+      // (at speed a puff is left behind at once, a grey blob sliding down the road under the auto)
+      const puffs = 1 - 0.9 * THREE.MathUtils.smoothstep(Math.abs(v.speed), 8, 18);
+      if (Math.random() < dt * puffs * (v === p ? (v.controls.throttle ? 12 : 4) : 3)) {
         v.localToWorld(v.model.exhaustPos, tmp);
         this.particles.exhaust(tmp, vel, v.controls.throttle && Math.abs(v.speed) < 12);
       }
@@ -1543,6 +1744,15 @@ export class Game {
       this.camera.position.lerpVectors(start, chasePos, t);
       const look = p.renderPos.clone().add(new THREE.Vector3(0, 1.1, 0)).lerp(this.chase.look, t);
       this.camera.lookAt(look);
+    } else if (race.busted && (this.state === 'busted' || this.state === 'results')) {
+      // caught: up over the auto boxed in by the police, swaying gently from a spot with a clear view
+      const view = (this.bustView ||= this._bustView());
+      this.finishOrbit += realDt;
+      const a = view.a + Math.sin(this.finishOrbit * 0.35) * 0.3;
+      const rp = p.renderPos;
+      const want = tmp.set(rp.x + Math.sin(a) * view.r, rp.y + view.h, rp.z + Math.cos(a) * view.r);
+      this.camera.position.lerp(want, this.state === 'busted' && this.bustT < 1.2 ? 1 - Math.exp(-realDt * 3) : 1);
+      this.camera.lookAt(rp.x, rp.y + 0.8, rp.z);
     } else if (this.state === 'finished' || this.state === 'results') {
       this.finishOrbit += dt * 0.35;
       const a = p.renderHeading + Math.PI * 0.75 + this.finishOrbit;
@@ -1550,23 +1760,28 @@ export class Game {
       this.camera.position.set(rp.x + Math.sin(a) * 7, rp.y + 2.4, rp.z + Math.cos(a) * 7);
       this.camera.lookAt(rp.x, rp.y + 1.0, rp.z);
     } else {
+      this.chase.lookBack = this.state === 'race' && input.lookBack && !p.crash && !this.crashes.cine;
+      this.chase.setTail(this._tailgater(p), realDt);
       this.chase.update(realDt, p, speedRatio, p.nitroActive);
     }
     this.crashes.camera(realDt); // the takedown cut scene (or our own flip) takes over
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
+    this.pickups.focusS = p.proj.s;
     this.pickups.hideNear(this.camera);
-    // never let a rival's auto fill the lens when the camera passes through it
+    // nothing on the road ever vanishes just because it is coming past (or is the
+    // star of a takedown): right at the lens it dissolves (LENS_FADE), and only
+    // one the lens has ended up inside isn't drawn
+    const c = this.camera.position;
     for (const v of this.vehicles) {
       if (v === p) continue;
-      if (v.absent) {
-        v.model.root.visible = false;
-        continue;
-      }
-      const c = this.camera.position;
-      const dx = v.pos.x - c.x;
-      const dy = v.pos.y + 0.9 - c.y;
-      const dz = v.pos.z - c.z;
-      v.model.root.visible = dx * dx + dy * dy + dz * dz > 2.7 * 2.7;
+      const gap = v.gapTo(c);
+      v.model.root.visible = !v.absent && gap > 0.2;
+      setLensInk(v.model, gap < 2.6);
+    }
+    for (const u of this.police.units) {
+      const gap = u.gapTo(c);
+      u.model.root.visible = gap > 0.2;
+      setLensInk(u.model, gap < 2.6);
     }
 
     // ---- post effects
@@ -1631,11 +1846,81 @@ export class Game {
       // a moment to see the WINNER / 4TH! pop, then the leaderboard
       if (this.finishTimer > 1.5) this._showResults();
     }
+    if (this.state === 'busted' && (this.bustT += realDt) > 2.8) this._showResults();
     // online, the leaderboard fills in as friends cross the line
     if (this.net && this.state === 'results' && (this.net.tableT = (this.net.tableT || 0) + dt) > 0.5) {
       this.net.tableT = 0;
       this._renderNetResults();
     }
+  }
+
+  /**
+   * Props knocked down this frame (world/solids.js): a copy falls over
+   * (Wreckage), bits fly off it by what it was made of, a lamp goes out in
+   * a shower of sparks, and it sounds like what it was. Autos this browser
+   * doesn't drive (a friend's, a tumbling wreck) knock things down too.
+   */
+  _smashes() {
+    const solids = this.world.solids;
+    if (!solids) return;
+    for (const v of this.vehicles) if ((v.remote && !v.absent) || v.crash) solids.touch(v, v.speedAbs);
+    const p = this.player;
+    const feel = this.state === 'race' && !this.netMenu;
+    for (const ev of solids.drain()) {
+      const br = ev.br;
+      this.wreckage.spawn(br, ev.vx, ev.vz, ev.speed, this.track);
+      const at = new THREE.Vector3(br.x, br.y + 0.7, br.z);
+      const vel = new THREE.Vector3(ev.vx, 0, ev.vz);
+      const amount = this.lite ? 0.5 : 1;
+      const n = (k) => Math.max(1, Math.round(k * amount));
+      const colors = br.colors?.length ? br.colors : [new THREE.Color('#888888')];
+      const debris = this.crashes.debris;
+      if (br.mat === 'glass') {
+        debris.scatter(this.track, 'glass', at.setY(br.y + 1.2), vel, n(46), [new THREE.Color(0.85, 1.05, 1.25).multiplyScalar(1.5)], { spread: 4, up: 3.5, size: 1.4 });
+        debris.scatter(this.track, 'chunk', at, vel, n(8), colors, { spread: 2.5, up: 3 });
+      } else if (br.mat === 'wood') {
+        debris.scatter(this.track, 'chunk', at, vel, n(14), colors, { spread: 3, up: 4, size: 1.6 });
+        if (br.fruit) debris.scatter(this.track, 'chunk', at.setY(br.y + 1.1), vel, n(26), br.fruit, { spread: 3.5, up: 4.5, size: 1.5, along: 1 });
+      } else if (br.mat === 'plastic') {
+        debris.scatter(this.track, 'panel', at, vel, n(12), colors, { spread: 3, up: 4, size: 1.8 });
+        if (br.water) this.particles.spray(at, vel);
+      } else {
+        debris.scatter(this.track, 'panel', at, vel, n(br.kind === 'chevron' ? 6 : 10), colors, { spread: 2.5, up: 3, size: 1.3 });
+        this.particles.sparks(at, n(14));
+      }
+      this.particles.dustCloud(new THREE.Vector3(br.x, br.y + 0.1, br.z), n(br.mass > 0.2 ? 10 : 5), 0.5);
+      // a lamp shorting out: sparks pour from its head as it goes dark
+      if (br.lamp && solids.glows && br.glows.length) {
+        const g = solids.glows.geometry.attributes.position;
+        for (const k of br.glows) this.particles.sparks(new THREE.Vector3(g.getX(k), g.getY(k), g.getZ(k)), n(22));
+      }
+      const near = ev.v === p ? { vol: 1, pan: 0 } : this.crashes._near(at);
+      if (near.vol > 0.04) this.audio.smash(br.mat, ev.speed, near.vol, near.pan, br.lamp);
+      if (ev.v !== p) continue;
+      this.police.smash(br); // smashing up the street: heat
+      this.chase.addShake(Math.min(0.7, 0.15 + br.mass * 1.4));
+      if (feel) this.haptics.pulse(Math.min(1, 0.3 + br.mass * 1.6), Math.min(1, 0.5 + br.mass), 110 + br.mass * 300);
+    }
+  }
+
+  /**
+   * 0..1: how close the nearest vehicle is right on our bumper (a jeep
+   * counts for more than an auto: it stands taller). What the camera rises
+   * over.
+   */
+  _tailgater(p) {
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    let k = 0;
+    for (const v of this.police.traffic) {
+      if (v === p || v.absent || v.crash || Math.abs(v.pos.y - p.pos.y) > 2.5) continue;
+      const dx = p.pos.x - v.pos.x;
+      const dz = p.pos.z - v.pos.z;
+      const behind = dx * fx + dz * fz;
+      if (behind < 0 || behind > 11 || Math.abs(dx * fz - dz * fx) > 2.2) continue;
+      k = Math.max(k, THREE.MathUtils.smoothstep(11 - behind, 0, 5) * (v.kind === 'jeep' ? 1 : 0.55));
+    }
+    return k;
   }
 
   /** A rival (CPU or friend) honking: heard nearby, panned, and spelled out. */
@@ -1707,6 +1992,59 @@ export class Game {
     if (p.lapsDone < this.laps) this.hud.toast(msg);
   }
 
+  /**
+   * Caught by the police (race/Police.js): the race ends right there. The
+   * auto stops boxed in, BUSTED! pops while the camera rises over the
+   * scene, and the results put the player last with a fine (points, by
+   * the heat level; taken off the wallet on the results screen).
+   */
+  onBusted(fine, level) {
+    if (this.state !== 'race' || this.net) return;
+    this.state = 'busted';
+    this.bustT = 0;
+    this.finishOrbit = 0;
+    this.autopilot = null;
+    this.race.busted = { fine, level, taken: 0 };
+    this.bustView = null; // (picked on the first frame: see _bustView)
+    this.hud.root.classList.add('over'); // (no speed or pedals over the arrest)
+    this.policeHud.busted();
+    this.policeHud.set(null);
+    this.hud.signalCue(null);
+    this.audio.busted();
+    this.audio.stopMusic();
+    this.haptics.pulse(1, 0.8, 500);
+    this.chase.addShake(0.5);
+    const pp = this.post.params;
+    pp.flashColor.setRGB(0.75, 0.8, 1);
+    pp.flash = 0.35;
+  }
+
+  /**
+   * Where the camera watches an arrest from: up and back off one side of
+   * the auto, inside the street (not in a building), with no pier, tree or
+   * pole between it and the auto. { a: bearing from the auto, r, h }.
+   */
+  _bustView() {
+    const p = this.player;
+    const tr = this.track;
+    const solids = this.world.solids;
+    const r = 10;
+    const h = 5.2;
+    const pj = { index: 0, s: 0, d: 0, y: 0 };
+    const ok = (a) => {
+      const x = p.pos.x + Math.sin(a) * r;
+      const z = p.pos.z + Math.cos(a) * r;
+      tr.project(x, z, p.proj.index, pj);
+      const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.halfWidth;
+      return Math.abs(pj.d) < wall - 0.3 && (!solids || solids.clearLine(x, p.pos.y + h, z, p.pos.x, p.pos.y + 1, p.pos.z));
+    };
+    for (const off of [0.85, -0.85, 0.5, -0.5, 1.2, -1.2, 0.2, -0.2, 2.5, -2.5, 2.1, -2.1]) {
+      const a = p.heading + Math.PI + off;
+      if (ok(a) && ok(a + 0.3) && ok(a - 0.3)) return { a, r, h };
+    }
+    return { a: p.heading + Math.PI, r: 4, h: 14 }; // (hemmed in: from high above)
+  }
+
   _saveBests() {
     const key = this._bestKey('race');
     const prev = store(key);
@@ -1730,15 +2068,23 @@ export class Game {
       return { v, t };
     });
     rows.sort((a, b) => a.t - b.t);
+    // caught by the police: last, wherever the auto was
+    const busted = race.busted;
+    if (busted) {
+      rows.push(...rows.splice(rows.findIndex((r) => r.v === this.player), 1));
+      busted.taken = this.profile.fine(busted.fine);
+    }
     const pos = rows.findIndex((r) => r.v === this.player) + 1;
     if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
-    $('resultTitle').textContent = pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
+    $('resultTitle').textContent = busted ? 'BUSTED!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     const local = cityOf(TRACKS[this.trackIdx].city).local;
-    $('resultSub').textContent = pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
+    const caught = busted && (busted.taken ? `Caught by the police — fined ${fmtPts(busted.taken)} points` : 'Caught by the police — nothing left to fine');
+    $('resultSub').textContent = busted ? caught : pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
+    $('results').classList.toggle('busted', !!busted);
     $('results').classList.remove('hidden');
     showAd($('resultsAd'), SLOTS.results);
     // Google Ads: finishing a race is the thing worth paying for a click over.
-    conversion('raceFinished', { position: pos, laps: this.laps });
+    if (!busted) conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
       this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : 'Your friends were quicker — rematch!';
@@ -1746,22 +2092,25 @@ export class Game {
       this._showRewards(pos);
       return;
     }
-    // the cup: this race's points, and after the last race the final standings
+    // the cup: this race's points, and after the last race the final standings.
+    // Caught by the police, the race doesn't count: no next race until this one is finished
     const cup = this._cup();
     const cupName = `${cityOf(cup.city).name} Cup`;
     const nameOf = (v) => (v === this.player ? 'You' : v.name);
-    cup.record(rows.map((r) => nameOf(r.v)), this.laps);
-    const final = cup.over;
+    if (!busted) cup.record(rows.map((r) => nameOf(r.v)), this.laps);
+    const final = !busted && cup.over;
     const cupPos = cup.position('You');
     if (final) {
       this.profile.recordCup(cupPos);
       if (cupPos === 1 && pos !== 1) CG.happytime();
       $('resultTitle').textContent = cupPos === 1 ? 'CUP WINNER!' : `CUP: ${cupPos}${ordinal(cupPos).toUpperCase()}`;
       $('resultSub').textContent = cupPos === 1 ? `The ${cupName} is yours — asli Auto Raja!` : cupPos <= 3 ? `${cupName} podium — shabaash!` : `${cupName} over — ${pos}${ordinal(pos)} in the last race`;
+    } else if (busted) {
+      $('resultSub').textContent = `${caught} · finish this race to move on`;
     } else {
       $('resultSub').textContent = `${cupName}, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
     }
-    $('againBtn').textContent = final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
+    $('againBtn').textContent = busted ? `RETRY RACE ${cup.race + 1}/${cup.length}` : final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
     // race order, or after the last race the cup's
     const order = cup.standings().map((st) => st.name);
     const list = final ? [...rows].sort((a, b) => order.indexOf(nameOf(a.v)) - order.indexOf(nameOf(b.v))) : rows;
@@ -1775,8 +2124,8 @@ export class Game {
           // phones list only the podium and you ("extra" rows are hidden there)
           ({ v, t }, i) =>
             (i === me - 1 && me > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td><td></td></tr>' : '') +
-            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${fmtTime(t)}</td>` +
-            `<td class="cup">${cup.points.get(nameOf(v))}<small>+${cup.gained.get(nameOf(v))}</small></td></tr>`
+            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${busted && v === this.player ? '<b class="busted-tag">BUSTED</b>' : fmtTime(t)}</td>` +
+            `<td class="cup">${cup.points.get(nameOf(v)) || 0}${busted ? '' : `<small>+${cup.gained.get(nameOf(v))}</small>`}</td></tr>`
         )
         .join('');
     this._showRewards(pos, final ? { position: cupPos, points: cup.bonus(cupPos) } : null);
@@ -1790,10 +2139,12 @@ export class Game {
   _showRewards(pos, cup = null) {
     const pr = this.profile;
     const before = pr.points;
+    // caught by the police: no race points, no challenge progress (it isn't a finish), the fine
+    const busted = this.race?.busted;
     const streak = pr.recordRace(pos);
     const chalBefore = this.challenges.rows();
-    const chal = this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
-    const sum = this.rewards.finish(pos, streak, { challenges: chal, cup });
+    const chal = busted ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
+    const sum = busted ? this.rewards.busted(busted.taken, cup) : this.rewards.finish(pos, streak, { challenges: chal, cup });
     pr.add(sum.total);
     const list = $('rwList');
     list.innerHTML = '';
@@ -1801,6 +2152,8 @@ export class Game {
       const li = document.createElement('li');
       li.style.setProperty('--i', i);
       if (l.kind === 'streak' || l.kind === 'challenge' || l.kind === 'cup') li.className = 'streak';
+      const minus = l.points < 0 || l.kind === 'fine'; // (a fine of 0: nothing was left to take)
+      if (minus) li.className = l.lost ? 'lost' : 'fine';
       const name = document.createElement('span');
       name.textContent = l.label;
       if (l.count > 1 && l.kind !== 'streak') {
@@ -1809,12 +2162,12 @@ export class Game {
         name.appendChild(small);
       }
       const val = document.createElement('b');
-      val.textContent = '+' + fmtPts(l.points);
+      val.textContent = minus ? '−' + fmtPts(Math.abs(l.points)) : '+' + fmtPts(l.points);
       li.append(name, val);
       list.appendChild(li);
     });
     const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[sum.difficulty] || '';
-    $('rwMult').textContent = this.net ? 'Online race' : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
+    $('rwMult').textContent = this.net ? 'Online race' : busted ? `${diff} police` : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
     const n = streak.streak % STREAK_WINS || (streak.streak ? STREAK_WINS : 0);
     $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
@@ -1836,11 +2189,13 @@ export class Game {
     dbl.disabled = false;
     $('rwDoubleText').textContent = '×2';
     this.lastRace = { total: sum.total, doubled: false, token };
+    // (after an arrest: what it cost, the fine net of any cup bonus)
+    const shown = busted ? sum.total - sum.fine : sum.total;
     const step = (now) => {
       if (this.rewardAnim !== token || this.state !== 'results') return;
       const t = Math.min(1, Math.max(0, (now - startAt) / dur));
       const e = 1 - (1 - t) ** 3;
-      total.textContent = fmtPts(sum.total * e);
+      total.textContent = (shown < 0 ? '−' : '') + fmtPts(Math.abs(shown) * e);
       goal.update(before + sum.total * e);
       if (t > 0 && t < 1 && now - lastTick > 70) {
         lastTick = now;
@@ -1849,7 +2204,7 @@ export class Game {
       if (t < 1) requestAnimationFrame(step);
       else {
         if (sum.total > 0) this.audio.coins(5);
-        if (sum.total > 0 && !this.net && CG.canOfferRewarded) dbl.classList.remove('hidden');
+        if (sum.total > 0 && !this.net && !busted && CG.canOfferRewarded) dbl.classList.remove('hidden');
         setTimeout(() => this.rewardAnim === token && this.state === 'results' && this._offerUpgrade(), 900);
       }
     };
@@ -2091,6 +2446,9 @@ export class Game {
     this.audio.silenceEngines();
     this.audio.startMusic('menu');
     this.crashes.reset();
+    this.police.reset();
+    this.policeHud.set(null);
+    this.hud.signalCue(null);
     this.particles.clear();
     this.skids.clear();
     this.beam.mesh.visible = false;
@@ -2398,10 +2756,20 @@ export class Game {
 
   _onNetStatus(st) {
     if (this.lobby.visible) this.lobby.render();
-    if (this.net && (this.state === 'race' || this.state === 'countdown')) {
-      if (st === 'reconnecting') this.hud.toast('RECONNECTING…');
-      else if (st === 'online') this.hud.toast('BACK ONLINE');
-    }
+    if (!this.net) return;
+    const racing = this.state === 'race' || this.state === 'countdown';
+    if (st === 'reconnecting' && racing) this.hud.toast('RECONNECTING…');
+    if (st !== 'online') return;
+    if (racing && !this.mp.player(this.mp.me)?.inRace) {
+      // back from another app (or a long drop) and the race went on without
+      // this player: there is nobody left to race, so back to the room
+      this.enterLobby();
+      this.clearNotes();
+      this.notify({ icon: 'friends', title: 'RACE OVER', text: 'The race ended while you were away', duration: 4 });
+    } else if (racing) this.hud.toast('BACK ONLINE');
+    // crossed the line with the connection down: the server still has to hear
+    // of it, or the room waits and lists a DNF (it ignores one it already has)
+    else if (this.player.finished) this.mp.finish(this.net.id, this.player.finishTime, this.player.bestLap);
   }
 
   /** Kicked, or the connection could not be won back. */
@@ -2520,16 +2888,20 @@ export class Game {
     const net = this.net;
     const p = this.player;
     const now = this.mp.serverNow();
+    if (net.sentFrozen && !p.frozen) net.nextSend = 0; // (the lights went green: the others see us go at once)
     if (now < net.nextSend) return;
     net.nextSend = Math.max((net.nextSend || now) + (p.frozen ? POSE_EVERY_IDLE : POSE_EVERY) * 1000, now);
-    const dts = net.sentAt ? (now - net.sentAt) / 1000 : 0;
+    net.sentFrozen = p.frozen;
+    // (the pose is the last physics step's, a little before this frame)
+    const at = now - this.acc * 1000;
+    const dts = net.sentAt ? (at - net.sentAt) / 1000 : 0;
     const yawRate = dts > 0.001 && dts < 1 ? wrapAngle(p.heading - net.sentHeading) / dts : 0;
-    net.sentAt = now;
+    net.sentAt = at;
     net.sentHeading = p.heading;
     const r = (x, k = 100) => Math.round(x * k) / k;
     const flags = (p.controls.throttle > 0 ? FLAG.throttle : 0) | (p.controls.brake > 0 ? FLAG.brake : 0) | (p.nitroActive ? FLAG.nitro : 0) | (p.driftAmt > 0.5 ? FLAG.drift : 0) | (p.air ? FLAG.air : 0);
     this.mp.sendState([
-      Math.round(now),
+      Math.round(at),
       r(p.pos.x),
       r(p.pos.y),
       r(p.pos.z),
@@ -2548,9 +2920,13 @@ export class Game {
 
   _onNetFinish(m) {
     const v = this.net?.byPid.get(m.p);
-    if (!v || v === this.player) return;
+    if (!v) return;
+    v.finishTime = m.time; // (the server's copy: every screen lists the same time)
+    if (v === this.player) {
+      if (this.state === 'results') this._renderNetResults();
+      return;
+    }
     v.finished = true;
-    v.finishTime = m.time;
     if (m.best) v.bestLap = m.best;
     v.lapsDone = this.laps;
     if (this.state === 'race' || this.state === 'countdown' || this.state === 'finished') {
@@ -2638,6 +3014,12 @@ export class Game {
   /** Debug hook: let the AI drive the player's auto (used for play-testing). */
   debugAutopilot(difficulty = 'hard') {
     if (this.player) this.autopilot = new AIDriver(this.player, this.track, this.racing, Math.random, difficulty);
+  }
+
+  /** Debug hook: what the ground is at lateral offset d from track sample i ('road', 'kerb'…). */
+  debugGround(i, d) {
+    surfaceAt(this.track, i, d);
+    return SURF.kind;
   }
 
   /** Debug hook: override URL params at runtime, e.g. __game.setView({ s: 300 }) */

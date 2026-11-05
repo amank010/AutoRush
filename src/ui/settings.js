@@ -11,14 +11,18 @@ const TABS = ['keys', 'pad', 'touch'];
 export class SettingsUI {
   /**
    * audio: the AudioEngine. pads: Input's Gamepads. haptics: the rumble.
-   * onVolume(kind, step) / onRumble(scale): a setting changed (to be saved).
+   * camera: the ChaseCamera (its mode is the view chosen).
+   * onVolume(kind, step) / onRumble(scale) / onCamera(mode): a setting
+   * changed (to be saved).
    */
-  constructor({ audio, pads, haptics, onVolume, onRumble }) {
+  constructor({ audio, pads, haptics, camera, onVolume, onRumble, onCamera }) {
     this.audio = audio;
     this.pads = pads;
     this.haptics = haptics;
+    this.camera = camera;
     this.onVolume = onVolume;
     this.onRumble = onRumble;
+    this.onCamera = onCamera;
     this.root = $('settings');
     this.returnFocus = null;
 
@@ -47,6 +51,13 @@ export class SettingsUI {
       if (!this.haptics.scale) this.haptics.stop();
       this.haptics.pulse(0.6, 0.8, 260); // feel the new strength (nothing at Off)
       this.onRumble?.(this.haptics.scale);
+      this.refresh();
+    });
+    $('camSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      this.onCamera?.(+b.dataset.v);
       this.refresh();
     });
     $('setDone').addEventListener('click', () => this.close());
@@ -127,6 +138,11 @@ export class SettingsUI {
   refresh() {
     $('rumbleSeg').querySelectorAll('button').forEach((b) => {
       const on = +b.dataset.v === this.haptics.scale;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    $('camSeg').querySelectorAll('button').forEach((b) => {
+      const on = +b.dataset.v === this.camera?.mode;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     });

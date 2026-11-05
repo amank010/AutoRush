@@ -12,7 +12,7 @@ const vert = /* glsl */ `
     float z = max(0.1, -mv.z);
     gl_PointSize = size * scale / z;
     // (a smoke sprite drifting into the lens fades rather than fill the screen)
-    vColor.a *= mix(1.0, smoothstep(1.0, 4.0, z - size * 0.5), nearFade);
+    vColor.a *= mix(1.0, smoothstep(1.5, 6.0, z - size * 0.5), nearFade);
     gl_Position = projectionMatrix * mv;
   }
 `;

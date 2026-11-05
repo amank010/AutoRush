@@ -1,0 +1,368 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Track } from '../track/Track.js';
+import { TRACKS } from '../track/layouts/index.js';
+import { buildCorridor, clearMedianEnds, markOpenings, surfaceAt, SURF } from '../world/corridor.js';
+import { Lanes, LanePlan } from './lanes.js';
+import { AIDriver, RacingData } from './AIDriver.js';
+import { farSpots, spotsFor } from '../race/nitroSpots.js';
+
+/** A track with one long stretch of two-way road, flags set by hand as in Corridor.test.js. */
+function twoWayTrack(from = 300, to = 900) {
+  const tr = new Track(TRACKS.find((l) => l.id === 'nh48'));
+  tr.exD.fill(0);
+  tr.elevated = new Uint8Array(tr.N);
+  tr.sunk = new Uint8Array(tr.N);
+  tr.divided = new Uint8Array(tr.N);
+  tr.mouth = new Uint8Array(tr.N);
+  for (let i = from; i < to; i++) tr.divided[i] = 1;
+  markOpenings(tr);
+  clearMedianEnds(tr);
+  buildCorridor(tr);
+  return tr;
+}
+const driver = (d, i = 400, speed = 22) => ({ speed, proj: { index: i, s: i, d } });
+/** Drive v along the road, a metre at a time, until the plan sets off across (or gives up at `to`). */
+function driveUntilCross(plan, v, to, look = 15) {
+  const ds = plan.lanes.track.ds;
+  while (v.proj.s < to && !plan.cross) {
+    v.proj.s += ds;
+    v.proj.index = Math.round(v.proj.s / ds);
+    plan.update(ds / 25, v, v.proj.s, look); // (at 25 m/s)
+  }
+  return plan.cross;
+}
+
+test('lanes: as many as the road is wide, and the far carriageway along a two-way stretch', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  assert.ok(L.count >= 3 && L.count <= 6, `${L.count} lanes on a ${tr.halfWidth * 2} m road`);
+  // the lanes sit inside the road, in order
+  for (let k = 0; k < L.count; k++) assert.ok(Math.abs(L.offset(k)) < tr.halfWidth);
+  assert.ok(L.offset(0) < L.offset(L.count - 1));
+  assert.equal(L.farC[100], 0, 'no other carriageway before the stretch');
+  assert.ok(L.farC[500] > tr.halfWidth, 'beyond the median in the stretch');
+  assert.equal(L.runOf[100], -1);
+  assert.ok(L.runOf[500] >= 0);
+  assert.ok(L.left(500) > 0 && L.left(500) <= (900 - 300) * tr.ds);
+  assert.equal(L.isFar(500, 2), false);
+  assert.equal(L.isFar(500, L.farC[500]), true);
+});
+
+test('a driver going over to the far side waits for an opening in the median, and comes out in a far lane', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const plan = new LanePlan(L, () => 0.5);
+  plan.wantFar = true;
+  const between = Math.round(tr.openings[0].s / tr.ds) + 40;
+  const v = driver(1, between);
+  plan.update(1, v, v.proj.s, 15);
+  assert.equal(plan.cross, null, 'nothing but hedge here');
+  const c = driveUntilCross(plan, v, 800);
+  assert.ok(c, 'it set off');
+  assert.ok(c.far);
+  const i = tr.indexAt(c.s0 + c.len);
+  assert.ok(c.d1 > L.farC[i] - L.farHW[i], 'to a lane on the far carriageway');
+  assert.ok(c.len >= 30, 'not a jink');
+  // every step of the way over the median is inside an opening
+  for (let a = 0; a <= c.len; a += 1) {
+    const u = a / c.len;
+    const dk = c.d0 + (c.d1 - c.d0) * (u * u * (3 - 2 * u));
+    if (dk > tr.halfWidth && dk < tr.halfWidth + 3.7) assert.ok(tr.medianCut[tr.indexAt(c.s0 + a)], `over the hedge at ${a} m`);
+  }
+  // on its way it steers by the plan, between where it is and where it is going
+  v.proj.s += c.len * 0.4;
+  v.proj.index = Math.round(v.proj.s);
+  plan.update(0.1, v, v.proj.s, 8);
+  assert.ok(plan.d > 1 && plan.d < c.d1);
+});
+
+test('nobody starts across with something solid on the line, and tries again once it is clear', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  let free = false;
+  L.scanned = true; // (only the way across is in question here, not the far side itself)
+  tr.solids = { clearAt: () => free };
+  const plan = new LanePlan(L, () => 0.5);
+  plan.wantFar = true;
+  const v = driver(1, 330);
+  assert.equal(driveUntilCross(plan, v, 800), null);
+  assert.ok(Math.abs(plan.d) < tr.halfWidth, 'and meanwhile keeps to its lane');
+  free = true;
+  plan.check = 0;
+  const w = driver(1, 330);
+  assert.ok(driveUntilCross(plan, w, 800));
+});
+
+test('no going over with the far side about to end: the barriers would only send it back', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const plan = new LanePlan(L, () => 0.5);
+  plan.wantFar = true;
+  const v = driver(1, 880);
+  plan.update(1, v, v.proj.s, 15);
+  assert.equal(plan.cross, null);
+});
+
+test('a driver holds a lane nobody else is in', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const plan = new LanePlan(L, () => 0.5);
+  const v = driver(L.offset(1));
+  plan.update(1, v, v.proj.s, 15);
+  // someone right ahead in every lane but the last
+  const others = [v];
+  for (let k = 0; k < L.count - 1; k++) others.push({ proj: { s: v.proj.s + 10, d: L.offset(k) } });
+  plan.pickLane(v, v.proj.s, others);
+  assert.equal(plan.lane, L.count - 1);
+});
+
+test('medians have openings: asphalt right across, kept clear, regular, none behind the barriers at the ends', () => {
+  const tr = twoWayTrack();
+  assert.ok(tr.openings.length >= 2, `${tr.openings.length} openings`);
+  for (const { s, n } of tr.openings) {
+    const i = Math.round(s / tr.ds) + 2;
+    assert.ok(n * tr.ds >= 25 && n * tr.ds <= 40, 'wide enough to use, not a missing median');
+    assert.ok(i > 300 + 50 && i + n < 900 - 100, `at ${i}, clear of the road's ends`);
+    // on it: flat road, kerbs gone, right across
+    for (const d of [tr.halfWidth + 0.2, tr.halfWidth + 2, tr.halfWidth + 3.6]) {
+      assert.equal(surfaceAt(tr, i, d), 0, `flat at d ${d}`);
+      assert.equal(SURF.kind, 'road');
+    }
+    assert.ok(tr.medianClear[i] && tr.medianClear[i - 4] && tr.medianClear[i + n + 4], 'and nothing planted at it');
+  }
+  // off it: the median as it was
+  const off = Math.round(tr.openings[0].s / tr.ds) - 20;
+  assert.ok(surfaceAt(tr, off, tr.halfWidth + 2) > 0.2);
+  assert.equal(SURF.kind, 'grass');
+  // and most of the median is still planted
+  let planted = 0;
+  for (let i = 300; i < 900; i++) if (!tr.medianClear[i]) planted++;
+  assert.ok(planted > 300);
+});
+
+test('openings keep out from under what stands on the median: a gantry, a station, the start', () => {
+  const tr = new Track(TRACKS.find((l) => l.id === 'nh48'));
+  tr.exD.fill(0);
+  tr.elevated = new Uint8Array(tr.N);
+  tr.sunk = new Uint8Array(tr.N);
+  tr.mouth = new Uint8Array(tr.N);
+  tr.divided = new Uint8Array(tr.N).fill(1); // (a whole lap of divided road: one long run, or none: flags set by hand)
+  tr.divided[5] = 0;
+  const g = tr.layout.decor.gantries[0];
+  markOpenings(tr);
+  assert.ok(tr.openings.length > 3);
+  const at = tr.cpS[g.cp] + g.off;
+  for (const { s, n } of tr.openings) {
+    assert.ok(Math.abs(tr.deltaS(s + (n * tr.ds) / 2, at)) > (n * tr.ds) / 2 + 7, 'not at the gantry');
+    assert.ok(Math.abs(tr.deltaS(s + (n * tr.ds) / 2, 1.5)) > (n * tr.ds) / 2 + 11, 'not at the start');
+  }
+});
+
+test('the far carriageway has nitro of its own, just past each opening, in reach', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const spots = farSpots(tr);
+  assert.ok(spots.length >= tr.openings.length, `${spots.length} canisters past ${tr.openings.length} openings`);
+  for (const [s, d] of spots) {
+    const i = tr.indexAt(s);
+    assert.ok(L.isFar(i, d), `on the far side: ${d} at ${s}`);
+    assert.ok(Math.abs(d - L.farC[i]) < L.farHW[i] - 1, 'in its lanes, not on the kerb');
+    assert.ok(tr.wallR[i] > d + 1.5, 'and an auto can reach it');
+    // an opening a little way back: the way over is right there
+    const back = tr.openings.some((o) => {
+      const gap = tr.deltaS(o.s + o.n * tr.ds, s);
+      return gap >= 0 && gap < 60;
+    });
+    assert.ok(back, `an opening just before ${s}`);
+  }
+  // and they're as well as the race road's, not instead of them
+  assert.ok(spotsFor(tr).length > spots.length);
+});
+
+test('no nitro across a kerb and a verge: the expressway beside NH-48 has no gap to get to it by', () => {
+  const tr = new Track(TRACKS.find((l) => l.id === 'nh48'));
+  tr.elevated = new Uint8Array(tr.N);
+  tr.sunk = new Uint8Array(tr.N);
+  tr.divided = new Uint8Array(tr.N);
+  tr.mouth = new Uint8Array(tr.N);
+  markOpenings(tr);
+  clearMedianEnds(tr);
+  buildCorridor(tr);
+  assert.ok(tr.twoWay.length > 0, 'an auto can still go over to it');
+  assert.equal(tr.openings.length, 0);
+  assert.equal(farSpots(tr).length, 0);
+});
+
+test('a road with no other carriageway has no far nitro', () => {
+  const tr = twoWayTrack(0, 0);
+  assert.equal(farSpots(tr).length, 0);
+});
+
+/** A rival part way along the stretch; canisters as Pickups lays them. */
+function rivalAt(tr, d, nitro = 0.1) {
+  const data = new RacingData(tr);
+  const v = { proj: { index: 400, s: 400 * tr.ds, d }, nitro, isPlayer: false, stats: {}, speed: 25 };
+  const ai = new AIDriver(v, tr, data, () => 0.1, 'normal');
+  ai.aggression = 1;
+  return { ai, v };
+}
+const canister = (tr, gap, d) => ({ s: 400 * tr.ds + gap, d, active: true });
+
+test('low on nitro, a rival goes for a canister, over the median if that is where it is', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const { ai } = rivalAt(tr, 1);
+  const farCan = canister(tr, 110, L.farC[500]);
+  ai._seekNitro(1, 400 * tr.ds, { items: [farCan] });
+  assert.equal(ai.goal, farCan, 'worth crossing for');
+  // too close to get across to: it leaves that one
+  const r2 = rivalAt(tr, 1);
+  r2.ai._seekNitro(1, 400 * tr.ds, { items: [canister(tr, 30, L.farC[500])] });
+  assert.equal(r2.ai.goal, null);
+  // full up: no need
+  const r3 = rivalAt(tr, 1, 0.95);
+  r3.ai._seekNitro(1, 400 * tr.ds, { items: [canister(tr, 110, L.farC[500])] });
+  assert.equal(r3.ai.goal, null);
+});
+
+test('one rival to a canister, and it lets go once the canister has been taken', () => {
+  const tr = twoWayTrack();
+  const a = rivalAt(tr, 1);
+  const b = rivalAt(tr, 1);
+  const can = canister(tr, 40, 2);
+  a.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
+  b.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
+  assert.equal(a.ai.goal, can);
+  assert.equal(b.ai.goal, null);
+  can.active = false;
+  a.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
+  assert.equal(a.ai.goal, null);
+});
+
+test('something across the far carriageway counts as its end; something in one lane, the driver goes round', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  // a wall right across the far side at sample 600; a post in lane 0 at sample 500
+  const wallAt = 600;
+  const P = { x: 0, z: 0 };
+  const frWall = tr.frameAt(wallAt * tr.ds);
+  const fr500 = tr.frameAt(500 * tr.ds);
+  const post = { x: fr500.x + fr500.rx * (L.farC[500] + L.offset(0, L.farHW[500])), z: fr500.z + fr500.rz * (L.farC[500] + L.offset(0, L.farHW[500])) };
+  void P;
+  tr.solids = {
+    clearAt(x, z) {
+      const dx = x - frWall.x, dz = z - frWall.z;
+      if (Math.abs(dx * frWall.tx + dz * frWall.tz) < 2) return false;
+      return Math.hypot(x - post.x, z - post.z) > 2;
+    },
+  };
+  assert.ok(L.left(590) < 15, `${L.left(590)} m left before the wall`);
+  assert.ok(L.left(300 + 50) <= (wallAt - 350) * tr.ds + 1, 'nothing counts past it');
+  assert.equal(L.farLaneFree(500, 0), false);
+  assert.equal(L.farLaneFree(500, 2), true);
+  // on the far side, in that lane: it moves over
+  const plan = new LanePlan(L, () => 0.5);
+  plan.lane = 0;
+  plan.wantFar = true;
+  const v = driver(L.farC[490] + L.offset(0, L.farHW[490]), 490);
+  plan.update(0.1, v, v.proj.s, 10 * tr.ds);
+  assert.notEqual(plan.lane, 0);
+});
+
+test('with something across the far side coming up, a driver goes back over by the next opening, its turn or not', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const last = tr.openings[tr.openings.length - 1];
+  const wallS = last.s + last.n * tr.ds + 60;
+  const fr = tr.frameAt(wallS);
+  tr.solids = { clearAt: (x, z) => Math.abs((x - fr.x) * fr.tx + (z - fr.z) * fr.tz) > 2 };
+  const b = new LanePlan(L, () => 0.5);
+  b.since = 0; // (it has only just come over)
+  b.wantFar = true;
+  const from = Math.round(last.s / tr.ds) - 70;
+  const w = driver(L.farC[from] + L.offset(0, L.farHW[from]), from);
+  const c = driveUntilCross(b, w, Math.round(wallS / tr.ds));
+  assert.ok(c, 'it set off back');
+  assert.equal(c.far, false);
+});
+
+test('a driver waits rather than cut across another auto alongside it', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const plan = new LanePlan(L, () => 0.5);
+  plan.wantFar = true;
+  const v = driver(1, 330);
+  // someone always just ahead on the way over
+  const other = { proj: { s: 0, d: 5 } };
+  plan.others = [v, other];
+  const ds = tr.ds;
+  for (let i = 330; i < 800 && !plan.cross; i++) {
+    v.proj.s = i * ds;
+    v.proj.index = i;
+    other.proj.s = v.proj.s + 6;
+    plan.update(1, v, v.proj.s, 15);
+  }
+  assert.equal(plan.cross, null, 'someone is on the way');
+  // and the road clear of them: it goes
+  other.proj.s = 0;
+  const w = driver(1, 330);
+  plan.check = 0;
+  assert.ok(driveUntilCross(plan, w, 800), 'and goes once the way is clear');
+});
+
+test('a police unit waits only for what it would really hit on the way over', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const drive = (ahead, speed, d = 5) => {
+    const plan = new LanePlan(L, () => 0.5);
+    plan.bold = true;
+    plan.wantFar = true;
+    const v = driver(1, 330);
+    const other = { proj: { s: 0, d }, speed };
+    plan.others = [v, other];
+    for (let i = 330; i < 800 && !plan.cross; i++) {
+      v.proj.s = i * tr.ds;
+      v.proj.index = i;
+      other.proj.s = v.proj.s + ahead;
+      plan.update(1, v, v.proj.s, 15);
+    }
+    return !!plan.cross;
+  };
+  const fast = driver(1, 330).speed;
+  assert.equal(drive(2, fast), false, 'alongside at its speed, across its path');
+  assert.equal(drive(14, fast - 5, 15), false, 'one it would catch up with, over on the far side, by the time it got there');
+  assert.equal(drive(14, fast - 5, 5), true, 'and the same one on this side, long passed by the time it would catch it');
+  assert.equal(drive(25, fast), true, 'one far enough ahead, going just as fast, it never reaches');
+});
+
+test('a police unit goes over without waiting for the one it is after, and back sooner than a rival', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const plan = new LanePlan(L, () => 0.5);
+  plan.wantFar = true;
+  const v = driver(1, 330);
+  const player = { proj: { s: 0, d: 5 } };
+  plan.others = [v, player];
+  plan.ignore = player;
+  const ds = tr.ds;
+  for (let i = 330; i < 800 && !plan.cross; i++) {
+    v.proj.s = i * ds;
+    v.proj.index = i;
+    player.proj.s = v.proj.s + 6;
+    plan.update(1, v, v.proj.s, 15);
+  }
+  assert.ok(plan.cross, 'the player is what it is coming for, not in its way');
+  // (over there, just arrived, by an opening: a rival stays a while, a unit given a short dwell doesn't)
+  const o = tr.openings[1];
+  const i = Math.round(o.s / tr.ds) - 30;
+  const stay = new LanePlan(L, () => 0.5);
+  stay.since = 4;
+  const w = driver(L.farC[i] + L.offset(1, L.farHW[i]), i);
+  assert.equal(driveUntilCross(stay, w, i + 25), null, 'a rival stays');
+  const unit = new LanePlan(L, () => 0.5);
+  unit.since = 4;
+  unit.dwell = 3;
+  const u = driver(L.farC[i] + L.offset(1, L.farHW[i]), i);
+  assert.ok(driveUntilCross(unit, u, i + 70), 'a unit comes back');
+});

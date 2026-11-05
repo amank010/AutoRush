@@ -15,12 +15,18 @@ import { buildLandmarks } from './landmarks.js';
 import { buildDelhi } from './delhi.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
+import { buildGrassTufts } from './grassTufts.js';
+import { CityAmbient } from './cityAmbient.js';
 import { buildHighway } from './highway.js';
 import { buildStreets } from './streets.js';
 import { findJunctions, buildJunctions } from './junctions.js';
+import { buildDiwali, registerDiwaliSigns } from './diwali.js';
 import { buildShortcuts } from './shortcuts.js';
 import { loadGeo } from '../track/geoData.js';
 import { Clearance } from './clearance.js';
+import { Solids } from './solids.js';
+import { buildCorridor, clearMedianEnds } from './corridor.js';
+import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
 import { setAutoSelfLight } from '../vehicles/autoModel.js';
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -37,9 +43,11 @@ const SHADOW_REACH = 450;
  */
 export class World {
   /** lite: phones and tablets (smaller shadow map, trees go low-poly sooner). */
-  constructor(scene, { lite = false } = {}) {
+  constructor(scene, { lite = false, renderer = null, festival = null } = {}) {
     this.scene = scene;
     this.lite = lite;
+    this.festival = festival; // (core/festival.js)
+    this.renderer = renderer;
     this.lodNear = lite ? 70 : 120; // metres: trees further away than this are drawn low-poly
     this.statics = []; // static meshes the fog can hide (see _cullFogged)
     this.track = null;
@@ -55,7 +63,7 @@ export class World {
   /** Shared resources, built once per page load. */
   async init(onProgress = () => {}) {
     const steps = [
-      ['Painting textures', () => (this.mats = createMaterials())],
+      ['Painting textures', () => (this.mats = createMaterials({ lite: this.lite }))],
       ['Lighting the sky', () => this._buildSkyAndLights()],
       ['Printing signboards', () => this._buildSigns()],
       ['Laying the ground', () => this._buildGround()],
@@ -84,6 +92,13 @@ export class World {
     this.metroPath = null;
     this.glowMaterials = [];
     this.chevronMat = null;
+    this.people = []; // [x, z] of everyone standing about (no auto may reach them)
+    this.crowds = []; // (people/Crowd.js)
+    this.groves = []; // (the trees, vegetation.js)
+    this.crowdCount = 0;
+    this.heroPlaced = []; // (where the big converted buildings and the civic blocks went)
+    this.civicPlaced = [];
+    this.signals = null; // the traffic signals' lamps (streetProps.js)
     this.noPier = null;
     this.highwayY = null;
     this.highwayFrame = null;
@@ -109,38 +124,65 @@ export class World {
     this.sky.setSkyline(city);
     if (city !== this.signCity) this._buildSigns(city);
     this.flags = new FlagSet(); // every builder hangs its flags here; one mesh at the end
+    this.stationBoxes = []; // (the metro's viaduct stations: see metro.js)
+    this.stationNames = []; // (each station on this track, once, and where its name is: see metro.js, delhi.js)
+    this.gatherings = []; // (what people stand round, see streetProps.js)
     const content = (this.content = new THREE.Group());
     content.name = 'city:' + track.layout.id;
     this.scene.add(content);
     const add = (o) => o && content.add(o);
     const L = track.layout;
+    // whatever the builders put where an auto can drive becomes solid
+    // (the road itself, laid first, is not: see solids.js)
+    const solids = () => this.solids;
     const steps = [
       ['Laying the roads', () => {
         findJunctions(track); // (the side streets open the footpaths)
         add(buildRoad(track, this.mats, this.occ));
+        clearMedianEnds(track);
         add(this._groundFor(track));
         this.clear.markTrack(track);
+        this.solids = track.solids = new Solids(track);
+        this.solids.beginCapture('concrete');
       }],
       ['Paving the expressway', () => add(buildHighway(this))],
       ['Pouring the flyovers', () => add(buildPropsPhase1(this))],
       ['Running the metro', () => (L.metro || L.metroLines) && add(buildMetro(this))],
-      ['Blessing the temples', () => add(buildTemples(this))],
-      ['Raising the landmarks', () => add(buildLandmarks(this))],
+      ['Blessing the temples', () => (solids().material('stone'), add(buildTemples(this)))],
+      ['Raising the landmarks', () => (solids().material('concrete'), add(buildLandmarks(this)))],
       // Delhi's monuments, the protest at Jantar Mantar, the metro entrances
-      ...(L.delhi ? [['Visiting the monuments', () => add(buildDelhi(this))]] : []),
+      ...(L.delhi ? [['Visiting the monuments', () => (solids().material('stone'), add(buildDelhi(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
       ['Mapping the side streets', () => {
+        solids().material('concrete');
         add(buildShortcuts(this)); // (first: the map's street there gives way to the lane)
         add(buildStreets(this));
         add(buildJunctions(this));
       }],
-      ['Building ' + L.short, () => add(buildBuildings(this))],
-      ['Planting neem trees', () => add(buildVegetation(this))],
-      ['Switching on streetlights', () => add(buildPropsPhase2(this))],
+      // bins, carts, bus stops, signals, road works: knocked flat by a real hit
+      ['Setting out the stalls', () => add(buildStreetProps(this))],
+      ['Building ' + L.short, () => (solids().material('concrete'), add(buildBuildings(this)))],
+      // (lamps and gantries first: the trees are planted clear of them)
+      ['Switching on streetlights', () => (solids().material('pole'), add(buildPropsPhase2(this)))],
+      ['Planting neem trees', () => (solids().material('wood'), add(buildVegetation(this)))],
+      ['Letting the grass grow', () => add(buildGrassTufts(this))],
       ['Raising the flags', () => add(this.flags.build(this))],
+      ...(this.festival === 'diwali' ? [['Lighting the diyas', () => add(solids().quiet(() => buildDiwali(this)))]] : []),
     ];
-    await this._run(steps, onProgress);
+    try {
+      await this._run(steps, onProgress);
+    } finally {
+      this.solids?.endCapture();
+    }
+    // the walls an auto drives between (stopping well short of any crowd),
+    // and a solid face where a footpath ends at a ramp or a cutting, with
+    // bollards across it
+    const faces = buildCorridor(track, this.people);
+    this.solids.addSteps(faces);
+    add(buildBollards(this, faces));
+    add(buildFunnels(this));
     this._collectStatics();
+    this.ambient.build(this);
     if (this.presetName) this.applyPreset(this.presetName);
   }
 
@@ -189,10 +231,13 @@ export class World {
 
   /** Free the current city's GPU buffers (shared materials are kept). */
   disposeTrack() {
+    this.solids?.endCapture();
+    this.solids = null;
     if (!this.content) return;
     this.content.traverse((o) => {
       o.geometry?.dispose();
       for (const g of o.userData.geometries || []) g.dispose();
+      if (o.isInstancedMesh) o.dispose(); // (its matrices' buffer)
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) if (!this.shared.has(m)) m.dispose();
     });
@@ -224,6 +269,7 @@ export class World {
   _buildSigns(city = 'gurugram') {
     const atlas = new SignAtlas(4096, { scale: this.lite ? 0.5 : 1 });
     registerSigns(atlas, city);
+    if (this.festival === 'diwali') registerDiwaliSigns(atlas);
     const tex = atlas.build();
     const old = this.atlas?.texture;
     this.atlas = atlas;
@@ -244,7 +290,10 @@ export class World {
 
   _buildSkyAndLights() {
     const scene = this.scene;
-    this.sky = new Sky(scene);
+    this.sky = new Sky(scene, { lite: this.lite });
+    this.sky.renderer = this.renderer;
+    WORLD_FX.uSkyTex.value = this.sky.dome.texture;
+    this.ambient = new CityAmbient(this.renderer, { lite: this.lite });
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
     scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 3);
@@ -353,6 +402,8 @@ export class World {
     this.scene.fog.color.set(p.fogColor);
     this.scene.fog.density = p.fogDensity;
     WORLD_FX.uSkyRefl.value.set(p.skyReflect || p.fogColor);
+    WORLD_FX.uSunDirW.value.copy(this.sunDir);
+    WORLD_FX.uDaylight.value = p.stars > 0.1 ? 0 : p.lampGlow > 0.5 ? 0.45 : 1;
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
     if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass

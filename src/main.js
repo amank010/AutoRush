@@ -8,11 +8,12 @@ import './styles.css';
 import { HomeLayout } from './ui/home.js';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
-import { ownSite } from './core/ads.js';
+import { ownSite, localSite } from './core/ads.js';
 
-// The About / Privacy / Terms pages only exist on autorush.autos; on a portal
-// build the menu's footer links would 404, so they are dropped there.
-if (!ownSite()) document.getElementById('siteLinks')?.remove();
+// The About / Privacy / Terms pages only exist on autorush.autos and on a
+// local dev server (public/); on a portal build the menu's footer links would
+// 404, so they are dropped there.
+if (!ownSite() && !localSite()) document.getElementById('siteLinks')?.remove();
 
 // The CrazyGames SDK has to be ready before anything reads a save or asks for
 // an ad, but not before the city starts building: the game waits on `sdkReady`
