@@ -200,6 +200,111 @@ td.num {
   opacity: 0.85;
 }
 
+/* ---- track guides: screenshots, route maps, facts */
+.crumbs {
+  margin: 30px 0 -22px;
+  font-size: 14px;
+  opacity: 0.7;
+}
+figure {
+  margin: 22px 0;
+}
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+figcaption {
+  font-size: 14px;
+  opacity: 0.7;
+  margin-top: 8px;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.legend li {
+  margin: 0;
+}
+.legend i {
+  display: inline-block;
+  width: 22px;
+  height: 6px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: 3px;
+  border: 1px solid #1b1233;
+}
+.legend .route { background: #3d7dff; }
+.legend .fly { background: #ff8a3d; }
+.legend .under { background: repeating-linear-gradient(90deg, #e8f0ff 0 4px, #3d7dff 4px 8px); }
+.legend .short { background: repeating-linear-gradient(90deg, #ffc53d 0 6px, #1b1233 6px 9px); }
+.legend .light { width: 10px; height: 10px; border-radius: 50%; background: #e5383b; vertical-align: 0; }
+.legend .start { width: 5px; height: 14px; border-radius: 1px; background: #ff4f8b; vertical-align: -2px; }
+ol.lap > li {
+  margin-bottom: 14px;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+.cards a {
+  display: block;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  color: var(--ink);
+  text-decoration: none;
+}
+.cards a:hover,
+.cards a:focus-visible {
+  border-color: var(--orange);
+}
+.cards img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+.cards b {
+  display: block;
+  padding: 10px 14px 0;
+}
+.cards span {
+  display: block;
+  padding: 2px 14px 12px;
+  font-size: 14px;
+  opacity: 0.7;
+}
+.pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 36px;
+  font-size: 15px;
+}
+.pager a:last-child {
+  text-align: right;
+  margin-left: auto;
+}
+.log h2 {
+  margin-bottom: 4px;
+}
+.log time {
+  font-size: 14px;
+  opacity: 0.6;
+}
+
 /* ---- ads: always labelled, never next to a link or a button */
 .ad {
   margin: 40px 0 8px;

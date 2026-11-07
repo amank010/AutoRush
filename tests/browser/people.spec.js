@@ -702,7 +702,7 @@ test.describe('people', () => {
 
   test('the footer links show on a local server, as on the site', async ({ page }) => {
     await boot(page, 'police=off');
-    await expect(page.locator('#siteLinks a')).toHaveCount(6);
+    await expect(page.locator('#siteLinks a')).toHaveCount(7);
     await expect(page.locator('#siteLinks')).toBeVisible();
   });
 });

@@ -42,9 +42,12 @@ const SITE_ONLY = [
   'about.html',
   'contact.html',
   'terms.html',
+  'tracks.html',
+  'tracks', // the track guides, their screenshots and maps
+  'changelog.html',
   'page.js', // nav highlighting and ad slots: nothing left for it to do here
 ];
-for (const f of SITE_ONLY) rmSync(join(out, f), { force: true });
+for (const f of SITE_ONLY) rmSync(join(out, f), { force: true, recursive: true });
 
 const ADSENSE_SCRIPT = /\s*<script[^>]*googlesyndication[^>]*>\s*<\/script>/g;
 const ADSENSE_META = /\s*<meta name="google-adsense-account"[^>]*\/?>/g;

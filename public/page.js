@@ -10,6 +10,7 @@
  */
 (function () {
   var here = location.pathname.replace(/\/index\.html$/, '/').split('/').pop() || 'index.html';
+  if (/\/tracks\/[^/]+$/.test(location.pathname)) here = 'tracks.html'; // a track guide is under Tracks
   document.querySelectorAll('nav.site a').forEach(function (a) {
     var target = a.getAttribute('href').split('/').pop() || 'index.html';
     if (target === here) a.setAttribute('aria-current', 'page');

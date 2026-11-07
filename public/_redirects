@@ -1,3 +1,32 @@
 # Cloudflare static assets: with html_handling "none" (wrangler.jsonc) the home
 # page needs this rewrite. 200 = serve index.html at "/", not a redirect.
 / /index.html 200
+
+# Short addresses (autorush.autos/about, /tracks/red-fort …) go to the page's
+# real .html address. 301 so search engines keep the one address the sitemap
+# and canonical tags use. Add a page here when you add one to public/.
+/how-to-play /how-to-play.html 301
+/how-to-play/ /how-to-play.html 301
+/tracks /tracks.html 301
+/tracks/ /tracks.html 301
+/autos /autos.html 301
+/autos/ /autos.html 301
+/changelog /changelog.html 301
+/changelog/ /changelog.html 301
+/updates /changelog.html 301
+/updates/ /changelog.html 301
+/about /about.html 301
+/about/ /about.html 301
+/contact /contact.html 301
+/contact/ /contact.html 301
+/privacy /privacy.html 301
+/privacy/ /privacy.html 301
+/terms /terms.html 301
+/terms/ /terms.html 301
+/tracks/cyber-city /tracks/cyber-city.html 301
+/tracks/nh-48 /tracks/nh-48.html 301
+/tracks/mahipalpur /tracks/mahipalpur.html 301
+/tracks/jantar-mantar /tracks/jantar-mantar.html 301
+/tracks/connaught-place /tracks/connaught-place.html 301
+/tracks/kartavya-path /tracks/kartavya-path.html 301
+/tracks/red-fort /tracks/red-fort.html 301
