@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { PHYS } from './Vehicle.js';
+import { wrapAngle } from '../track/Track.js';
 import { LanePlan, CROSS_SPEED } from './lanes.js';
 
 const tmp = new THREE.Vector3();
 const clamp = THREE.MathUtils.clamp;
+const TURN_GRACE = 6; // s after the chase turns round: a unit facing the old way turns round on the road …
+const WRONG_LONG = 4.5; // … and only this long facing the wrong way gets it put back on the road (1.5 s otherwise)
 const CALM = { lead: 0, drift: 0, swipe: 0, nitro: 0, wheelie: 0, slide: 0 };
 
 /**
@@ -53,6 +56,14 @@ export class PoliceDriver {
     this.wheelieCool = 1 + rnd() * 4;
     this.fallT = 0; // s left dropping back, to come again on nitro
     this.fallCool = rnd() * 5;
+    this.chargeT = 0; // s left of a flat-out run at the player's back (hard enough, it flips them)
+    this.chargeCool = 4 + rnd() * 6;
+    this.lineUp = false; // going on past its place in front of a boxed-in player to get in line with it
+    this.lineDone = false; // (lined up once this box: not again, the places shared out again or not)
+    this.placing = false; // lining up or backing into its place round the player
+    this.dir = 1; // which way round the lap the chase goes (ctx.dir)
+    this.turnGrace = 0; // s left to turn round in, after the chase did
+    this.against = 0; // s facing the wrong way for the chase
     this.plan = new LanePlan(racing.lanes, rnd);
     this.plan.dwell = 3; // (back and forth over a median as the chase wants it)
     this.plan.bold = true;
@@ -71,16 +82,28 @@ export class PoliceDriver {
    * ctx: { player, top (m/s: the most this unit may do now), cruise (the
    * player's auto flat out), others (vehicles to steer round), lastSeen:
    * { s, d }, squeeze: two or more units are right on the player: a rolling
-   * block, one braking in front of them and the others holding their sides }.
+   * block, one braking in front of them and the others holding their sides;
+   * dir: which way round the lap the chase is going (-1: the player turned round,
+   * back the other way: everything below that is "ahead" is ahead that way);
+   * hemmed: the player is boxed in (Police._hemmed) }.
    */
   update(dt, ctx) {
     this.backoff = Math.max(0, this.backoff - dt);
     const u = this.u;
     const c = u.controls;
     const tr = this.track;
+    const dir = ctx.dir ?? 1;
+    if (dir !== this.dir) {
+      this.dir = dir;
+      this.turnGrace = TURN_GRACE;
+    }
+    this.turnGrace = Math.max(0, this.turnGrace - dt);
     c.nitro = false;
     c.drift = false;
     u.wantWheelie = u.wantStoppie = 0;
+    // (a jeep stood in its place round a boxed-in player: only while it is)
+    if (u.fixed && !u.parked && (u.mode !== 'box' || u.spinT > 0 || ctx.player.crash)) u.fixed = false;
+    if (u.mode !== 'box') this.lineDone = this.placing = false;
     if (u.parked || u.spinT > 0 || u.frozen) {
       c.throttle = c.brake = c.steer = 0;
       this.stuck = 0;
@@ -91,14 +114,19 @@ export class PoliceDriver {
     const s = u.proj.s;
     const i = u.proj.index;
     const speed = Math.max(0, u.speed);
+    const fx = Math.sin(u.heading);
+    const fz = Math.cos(u.heading);
+    const heads = fx * tr.tx[i] + fz * tr.tz[i]; // (1: nose the usual way round the lap, -1: back the other way)
     const wallAt = (d) => (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[i] : tr.halfWidth);
     const roadD = (d) => clamp(d, -wallAt(-1) + u.halfW + 0.3, wallAt(1) - u.halfW - 0.3);
-    const line = this.data.line[tr.indexAt(s + 7 + speed * 0.42)];
+    // (the racing line is for the usual way round: going back the other way, the middle)
+    const line = dir > 0 ? this.data.line[tr.indexAt(s + 7 + speed * 0.42)] : 0;
+    const pi = p.proj.index;
     // (a player in a lane off the road shows up beside it: aim along the road)
-    const pv = Math.max(0, p.speed);
+    // their speed the way the chase is going
+    const pv = dir > 0 ? Math.max(0, p.speed) : Math.max(0, -(p.vx * tr.tx[pi] + p.vz * tr.tz[pi]));
     // … and where they are going, not where they are: their sideways speed, over
     // the time it takes to get there
-    const pi = p.proj.index;
     const vSide = p.vx * -tr.tz[pi] + p.vz * tr.tx[pi];
     const reach = clamp(Math.abs(tr.deltaS(s, p.proj.s)) / Math.max(8, Math.abs(speed - pv) + 10), 0, 1.1);
     // (over on the far carriageway of a two-way road, it follows; down a lane, it can't)
@@ -107,6 +135,8 @@ export class PoliceDriver {
     let vT = 0;
     let look = 6 + speed * 0.4;
     let avoid = true;
+    let backUp = 0; // m/s: backing into its place round a boxed-in player
+    let backTo = 0; // (aiming its tail here: s round the lap)
     const mode = u.mode;
 
     // ---- its lane and its side of a two-way road: each unit its own, spread
@@ -117,14 +147,22 @@ export class PoliceDriver {
     const pFar = lanes.isFar(pi, p.proj.d);
     // (on the player's side of the median, unless it's this unit's turn across it)
     plan.wantFar = mode === 'pursue' ? (this.away ? !pFar : pFar) : mode === 'search' ? this.farSide : pFar;
-    if (plan.cross) look = Math.max(8, speed * 0.33);
-    plan.others = ctx.others;
-    plan.ignore = p;
-    plan.update(dt, u, s, look);
-    this.laneTimer -= dt;
-    if (this.laneTimer <= 0) {
-      this.laneTimer = 2.5 + this.rnd() * 4;
-      if (!plan.cross) plan.pickLane(u, s, ctx.others);
+    if (dir < 0) {
+      // back the other way round the lap the plan doesn't work (it looks down the road the
+      // usual way): it keeps to the carriageway it is on, after the player if they share it
+      plan.cross = null;
+      plan.onFar = lanes.isFar(i, u.proj.d);
+      plan.d = u.proj.d;
+    } else {
+      if (plan.cross) look = Math.max(8, speed * 0.33);
+      plan.others = ctx.others;
+      plan.ignore = p;
+      plan.update(dt, u, s, look);
+      this.laneTimer -= dt;
+      if (this.laneTimer <= 0) {
+        this.laneTimer = 2.5 + this.rnd() * 4;
+        if (!plan.cross) plan.pickLane(u, s, ctx.others);
+      }
     }
     // (on the same side as the player, or not: nobody drives at them through the median)
     const sameSide = plan.onFar === pFar && !plan.cross;
@@ -139,8 +177,26 @@ export class PoliceDriver {
         u.nitro = 1;
       }
     }
-    if (mode === 'pursue') {
-      const gap = tr.deltaS(s, p.proj.s); // + while the player is ahead
+    // ---- a run at the player's back: dead centre, on nitro, fast enough to flip them
+    // (Police._shoved); one from behind, with room to build up the speed, now and then
+    this.chargeCool -= dt;
+    const gapNow = dir * tr.deltaS(s, p.proj.s);
+    if (mode !== 'pursue' || !ctx.charge || gapNow < -1 || gapNow > 40 || this.backoff > 0) this.chargeT = 0;
+    else if (this.chargeT > 0) this.chargeT -= dt;
+    else if (this.chargeCool <= 0 && this.role === 'ram' && gapNow > 6 && gapNow < 26 && this.rnd() < ctx.charge * dt) {
+      this.chargeT = 4.2;
+      this.chargeCool = 9 + this.rnd() * 8;
+      this.nitroT = 4;
+      u.nitro = 1;
+    }
+    const charging = this.chargeT > 0 && plan.onFar === pFar && !plan.cross;
+
+    if (charging) {
+      avoid = false;
+      dT = p.proj.d;
+      vT = pv + (ctx.flipAt ?? 10) + 3;
+    } else if (mode === 'pursue') {
+      const gap = dir * tr.deltaS(s, p.proj.s); // + while the player is ahead
       const squeeze = ctx.squeeze;
       // the squad breaks off between attacks (ctx.regroup): some fall back to come again
       if (ctx.regroup && T.lead >= 0.7 && this.role !== 'cut' && this.fallT <= 0 && this.fallCool <= 0 && gap > -2 && gap < 9) {
@@ -209,20 +265,38 @@ export class PoliceDriver {
     } else if (mode === 'box') {
       avoid = false;
       const slot = this.slot || { ds: -4.6, dd: 0 };
-      const ts = p.proj.s + slot.ds;
-      // (for the slot in front: round the player first, then across)
-      const past = slot.ds <= 0 || tr.deltaS(s, p.proj.s) < -1.5;
+      // (for the slot in front: round the player first, then across. Not in line with
+      // it yet, it goes on a little past it to line up, and backs into it: a unit that
+      // pulls up in front but off to one side leaves the way past it open)
+      const past = slot.ds <= 0 || dir * tr.deltaS(s, p.proj.s) < -1.5;
       dT = past ? pd + slot.dd : pd + this.side * (1.5 + u.halfW + 0.75);
-      const dist = tr.deltaS(s, ts); // + while the slot is still ahead
-      vT = dist > 0.5 ? Math.min(14, 1.5 + dist * 1.1) : 0;
+      const off = Math.abs(u.proj.d - roadD(pd + slot.dd));
+      // (once a box: in line, or still not 7 m past it, near enough: back in)
+      const was = this.lineUp;
+      this.lineUp = slot.ds > 0 && past && !u.fixed && !this.lineDone && (was ? off > 0.3 : off > 0.55);
+      if (this.lineUp && dir * tr.deltaS(p.proj.s + dir * (slot.ds + 4), s) > 3) this.lineUp = false;
+      if (was && !this.lineUp) this.lineDone = true;
+      const ts = p.proj.s + dir * (slot.ds + (this.lineUp ? 4 : 0));
+      const dist = dir * tr.deltaS(s, ts); // + while the slot is still ahead
+      // there, a jeep stands on its brakes: an auto can't shove it out of the way (a bike
+      // it can, unless the box is shut: then it's going nowhere either). And it stays
+      // put, the auto pushing into it or not, until the auto is well clear of the place
+      const holding = u.fixed && Math.abs(dist) < 2.5 && !p.crash;
+      vT = holding ? 0 : dist > 0.5 ? Math.min(14, 1.5 + dist * 1.1) : 0;
+      if (this.lineUp) vT = Math.max(vT, 2.5); // (creeping on until it's in line)
       look = clamp(dist + 2, 2.5, look);
+      // (a little past it, facing the right way: it backs into it, slowly, steering its tail in)
+      backUp = !holding && !this.lineUp && dist < -0.9 && dist > -9 && heads * dir > 0.8 ? -Math.min(4, 0.8 + -dist * 0.7) : 0;
+      backTo = ts - dir * 2; // (aiming its tail a little past the place)
+      this.placing = this.lineUp || !!backUp; // (still at the player: Police counts it as on them)
+      u.fixed = holding || (!this.lineUp && (u.kind === 'jeep' || !!ctx.hemmed) && Math.abs(dist) < 1.2 && Math.abs(u.proj.d - roadD(dT)) < 1.2 && u.speedAbs < 1.5 && !p.crash);
     } else if (mode === 'search') {
       // after them, the way they went (round the lap is the only way), but
       // with no idea how far ahead they are: flat out, the player stays ahead
       const ls = ctx.lastSeen;
       dT = laneD + line * 0.5;
       // (on the side they were last seen on: towards the spot)
-      if (lanes.isFar(pi, ls.d) === plan.onFar && !plan.cross && tr.deltaS(s, ls.s) > 0) dT = THREE.MathUtils.lerp(dT, ls.d, 0.5);
+      if (lanes.isFar(pi, ls.d) === plan.onFar && !plan.cross && dir * tr.deltaS(s, ls.s) > 0) dT = THREE.MathUtils.lerp(dT, ls.d, 0.5);
       vT = ctx.cruise * 0.98;
     } else if (mode === 'leave') {
       dT = plan.onFar ? plan.c0 + plan.chw - 1.6 : u.proj.d >= 0 ? tr.halfWidth - 1.6 : -tr.halfWidth + 1.6;
@@ -233,12 +307,12 @@ export class PoliceDriver {
     // roadblock's jeeps by its gap, below)
     let follow = Infinity;
     const block = tr.blockade;
-    const toBlock = block ? tr.deltaS(s, block.s) : Infinity;
+    const toBlock = block && dir > 0 ? tr.deltaS(s, block.s) : Infinity;
     const threading = toBlock > -4 && toBlock < 60 && (mode === 'pursue' || mode === 'search') && !plan.onFar;
     if ((avoid || threading) && !plan.cross) {
       for (const o of ctx.others) {
         if (o === u || o === p || o.absent || (threading && o.parked) || Math.abs(o.pos.y - u.pos.y) > 2) continue;
-        const gap = tr.deltaS(s, o.proj.s);
+        const gap = dir * tr.deltaS(s, o.proj.s);
         if (gap <= 0 || gap > 14) continue;
         if (Math.abs(o.proj.d - u.proj.d) < 1.2 + o.halfW + u.halfW) {
           const left = o.proj.d > 0.5 ? true : o.proj.d < -0.5 ? false : this.side < 0;
@@ -252,18 +326,19 @@ export class PoliceDriver {
       dT = block.d;
       vT = Math.min(vT, 15 + Math.max(0, toBlock) * 0.35);
     }
-    const gapP = tr.deltaS(s, p.proj.s);
-    const open = this.data.speed[tr.indexAt(s + 18)] > 30 && this.data.speed[tr.indexAt(s + 45)] > 30;
+    const gapP = dir * tr.deltaS(s, p.proj.s);
+    const profile = dir > 0 ? this.data.speed : this.data.speedBack;
+    const open = profile[tr.indexAt(s + dir * 18)] > 30 && profile[tr.indexAt(s + dir * 45)] > 30;
     dT = roadD(dT);
 
     // ---- how fast: no faster than the corner ahead allows (a jeep corners worse than a bike)
     // sliding, it carries more speed through a corner than its tyres would hold
     this.driftT = Math.max(0, this.driftT - dt);
-    const sharp = speed * speed * Math.abs(tr.curv[tr.indexAt(s + 6 + speed * 0.3)]);
+    const sharp = speed * speed * Math.abs(tr.curv[tr.indexAt(s + dir * (6 + speed * 0.3))]);
     const racing = mode === 'pursue' || mode === 'search';
     if (racing && T.drift && this.driftT <= 0 && speed > 14 && sharp > 7 && this.rnd() < T.drift * dt * 8) this.driftT = 0.7 + this.rnd() * 0.8;
     // (corner speed goes with the square root of grip: the player's auto, tuned or not, is the mark)
-    const corner = this.data.speed[tr.indexAt(s + 4)] * this.cfg.corner * Math.sqrt(PHYS.surfaceGrip * (p.stats.handling ?? 1)) * (u.kind === 'bike' ? 1.05 : 1) * (this.driftT > 0 ? 1.14 : 1 + T.lead * 0.03);
+    const corner = profile[tr.indexAt(s + dir * 4)] * this.cfg.corner * Math.sqrt(PHYS.surfaceGrip * (p.stats.handling ?? 1)) * (u.kind === 'bike' ? 1.05 : 1) * (this.driftT > 0 ? 1.14 : 1 + T.lead * 0.03);
     vT = Math.min(vT, corner, follow);
     // over a median (grass, kerbs, tree trunks), or making for one, it takes it steady
     const crossing = Math.abs(roadD(dT) - u.proj.d) > 4.5 && Math.max(dT, u.proj.d) > tr.halfWidth;
@@ -277,19 +352,27 @@ export class PoliceDriver {
       this.nitroCool = 6 + this.rnd() * 7;
       u.nitro = 1;
     }
-    if (this.nitroT > 0 && !crossing && gapP > 8) {
+    if (this.nitroT > 0 && !crossing && (gapP > 8 || charging)) {
       c.nitro = true;
-      vT = Math.min(vT * 1.18, corner);
+      vT = Math.min(charging ? vT : vT * 1.18, corner);
+    }
+    // ---- facing the wrong way for the chase (the player turned round, or it spun):
+    // round it comes, on the road, a handbrake turn at a crawl
+    const facing = dir * heads;
+    const turning = facing < -0.1 && mode !== 'leave' && mode !== 'box';
+    if (turning) {
+      vT = Math.min(vT, 9);
+      c.nitro = false;
     }
     const engine = (c.nitro ? PHYS.nitroTop : PHYS.topSpeed) * u.stats.topSpeed;
     u.skill = Math.max(0.3, (vT + 2) / engine); // (lets the engine reach it, no more)
 
-    // ---- steer at a point down the road (pure pursuit)
-    tr.pointAt(s + look, dT, tmp);
+    // ---- steer at a point down the road (pure pursuit), the way the chase goes
+    // (pulling over after one, the way it's facing)
+    const way = mode === 'leave' ? (heads >= 0 ? 1 : -1) : dir;
+    tr.pointAt(s + way * look, dT, tmp);
     const dx = tmp.x - u.pos.x;
     const dz = tmp.z - u.pos.z;
-    const fx = Math.sin(u.heading);
-    const fz = Math.cos(u.heading);
     const ang = Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz);
     c.steer = clamp(ang * 2.6, -1, 1);
     c.throttle = speed < vT - 0.3 ? 1 : 0;
@@ -297,6 +380,25 @@ export class PoliceDriver {
     if (speed < 0.6 && vT < 0.5) c.brake = 0; // (at a standstill the brake is reverse)
     c.drift = this.driftT > 0;
     u.driftMax = null;
+    if (turning) {
+      // (full lock, the tail let go once it's slow enough to swing round)
+      c.steer = Math.sign(ang) || this.side;
+      c.drift = speed > 5 && speed < 12;
+    }
+    if (backUp) {
+      // (in reverse the brake pedal drives it back, the throttle stops it, and the
+      // steering works the other way round: it steers its tail at the place)
+      tr.pointAt(backTo, dT, tmp);
+      const rx = tmp.x - u.pos.x;
+      const rz = tmp.z - u.pos.z;
+      c.steer = -clamp(Math.atan2(rx * fz - rz * fx, -(rx * fx + rz * fz)) * 2.6, -1, 1);
+      c.drift = false;
+      c.brake = u.speed > backUp ? 1 : 0;
+      c.throttle = u.speed < backUp - 0.6 ? 0.6 : 0;
+    } else if (mode === 'box' && u.speed < -0.3) {
+      c.brake = 0;
+      c.throttle = 1; // (there: stop backing)
+    }
 
     // ---- alongside them, it swings its tail in
     this.swipeCool -= dt;
@@ -340,10 +442,19 @@ export class PoliceDriver {
     // (not one closing in round the player: it would jump, right beside them)
     if (speed < 1 && vT > 3 && mode !== 'box') this.stuck += dt;
     else this.stuck = 0;
-    if (this.stuck > 2.5 || u.wrongWay > 1.5) {
+    // (facing the wrong way for the chase: the usual way round the lap that's the
+    // auto's own count; the chase just turned round, it gets a while to turn too)
+    this.against = facing < -0.35 && speed > 3 ? this.against + dt : Math.max(0, this.against - dt * 2);
+    const wrong = this.turnGrace > 0 ? (this.against > WRONG_LONG ? 2 : 0) : dir > 0 ? u.wrongWay : this.against;
+    if (this.stuck > 2.5 || wrong > 1.5) {
       if (threading) u.rescue(toBlock + 7, block.d);
       else u.rescue();
+      if (dir < 0) {
+        u.heading = wrapAngle(u.heading + Math.PI); // (facing back the way the chase goes)
+        u.snapRender();
+      }
       this.stuck = 0;
+      this.against = 0;
       u.wrongWay = 0;
     }
   }

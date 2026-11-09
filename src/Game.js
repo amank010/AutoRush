@@ -20,7 +20,7 @@ import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones } from './vehicles/policeModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
-import { AIDriver, RacingData } from './vehicles/AIDriver.js';
+import { AIDriver, RacingData, rivalHits } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Police } from './race/Police.js';
@@ -95,6 +95,8 @@ const $ = (id) => document.getElementById(id);
 const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
+const RACING = new Set(['countdown', 'race', 'finished', 'busted']); // (a race on screen)
+const NOTE_QUICK = 2.3; // s: in a race, a banner with others queued behind it gives way after this
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
 
 async function loadFonts() {
@@ -327,6 +329,7 @@ export class Game {
     this.hud.police = this.police; // (its units on the minimap)
     this.policeHud = new PoliceHUD(this.hud);
     this.pointsHud = new PointsHUD();
+    this.pointsHud.onChange = () => this.hud?.restack();
     this.garage = new GarageUI(this.profile, {
       onUpgrade: (key) => this._onUpgraded(key),
       onDenied: () => this.audio.denied(),
@@ -731,6 +734,7 @@ export class Game {
     clearTimeout(this.noteTimer);
     this.noteTimer = 0;
     $('notify').classList.remove('show');
+    this.hud?.restack();
   }
 
   _nextNote() {
@@ -745,10 +749,15 @@ export class Game {
     $('notifyTitle').textContent = n.title;
     $('notifyText').textContent = n.text;
     el.className = 'notify show ' + (n.cls || '');
+    this.hud.restack();
+    // in a race, with more waiting behind it, each gives way sooner: one after another, quickly
+    const racing = RACING.has(this.state);
+    const hold = racing && this.notes.length ? Math.min(n.duration, NOTE_QUICK) : n.duration;
     this.noteTimer = setTimeout(() => {
       el.classList.remove('show');
-      this.noteTimer = setTimeout(() => this._nextNote(), 350);
-    }, n.duration * 1000);
+      this.hud.restack();
+      this.noteTimer = setTimeout(() => this._nextNote(), racing && this.notes.length ? 220 : 350);
+    }, hold * 1000);
   }
 
   _bestText() {
@@ -886,6 +895,8 @@ export class Game {
 
   // --------------------------------------------------------------- states
   async enterMenu() {
+    // the race's banners (the track, rain, now playing…) don't follow us out of it
+    if (RACING.has(this.state) || this.state === 'results') this.clearNotes();
     this.cityUnlockUI?.close();
     if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
     if (!this.profile.ownsCity(this.settings.city)) this.settings.city = 'gurugram';
@@ -1013,7 +1024,9 @@ export class Game {
     others.forEach((v) => {
       v.isPlayer = false;
       v.stats = v.livery.stats; // rivals always race the stock auto
-      this.ai.set(v, new AIDriver(v, this.track, this.racing, rnd, s.difficulty));
+      const drv = new AIDriver(v, this.track, this.racing, rnd, s.difficulty);
+      drv.laps = s.laps;
+      this.ai.set(v, drv);
     });
     this.autopilot = null;
     this.player.name = 'You';
@@ -1509,7 +1522,12 @@ export class Game {
     } else p.controls.drift = false; // (the autopilot doesn't drift)
     const onHorn = (v) => this._rivalHorn(v);
     const traffic = this.police.traffic; // (the autos, and any police: everyone steers round them)
-    for (const ai of this.ai.values()) ai.update(dt, traffic, p, onHorn, this.pickups);
+    // (no leaning on anyone while the cut scene plays or the player is being arrested)
+    const calm = !!this.crashes.cine || this.state === 'busted' || this.state === 'countdown';
+    for (const ai of this.ai.values()) {
+      ai.calm = calm;
+      ai.update(dt, traffic, p, onHorn, this.pickups);
+    }
     if (this.autopilot) this.autopilot.update(dt, traffic, null);
     this.crashes.drive(dt);
     if (this.net) {
@@ -1537,6 +1555,7 @@ export class Game {
     for (const u of this.police.units) u.interpolate(alpha);
     this.crashes.checkHits(hits);
     this.police.checkHits(hits);
+    rivalHits(hits, this.ai); // (side bumps shove, and a bumped rival may come back at you)
     for (const v of this.vehicles) if (v.slam) this.crashes.slam(v); // (nose first into a pier or a tree)
     this._smashes();
 
@@ -1659,7 +1678,15 @@ export class Game {
     const scrub = Math.abs(p.speed) > 10 ? Math.min(1, Math.max(0, Math.abs(p.slip) - 0.15) * 2) * 0.4 : 0;
     const onRoad = this.state === 'race' || this.state === 'countdown';
     const dusty = this.track.zones[this.track.zoneIndex[p.proj.index]].style === 'bazaar';
-    this.audio.setSqueal(onRoad && !p.air ? Math.max(slideP, scrub) : 0, p.speedAbs, dusty);
+    // (a rival sliding a corner nearby squeals too, quieter the further off)
+    let others = 0;
+    if (onRoad) {
+      for (const v of this.vehicles) {
+        if (v === p || v.remote || !v.driftAmt) continue;
+        others = Math.max(others, this._slide(v) * 0.6 * Math.max(0, 1 - v.pos.distanceTo(this.camera.position) / 40));
+      }
+    }
+    this.audio.setSqueal(onRoad && !p.air ? Math.max(slideP, scrub, others) : others, p.speedAbs, dusty);
     // the tyres letting go with a chirp, and biting again with a squeak
     if (onRoad && slideP > 0.3 && !this.slidingSfx) {
       this.slidingSfx = true;
@@ -2674,6 +2701,7 @@ export class Game {
 
   enterLobby() {
     if (!this.mp) return this.enterMenu();
+    if (RACING.has(this.state) || this.state === 'results') this.clearNotes();
     this._toShowroom('lobby');
     const room = this.mp.room;
     if (room) this._applyLook(room.settings.time, room.settings.weather === 'rain');

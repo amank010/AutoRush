@@ -1,0 +1,94 @@
+import { test, expect, boot, capture } from './helpers.js';
+
+/** Overlapping pairs among the visible boxes (more than a couple of pixels each way). */
+function clashes(page, sels) {
+  return page.evaluate((sels) => {
+    const boxes = [];
+    for (const sel of sels) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 2 && r.height > 2) boxes.push({ sel, r });
+      }
+    }
+    const out = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i].r;
+        const b = boxes[j].r;
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 3 && h > 3 && boxes[i].sel !== boxes[j].sel) out.push(`${boxes[i].sel} + ${boxes[j].sel} (${Math.round(h)} px)`);
+      }
+    }
+    return out;
+  }, sels);
+}
+
+test('back to the menu straight after the start: the race\'s banners don\'t follow', async ({ page }, info) => {
+  await boot(page, 'nodaily=1&weather=rain');
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'countdown' && document.getElementById('notify').classList.contains('show'));
+  const title = await page.locator('#notifyTitle').textContent();
+  expect(title).toMatch(/RACE|CIRCUIT|EXPRESSWAY|JUNCTION/i);
+  await page.evaluate(() => window.__game.enterMenu());
+  await page.waitForFunction(() => window.__game.state === 'menu');
+  // (the track banner, the rain banner and the song were all queued: none of them comes)
+  for (let i = 0; i < 6; i++) {
+    const shown = await page.evaluate(() => {
+      const el = document.getElementById('notify');
+      return el.classList.contains('show') ? document.getElementById('notifyTitle').textContent : null;
+    });
+    expect(shown, 'no race banner over the menu').toBeNull();
+    await page.waitForTimeout(500);
+  }
+  expect(await page.evaluate(() => window.__game.notes.length)).toBe(0);
+  await capture(page, info, 'menu-after-quit');
+});
+
+test('in a race, banners, points, call-outs and the siren pill never land on each other', async ({ page }, info) => {
+  await boot(page, 'nodaily=1&weather=clear');
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.debugAutopilot('normal');
+    g.clearNotes();
+    g.police.redLight(); // (the pill, RED LIGHT JUMPED!, the POLICE CHASE! banner)
+    g.notify({ icon: 'target', cls: 'chal', title: 'CHALLENGE COMPLETE!', text: 'Collect 8 N₂O canisters — +200 at the finish, a long line that wraps', duration: 5 });
+    for (const [points, label, kind] of [[50, 'OVERTAKE', 'overtake'], [120, 'DRIFT 40 M', 'drift'], [49, 'AIR 0.6 S', 'air']]) g.pointsHud.add({ points, label, kind });
+    g.hud.toast('+ N₂O', 'nitro');
+  });
+  const parts = ['#notify', '#ptsFeed .pts-chip', '#toast', '#police', '.race-info', '#minimap', '#driftTag'];
+  const seen = new Set();
+  for (let i = 0; i < 25; i++) {
+    for (const c of await clashes(page, parts)) seen.add(c);
+    await page.waitForTimeout(120);
+  }
+  await capture(page, info, 'messages');
+  expect([...seen], 'nothing on top of anything else').toEqual([]);
+});
+
+test('call-outs that come together are shown one after another, quickly', async ({ page }) => {
+  await boot(page, 'nodaily=1&weather=clear');
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+  const seq = await page.evaluate(async () => {
+    const g = window.__game;
+    const t = document.getElementById('toast');
+    await new Promise((r) => setTimeout(r, 1000)); // (past the चलो! pop)
+    g.hud.toast('RED LIGHT JUMPED!', 'cop');
+    g.hud.toast('HEAT 2! THEY DRIFT NOW', 'cop');
+    g.hud.toast('+ N₂O', 'nitro');
+    const out = [];
+    const t0 = performance.now();
+    while (performance.now() - t0 < 3500) {
+      if (t.classList.contains('show') && out.at(-1)?.text !== t.textContent) out.push({ text: t.textContent, at: Math.round(performance.now() - t0) });
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    return out;
+  });
+  expect(seq.map((e) => e.text)).toEqual(['RED LIGHT JUMPED!', 'HEAT 2! THEY DRIFT NOW', '+ N₂O']);
+  expect(seq[2].at, 'all three within about two seconds').toBeLessThan(2300);
+  expect(seq[1].at - seq[0].at, 'each gets its moment').toBeGreaterThan(700);
+});

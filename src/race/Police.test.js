@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Track } from '../track/Track.js';
 import { TRACKS } from '../track/layouts/index.js';
-import { Vehicle, collideVehicles } from '../vehicles/Vehicle.js';
+import { Vehicle, PHYS, collideVehicles } from '../vehicles/Vehicle.js';
 import { AIDriver, RacingData } from '../vehicles/AIDriver.js';
 import { LIVERIES } from '../vehicles/liveries.js';
 import { PoliceUnit, UNITS } from '../vehicles/PoliceUnit.js';
@@ -256,7 +256,10 @@ test('an auto tumbling over is not stopped yet: the bar waits until it is back o
   assert.equal(busted.length, 0);
   assert.equal(police.boxing, true, 'but the units close in round it');
   p.crash = null;
-  run(police, BUST_TIME + 0.2);
+  // (back on its wheels it gets a moment to get going before the bar starts filling)
+  run(police, police.squad.grace + BUST_TIME - 0.3);
+  assert.equal(busted.length, 0, 'the grace after landing');
+  run(police, 0.5);
   assert.equal(busted.length, 1);
 });
 
@@ -652,4 +655,265 @@ test('nobody ahead, hot chase: the nearest jeep goes round to block', () => {
   police._place('jeep', s - 50, 2, 20);
   police._formation(p);
   assert.equal(police.drivers.get(near).role, 'cut');
+});
+
+// ------------------------------------------------ the squad by difficulty, and its hits
+/** A unit of the chase at s, d (m) on the road, doing speed, in pursuit. */
+function unitAt(police, kind, s, d, speed) {
+  const u = police._place(kind, s, d, speed);
+  u.mode = 'pursue';
+  return u;
+}
+const roles = (police) => police.units.map((u) => police.drivers.get(u).role);
+
+test('the squad: always one on the player\'s tail; one round in front only on Normal and Hard, sooner on Hard', () => {
+  for (const [difficulty, n, level, front] of [['easy', 2, 2, false], ['normal', 2, 2, false], ['normal', 3, 2, true], ['hard', 2, 1, true]]) {
+    const { police, p } = fakeGame({ difficulty });
+    police.redLight();
+    police.level = level;
+    // (all of them behind the player, at different distances)
+    for (let k = 0; k < n; k++) unitAt(police, k === 1 ? 'bike' : 'jeep', p.proj.s - 6 - k * 7, k % 2 ? 2 : -2, 20);
+    police._formation(p);
+    const r = roles(police);
+    assert.equal(r.at(-1), 'ram', `${difficulty} ${n}: the rearmost shunts from behind (${r})`);
+    assert.equal(r.includes('cut'), front, `${difficulty} ${n} units: one goes round in front? (${r})`);
+    if (n >= 2) assert.ok(r.includes('flank') || r.includes('cut'), `someone works the sides or the front (${r})`);
+  }
+});
+
+test('a hard hit from behind on a fast auto flips it (Hard: easier than Easy); a lighter one spins it or unsettles it', () => {
+  const ram = (difficulty, imp, { speed = 28, level = 2, behind = true } = {}) => {
+    const { police, p, game } = fakeGame({ difficulty });
+    const flips = [];
+    game.crashes.flipBy = (v, u, k) => (flips.push(k), true);
+    police.redLight();
+    police.level = level;
+    p.vx = Math.sin(p.heading) * speed;
+    p.vz = Math.cos(p.heading) * speed;
+    p.speed = speed;
+    const u = unitAt(police, 'jeep', p.proj.s + (behind ? -3.6 : 0.2), behind ? 0 : 1.9, speed + imp);
+    if (!behind) {
+      // (alongside, swinging in towards the auto)
+      const n = new THREE.Vector3(p.pos.x - u.pos.x, 0, p.pos.z - u.pos.z).normalize();
+      u.vx = p.vx + n.x * imp;
+      u.vz = p.vz + n.z * imp;
+    }
+    police.checkHits([{ a: u, b: p, imp }]);
+    return { flipped: flips.length > 0, upset: p.upset, kick: p.yawKick };
+  };
+  assert.equal(ram('hard', 11).flipped, true, 'Hard: flat out into the back');
+  assert.equal(ram('easy', 11).flipped, false, 'Easy: the same hit only shoves');
+  assert.equal(ram('easy', 15).flipped, true, 'Easy: only a really hard one');
+  assert.equal(ram('normal', 11, { speed: 12 }).flipped, false, 'not on a slow auto');
+  assert.equal(ram('normal', 6).flipped, false);
+  assert.ok(ram('normal', 6).upset > 0.3, 'a shove unsettles it');
+  assert.ok(ram('hard', 5).upset > ram('easy', 5).upset, 'more on Hard');
+  const side = ram('hard', 9, { behind: false });
+  assert.equal(side.flipped, false, 'from the side: no flip');
+  assert.ok(Math.abs(side.kick) > 1, 'but a hard one spins it round');
+});
+
+test('one flip, then a while before the next', () => {
+  const { police, p, game } = fakeGame({ difficulty: 'hard' });
+  const flips = [];
+  game.crashes.flipBy = () => (flips.push(1), true);
+  police.redLight();
+  const hit = () => {
+    p.vx = Math.sin(p.heading) * 28;
+    p.vz = Math.cos(p.heading) * 28;
+    p.speed = 28;
+    const u = unitAt(police, 'jeep', p.proj.s - 3.6, 0, 40);
+    police.checkHits([{ a: u, b: p, imp: 12 }]);
+    police._release(u);
+  };
+  hit();
+  police.t += 3;
+  police.cooldown.clear();
+  hit();
+  assert.equal(flips.length, 1);
+  police.t += police.squad.flipCool;
+  police.cooldown.clear();
+  hit();
+  assert.equal(flips.length, 2);
+});
+
+test('a unit behind a fast player now and then makes a flat-out run at their back', () => {
+  const { police, p } = fakeGame({ difficulty: 'hard' });
+  police.redLight();
+  police.level = 3;
+  p.vx = Math.sin(p.heading) * 26;
+  p.vz = Math.cos(p.heading) * 26;
+  p.speed = 26;
+  const u = unitAt(police, 'jeep', p.proj.s - 16, 0, 26);
+  const drv = police.drivers.get(u);
+  drv.role = 'ram';
+  drv.chargeCool = 0;
+  police.formT = 99; // (keep the role)
+  let charged = false;
+  const ctx = { player: p, top: 40, cruise: 32, pace: 1, others: [p, u], lastSeen: { s: 0, d: 0 }, squeeze: false, regroup: false, tactic: null, charge: 50, flipAt: 9.5 };
+  for (let i = 0; i < 30 && !charged; i++) {
+    drv.update(1 / 60, ctx);
+    charged = drv.chargeT > 0;
+  }
+  assert.ok(charged, 'it goes for it');
+  assert.equal(u.controls.nitro, true, 'on nitro');
+  assert.ok(u.skill * PHYS.nitroTop * u.stats.topSpeed > 26 + 9.5, 'fast enough to flip them');
+  drv.update(1 / 60, { ...ctx, charge: 0 });
+  assert.equal(drv.chargeT, 0, 'and not when the chase says no (a cool-down, a slow auto)');
+});
+
+// ------------------------------------------------ boxed in, and turning round
+/** The chase with its physics: the player's auto (drive sets its controls), the units, their hits. */
+function chase({ game, police, p }, secs, drive = () => {}, each = () => {}) {
+  for (let i = 0; i < secs * 120; i++) {
+    if (i % 2 === 0) {
+      drive(p.controls);
+      police.update(1 / 60);
+      police.cam();
+    }
+    p.step(1 / 120);
+    police.physics(1 / 120);
+    const hits = [];
+    collideVehicles(police.traffic, (a, b, imp) => hits.push({ a, b, imp }));
+    police.checkHits(hits);
+    if (each(i / 120) === false || game.state !== 'race' || busted(police)) break;
+  }
+}
+const busted = (police) => police.caught;
+/** Steers the player's auto down the road: way 1 the usual way round the lap, -1 back the other way. */
+const pilot = (p, track, way) => (c) => {
+  const at = track.pointAt(p.proj.s + way * (10 + Math.abs(p.speed) * 0.4), 0);
+  const dx = at.x - p.pos.x;
+  const dz = at.z - p.pos.z;
+  const fx = Math.sin(p.heading);
+  const fz = Math.cos(p.heading);
+  c.steer = Math.max(-1, Math.min(1, Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz) * 2.2));
+  c.throttle = 1;
+  c.brake = 0;
+};
+/** Units round the player's auto, as the box puts them (front, back, a side), already there. */
+function boxIn(police, p, which) {
+  police.cfg = { ...police.cfg, units: 0 }; // (just these)
+  const s = p.proj.s;
+  const at = { front: [s + 4.1, 0], back: [s - 4.1, 0], right: [s + 0.4, 2.22], left: [s + 0.4, -2.22] };
+  const units = which.map((k) => police._place('jeep', ...at[k], 0));
+  police.update(1 / 60); // (they see the player stopped: into the box, a place each)
+  return units;
+}
+
+test('boxed in, the throttle is no way out: three sides shut, the way it pushes among them, counts as stopped', () => {
+  const { police, p } = fakeGame();
+  police.redLight();
+  boxIn(police, p, ['front', 'back', 'right']);
+  assert.ok(police.units.every((u) => u.mode === 'box'));
+  assert.equal(police._hemmed(p), true, 'front, back and one side');
+  // rolling at a walking pace inside the box (pushing it along): the bar still fills
+  for (let t = 0; t < BUST_TIME + 0.2 && !police.caught; t += 1 / 60) {
+    p.vx = Math.sin(p.heading) * 5;
+    p.vz = Math.cos(p.heading) * 5;
+    p.speed = 5;
+    police.update(1 / 60);
+  }
+  assert.equal(police.caught, true, 'caught at 5 m/s, foot down');
+
+  // the way ahead open: it's no box (driving out is getting away, not pushing against them)
+  const b = fakeGame();
+  b.police.redLight();
+  boxIn(b.police, b.p, ['back', 'right', 'left']);
+  assert.equal(b.police._hemmed(b.p), false, 'nothing in front');
+  for (let t = 0; t < BUST_TIME + 1; t += 1 / 60) {
+    b.p.vx = Math.sin(b.p.heading) * 5;
+    b.p.vz = Math.cos(b.p.heading) * 5;
+    b.p.speed = 5;
+    b.police.update(1 / 60);
+  }
+  assert.equal(b.police.bust, 0);
+  // … but reversing into the one behind with the sides shut, it is
+  b.p.speed = -2;
+  assert.equal(b.police._hemmed(b.p), true);
+});
+
+test('the box holds: foot down into the jeep in front gets the auto nowhere, and it is caught', () => {
+  const sim = fakeGame();
+  const { police, p } = sim;
+  police.redLight();
+  const [front] = boxIn(police, p, ['front', 'back', 'right']);
+  chase(sim, 0.5); // (they settle in their places)
+  assert.equal(front.fixed, true, 'the jeep in front stands on its brakes');
+  const s0 = p.proj.s;
+  let maxV = 0;
+  chase(sim, BUST_TIME + 1, (c) => {
+    c.throttle = 1;
+    c.brake = 0;
+    c.steer = 0;
+  }, () => (maxV = Math.max(maxV, p.speedAbs)));
+  assert.equal(police.caught, true, 'caught, foot down all the way');
+  assert.ok(sim.track.deltaS(s0, p.proj.s) < 1.5, `it got nowhere (${sim.track.deltaS(s0, p.proj.s).toFixed(2)} m, ${maxV.toFixed(1)} m/s at most)`);
+
+  // all four sides shut, the jeep in front a little off its line: no squeezing round
+  // its corner flat out, whichever way it steers
+  const askew = fakeGame();
+  askew.police.redLight();
+  const [front2] = boxIn(askew.police, askew.p, ['front', 'back', 'right', 'left']);
+  chase(askew, 0.5);
+  front2.pos.addScaledVector(new THREE.Vector3(Math.cos(front2.heading), 0, -Math.sin(front2.heading)), 0.5);
+  let fast = 0;
+  chase(askew, BUST_TIME + 1, (c) => {
+    c.throttle = 1;
+    c.brake = 0;
+    c.steer = 0.3;
+  }, () => (fast = Math.max(fast, askew.p.speedAbs)));
+  assert.equal(askew.police.caught, true, `wedged in, it creeps (${fast.toFixed(1)} m/s at most) and is caught`);
+
+  // a gap in front: foot down and away
+  const open = fakeGame();
+  open.police.redLight();
+  boxIn(open.police, open.p, ['back', 'right', 'left']);
+  chase(open, 0.5);
+  const o0 = open.p.proj.s;
+  chase(open, 4, (c) => {
+    c.throttle = 1;
+    c.brake = 0;
+    c.steer = 0;
+  });
+  assert.equal(open.police.caught, false);
+  assert.ok(open.track.deltaS(o0, open.p.proj.s) > 15, 'off it goes');
+  assert.ok(open.police.units.every((u) => !u.fixed), 'and the units let go of the road');
+});
+
+test('turning round and driving back the wrong way is no way out: the chase turns round with the player', () => {
+  const sim = fakeGame({ difficulty: 'normal' });
+  const { police, p, track, escaped } = sim;
+  const v = 22;
+  p.vx = Math.sin(p.heading) * v;
+  p.vz = Math.cos(p.heading) * v;
+  p.speed = v;
+  police.redLight();
+  police.cfg = { ...police.cfg, units: 0 };
+  // (two units ahead, blocking: the player turns round to get away from them)
+  const units = [police._place('jeep', p.proj.s + 22, -1.5, 18), police._place('jeep', p.proj.s + 32, 1.5, 18)];
+  chase(sim, 2, pilot(p, track, 1));
+  assert.equal(police.dir, 1);
+  // round it goes: a handbrake turn, as near as matters
+  p.heading += Math.PI;
+  p.vx = -p.vx * 0.4;
+  p.vz = -p.vz * 0.4;
+  p.speed = v * 0.4;
+  const heads = (u) => Math.sin(u.heading) * track.tx[u.proj.index] + Math.cos(u.heading) * track.tz[u.proj.index];
+  let wrongSince = null;
+  let turnedAfter = null;
+  let roundAt = null;
+  let closest = Infinity;
+  chase(sim, 30, pilot(p, track, -1), (t) => {
+    if (police.dir === 1) wrongSince = police._along(p) < -4 ? (wrongSince ?? t) : null;
+    else if (turnedAfter === null) turnedAfter = t - wrongSince;
+    if (roundAt === null && police.dir === -1 && units.every((u) => heads(u) < -0.5)) roundAt = t;
+    if (t > 15) closest = Math.min(closest, ...units.map((u) => u.pos.distanceTo(p.pos)));
+  });
+  assert.ok(turnedAfter !== null && turnedAfter < 1, `the chase turns round with them (${turnedAfter?.toFixed(2)} s after)`);
+  assert.ok(roundAt !== null && roundAt < 6, `the units turn round on the road (${roundAt?.toFixed(1)} s)`);
+  assert.ok(police._along(p) < -20, 'the player is flat out the wrong way');
+  assert.deepEqual(escaped, [], 'no getaway');
+  assert.equal(police.active, true);
+  assert.ok(closest < POLICE.normal.sight, `and they're on their tail (${closest.toFixed(0)} m)`);
 });

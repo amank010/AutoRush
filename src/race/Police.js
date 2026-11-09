@@ -36,6 +36,25 @@ import { wrapAngle } from '../track/Track.js';
  * above the first, per unit of how much quicker than stock the player's auto
  * is (see Police._start: one unit alone never holds on to a tuned auto).
  */
+/**
+ * How the squad works together and how hard it hits, by difficulty (SQUAD[d]):
+ * cutFrom: units in the chase before one goes round in front of the player to
+ * block (and cutLevel: from which heat level); flanks: how many come up alongside;
+ * ahead / aheadLevel: the chance a backup unit waits in a side street ahead to pull
+ * out in front, from that heat level; boxTold: say so when the box is complete.
+ * Hits (a unit driving into the player, m/s of closing speed): upset, how much a
+ * shove unsettles the auto (0..1); spinAt: this hard spins it round; flipAt: this
+ * hard from behind, with the player doing flipMin or more, flips it over (from heat
+ * flipLevel, flipCool s apart); charge: per second, the chance a unit behind makes a
+ * flat-out run at the player's back to do it; grace: s after the auto lands back on
+ * its wheels before an arrest can start counting.
+ */
+export const SQUAD = {
+  easy: { cutFrom: 99, cutLevel: 99, flanks: 1, ahead: 0, aheadLevel: 99, upset: 0.45, spinAt: 12, flipAt: 14, flipMin: 24, flipLevel: 2, flipCool: 45, charge: 0.015, grace: 2.5 },
+  normal: { cutFrom: 3, cutLevel: 2, flanks: 2, ahead: 0.35, aheadLevel: 2, upset: 0.75, spinAt: 9.5, flipAt: 11, flipMin: 21, flipLevel: 2, flipCool: 25, charge: 0.05, grace: 1.5 },
+  hard: { cutFrom: 2, cutLevel: 1, flanks: 2, ahead: 0.5, aheadLevel: 1, upset: 1, spinAt: 8, flipAt: 9.5, flipMin: 19, flipLevel: 1, flipCool: 14, charge: 0.1, grace: 1 },
+};
+
 export const POLICE = {
   easy: { units: 2, heat: 2, speed: 1.12, catchUp: 0.12, corner: 0.88, ram: 0.45, sight: 42, blockFloor: 20, escape: 3.5, alert: 4, heatUp: 45, roadblock: 0, gap: 4, heatMul: 0.7, fine: 150, bustNear: 5.5, order: ['bike', 'jeep'], tuned: 0 },
   normal: { units: 4, heat: 4, speed: 1.22, catchUp: 0.15, corner: 0.93, ram: 0.75, sight: 48, blockFloor: 15, escape: 4.5, alert: 5, heatUp: 30, roadblock: 3, gap: 3.4, heatMul: 1, fine: 250, bustNear: 6, order: ['jeep', 'bike', 'jeep', 'bike'], tuned: 3 },
@@ -80,6 +99,12 @@ const LEN = { jeep: 2.15, bike: 1.1 }; // half lengths
 const CONE_BITS = [new THREE.Color('#f0661c'), new THREE.Color('#f1eee6')];
 const HALF_AUTO = 1.45;
 const HOLD_MAX = 9; // s a rolling block may hold the player at a crawl: either it stops them or they get to run
+const BACK_INTO = 8; // m: a unit no further past its place round a boxed-in player than this backs into it
+const HEM_ROOM = 1.6;
+const HEM_CRAWL = 3; // m/s: the most a boxed-in auto can get up to
+const PLACING_REACH = 5; // m: a unit lining up or backing into its place counts as on the player this much further out // m: less room than this between the auto and a unit (or a wall) and that side is closed
+const TURN_SPEED = 4; // m/s back round the lap the other way …
+const TURN_AFTER = 0.6; // … for this long (s): the chase turns round with the player
 
 /**
  * How much quicker than a stock auto the player's flat out (1: stock). A chase is
@@ -134,6 +159,15 @@ export class Police {
     for (const u of [...this.units]) this._release(u);
     const g = this.game;
     this.cfg = POLICE[g.settings?.difficulty] || POLICE.normal;
+    this.squad = SQUAD[g.settings?.difficulty] || SQUAD.normal;
+    this.lastFlip = -99; // (when a unit last flipped the player)
+    this.grace = 0; // s before an arrest may start counting (just back on its wheels)
+    this.boxTold = false;
+    this.dir = 1; // which way round the lap the chase is going: the player's way (-1: they turned round)
+    this.turnT = 0;
+    this.turnTold = false;
+    this.hemmed = false; // the player's auto is boxed in (Police._hemmed)
+    this.slotT = 0;
     this.enabled = !g.net && g.params?.get('police') !== 'off'; // online races have no police (?police=off: testing)
     this.heat = 0;
     this.level = 0;
@@ -247,6 +281,10 @@ export class Police {
     this.level = Math.max(1, Math.min(this.cfg.heat, Math.floor(this.heat)));
     this.evade = 0;
     this.bust = 0;
+    this.boxTold = false;
+    this.dir = this._along(g.player) < -TURN_SPEED ? -1 : 1;
+    this.turnT = 0;
+    this.turnTold = false;
     this.alert = this.cfg.alert;
     this.spawnT = 0; // the first unit comes straight away
     this.roadblockT = 12;
@@ -283,7 +321,7 @@ export class Police {
       if (o.police) continue;
       if (o === p) this.drivers.get(u)?.touched(); // (it peels off, then comes again)
       if (!struck(o, u)) {
-        if (o === p) this._shoved(u, h.imp);
+        if (o === p && !p.crash) this._shoved(u, h.imp);
         continue;
       }
       const n = Math.hypot(u.pos.x - o.pos.x, u.pos.z - o.pos.z) || 1;
@@ -310,7 +348,9 @@ export class Police {
    */
   _shoved(u, imp) {
     if (imp < MIN_SHOVE || this._cooling(`shove${u.seed}`, 0.4)) return;
-    const p = this.game.player;
+    const g = this.game;
+    const p = g.player;
+    const sq = this.squad;
     const k = this.cfg.ram * Math.min(1, imp / 5);
     const fx = Math.sin(p.heading);
     const fz = Math.cos(p.heading);
@@ -318,10 +358,27 @@ export class Police {
     const dz = u.pos.z - p.pos.z;
     const along = THREE.MathUtils.clamp((dx * fx + dz * fz) / 2, -1, 1);
     const side = Math.sign(-dx * fz + dz * fx) || 1; // which side of the auto it is on
+    // flat out into the back of a fast auto: over it goes (as the player's own takedowns)
+    const rear = along < -0.45 && Math.abs(wrapAngle(u.heading - p.heading)) < 0.9;
+    if (rear && imp >= sq.flipAt && p.speed + imp * 0.6 >= sq.flipMin && this.level >= sq.flipLevel && this.t - this.lastFlip > sq.flipCool && g.crashes?.flipBy(p, u, imp)) {
+      this.lastFlip = this.t;
+      this._report('police_flip', { imp: Math.round(imp) });
+      return;
+    }
     p.heading = wrapAngle(p.heading + along * side * (0.05 + 0.11 * k));
     const keep = 1 - 0.13 * k;
     p.vx *= keep;
     p.vz *= keep;
+    // the hit unsettles it (the tyres hold less for a moment); a hard one spins it round
+    p.upset = Math.max(p.upset, sq.upset * (0.35 + 0.65 * Math.min(1, imp / sq.spinAt)));
+    if (imp >= sq.spinAt && !this._cooling('spin', 2.5)) {
+      // (struck near one end, the auto pivots about the other: the tail kicks out the far way)
+      const turn = (along >= 0 ? -1 : 1) * side;
+      p.yawKick += turn * Math.min(3.4, 1.6 + (imp - sq.spinAt) * 0.25);
+      p.upset = 1;
+      g.hud.toast('SPUN OUT!', 'cop');
+      g.chase?.addShake(0.6);
+    }
   }
 
   /** dt: game time; realDt: wall clock. */
@@ -349,7 +406,9 @@ export class Police {
         this.seen = this.units.some((u) => this._sees(u, p));
       }
       this.alert = Math.max(0, this.alert - dt);
-      const known = this.seen || this.alert > 0;
+      // (going the wrong way round the lap, against everything coming, nobody misses
+      // them: no getting out of sight that way)
+      const known = this.seen || this.alert > 0 || this.dir < 0;
       if (known) {
         this.lastSeen.s = p.proj.s;
         this.lastSeen.d = p.proj.d;
@@ -357,15 +416,29 @@ export class Police {
         this.heat = Math.min(this.cfg.heat + 0.5, this.heat + dt / this.cfg.heatUp);
         this._heatLevel();
       }
-      this._modes(p, known);
+      this._direction(dt, p);
+      this._modes(p, known, dt);
       // stopped, with police on top of you: caught (an auto tumbling over isn't
-      // stopped yet: it gets its three seconds back on its wheels)
+      // stopped yet: it gets its three seconds back on its wheels). Boxed in, it's
+      // the same, foot down or not: pushing against a jeep gets the auto nowhere
+      // (a unit lining up in front of them, or backing into its place, is still on them)
       const r2 = this.cfg.bustNear * this.cfg.bustNear;
-      const near = this.units.some((u) => u.mode !== 'leave' && u.spinT <= 0 && u.pos.distanceToSquared(p.pos) < r2);
-      if (!p.crash) {
-        if (p.speedAbs < STOPPED && near) this.bust += dt;
-        else this.bust = Math.max(0, this.bust - dt * 1.5);
+      const placing2 = (this.cfg.bustNear + PLACING_REACH) ** 2;
+      const near = this.units.some((u) => u.mode !== 'leave' && u.spinT <= 0 && u.pos.distanceToSquared(p.pos) < (u.mode === 'box' && this.drivers.get(u)?.placing ? placing2 : r2));
+      this.hemmed = near && !p.crash && p.speedAbs < BOX_FROM && this._hemmed(p);
+      // (wedged in: it can creep and steer, no more. Round bodies slide off one another,
+      // so an auto at full throttle would squeeze round the corner of a jeep that's only
+      // a little off its line before the arrest could count)
+      if (this.hemmed && p.speedAbs > HEM_CRAWL) {
+        const k = HEM_CRAWL / p.speedAbs;
+        p.vx *= k;
+        p.vz *= k;
       }
+      // (and just back on its wheels after a flip it gets a moment to get going)
+      if (p.crash) this.grace = this.squad.grace;
+      else if (this.grace > 0) this.grace -= dt;
+      else if ((p.speedAbs < STOPPED && near) || this.hemmed) this.bust += dt;
+      else this.bust = Math.max(0, this.bust - dt * 1.5);
       // out of sight long enough: away
       if (known) this.evade = Math.max(0, this.evade - dt * 2);
       else this.evade += dt;
@@ -396,7 +469,10 @@ export class Police {
         this.waveOn = false;
         this.waveT = Math.max(this.waveT, 5);
       }
-      const ctx = { player: p, top: cruise * this.cfg.speed * (1 + 0.02 * Math.max(0, this.level - 1)), cruise, pace: paceOf(p), others: this.traffic, lastSeen: this.lastSeen, squeeze: this.waveOn && this._squeeze(p), regroup: !this.waveOn, tactic };
+      const sq = this.squad;
+      // (a run at the player's back, hard enough to flip them: when they're going fast, now and then)
+      const charge = this.active && this.level >= sq.flipLevel && this.t - this.lastFlip > sq.flipCool && p.speed > sq.flipMin && !p.crash && !p.sc ? sq.charge : 0;
+      const ctx = { player: p, top: cruise * this.cfg.speed * (1 + 0.02 * Math.max(0, this.level - 1)), cruise, pace: paceOf(p), others: this.traffic, lastSeen: this.lastSeen, squeeze: this.waveOn && this._squeeze(p), regroup: !this.waveOn, tactic, charge, flipAt: sq.flipAt, dir: this.dir, hemmed: this.hemmed };
       for (const u of this.units) this.drivers.get(u)?.update(dt, ctx);
       this._tidy(realDt);
     }
@@ -435,24 +511,37 @@ export class Police {
    */
   _formation(p) {
     const tr = this.game.track;
-    const list = this.units.filter((u) => u.mode === 'pursue' && !u.parked).map((u) => ({ u, gap: tr.deltaS(u.proj.s, p.proj.s) })).sort((a, b) => a.gap - b.gap);
+    const sq = this.squad;
+    const list = this.units.filter((u) => u.mode === 'pursue' && !u.parked).map((u) => ({ u, gap: this.dir * tr.deltaS(u.proj.s, p.proj.s) })).sort((a, b) => a.gap - b.gap);
     let flanks = 0;
+    // (one in front blocks: whoever is there already, or, with enough of them, one goes round)
     let cutting = list.some((e) => e.gap < -1.5);
-    list.forEach(({ u, gap }) => {
+    const sendRound = list.length >= sq.cutFrom && this.level >= sq.cutLevel;
+    list.forEach(({ u, gap }, k) => {
       const drv = this.drivers.get(u);
+      const rearmost = k === list.length - 1 && list.length >= 2;
       if (gap < -1.5) drv.role = 'cut';
-      else if (!cutting && this.level >= 3 && list.length >= 3 && u.kind === 'jeep') {
+      else if (!cutting && sendRound && u.kind === 'jeep' && !rearmost) {
         drv.role = 'cut';
         cutting = true;
-      } else if (u.kind === 'bike' || (gap < 14 && flanks < 2)) {
+      } else if (!rearmost && flanks < sq.flanks && (u.kind === 'bike' || gap < 14)) {
         drv.role = 'flank';
         // (the side it is already on, unless a squad mate has that one)
         const mine = Math.sign(u.proj.d - p.proj.d) || 1;
         drv.side = flanks === 1 ? -this._flankSide : mine;
         this._flankSide = drv.side;
         flanks++;
-      } else drv.role = 'ram';
+      } else drv.role = 'ram'; // (and there's always one on their tail)
     });
+    // the box is complete (in front, beside, behind, all close): say so, once a chase
+    if (!this.boxTold && list.length >= 3 && list.length >= sq.cutFrom) {
+      const close = (e) => Math.abs(e.gap) < 16;
+      const role = (r) => list.some((e) => this.drivers.get(e.u).role === r && close(e));
+      if (role('cut') && role('flank') && role('ram')) {
+        this.boxTold = true;
+        this.game.hud.toast('BOXED IN!', 'cop');
+      }
+    }
   }
 
   /** Two or more units right on the player: they work together to stop them (a rolling block). */
@@ -492,7 +581,8 @@ export class Police {
     if (chasers < want && (this.spawnT -= dt) <= 0) {
       const kind = this.cfg.order[chasers] || 'jeep';
       // once the heat is up, some pull out of a side street ahead to cut the player off
-      const u = (this.level >= 2 && this.rnd() < 0.35 && this._spawnAhead(kind, p)) || this._spawnBehind(kind, p);
+      const sq = this.squad;
+      const u = (chasers >= 1 && this.dir > 0 && this.level >= sq.aheadLevel && this.rnd() < sq.ahead && this._spawnAhead(kind, p)) || this._spawnBehind(kind, p);
       this.spawnT = u ? (2.5 + this.rnd() * 2) * (1.15 - 0.1 * this.level) : 0.5; // (the hotter, the sooner backup comes)
       if (u && u.mode !== 'wait') {
         const drv = this.drivers.get(u);
@@ -500,7 +590,8 @@ export class Police {
         drv.side = chasers % 2 ? 1 : -1; // (the flankers take a side each)
       }
     }
-    if (this.cfg.roadblock && this.level >= this.cfg.roadblock && !this.roadblock && (this.roadblockT -= dt) <= 0) {
+    // (roadblocks go up ahead the usual way round: not for a player going back the other way)
+    if (this.cfg.roadblock && this.level >= this.cfg.roadblock && !this.roadblock && this.dir > 0 && (this.roadblockT -= dt) <= 0) {
       this.roadblockT = this._roadblock(p) ? 36 - this.level * 4 : 3;
     }
   }
@@ -514,11 +605,11 @@ export class Police {
     const lost = !this.seen && this.alert <= 0;
     for (const k of lost ? [1.3, 1.5, 1.7, 2] : [0.85, 1, 0.7, 1.15]) {
       const back = Math.max(45, this.cfg.sight * paceOf(p) * k);
-      const s = tr.wrapS(p.proj.s - back);
+      const s = tr.wrapS(p.proj.s - this.dir * back); // (behind them, whichever way round they're going)
       const d = (this.rnd() - 0.5) * 2 * (tr.halfWidth - 2);
       const at = tr.pointAt(s, d, this._v);
       if (this._blocked(at, 8) || this._inView(at, 170)) continue;
-      return this._place(kind, s, d, Math.max(0, p.speed) * 0.95);
+      return this._place(kind, s, d, Math.max(0, p.speed) * 0.95, this.dir);
     }
     return null;
   }
@@ -598,7 +689,8 @@ export class Police {
     return !sig?.lights.some((l) => Math.abs(tr.deltaS(l.s, s)) < 40);
   }
 
-  _place(kind, s, d, speed) {
+  /** dir: -1 facing back round the lap (after a player going that way). */
+  _place(kind, s, d, speed, dir = 1) {
     const g = this.game;
     const u = this.pool.find((x) => !x.inUse && x.kind === kind) || this.pool.find((x) => !x.inUse);
     if (!u) return null;
@@ -607,9 +699,10 @@ export class Police {
     u.reset();
     u.tuneTo(g.player?.stats);
     u.place(s, d);
+    if (dir < 0) this._turnRound(u);
     const fr = tr.frameAt(s, this._fr);
-    u.vx = fr.tx * speed;
-    u.vz = fr.tz * speed;
+    u.vx = fr.tx * speed * dir;
+    u.vz = fr.tz * speed * dir;
     u.speed = speed;
     u.inUse = true;
     u.siren = true;
@@ -619,6 +712,12 @@ export class Police {
     this.units.push(u);
     this._roster();
     return u;
+  }
+
+  /** Faces it the other way down the road (where it is, no speed changed). */
+  _turnRound(u) {
+    u.heading = wrapAngle(u.heading + Math.PI);
+    u.snapRender();
   }
 
   _release(u) {
@@ -687,13 +786,94 @@ export class Police {
     return true;
   }
 
+  /** How fast the player is going round the lap (m/s, - back the other way). */
+  _along(p) {
+    const tr = this.game.track;
+    const i = p.proj.index;
+    return p.vx * tr.tx[i] + p.vz * tr.tz[i];
+  }
+
+  /**
+   * The player turned round and is going back the other way round the lap (or
+   * came back the right way again): the chase turns with them. Units turn round
+   * on the road (PoliceDriver), backup comes from behind them that way, and a
+   * unit left far off pops back in behind them: nobody gets away by turning round.
+   */
+  _direction(dt, p) {
+    this.turnT = this._along(p) * this.dir < -TURN_SPEED ? this.turnT + dt : 0;
+    if (this.turnT < TURN_AFTER) return;
+    this.dir = -this.dir;
+    this.turnT = 0;
+    this.formT = 0; // (who does what, again: the one in front is now behind)
+    // (they saw them turn round: the units turn too, and the call goes out; going the
+    // wrong way the player stays known, see update)
+    this.alert = Math.max(this.alert, this.cfg.alert);
+    if (this.dir < 0 && !this.turnTold) {
+      this.turnTold = true;
+      this.game.hud.toast('THEY TURN ROUND TOO!', 'cop');
+    }
+  }
+
+  /**
+   * Boxed in: three of the four sides of the player's auto (in front, behind and
+   * either side) closed off, the way it's pushing (in front, or behind it in
+   * reverse) among them, two of them by units right up against it, the others by
+   * more units, rivals or the street's walls. With nowhere to go the throttle
+   * gets them nowhere: the arrest counts as if they'd stopped.
+   */
+  _hemmed(p) {
+    const tr = this.game.track;
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    const closed = [0, 0, 0, 0]; // front, back, one side, the other (1: closed, 2: by a unit)
+    // (o: half length and half width, turned ao from the auto; the room between them along
+    // the line between their centres, and which side of the auto that is: in front within
+    // 45° of its nose, behind past 135°, so an auto knocked a little askew is just as boxed)
+    const near = (x, z, len, w, ao, unit) => {
+      const dx = x - p.pos.x;
+      const dz = z - p.pos.z;
+      const dist = Math.hypot(dx, dz) || 1e-3;
+      const f = (dx * fx + dz * fz) / dist;
+      const l = (dx * fz - dz * fx) / dist;
+      const mine = Math.abs(f) * HALF_AUTO + Math.abs(l) * p.halfW;
+      const c = Math.abs(f * Math.cos(ao) + l * Math.sin(ao));
+      const theirs = c * len + Math.sqrt(Math.max(0, 1 - c * c)) * w;
+      if (dist - mine - theirs > HEM_ROOM) return;
+      const k = f > 0.7071 ? 0 : f < -0.7071 ? 1 : l > 0 ? 2 : 3;
+      closed[k] = Math.max(closed[k], unit ? 2 : 1);
+    };
+    for (const o of this.traffic) {
+      if (o === p || o.absent || Math.abs(o.pos.y - p.pos.y) > 2) continue;
+      if (o.police && (o.mode === 'leave' || o.spinT > 0)) continue;
+      if (Math.abs(o.pos.x - p.pos.x) > 9 || Math.abs(o.pos.z - p.pos.z) > 9) continue;
+      near(o.pos.x, o.pos.z, o.police ? LEN[o.kind] : HALF_AUTO, o.halfW, o.heading - p.heading, !!o.police);
+    }
+    // the street's walls, either side, a little way up and down
+    if (tr.wallL) {
+      const i = p.proj.index;
+      for (const d of [-tr.wallL[i], tr.wallR[i]]) {
+        for (const ds of [-2, 0, 2]) {
+          const at = tr.pointAt(p.proj.s + ds, d, this._tmp);
+          near(at.x, at.z, 0, 0, 0, false);
+        }
+      }
+    }
+    let shut = 0;
+    let byUnits = 0;
+    for (const k of closed) {
+      if (k) shut++;
+      if (k === 2) byUnits++;
+    }
+    return !!closed[p.speed < -0.5 ? 1 : 0] && shut >= 3 && byUnits >= 2;
+  }
+
   /** Each unit's mode: chase, close in round a stopped player, or search (known: where they are). */
-  _modes(p, known) {
+  _modes(p, known, dt = 0) {
     const tr = this.game.track;
     this.boxing = p.speedAbs < (this.boxing ? 9 : BOX_FROM) || !!p.crash;
     let regroup = false;
     for (const u of this.units) {
-      const gap = tr.deltaS(u.proj.s, p.proj.s);
+      const gap = this.dir * tr.deltaS(u.proj.s, p.proj.s);
       if (u.mode === 'wait') {
         // the player is nearly level with the side street: out it comes (the hotter
         // the chase, the later it leaves it: right in front of them)
@@ -708,32 +888,92 @@ export class Police {
       if (mode === 'box' && u.mode !== 'box') regroup = true;
       u.mode = mode;
     }
-    if (regroup) this._slots(p);
+    // (and again now and then while they close in: one that has got over the median, or round a rival, gets a place)
+    this.slotT -= dt;
+    if (regroup || (this.boxing && this.slotT <= 0)) {
+      this.slotT = 1;
+      this._slots(p);
+    }
   }
 
   /**
-   * Places round a stopped player for the units closing in: the one ahead
-   * in front, the rest behind and either side (not a side the wall already
-   * closes off).
+   * Places round a stopped player for the units closing in: in front (the place
+   * that stops them), behind, and either side (not a side the wall already closes
+   * off). Shared out so the box is as full as it can be (in front matters most,
+   * then behind), and then so the units have the least way to go: one a little
+   * past a place backs into it (slowly), one well past it can't, one over the median
+   * can't get there (it gets one once it's over), a jeep holds the front better than
+   * a bike. Whoever is left over queues behind.
    */
   _slots(p) {
     const tr = this.game.track;
-    const box = this.units.filter((u) => u.mode === 'box').sort((a, b) => tr.deltaS(p.proj.s, a.proj.s) - tr.deltaS(p.proj.s, b.proj.s));
+    const dir = this.dir;
+    const lanes = this.game.racing?.lanes;
     const pd = p.proj.d;
+    const pFar = lanes ? lanes.isFar(p.proj.index, pd) : false;
     const lim = tr.halfWidth + 3;
-    const taken = new Set();
-    for (const u of [...box].reverse()) {
-      const drv = this.drivers.get(u);
-      const ahead = tr.deltaS(p.proj.s, u.proj.s);
+    const box = this.units.filter((u) => u.mode === 'box').slice(0, 6);
+    const places = [
+      { k: 'front', worth: 1000 },
+      { k: 'back', worth: 600 },
+      { k: 1, worth: 400 },
+      { k: -1, worth: 400 },
+    ];
+    const placeFor = (u, k) => {
       const len = LEN[u.kind] + HALF_AUTO + 0.5;
-      const side = u.halfW + 0.7 + 0.6;
-      // the one furthest up takes the front (past the player, if it isn't yet)
-      const options = [['front', { ds: len, dd: 0 }], ['back', { ds: -len, dd: 0 }]];
-      if (ahead < -8) options.shift(); // (a long way back: not worth trying)
-      for (const sd of pd > 0 ? [-1, 1] : [1, -1]) if (Math.abs(pd + sd * side) < lim) options.push([sd < 0 ? 'left' : 'right', { ds: 0.4, dd: sd * side }]);
-      const pick = options.find(([k]) => !taken.has(k)) || ['back2', { ds: -len * 2 - 1, dd: 0 }];
-      taken.add(pick[0]);
-      drv.slot = pick[1];
+      if (k === 'front') return { ds: len, dd: 0 };
+      if (k === 'back') return { ds: -len, dd: 0 };
+      const dd = k * (u.halfW + 0.7 + 0.6);
+      return Math.abs(pd + dd) < lim ? { ds: 0.4, dd } : null;
+    };
+    const cost = (u, k, at) => {
+      const ahead = dir * tr.deltaS(p.proj.s, u.proj.s); // (where it is from the player, along the road)
+      if (ahead > at.ds + BACK_INTO) return Infinity; // (well past it already)
+      if (lanes && lanes.isFar(u.proj.index, u.proj.d) !== pFar) return Infinity;
+      let c = Math.abs(at.ds - ahead) + Math.abs(at.dd - (u.proj.d - pd)) * 1.5;
+      if (ahead > at.ds + 1.5) c += 20 + (ahead - at.ds) * 2; // (backing into it is slow)
+      if (k === 'front' && ahead < -8) c += 300; // (a long way back: round the player is a long way)
+      if (k === 'front' && u.kind === 'bike') c += 6;
+      return c;
+    };
+    // (every way of sharing four places among at most six units: a few hundred, a second)
+    const gain = places.map((pl) => box.map((u) => {
+      const at = placeFor(u, pl.k);
+      const c = at ? cost(u, pl.k, at) : Infinity;
+      return c < Infinity ? { at, v: pl.worth - c } : null;
+    }));
+    let best = { v: 0, pick: places.map(() => -1) };
+    const pick = places.map(() => -1);
+    const used = new Set();
+    const search = (j, v) => {
+      if (j === places.length) {
+        if (v > best.v) best = { v, pick: [...pick] };
+        return;
+      }
+      pick[j] = -1;
+      search(j + 1, v); // (left empty)
+      box.forEach((u, n) => {
+        const g = gain[j][n];
+        if (!g || g.v <= 0 || used.has(n)) return;
+        used.add(n);
+        pick[j] = n;
+        search(j + 1, v + g.v);
+        used.delete(n);
+        pick[j] = -1;
+      });
+    };
+    search(0, 0);
+    const placed = new Set();
+    best.pick.forEach((n, j) => {
+      if (n < 0) return;
+      this.drivers.get(box[n]).slot = gain[j][n].at;
+      placed.add(box[n]);
+    });
+    // (the rest queue up behind)
+    let q = 0;
+    for (const u of this.units) {
+      if (u.mode !== 'box' || placed.has(u)) continue;
+      this.drivers.get(u).slot = { ds: -(LEN[u.kind] + HALF_AUTO + 0.5) * 2 - 1 - 5 * q++, dd: 0 };
     }
   }
 
@@ -855,15 +1095,17 @@ export class Police {
       }
       if (!this.active || u.parked) continue;
       // a chaser left far behind (or gone far past) pops back in behind the player, unseen
-      const gap = tr.deltaS(u.proj.s, p.proj.s);
+      // (behind them the way they're going: round the lap, or back the other way)
+      const gap = this.dir * tr.deltaS(u.proj.s, p.proj.s);
       if ((gap > 260 || gap < -220) && !this._inView(u.pos, 200) && u.pos.distanceTo(cam) > 120) {
         const back = 120 + this.rnd() * 20;
-        const s = tr.wrapS(p.proj.s - back);
+        const s = tr.wrapS(p.proj.s - this.dir * back);
         const d = (this.rnd() - 0.5) * 2 * (tr.halfWidth - 2);
         if (this._blocked(tr.pointAt(s, d, this._v), 8)) continue;
         u.place(s, d);
+        if (this.dir < 0) this._turnRound(u);
         const fr = tr.frameAt(s, this._fr);
-        const v = Math.max(0, p.speed) * 0.95;
+        const v = Math.max(0, p.speed) * 0.95 * this.dir;
         u.vx = fr.tx * v;
         u.vz = fr.tz * v;
       }

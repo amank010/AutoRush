@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { MEGA_DRIFT } from '../progress/RaceRewards.js';
+import { Callouts } from './callouts.js';
+import { stackColumn } from './stack.js';
 
 const $ = (id) => document.getElementById(id);
 export const ordinal = (n) => {
@@ -13,6 +15,7 @@ export const ordinal = (n) => {
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
+const POP_TIME = 0.9; // s: a centre pop's animation (.countdown.pop)
 
 export function fmtTime(t) {
   if (!isFinite(t)) return '--:--';
@@ -60,11 +63,99 @@ export class HUD {
     this._buildMinimap();
     this.last = {};
     this.tagEls = new Map();
+    // the call-out line: one at a time, quickly one after another (see callouts.js)
+    const t = this.el.toast;
+    this.callouts = new Callouts({
+      show: (it) => {
+        t.textContent = it.text;
+        t.className = 'toast';
+        void t.offsetWidth; // restart the animation
+        t.className = 'toast show ' + (it.cls || '');
+        this.restack();
+      },
+      out: (it) => (t.className = 'toast out ' + (it.cls || '')),
+    });
+    this._popUntil = 0;
+    this._clock = 0; // s: the call-outs' clock (the race's frames: it stops with a pause)
+    this._stackT = 0;
+    // what keeps its place (fixed) and what makes way (see stack.js), top to bottom
+    // (pad: px each one's animation carries it up and down past its box: a call-out
+    // drifts 24 px up as it fades, a points chip 10, the pill bumps 8% bigger)
+    this.stackParts = [
+      ['.race-info', true], ['#minimap', true], ['#ptsBox', true], ['#police', true, [4, 4]],
+      ['#notify', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 5]], ['#driftTag', false], ['#wrongWay', false],
+    ].map(([sel, fixed, pad = [0, 0]]) => ({ el: document.querySelector(sel), fixed, pad, shift: 0 }));
   }
 
   show(on) {
     this.root.classList.toggle('hidden', !on);
     document.body.classList.toggle('racing', on); // banners move clear of the gauges
+    if (!on) {
+      this.callouts.reset();
+      this._unstack(); // (the menu places the banner itself)
+    }
+  }
+
+  /**
+   * Move the banner, the points ticker, the call-out, the drift count and
+   * WRONG WAY just enough that none sits on another (or on the race info,
+   * the minimap, the siren pill). Each keeps its own place when nothing is
+   * in the way. Called when one of them comes or goes, and 10 times a second.
+   */
+  restack() {
+    if (!document.body.classList.contains('racing')) return;
+    const boxes = this.stackParts.map((part) => {
+      const el = part.el;
+      if (!el || !this._shown(el)) return null;
+      const r = el.getBoundingClientRect(); // (across: transforms and all)
+      const top = el.offsetTop + (el.offsetParent ? el.offsetParent.getBoundingClientRect().top : 0) - part.shift; // (down: as laid out)
+      const h = el.offsetHeight;
+      if (h < 2 || r.width < 2) return null;
+      return { x0: r.left, x1: r.right, y0: top - part.pad[0], h: h + part.pad[0] + part.pad[1], fixed: part.fixed };
+    });
+    const shift = stackColumn(boxes, { gap: 6, bottom: innerHeight - 8 });
+    this.stackParts.forEach((part, i) => {
+      if (part.fixed || shift[i] === part.shift) return;
+      part.shift = shift[i];
+      part.el.style.marginTop = shift[i] ? `${shift[i]}px` : '';
+    });
+    // (a horn's word that a banner or a call-out has just come on over: gone)
+    if (this._comics?.length) {
+      const read = this.stackParts.filter((p, i) => boxes[i] && !p.fixed).map((p) => p.el.getBoundingClientRect());
+      for (const c of this._comics) {
+        if (!c.el.isConnected) continue;
+        const r = c.el.getBoundingClientRect();
+        if (read.some((q) => r.right > q.left && r.left < q.right && r.bottom > q.top && r.top < q.bottom)) c.el.remove();
+      }
+    }
+  }
+
+  _unstack() {
+    for (const part of this.stackParts) {
+      if (!part.shift) continue;
+      part.shift = 0;
+      part.el.style.marginTop = '';
+    }
+  }
+
+  /** On screen at all (a banner or a call-out on its way in or out counts). */
+  _shown(el) {
+    if (el === this.el.toast) return this.callouts.cur || this.callouts.leaving;
+    // (a banner on its way out still counts until it has faded: what's under it waits)
+    if (el.id === 'notify') return el.classList.contains('show') || parseFloat(getComputedStyle(el).opacity) > 0.05;
+    if (el.classList.contains('hidden')) return false;
+    if (el.id === 'ptsFeed') return el.childElementCount > 0;
+    return el.checkVisibility ? el.checkVisibility({ checkVisibilityCSS: true }) : true;
+  }
+
+  /** Per frame (also in the countdown): call-outs come on as the line frees up. */
+  _tickCallouts(dt) {
+    this._clock += dt;
+    this.callouts.update(this._clock, this._clock < this._popUntil);
+    if ((this._stackT -= dt) <= 0) {
+      this._stackT = 0.1;
+      this.restack();
+    }
   }
 
   /** Point the HUD at another track (redraws the minimap). */
@@ -92,6 +183,8 @@ export class HUD {
     // animation in it, so the last race's final toast would replay here.
     this.el.toast.textContent = '';
     this.el.toast.className = 'toast';
+    this.callouts.reset();
+    this._popUntil = 0;
     for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
     this.signalCue(null);
@@ -123,6 +216,7 @@ export class HUD {
     c.className = 'countdown';
     void c.offsetWidth; // restart animation
     c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
+    this._popUntil = this._clock + POP_TIME; // (call-outs wait for it: it covers the middle of the screen)
   }
 
   /**
@@ -152,15 +246,40 @@ export class HUD {
     el.style.top = `${(-v.y * 0.5 + 0.5) * height}px`;
     el.style.setProperty('--rot', `${(Math.random() - 0.5) * 24}deg`);
     this.root.appendChild(el);
+    // (two autos honking side by side: the second word goes above the first, or not at all)
+    const t = performance.now();
+    this._comics = (this._comics || []).filter((c) => c.until > t && c.el.isConnected);
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    let x = (v.x * 0.5 + 0.5) * width;
+    let y = (-v.y * 0.5 + 0.5) * height;
+    // (nor on a banner, the pill, a call-out, the points ticker, the race info: those are read)
+    const read = [];
+    for (const part of this.stackParts) {
+      if (part.el && this._shown(part.el)) read.push(part.el.getBoundingClientRect());
+    }
+    if (this._clock < this._popUntil) read.push(this.el.countdown.getBoundingClientRect());
+    // (all the room a word takes in its life: it rises half its height as it fades, and it's tilted)
+    const span = (cx, cy, cw, ch) => ({ l: cx - cw / 2 - 10, r: cx + cw / 2 + 10, t: cy - ch * 1.5 - 16, b: cy + 16 });
+    const meet = (a, r) => a.r > r.left && a.l < r.right && a.b > r.top && a.t < r.bottom;
+    const hits = (yy) => {
+      const a = span(x, yy, w, h);
+      return this._comics.some((c) => meet(a, ((o) => ({ left: o.l, right: o.r, top: o.t, bottom: o.b }))(span(c.x, c.y, c.w, c.h)))) || read.some((r) => meet(a, r));
+    };
+    for (let k = 0; k < 2 && hits(y); k++) y -= h * 1.6 + 32;
+    if (hits(y) || y - h < 0) {
+      el.remove();
+      return;
+    }
+    el.style.top = `${y}px`;
+    this._comics.push({ el, x, y, w, h, until: t + 900 });
     setTimeout(() => el.remove(), 900);
   }
 
+  /** A call-out in the middle of the screen: in turn, after any before it (callouts.js). */
   toast(text, cls = '') {
-    const t = this.el.toast;
-    t.textContent = text;
-    t.className = 'toast';
-    void t.offsetWidth;
-    t.className = 'toast show ' + cls;
+    this.callouts.push(text, cls, this._clock);
+    this.callouts.update(this._clock, this._clock < this._popUntil); // (straight on, if the line is free)
   }
 
   /** Per frame: metres slid in the drift going on now (0: none). */
@@ -211,6 +330,7 @@ export class HUD {
   }
 
   update(dt, { race, camera, input, width, height, standings }) {
+    this._tickCallouts(dt);
     const p = this.player;
     const pos = standings.indexOf(p) + 1;
     this._set('pos', this.el.posNum, String(pos));

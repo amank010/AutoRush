@@ -45,8 +45,121 @@ export class RacingData {
       }
     }
     this.speed = v;
+    // … and for the lap driven the other way round (police after a player who turned
+    // round): the same corners, braking for them on the other side
+    const back = new Float32Array(N);
+    for (let i = 0; i < N; i++) back[i] = Math.min(60, Math.sqrt(grip / Math.max(Math.abs(track.curv[i]), 1e-4)));
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < N; i++) {
+        const prev = back[(i - 1 + N) % N];
+        back[i] = Math.min(back[i], Math.sqrt(prev * prev + 2 * brake * ds));
+      }
+    }
+    this.speedBack = back;
     this.N = N;
     this.lanes = new Lanes(track); // (and the far carriageways, once the corridor is built)
+  }
+}
+
+/**
+ * How the rivals race, by difficulty. Each driver also has a character of its
+ * own (AIDriver: drift skill, aggression, defence), so on any grid some drift
+ * better than others and some are the ones who lean on you.
+ *  drift: how readily they slide a sharp corner (x their drift skill); a good
+ *         drifter carries more speed through it (driftGain at skill 1), a poor
+ *         one a little less;
+ *  push:  side bumps on whoever is alongside, per second (x aggression), and
+ *  shove: how hard one knocks them over towards the wall (0..1);
+ *  bump:  nudges from behind when someone holds them up;
+ *  pass:  how hard they go for a gap: a tighter line past, and back across in front;
+ *  defend: covering the line of someone coming up to pass;
+ *  payback: hitting back at whoever bumped them (the player, or another rival);
+ *  reclaim: going after whoever just passed them (pace, nitro);
+ *  lastLap: pace on the final lap (and more fight in all of the above);
+ *  leader: how much harder a long-time leader defends;
+ *  cool: s between one driver's attacks (from, to).
+ */
+export const RIVAL = {
+  easy: { drift: 0.45, driftGain: 0.03, push: 0.04, shove: 0.3, bump: 0.05, pass: 0.35, defend: 0.2, payback: 0.3, reclaim: 0.45, lastLap: 0.015, leader: 0.3, cool: [16, 26] },
+  normal: { drift: 0.8, driftGain: 0.045, push: 0.2, shove: 0.65, bump: 0.25, pass: 0.7, defend: 0.5, payback: 0.65, reclaim: 0.75, lastLap: 0.03, leader: 0.65, cool: [8, 14] },
+  hard: { drift: 1, driftGain: 0.06, push: 0.4, shove: 1, bump: 0.5, pass: 1, defend: 0.85, payback: 1, reclaim: 1, lastLap: 0.045, leader: 1, cool: [4.5, 8] },
+};
+const SHARP = 7; // m/s²: a corner this hard at this speed (v²·curvature) is one to slide
+const RACE_IN = 6; // s after the start before anyone leans on anyone (the start is chaos enough)
+const GRUDGE = 7; // s a bumped driver stays out to get even
+const RECLAIM = 7; // s a passed driver goes after whoever passed it
+const LEAD_DEFEND = 8; // s in front before a leader starts guarding it
+const RIVAL_SHUNT = 4.5; // m/s: a rival bumping a rival this hard may start a feud,
+const RIVAL_SPITE = 0.3; // … this much less readily than one with the player
+const RECLAIM_COOL = 10; // s after going after someone before it goes after anyone again
+
+/**
+ * Was a driving into b (rather than b into a)? Whichever was moving into the
+ * other faster, as seen moving along with the traffic: side by side it's the one
+ * swinging across, nose to tail the one coming up from behind (their shared speed
+ * down the road says nothing about who hit whom).
+ */
+export function struck(a, b) {
+  const n = Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z) || 1;
+  const nx = (b.pos.x - a.pos.x) / n;
+  const nz = (b.pos.z - a.pos.z) / n;
+  const tr = a.track;
+  const i = a.proj?.index ?? 0;
+  const tx = tr?.tx?.[i] ?? 0;
+  const tz = tr?.tz?.[i] ?? 0;
+  const flow = ((a.vx + b.vx) * tx + (a.vz + b.vz) * tz) / 2;
+  const fx = tx * flow;
+  const fz = tz * flow;
+  return (a.vx - fx) * nx + (a.vz - fz) * nz > -((b.vx - fx) * nx + (b.vz - fz) * nz);
+}
+
+/**
+ * A deliberate hit (a rival's side bump, a police shove): it knocks the
+ * victim away from the striker, slews its nose a little and upsets it for a
+ * moment (Vehicle.upset: the tyres hold less), so a hit from the side sends
+ * it sliding towards the wall rather than just bouncing. k: 0..1, how hard.
+ */
+export function shove(victim, striker, imp, k) {
+  if (victim.crash || victim.fixed || victim.remote || k <= 0) return;
+  const dx = victim.pos.x - striker.pos.x;
+  const dz = victim.pos.z - striker.pos.z;
+  const n = Math.hypot(dx, dz) || 1;
+  const nx = dx / n;
+  const nz = dz / n;
+  const push = Math.min(3.4, 0.8 + imp * 0.4) * k;
+  victim.vx += nx * push;
+  victim.vz += nz * push;
+  // (the nose swings away from the side it was hit on: towards where it is being pushed)
+  const fx = Math.sin(victim.heading);
+  const fz = Math.cos(victim.heading);
+  const side = Math.sign(nx * -fz + nz * fx) || 1; // + : pushed to its right
+  const along = THREE.MathUtils.clamp((-dx * fx - dz * fz) / 2, -1, 1); // + : hit nearer the nose
+  victim.yawKick += -side * (0.25 + 0.55 * k) * (0.6 + 0.4 * Math.abs(along));
+  victim.upset = Math.max(victim.upset, 0.3 + 0.5 * k);
+}
+
+/**
+ * After the physics: the rivals' side of the race's collisions. Whoever gets
+ * bumped (by the player or by another rival) may hold a grudge and come back
+ * at them; a driver who meant the hit (a side bump, a nudge from behind)
+ * shoves the one it hit towards the wall. ai: vehicle -> AIDriver.
+ */
+export function rivalHits(hits, ai) {
+  for (const h of hits) {
+    const { a, b, imp } = h;
+    if (imp < 1.2 || a.police || b.police || a.crash || b.crash) continue;
+    // a hit one of them went for: it lands once (the leaning on that follows is just contact)
+    let meant = false;
+    for (const [x, y] of [[a, b], [b, a]]) {
+      const drv = ai.get(x);
+      if (!drv?.meant(y)) continue;
+      meant = true;
+      if (drv.land(y)) shove(y, x, imp, drv.cfg.shove * (0.55 + 0.45 * drv.aggression) * (drv.finalLap ? 1.15 : 1));
+    }
+    if (meant) continue;
+    const [hitter, hit] = struck(a, b) ? [a, b] : [b, a];
+    if (ai.get(hitter) && imp > 2.5) hit.upset = Math.max(hit.upset, Math.min(0.35, imp * 0.05)); // (a knock all the same)
+    ai.get(hit)?.bumpedBy(hitter, imp);
   }
 }
 
@@ -83,6 +196,59 @@ export class AIDriver {
     this.difficulty = difficulty;
     vehicle.skill = this.baseSkill;
     vehicle.gripMul = this.cornerSkill;
+    // ---- the racer it is (rivals only: not the player's autopilot or the cut scene's pilot)
+    this.mind = !vehicle.isPlayer;
+    this.cfg = RIVAL[difficulty] || RIVAL.normal;
+    this.driftSkill = 0.15 + 0.85 * rnd(); // (some slide a corner beautifully, some don't)
+    this.defence = rnd();
+    this.laps = 3; // (the game says how many)
+    this.t = 0; // s since the green light
+    this.driftT = 0; // s left of a slide
+    this.driftCool = rnd() * 2;
+    this.attack = null; // a side bump going on: { who, t, side }
+    this.attackCool = 2 + rnd() * this.cfg.cool[1];
+    this.nudgeT = 0; // s left nudging whoever is holding it up, from behind
+    this.cutT = 0; // s left cutting back across in front of whoever it just passed
+    this.cutWho = null;
+    this.defendT = 0; // s left covering the line of someone coming up to pass
+    this.defendCool = 0;
+    this.grudge = null; // { who, t }: bumped, out to get even
+    this.chase = null; // { who, t }: just passed, going after them
+    this.ahead = new Map(); // who was ahead of it last frame (to notice being passed)
+    this.leadT = 0; // s in front of the whole field
+    this.reclaimAt = 0; // (no going after anyone before this)
+    this.boost = 1; // pace on top of its skill (a chase, the final lap, a lead to keep)
+  }
+
+  /** It got hit by `who` (closing at imp m/s): it may come back at them. */
+  bumpedBy(who, imp) {
+    if (!this.mind || who === this.v || imp < 2.5) return;
+    // (the player, above all; another rival only for a proper shunt, now and then: a pack rubs)
+    if (!who.isPlayer && (imp < RIVAL_SHUNT || this.grudge)) return;
+    const k = this.cfg.payback * (0.4 + 0.6 * this.aggression) * (who.isPlayer ? 1 : RIVAL_SPITE);
+    if (this.rnd() > k) return;
+    this.grudge = { who, t: GRUDGE * (0.6 + 0.4 * k) };
+    this.attackCool = Math.min(this.attackCool, 0.8 + this.rnd()); // (and soon)
+    this.honk = true;
+  }
+
+  /** Was a hit on `who` this driver's doing on purpose (a side bump, a nudge)? */
+  meant(who) {
+    return !!((this.attack && this.attack.who === who) || (this.nudgeT > 0 && this.nudgeWho === who) || (this.cutT > 0 && this.cutWho === who));
+  }
+
+  /** The hit it went for has landed on `who`: true the first time (one shove a bump). */
+  land(who) {
+    const act = this.attack?.who === who ? this.attack : this.nudgeT > 0 && this.nudgeWho === who ? (this._nudge ||= {}) : this.cutT > 0 && this.cutWho === who ? (this._cut ||= {}) : null;
+    if (!act || act.landed) return false;
+    act.landed = true;
+    if (act === this.attack) act.t = Math.min(act.t, 0.35); // (and it eases off soon after)
+    return true;
+  }
+
+  /** On the last lap. */
+  get finalLap() {
+    return this.v.lapsDone >= this.laps - 1;
   }
 
   /**
@@ -138,6 +304,185 @@ export class AIDriver {
     c.throttle = v.speed < 11 ? 0.8 : 0;
     c.brake = v.speed > 14 ? 0.4 : 0;
     c.nitro = false;
+    c.drift = false;
+  }
+
+  /** Someone it has a score with, still in the race and on the road: whoever bumped it, or just passed it. */
+  _foe() {
+    if (this.grudge && (this.grudge.t <= 0 || !this._near(this.grudge.who))) this.grudge = null;
+    if (this.chase && (this.chase.t <= 0 || !this._near(this.chase.who))) this.chase = null;
+    return this.grudge?.who || this.chase?.who || null;
+  }
+
+  /** Someone it can race against: on the road, on its wheels, at its level, still going. */
+  _near(o) {
+    return !!o && o !== this.v && !o.absent && !o.crash && !o.sc && !o.finished && !o.frozen && !o.police && Math.abs(o.pos.y - this.v.pos.y) < 2;
+  }
+
+  /**
+   * How it races the others, beyond its line and its lane (RIVAL, by the
+   * difficulty, and its own character): it slides the sharp corners (and
+   * round someone on a bend); leans on whoever is alongside, the player
+   * above all, towards the wall; nudges whoever holds it up from behind;
+   * cuts back across in front of whoever it just went past; covers the
+   * line of whoever comes up to pass it; and goes after whoever bumped it
+   * or got past it. More of all of it on the final lap, and a long-time
+   * leader guards it harder. Returns where to steer (d), the speed not to
+   * pass (follow), whether to slide (drift), and keen: nitro, if it has any.
+   */
+  _racecraft(dt, s, speed, vehicles, foe, d, follow) {
+    const v = this.v;
+    const tr = this.track;
+    const cfg = this.cfg;
+    const rnd = this.rnd;
+    const fight = this.t > RACE_IN;
+    const last = this.finalLap;
+    const lastK = last ? 1.4 : 1;
+    this.attackCool -= dt;
+    this.driftCool -= dt;
+    this.defendCool -= dt;
+    this.nudgeT = Math.max(0, this.nudgeT - dt);
+    this.cutT = Math.max(0, this.cutT - dt);
+    if (this.grudge) this.grudge.t -= dt;
+    if (this.chase) this.chase.t -= dt;
+    const cool = () => cfg.cool[0] + rnd() * (cfg.cool[1] - cfg.cool[0]);
+    const wallOf = (o, side) => (tr.wallL ? (side < 0 ? tr.wallL : tr.wallR)[o.proj.index] : tr.halfWidth) - side * o.proj.d;
+
+    // ---- the order of the field: who just got past it (go after them), who it just got past
+    // (back across in front of them), how long it has led
+    let place = 0;
+    for (const o of vehicles) {
+      if (o === v || o.police || o.absent) continue;
+      const isAhead = o.progress > v.progress;
+      if (isAhead) place++;
+      const was = this.ahead.get(o);
+      this.ahead.set(o, isAhead);
+      if (was === undefined || was === isAhead || !fight || o.crash || v.crash) continue;
+      const gap = o.progress - v.progress;
+      if (isAhead && gap < 15 && !this.chase && this.t > this.reclaimAt && rnd() < cfg.reclaim * (0.5 + 0.5 * this.aggression) * (o.isPlayer ? 1 : RIVAL_SPITE)) {
+        this.chase = { who: o, t: RECLAIM };
+        this.reclaimAt = this.t + RECLAIM + RECLAIM_COOL;
+      }
+      else if (!isAhead && gap > -8 && (o.isPlayer || o === foe) && this._near(o) && rnd() < cfg.pass * this.aggression) {
+        this.cutT = 1.3;
+        this.cutWho = o;
+        this._cut = null;
+      }
+    }
+    this.leadT = place === 0 ? this.leadT + dt : 0;
+    const leader = this.leadT > LEAD_DEFEND;
+    this.boost = 1 + (this.chase ? 0.03 * cfg.reclaim : 0) + (last ? cfg.lastLap : 0) + (leader ? 0.01 * cfg.leader : 0);
+    let keen = !!this.chase || last;
+
+    // ---- drift: a sharp corner coming up (or round someone, on a bend)
+    let passing = false;
+    for (const o of vehicles) {
+      if (o === v || o.absent || o.police) continue;
+      const gap = tr.deltaS(s, o.proj.s);
+      const lat = Math.abs(o.proj.d - v.proj.d);
+      if (gap > 2 && gap < 14 && lat > 1 && lat < 3.6 && speed > Math.max(0, o.speed) + 1) {
+        passing = true;
+        if (o.isPlayer || o === foe) keen = true;
+        break;
+      }
+    }
+    // (one go at it a corner: a good drifter slides most of them, a poor one now and then)
+    const sharp = speed * speed * Math.abs(tr.curv[tr.indexAt(s + 6 + speed * 0.3)]);
+    const bend = sharp > SHARP || (passing && sharp > SHARP * 0.5);
+    if (this.driftT > 0) this.driftT -= dt;
+    else if (bend && !this.inBend && this.driftCool <= 0 && speed > 14) {
+      if (rnd() < Math.min(0.95, cfg.drift * this.driftSkill * (passing ? 1.6 : 1))) {
+        this.driftT = 0.5 + 0.7 * this.driftSkill + 0.3 * rnd();
+        this.driftCool = 1.2 + rnd();
+      }
+    }
+    if (bend) this.inBend = true;
+    else if (sharp < SHARP * 0.4) this.inBend = false;
+    const out = (dd, ff) => ({ d: dd, follow: ff, drift: this.driftT > 0, keen });
+
+    // ---- a side bump going on: into them, matching their speed
+    const A = this.attack;
+    if (A) {
+      A.t -= dt;
+      const gap = tr.deltaS(s, A.who.proj.s);
+      const lat = A.who.proj.d - v.proj.d;
+      if (A.t <= 0 || !this._near(A.who) || Math.abs(gap) > 4 || Math.abs(lat) > 4.6 || Math.sign(lat) !== A.side) this.attack = null;
+      else {
+        const into = A.who.proj.d - A.side * (v.halfW + A.who.halfW - 0.75);
+        const o = out(into, Math.min(follow, Math.max(0, A.who.speed) + THREE.MathUtils.clamp(gap * 1.6, -3, 3)));
+        o.look = 5 + speed * 0.14; // (a sharp turn in: a lean, not a lane change)
+        return o;
+      }
+    }
+    // … or one to start: on the player, or on someone it has a score with, alongside
+    if (fight && this.attackCool <= 0 && speed > 12) {
+      for (const o of foe && !foe.isPlayer ? [foe, ...vehicles] : vehicles) {
+        if (!this._near(o) || (!o.isPlayer && o !== foe) || o.speed < 8) continue;
+        const gap = tr.deltaS(s, o.proj.s);
+        const lat = o.proj.d - v.proj.d;
+        if (Math.abs(gap) > 2.6 || Math.abs(lat) < 1.1 || Math.abs(lat) > 4.2) continue;
+        const side = Math.sign(lat);
+        const wall = wallOf(o, side) < 3.5 ? 1.8 : 1; // (more tempting with the wall right there)
+        const rate = cfg.push * (0.4 + this.aggression) * (o === foe ? 1 + 2 * cfg.payback : 1) * lastK * wall;
+        if (rnd() < rate * dt) {
+          this.attack = { who: o, t: 0.9 + 0.5 * rnd(), side };
+          this.attackCool = cool();
+          if (rnd() < 0.5) this.honk = true;
+        }
+        break;
+      }
+    }
+    // ---- held up from right behind: a nudge
+    if (this.nudgeT > 0) {
+      const o = this.nudgeWho;
+      const gap = this._near(o) ? tr.deltaS(s, o.proj.s) : -1;
+      if (gap > 0.5 && gap < 9) return out(o.proj.d, Math.max(0, o.speed) + 2 + 1.5 * cfg.bump);
+      this.nudgeT = 0;
+    }
+    if (fight && this.attackCool <= 0 && follow < Infinity) {
+      for (const o of foe && !foe.isPlayer ? [foe, ...vehicles] : vehicles) {
+        if (!this._near(o) || (!o.isPlayer && o !== foe) || o.speed < 8) continue;
+        const gap = tr.deltaS(s, o.proj.s);
+        if (gap < 1.5 || gap > 7 || Math.abs(o.proj.d - v.proj.d) > v.halfW + o.halfW + 0.3) continue;
+        if (rnd() < cfg.bump * this.aggression * (o === foe ? 2 : 1) * lastK * dt) {
+          this.nudgeT = 0.6 + 0.4 * rnd();
+          this.nudgeWho = o;
+          this._nudge = null;
+          this.attackCool = cool();
+        }
+        break;
+      }
+    }
+    // ---- just got past them: back across in front (not so close it takes its own tail off)
+    if (this.cutT > 0) {
+      const o = this.cutWho;
+      const gap = this._near(o) ? tr.deltaS(s, o.proj.s) : 0;
+      if (gap < -3.5 && gap > -16) d = THREE.MathUtils.lerp(d, o.proj.d, 0.8);
+      else if (gap > -1 || gap < -16) this.cutT = 0;
+    }
+    // ---- someone coming up to pass: cover their line, once, then let them try
+    if (this.defendT > 0) {
+      this.defendT -= dt;
+      const o = this.defendWho;
+      const gap = this._near(o) ? tr.deltaS(s, o.proj.s) : 0;
+      if (gap < -2.5 && gap > -18) d = THREE.MathUtils.lerp(d, o.proj.d, this.defendK);
+      else this.defendT = 0;
+    } else if (fight && this.defendCool <= 0 && !this.cutT) {
+      for (const o of foe && !foe.isPlayer ? [foe, ...vehicles] : vehicles) {
+        if (!this._near(o) || (!o.isPlayer && o !== foe)) continue;
+        const gap = tr.deltaS(s, o.proj.s);
+        if (gap > -2.5 || gap < -16 || o.speed < speed + 0.5) continue;
+        const k = cfg.defend * (0.3 + 0.7 * this.defence) * (leader ? 1 + cfg.leader : 1) * lastK;
+        if (rnd() < k * dt * 1.5) {
+          this.defendT = 1.4 + rnd();
+          this.defendCool = 3 + rnd() * 3;
+          this.defendWho = o;
+          this.defendK = THREE.MathUtils.clamp(0.25 + 0.55 * k, 0.25, 0.85);
+        }
+        break;
+      }
+    }
+    return out(d, follow);
   }
 
   update(dt, vehicles, player, onHorn, pickups = null) {
@@ -150,11 +495,15 @@ export class AIDriver {
       c.brake = 0;
       c.steer = 0;
       c.nitro = false;
+      c.drift = false;
       this.stuckTime = 0;
       this.nitroTimer = 0;
       this.backUp = 0;
+      this.driftT = 0;
+      this.attack = null;
       return;
     }
+    if (this.mind) this.t += dt;
     if (v.sc) return this._followLane(v.sc, c); // (the player's auto, finished in a shortcut)
     const s = v.proj.s;
     const speed = Math.max(0, v.speed);
@@ -165,6 +514,7 @@ export class AIDriver {
       c.brake = 1;
       c.steer = -this.goSide;
       c.nitro = false;
+      c.drift = false;
       return;
     }
 
@@ -210,9 +560,12 @@ export class AIDriver {
     const toBlock = block ? tr.deltaS(s, block.s) : Infinity;
     // (over on the other carriageway it just drives past)
     const threading = toBlock > -4 && toBlock < 70 && !plan.onFar;
+    const mind = this.mind && !this.calm;
+    const foe = mind ? this._foe() : null;
+    const leaning = mind ? this.attack?.who || (this.nudgeT > 0 ? this.nudgeWho : null) : null; // (it means to touch them)
     for (const o of vehicles) {
       const wreck = !!o.crash;
-      if (o === v || o.absent || (threading && o.parked) || Math.abs(o.pos.y - v.pos.y) > (wreck ? 3 : 2)) continue;
+      if (o === v || o === leaning || o.absent || (threading && o.parked) || Math.abs(o.pos.y - v.pos.y) > (wreck ? 3 : 2)) continue;
       const gap = tr.deltaS(s, o.proj.s);
       if (gap <= (wreck ? -2.5 : 0) || gap > (wreck ? 32 : 18)) continue;
       const lat = o.proj.d - v.proj.d;
@@ -220,7 +573,9 @@ export class AIDriver {
         // pick the side with more room
         const oc = o.proj.d - c0;
         const goLeft = oc > 0.5 ? true : oc < -0.5 ? false : plan.lane < data.lanes.count / 2;
-        if (!plan.cross) dTarget = o.proj.d + (goLeft ? -1 : 1) * (wreck ? 3.8 : 3.1);
+        // (past the player, or someone it has a score with, an aggressive driver goes by tight)
+        const tight = mind && !wreck && (o.isPlayer || o === foe) ? 0.9 * this.cfg.pass * this.aggression : 0;
+        if (!plan.cross) dTarget = o.proj.d + (goLeft ? -1 : 1) * (wreck ? 3.8 : 3.1 - tight);
         // only what it would really hit slows it: with room to get by (alongside, say)
         // it just drives on past, and never slows for it down to a standstill
         if (!wreck && gap < 7 && Math.abs(lat) < v.halfW + o.halfW + 0.15) {
@@ -235,6 +590,17 @@ export class AIDriver {
     if (threading) {
       dTarget = block.d;
       followSpeed = Math.min(followSpeed, 15 + Math.max(0, toBlock) * 0.35);
+    }
+    // ---- racecraft: drifting, leaning on people, defending, settling scores
+    let craft = null;
+    if (mind && !plan.cross && !threading) {
+      craft = this._racecraft(dt, s, speed, vehicles, foe, dTarget, followSpeed);
+      dTarget = craft.d;
+      followSpeed = craft.follow;
+    } else this.driftT = 0;
+    if (this.honk) {
+      this.honk = false;
+      onHorn?.(v);
     }
     // something solid standing out from the kerb on its line: keep off it
     this.edgeCheck -= dt;
@@ -252,6 +618,7 @@ export class AIDriver {
     if (!plan.cross) dTarget = THREE.MathUtils.clamp(dTarget, c0 - chw + 1.3, c0 + chw - 1.3);
     if (threading) dTarget = block.d;
     if (tr.wallR) dTarget = Math.min(dTarget, tr.wallR[iAhead] - v.halfW - 0.6);
+    if (craft?.look) look = Math.min(look, craft.look);
     // (right behind something stopped: turn in sharply, there's little road to do it in)
     if (wall) look = Math.min(look, 2.5 + wall.gap * 0.6);
 
@@ -271,18 +638,22 @@ export class AIDriver {
       const gap = player.progress - v.progress; // + if AI behind the player
       const band = { easy: 0.05, normal: 0.07, hard: 0.09 }[this.difficulty] ?? 0.07;
       const adj = THREE.MathUtils.clamp(gap / 350, -1, 1) * band;
-      v.skill = THREE.MathUtils.lerp(v.skill, this.baseSkill * (1 + adj), dt * 0.5);
+      v.skill = THREE.MathUtils.lerp(v.skill, this.baseSkill * (1 + adj) * (mind ? this.boost : 1), dt * 0.5);
     }
 
     // ---- speed control from the profile
     // corner speeds scale with the square root of available grip (wet roads)
     let target = data.speed[tr.indexAt(s + 4)] * this.cornerSkill * Math.sqrt(PHYS.surfaceGrip);
+    // (sliding it, a good drifter carries more speed through the corner than its grip would; a poor one less)
+    if (craft?.drift) target *= 1 + this.cfg.driftGain * (this.driftSkill - 0.3) / 0.7;
+    if (mind) target *= Math.sqrt(this.boost);
     if (plan.cross) target = Math.min(target, CROSS_SPEED);
     // (the far carriageway is on the bend's inside or outside: tighter or wider than the race road)
     if (plan.onFar) target *= Math.sqrt(THREE.MathUtils.clamp(1 + tr.curv[iAhead] * v.proj.d, 0.45, 1.5));
     target = Math.min(target, followSpeed, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? 1.45 : 1));
     c.throttle = speed < target - 0.3 ? 1 : 0;
     c.brake = speed > target + 1.2 ? THREE.MathUtils.clamp((speed - target) / 6, 0.25, 1) : 0;
+    c.drift = !!craft?.drift;
 
     // ---- nitro on long straights
     this.nitroTimer -= dt;
@@ -292,7 +663,9 @@ export class AIDriver {
       c.nitro = false;
       if (v.nitro > 0.3 && speed > 20 && !plan.cross) {
         const straight = data.speed[tr.indexAt(s + 60)] > 38 && data.speed[tr.indexAt(s + 120)] > 36;
-        if (straight && this.rnd() < dt * (0.4 + this.aggression)) this.nitroTimer = 1.2 + this.rnd() * 1.8;
+        // (keener after whoever just passed it, going by someone, or on the final lap)
+        const keen = craft?.keen ? 2.5 : 1;
+        if (straight && this.rnd() < dt * (0.4 + this.aggression) * keen) this.nitroTimer = 1.2 + this.rnd() * 1.8;
       }
     }
 

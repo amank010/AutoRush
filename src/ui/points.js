@@ -45,9 +45,13 @@ export class PointsHUD {
     const span = document.createElement('span');
     span.textContent = label;
     chip.append(b, span);
-    chip.addEventListener('animationend', () => chip.remove(), { once: true });
+    chip.addEventListener('animationend', () => {
+      chip.remove();
+      this.onChange?.();
+    }, { once: true });
     this.feed.prepend(chip);
     while (this.feed.children.length > (compact.matches ? 2 : 3)) this.feed.lastElementChild.remove();
+    this.onChange?.(); // (the HUD keeps the ticker clear of a banner: HUD.restack)
     this.main.classList.remove('bump');
     void this.main.offsetWidth; // restart the bump animation
     this.main.classList.add('bump');

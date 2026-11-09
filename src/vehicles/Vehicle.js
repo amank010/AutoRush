@@ -31,6 +31,13 @@ export const PHYS = {
   gravity: 9.81,
 };
 
+/**
+ * Knocked off balance (Vehicle.upset 1): steering and grip lose this much
+ * (handling, and the sideways grip that stops a slide), recovering over
+ * `time` s; a yawKick fades at kickFade per s.
+ */
+export const UPSET = { handling: 0.35, lateral: 0.62, time: 1.1, kickFade: 3.2 };
+
 const tmpV = new THREE.Vector3();
 const KERB_MID = 0.11; // m: half a kerb's height
 
@@ -135,6 +142,10 @@ export class Vehicle {
     this.solidTimer = 0; // > 0 while pressed against something solid
     this.solidMatNow = null;
     this.slam = 0; // m/s: ran head-on into something solid hard enough to go over (read and cleared by the game)
+    // knocked off balance by a hit (a rival's side bump, a police shove): 0..1, the tyres
+    // hold less for a moment; and yawKick (rad/s), the nose slewed round by it
+    this.upset = 0;
+    this.yawKick = 0;
     // the ground under it: height above the road (kerb, footpath, median), what it is
     this.surf = 0;
     this.ground = 'road';
@@ -172,6 +183,7 @@ export class Vehicle {
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
     this.vx = this.vz = 0;
+    this.upset = this.yawKick = 0;
     this._ground();
     this.sc = null;
     this.track.project(this.pos.x, this.pos.z, -1, this.proj, fr.y);
@@ -263,7 +275,8 @@ export class Vehicle {
 
     // ---- steering: grip-limited yaw (understeer when too fast); sliding,
     // the nose can swing round past what the tyres would hold
-    const handling = st.handling * this.gripMul * (this.air ? 0.12 : 1) * G.grip;
+    const U = this.upset;
+    const handling = st.handling * this.gripMul * (this.air ? 0.12 : 1) * G.grip * (1 - UPSET.handling * U);
     const steerYaw = (this.steerSmooth * P.maxYaw * handling * Math.min(1, absV / 4.5)) / (1 + Math.pow(absV / 26, 2) * 0.85);
     const gripLimit = (P.grip * P.surfaceGrip * handling) / Math.max(absV, 1);
     const yaw = THREE.MathUtils.clamp(steerYaw, -gripLimit, gripLimit);
@@ -275,7 +288,7 @@ export class Vehicle {
     this.heading = wrapAngle(newH);
 
     // ---- lateral grip on residual sideways velocity (after bumps; sliding: little)
-    const maxDv = P.grip * P.surfaceGrip * 0.9 * dt;
+    const maxDv = P.grip * P.surfaceGrip * 0.9 * dt * (1 - UPSET.lateral * U);
     vl -= THREE.MathUtils.clamp(vl, -maxDv, maxDv);
 
     // recompose in the new heading frame (velocity follows the nose)
@@ -291,6 +304,14 @@ export class Vehicle {
     this.speed = vfNew;
     this.driftAngle = 0;
     if (D > 0) this._driftStep(dt, h, a, D, vx0, vz0, -yaw * dir);
+    // ---- a hit slews the nose round while the auto slides on the way it was going
+    // (the tyres, holding less for a moment, then bring it back in line)
+    if (this.yawKick) {
+      this.heading = wrapAngle(this.heading + this.yawKick * dt);
+      this.yawKick *= Math.exp(-UPSET.kickFade * dt);
+      if (Math.abs(this.yawKick) < 0.03) this.yawKick = 0;
+    }
+    if (U > 0) this.upset = Math.max(0, U - dt / UPSET.time);
 
     // ---- integrate
     const prevS = this.proj.s;
@@ -548,6 +569,7 @@ export class Vehicle {
     this.vx = this.vz = 0;
     this.speed = 0;
     this.steerSmooth = 0;
+    this.upset = this.yawKick = 0;
     this.roll = this.rollVel = this.pitch = 0;
     this._ground();
     this.sc = null;
@@ -568,6 +590,7 @@ export class Vehicle {
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
     this.vx = this.vz = 0;
+    this.upset = this.yawKick = 0;
     this._ground();
     this.sc = null;
     this.track.project(this.pos.x, this.pos.z, this.proj.index, this.proj);

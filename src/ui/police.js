@@ -34,6 +34,7 @@ export class PoliceHUD {
       document.body.classList.toggle('busting', state === 'bust');
       el.word.textContent = state === 'warn' ? 'HEAT' : 'POLICE';
       el.state.textContent = LABEL[state] || '';
+      this.hud.restack?.(); // (what sits under the pill makes room for it)
     }
     if (!state) return;
     if (level !== last.level || max !== last.max) {

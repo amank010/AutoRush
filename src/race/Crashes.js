@@ -149,6 +149,24 @@ export class Crashes {
     g.rewards?.scratch();
   }
 
+  /**
+   * A police unit rammed `victim` (the player's auto) from behind, flat out,
+   * closing at `closing` m/s: over it goes, the way a rammed rival does, and
+   * the camera watches it go from behind and above. Single-player only (there
+   * are no police online). Returns whether it flipped.
+   */
+  flipBy(victim, striker, closing) {
+    const g = this.game;
+    if (g.net || g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine) return false;
+    this._start(victim, CrashBody.launch(victim, striker, closing, Math.random), { striker, closing });
+    if (victim === g.player) {
+      this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
+      g.hud.toast('FLIPPED BY THE POLICE!', 'cop');
+      g.rewards?.scratch();
+    }
+    return true;
+  }
+
   _pidOf(v) {
     for (const [pid, veh] of this.game.net.byPid) if (veh === v) return pid;
     return null;
