@@ -44,7 +44,7 @@ export default defineConfig({
     // multiplayer in development: the race server (server/, port 8000)
     // behind the dev server, so phones on the same Wi-Fi reach it too
     proxy: {
-      '/ws': { target: 'ws://127.0.0.1:8000', ws: true },
+      '/ws': { target: 'ws://127.0.0.1:8001', ws: true },
     },
   },
 });

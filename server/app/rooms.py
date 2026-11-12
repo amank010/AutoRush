@@ -30,7 +30,7 @@ MAX_ROOMS = 4000
 # every city's tracks; a room races in one city at a time
 CITIES = {
     "gurugram": ("cyber", "nh48", "mahipalpur"),
-    "delhi": ("sansad", "cp", "kartavya", "redfort"),
+    "delhi": ("sansad", "cp", "kartavya", "redfort", "cpc"),
 }
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
@@ -40,6 +40,10 @@ CITY_CAP = {"gurugram": None, "delhi": "delhi"}
 # scenery). One with a change and one without would race different roads,
 # so they can't share a race (builds from before a change never send it)
 BUILD_CAPS = ("roads2", "roads3")
+# tracks added after the builds already out there: only a room whose every
+# racer's build lists the track's cap races it (cpc: Connaught Place at 1:1)
+TRACK_CAP = {"cpc": "cpc"}
+TRACK_NAMES = {"cpc": "Connaught Place"}
 LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger")
 LAPS = (1, 3, 5)
 TIMES = ("morning", "sunset", "night")
@@ -63,7 +67,7 @@ CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
 # beyond the original protocol; clients only use what is listed ("wreck": a
 # racer's own auto going over after hitting something solid, sent as a crash
 # whose victim is the sender)
-FEATURES = ("crash", "cities", "wreck")
+FEATURES = ("crash", "cities", "wreck", "cpc")
 
 
 def now_ms() -> float:
@@ -88,7 +92,7 @@ def clean_livery(raw: Any) -> str:
 
 def clean_caps(raw: Any) -> frozenset[str]:
     """What a client's build can do (e.g. race Delhi); unknown words are kept out."""
-    known = {c for c in CITY_CAP.values() if c} | set(BUILD_CAPS)
+    known = {c for c in CITY_CAP.values() if c} | set(BUILD_CAPS) | set(TRACK_CAP.values())
     return frozenset(c for c in raw if isinstance(c, str) and c in known) if isinstance(raw, list) else frozenset()
 
 
@@ -326,18 +330,39 @@ class Room:
                 who = stale[0] if len(stale) == 1 else f"{len(stale)} racers"
                 raise GameError("update", f"{who} must refresh the game: the roads have changed")
 
+    @staticmethod
+    def _can_race(track: str, players: list[Player]) -> bool:
+        cap = TRACK_CAP.get(track)
+        return not cap or all(cap in p.caps for p in players)
+
+    @classmethod
+    def _check_track(cls, track: str, players: list[Player]) -> None:
+        """A track newer than some racer's build can't be picked for them."""
+        if track == "random" or cls._can_race(track, players):
+            return
+        stale = [p.name for p in players if TRACK_CAP[track] not in p.caps]
+        who = stale[0] if len(stale) == 1 else f"{len(stale)} racers"
+        raise GameError("update", f"{who} must refresh the game to race {TRACK_NAMES.get(track, track)}")
+
     # ----------------------------------------------------------------- race
-    def _pick_track(self) -> str:
+    def _pick_track(self, racers: list[Player] | None = None) -> str:
         choice = self.settings["track"]
         if choice != "random":
             return choice
-        if not self.track_bag:
-            bag = list(CITIES[self.settings["city"]])
+        racers = racers if racers is not None else [p for p in self.players.values() if p.online]
+        # (a shuffled bag of the city's tracks: every one before any repeats,
+        # leaving out the ones some racer's build doesn't have)
+        for _ in range(2):
+            while self.track_bag:
+                track = self.track_bag.pop(0)
+                if self._can_race(track, racers):
+                    return track
+            bag = [t for t in CITIES[self.settings["city"]] if self._can_race(t, racers)]
             random.shuffle(bag)
-            if bag[0] == self.last_track and len(bag) > 1:
+            if bag and bag[0] == self.last_track and len(bag) > 1:
                 bag[0], bag[1] = bag[1], bag[0]
             self.track_bag = bag
-        return self.track_bag.pop(0)
+        return CITIES[self.settings["city"]][0]
 
     def _start(self, player: Player, now: float) -> None:
         self._require_host(player)
@@ -348,8 +373,9 @@ class Room:
             raise GameError("alone", "You need at least one friend in the room to race")
         self._check_city(self.settings["city"], racers)
         self._check_build(racers)
+        self._check_track(self.settings["track"], racers)
         random.shuffle(racers)  # the grid
-        track = self._pick_track()
+        track = self._pick_track(racers)
         self.last_track = track
         self.race_id += 1
         for p in self.players.values():

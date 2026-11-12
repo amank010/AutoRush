@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Support Auto Rush — Help Keep the Game Free and Ad-Free</title>
+    <meta name="description" content="Auto Rush is made by one indie developer with no financial backing. Help keep it free and ad-free with any amount by UPI, from ₹1." />
+    <link rel="canonical" href="https://autorush.autos/support.html" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="page.css" />
+    <!-- No AdSense script or ad slot on this page, on purpose: no ad may sit
+         near a payment button or QR code. The Google tag below only measures. -->
+    <!-- google-tag:start — the one Google tag, with two destinations:
+         Google Ads (AW-18482582946) for conversion measurement and
+         Google Analytics (G-RT7XD3ME29) for how the game is played.
+         Consent Mode defaults come first, as it requires: in the EEA, the UK
+         and Switzerland nothing is stored until the consent message reports a
+         choice. scripts/build-portal.mjs cuts this block out of the
+         CrazyGames and itch builds. -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag('consent', 'default', {
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+        analytics_storage: 'denied',
+        region: ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IS','IE','IT','LV','LI','LT','LU','MT','NL','NO','PL','PT','RO','SK','SI','ES','SE','GB','CH'],
+        wait_for_update: 500,
+      });
+      gtag('js', new Date());
+      gtag('config', 'AW-18482582946');
+      gtag('config', 'G-RT7XD3ME29');
+    </script>
+    <script async src="https://www.googletagmanager.com/gtag/js?id=AW-18482582946"></script>
+    <!-- google-tag:end -->
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="index.html">AUTO <span>RUSH</span> <small>Gurugram Grand Prix</small></a>
+        <nav class="site" aria-label="Site">
+        <a href="index.html">Play</a>
+        <a href="how-to-play.html">How to play</a>
+        <a href="tracks.html">Tracks</a>
+        <a href="autos.html">The autos</a>
+        <a href="changelog.html">Updates</a>
+        <a class="support-link" href="support.html">Support<i class="new-dot" aria-hidden="true"></i></a>
+        <a href="contact.html">Contact</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap support">
+      <h1>Support Auto Rush</h1>
+      <p class="lede">
+        I’m Aman, an indie developer making Auto Rush on my own — no studio, no
+        team, no financial backing. The game is free and has no ads. If you enjoy
+        it, you can help keep it that way. Any amount from ₹1 helps.
+      </p>
+
+      <section class="give" aria-labelledby="payTitle">
+        <div class="give-main">
+          <h2 id="payTitle">Pay by UPI</h2>
+
+          <!-- Phones: pick an amount, then hand over to the UPI app. -->
+          <div class="phone-only">
+            <div class="amounts" role="group" aria-label="Amount">
+              <button type="button" data-amt="11">₹11</button>
+              <button type="button" data-amt="21">₹21</button>
+              <button type="button" data-amt="51" aria-pressed="true">₹51</button>
+              <button type="button" data-amt="101">₹101</button>
+              <button type="button" data-amt="251">₹251</button>
+              <button type="button" data-amt="other">Other</button>
+            </div>
+            <label class="other-amt" id="otherWrap" hidden>
+              <span>₹</span>
+              <input id="otherAmt" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="Any amount from 1" aria-label="Amount in rupees" />
+            </label>
+            <a class="pay-btn" id="payBtn" href="upi://pay?pa=amanksingh010@okaxis&amp;pn=Aman%20Singh&amp;am=51.00&amp;cu=INR&amp;tn=Auto%20Rush%20support">Pay <span id="payAmt">₹51</span> with a UPI app</a>
+            <p class="hint" id="payHint" hidden>No app opened? Copy the UPI ID below and pay it from any UPI app.</p>
+          </div>
+
+          <!-- Laptops and desktops: a phone scans the code. -->
+          <p class="desk-only scan-note">
+            Scan the code with Google Pay, PhonePe, Paytm, BHIM or any UPI app,
+            then type any amount.
+          </p>
+
+          <div class="upi-id">
+            <span class="give-label">UPI ID</span>
+            <code id="upiId">amanksingh010@okaxis</code>
+            <button type="button" class="copy-btn" id="copyId">Copy</button>
+          </div>
+        </div>
+
+        <figure class="qr">
+          <img src="upi-qr.jpg" width="600" height="675" alt="UPI QR code for amanksingh010@okaxis" />
+          <a class="save-qr" id="saveQr" href="GpayQR.jpeg" download="AutoRush-UPI-QR.jpeg">Save QR image</a>
+        </figure>
+      </section>
+
+      <h2>Where it goes</h2>
+      <div class="reasons">
+        <div class="reason">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /><path d="M7 7h.01M7 17h.01" /></svg>
+          <h3>The race server</h3>
+          <p>Online races run on a paid server. In the first half of November alone they used 55 GB — 11 times the free limit.</p>
+        </div>
+        <div class="reason">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-5 4v-4h.5A1.5 1.5 0 0 1 4 14.5z" /><path d="M8.5 9h7M8.5 12h4.5" /></svg>
+          <h3>Updates from your ideas</h3>
+          <p>I keep improving the game, and much of it comes from what players suggest.</p>
+        </div>
+        <div class="reason">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
+          <h3>More tracks</h3>
+          <p>If support continues, I’ll bring more tracks and cities to the game.</p>
+        </div>
+      </div>
+
+      <h2>What stays the same</h2>
+      <ul class="pros">
+        <li><b>No ads</b> — before, during or after a race.</li>
+        <li><b>Free for everyone</b> — every auto and track is earned by playing.</li>
+        <li><b>No pay-to-win</b> — supporting gives no coins or advantage.</li>
+        <li><b>No sign-up</b> — online races with friends need just a PIN.</li>
+      </ul>
+
+      <p class="small-print">
+        It’s a gift, not a purchase, and I’m not a charity, so there is no tax
+        receipt. Under 18? Ask a parent first. I will never send you a payment
+        request or ask for your UPI PIN. Your UPI app shows me your name and UPI
+        ID; I never share them (<a href="privacy.html">privacy</a>).
+      </p>
+
+      <p class="thanks">
+        Can’t pay? Sharing the game with a friend helps too. Thank you for
+        playing. — Aman
+      </p>
+
+      <a class="play" href="index.html">Play Auto Rush ›</a>
+    </main>
+
+    <footer class="site wrap">
+      <nav aria-label="Footer">
+        <a href="index.html">Play</a>
+        <a href="how-to-play.html">How to play</a>
+        <a href="tracks.html">Tracks</a>
+        <a href="autos.html">The autos</a>
+        <a href="changelog.html">Updates</a>
+        <a href="about.html">About</a>
+        <a href="support.html">Support</a>
+        <a href="contact.html">Contact</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </nav>
+      <p>Auto Rush: Gurugram Grand Prix — a free browser racing game. Made in India by Aman Singh.</p>
+    </footer>
+
+    <script src="page.js"></script>
+    <script src="support.js"></script>
+  </body>
+</html>

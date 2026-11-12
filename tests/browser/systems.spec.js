@@ -55,7 +55,7 @@ test('both city cups finish, pay once and start a fresh cup', async ({ page }, i
   test.skip(info.project.name !== 'chromium', 'full cup transition integration');
   await boot(page);
   await page.evaluate(() => { const g = window.__game; g.params.delete('track'); g.settings.laps = 1; });
-  for (const [city, races] of [['gurugram', 3], ['delhi', 4]]) {
+  for (const [city, races] of [['gurugram', 3], ['delhi', 5]]) { // (Delhi: Sansad, NDLS, Kartavya, Red Fort, CP)
     if (city === 'delhi') {
       await page.locator('#menuBtn').click();
       await page.evaluate(() => { const g = window.__game; g.profile.add(5000); g._refreshWallet(); });

@@ -509,6 +509,9 @@ export function buildVegetation(world) {
     cpEdge: [['round', 0.5], ['ashoka', 1]],
     fortGreen: [['round', 0.5], ['peepal', 0.75], ['palm', 1]],
     parliament: [['round', 0.5], ['ashoka', 1]],
+    // Connaught Place at 1:1 (the drive): big old neem, jamun and peepal along the Outer Circle
+    cpcOuter: [['peepal', 0.4], ['round', 1]],
+    cpcRadial: [['round', 0.8], ['peepal', 1]],
   };
   const pickTree = (mix) => {
     const t = rnd();
@@ -530,7 +533,7 @@ export function buildVegetation(world) {
     const k = Math.round(s);
     // footpath trees (between lamp posts)
     // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
-    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14 }[zone] || 16;
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000 }[zone] || 16;
     if (k % spacing === 8) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
       const kind =
@@ -572,10 +575,11 @@ export function buildVegetation(world) {
     if (r.lawn) lists[r.type][lists[r.type].length - 1].lawn = true;
   }
 
-  // parks & gaps between buildings
+  // parks & gaps between buildings (env.gapTrees: how many; CP's open ground is lawns and paving, not woods)
+  const gapShare = track.layout.env?.gapTrees ?? 0.42;
   for (let z = bounds.minZ; z < bounds.maxZ; z += 11) {
     for (let x = bounds.minX; x < bounds.maxX; x += 11) {
-      if (rnd() > 0.42) continue;
+      if (rnd() > gapShare) continue;
       const px = x + (rnd() - 0.5) * 8;
       const pz = z + (rnd() - 0.5) * 8;
       if (occ.get(px, pz) !== 0) continue;

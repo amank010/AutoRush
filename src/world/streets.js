@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
-import { ROAD_WIDTH } from '../track/geoData.js';
+import { streetWidth } from '../track/geoData.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { mulberry32 } from './textures.js';
 
@@ -107,7 +107,7 @@ export function buildStreets(world) {
   const blocked = (x, z, half) => grid.onRoad(x, z, half) || (world.highwayY && world.highwayY(x, z) !== null) || occ.get(x, z) >= 3;
   for (const road of geo.roads) {
     if (road.cls > maxCls || road.tunnel) continue;
-    const w = ROAD_WIDTH[road.cls];
+    const w = streetWidth(track.layout, road);
     const half = w / 2;
     const y = STREET_Y[road.cls];
     // resample the polyline every STEP metres
@@ -201,14 +201,15 @@ export function buildStreets(world) {
       const [p1, p2] = area < 0 ? [pc, pd] : [pd, pc];
       b.quad([pa.x, y, pa.y], [p1.x, y, p1.y], [p2.x, y, p2.y], [p2.x, y, p2.y], [pa.x / 4, pa.y / 4, p1.x / 4, p1.y / 4, p2.x / 4, p2.y / 4, p2.x / 4, p2.y / 4], water ? WATER : WHITE, [0, 1, 0]);
     }
-    // keep buildings out, and plant the park
+    // keep buildings out, and plant the park (env.parkTrees 'none': the layout plants its own)
+    const plant = track.layout.env?.parkTrees !== 'none';
     const step = 6;
     for (let z = z0 + step / 2; z < z1; z += step) {
       for (let x = x0 + step / 2; x < x1; x += step) {
         if (!inside(P, x, z)) continue;
         if (occ.get(x, z) >= 3) continue;
         occ.markCircle(x, z, 3.5, 1);
-        if (water || rnd() > 0.32) continue;
+        if (water || !plant || rnd() > 0.32) continue;
         const tx = x + (rnd() - 0.5) * 4;
         const tz = z + (rnd() - 0.5) * 4;
         if (!inCity(tx, tz) || grid.onRoad(tx, tz, 3)) continue;

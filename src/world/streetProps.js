@@ -435,8 +435,15 @@ export function buildStreetProps(world) {
   // footpath and angled to the oncoming race: an auto passes under it between
   // the legs; hit a leg and the lot comes down
   let boards = 0;
+  // (env.hoardings: only in that zone kind, on that side: Connaught Place's
+  // colonnades have none in front of them)
+  const hz = track.layout.env?.hoardings;
   for (let s = 140 + rnd() * 120; s < track.length - 60 && boards < 4; s += 31) {
-    const side = rnd() < 0.5 ? -1 : 1;
+    let side = rnd() < 0.5 ? -1 : 1;
+    if (hz) {
+      if (track.zoneAt(s).kind !== hz.zone) continue;
+      side = hz.side;
+    }
     const at = room(s, side, CROSS.walkEnd - 0.8, 2.6, 3.2);
     if (!at) continue;
     if (world.clear.blocked(at.x, at.z, 0, 7.4, 3.2)) continue;

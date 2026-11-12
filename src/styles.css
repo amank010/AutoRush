@@ -5015,6 +5015,11 @@ body.touch .vol-btn::after {
 body.touch .site-links a::after {
   inset: -13px -4px;
 }
+/* (wrapped onto more than one row, the rows sit far enough apart that one
+   row's tap areas don't reach over the links of the row above) */
+body.touch .site-links {
+  row-gap: 12px;
+}
 /* COPY LINK over SHARE, a few px apart: a little taller, and their tap areas
    grow outwards rather than into each other */
 body.touch .pin-actions .pill-btn {
@@ -5055,6 +5060,38 @@ body.touch .pin-actions .pill-btn:last-child::after {
 .site-links a:focus-visible {
   opacity: 0.95;
   border-bottom-color: currentColor;
+}
+/* "Support" stands out a little, with a dot until the page has been seen
+   (main.js removes it then) */
+.site-links a.support-link {
+  position: relative; /* the dot hangs off its corner, out of the text's way */
+  margin-right: 5px;
+  color: var(--yellow);
+  opacity: 0.8;
+}
+.support-dot {
+  position: absolute;
+  top: 0;
+  right: -7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pink);
+  animation: supportDot 1.8s ease-out infinite;
+}
+@keyframes supportDot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 79, 139, 0.75);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px rgba(255, 79, 139, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .support-dot {
+    animation: none;
+  }
 }
 
 /* The results-screen ad. It sits below the panel with a wide gap, so the

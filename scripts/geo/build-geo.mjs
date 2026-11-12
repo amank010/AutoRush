@@ -23,7 +23,11 @@ const OUT = join(HERE, '../../src/track/geo');
 
 // which cached area each track is in, and how far round it the map reaches
 // (game metres past the track and the city bounds)
-const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi' };
+const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi' };
+// tracks built from a neighbourhood in detail (fetch-osm's `detail` layer):
+// every building's outline, the petrol pumps, the metro's entrances, trees
+const TRACK_DETAIL = { cpc: 'cp' };
+const DETAIL_REACH = 560; // m from the lap's centre the detail goes out to
 const REACH = 320;
 
 // road classes: 0 expressway, 1 arterial (trunk / primary), 2 secondary,
@@ -184,6 +188,98 @@ function routeRail(ways, via) {
 }
 
 mkdirSync(OUT, { recursive: true });
+// walls and fences round compounds and parks, in the order the game reads them (geoData.js)
+const BARRIER_KINDS = ['wall', 'fence', 'hedge', 'retaining_wall'];
+// building kinds, in the order the game reads them (geoData.js)
+const BUILDING_KINDS = ['yes', 'commercial', 'retail', 'office', 'roof', 'public', 'religious', 'mosque', 'temple', 'hotel', 'apartments', 'residential', 'government', 'civic', 'train_station', 'shed', 'toilets', 'other'];
+/**
+ * A neighbourhood in detail (around the lap's centre, out to DETAIL_REACH):
+ *   buildings [[levels (-1 unknown), height dm (-1), name, kind, ...ring]],
+ *   fuel [[brand name, x, z]], entrances [[ref (-1), station name, x, z]],
+ *   trees [[x, z]] (real metres). Underground outlines (a metro station's
+ *   concourse under a park) are left out: nothing of them stands in the street.
+ */
+function buildDetail(els, f, nameIdx, parkRings = []) {
+  const inPark = ([x, z]) => parkRings.some((R) => {
+    let c = false;
+    for (let i = 0, j = R.length - 1; i < R.length; j = i++) {
+      if (R[i][1] > z !== R[j][1] > z && x < ((R[j][0] - R[i][0]) * (z - R[i][1])) / (R[j][1] - R[i][1]) + R[i][0]) c = !c;
+    }
+    return c;
+  });
+  const flagpoles = [];
+  const seats = [];
+  const stages = [];
+  const paths = [];
+  const [cx, cz] = f.toReal(0, 0);
+  const near = ([x, z]) => Math.hypot(x - cx, z - cz) < DETAIL_REACH;
+  const at = (e) => (e.type === 'node' ? lonLatToReal(e.lon, e.lat) : e.geometry?.length ? centroid(e.geometry.map((p) => lonLatToReal(p.lon, p.lat))) : e.bounds ? lonLatToReal((e.bounds.minlon + e.bounds.maxlon) / 2, (e.bounds.minlat + e.bounds.maxlat) / 2) : null);
+  const buildings = [];
+  const fuel = [];
+  const entrances = [];
+  const trees = [];
+  const barriers = [];
+  for (const e of els) {
+    const t = e.tags || {};
+    if (t.man_made === 'flagpole' && e.type === 'node') {
+      const p = lonLatToReal(e.lon, e.lat);
+      if (near(p)) flagpoles.push([Math.round(p[0]), Math.round(p[1])]);
+      continue;
+    }
+    if ((t.leisure === 'bleachers' || t.amenity === 'stage') && e.type === 'way' && e.geometry?.length > 3) {
+      const ring = e.geometry.map((p) => lonLatToReal(p.lon, p.lat));
+      if (ring.some(near)) (t.amenity === 'stage' ? stages : seats).push(encode(simplifyRing(ring, 0.5)));
+      continue;
+    }
+    if (t.highway === 'footway' && e.type === 'way' && e.geometry?.length > 1) {
+      const line = e.geometry.map((p) => lonLatToReal(p.lon, p.lat));
+      // (only the paths across the parks: a park's lawns, seen from the road)
+      const mid = line[Math.floor(line.length / 2)];
+      if (near(mid) && inPark(mid) && t.footway !== 'sidewalk' && t.footway !== 'crossing' && t.layer == null) paths.push(encode(rdp(line, 0.8)));
+      continue;
+    }
+    if (BARRIER_KINDS.includes(t.barrier) && e.type === 'way' && e.geometry?.length > 1) {
+      const line = e.geometry.map((p) => lonLatToReal(p.lon, p.lat));
+      if (line.some(near)) barriers.push([BARRIER_KINDS.indexOf(t.barrier), ...encode(rdp(line, 0.5))]);
+      continue;
+    }
+    if (t.building && e.type === 'way' && e.geometry?.length > 3) {
+      const levels = t['building:levels'] != null ? parseFloat(t['building:levels']) : -1;
+      const under = t.location === 'underground' || parseFloat(t.layer) < 0 || levels === 0 || t.building === 'train_station';
+      if (under) continue;
+      const ring = e.geometry.map((p) => lonLatToReal(p.lon, p.lat));
+      if (!ring.some(near)) continue;
+      const P = simplifyRing(ring, 0.6);
+      if (P.length < 3) continue;
+      const h = t.height != null ? Math.round(parseFloat(t.height) * 10) : -1;
+      let kind = BUILDING_KINDS.indexOf(t.building);
+      if (kind < 0) kind = t.amenity === 'place_of_worship' ? BUILDING_KINDS.indexOf('religious') : BUILDING_KINDS.length - 1;
+      buildings.push([Number.isFinite(levels) ? levels : -1, Number.isFinite(h) ? h : -1, nameIdx(t.name || null), kind, ...encode(P)]);
+    } else if (t.amenity === 'fuel') {
+      const p = at(e);
+      if (p && near(p)) fuel.push([nameIdx(t.brand || t.name || null), Math.round(p[0]), Math.round(p[1])]);
+    } else if (t.railway === 'subway_entrance' && e.type === 'node') {
+      const p = at(e);
+      const ref = parseInt(t.ref ?? (t.name || '').match(/(\d+)\s*$/)?.[1], 10);
+      if (p && near(p)) entrances.push([Number.isFinite(ref) ? ref : -1, nameIdx((t.name || '').replace(/\s*(Metro\s*)?(Station\s*)?Gate.*$/i, '') || null), Math.round(p[0]), Math.round(p[1])]);
+    } else if (t.natural === 'tree' && e.type === 'node') {
+      const p = at(e);
+      if (p && near(p)) trees.push([Math.round(p[0]), Math.round(p[1])]);
+    }
+  }
+  return { buildingKinds: BUILDING_KINDS, buildings, fuel, entrances, trees, barrierKinds: BARRIER_KINDS, barriers, flagpoles, seats, stages, paths };
+}
+
+function centroid(P) {
+  let x = 0;
+  let z = 0;
+  for (const p of P) {
+    x += p[0];
+    z += p[1];
+  }
+  return [x / P.length, z / P.length];
+}
+
 const areaCache = {};
 function area(name) {
   if (areaCache[name]) return areaCache[name];
@@ -238,8 +334,12 @@ for (const layout of TRACKS) {
     if (cls === undefined) continue;
     const flags = (w.tags.bridge && w.tags.bridge !== 'no' ? 1 : 0) | (w.tags.tunnel && w.tags.tunnel !== 'no' ? 2 : 0) | (/_link$/.test(w.tags.highway) ? 4 : 0);
     for (const run of clip(w.pts, box)) {
-      const P = rdp(run, cls >= 4 ? 1.5 : 2);
-      roads.push([cls, flags, nameIdx(cls <= 3 ? w.tags.name : null), ...encode(P)]);
+      // (rdp collapses a closed way to a point or two: a detailed track's
+      // circles are simplified as rings; other tracks keep what they had)
+      const closed = run.length > 3 && run[0][0] === run[run.length - 1][0] && run[0][1] === run[run.length - 1][1];
+      const P = closed && TRACK_DETAIL[layout.id] ? [...simplifyRing(run.slice(0, -1), cls >= 4 ? 1.5 : 1), simplifyRing(run.slice(0, -1), cls >= 4 ? 1.5 : 1)[0]] : rdp(run, cls >= 4 ? 1.5 : 2);
+      // (a detailed track keeps the lanes' names too: CP's Middle Circle is one)
+      roads.push([cls, flags, nameIdx(cls <= 3 || TRACK_DETAIL[layout.id] ? w.tags.name : null), ...encode(P)]);
     }
   }
   const rail = [];
@@ -296,6 +396,8 @@ for (const layout of TRACKS) {
     const runs = clip(A.rapidPath, box);
     if (runs.length) metro.rapid = runs.sort((a, b) => b.length - a.length)[0].map(([x, z]) => [Math.round(x), Math.round(z)]);
   }
+  const parkRings = A.green.filter((w) => w.tags?.leisure === 'park' && w.nodes[0] === w.nodes[w.nodes.length - 1]).map((w) => w.pts);
+  const detail = TRACK_DETAIL[layout.id] ? buildDetail(load(TRACK_DETAIL[layout.id], 'detail'), f, nameIdx, parkRings) : null;
   const out = {
     attribution: '© OpenStreetMap contributors (ODbL)',
     box: box.map(Math.round),
@@ -310,8 +412,10 @@ for (const layout of TRACKS) {
     signals,
     metro,
     sights,
+    ...(detail || {}),
   };
   const json = JSON.stringify(out);
   writeFileSync(join(OUT, `${layout.id}.json`), json);
+  if (detail) console.log(`  ${layout.id} detail: ${detail.buildings.length} buildings, ${detail.fuel.length} pumps, ${detail.entrances.length} metro entrances, ${detail.trees.length} trees, ${detail.barriers.length} walls and fences, ${detail.flagpoles.length} flagpoles, ${detail.seats.length} seating, ${detail.stages.length} stages, ${detail.paths.length} park paths`);
   console.log(`${layout.id}: ${roads.length} roads, ${rail.length} rail, ${stations.length} stations, ${green.length} green, ${pois.length} places, ${Object.keys(sights).length} sights, ${signals.length} signals — ${(json.length / 1024).toFixed(0)} KB`);
 }

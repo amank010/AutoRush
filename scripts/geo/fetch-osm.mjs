@@ -10,13 +10,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CACHE = join(dirname(fileURLToPath(import.meta.url)), 'cache');
-const ENDPOINT = 'https://overpass-api.de/api/interpreter';
+// (overpass-api.de is often overloaded: 502/504; kumi.systems serves the same data)
+const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
 // south, west, north, east
 export const AREAS = {
   gurugram: [28.42, 76.99, 28.52, 77.13], // Cyber City, MG Road, IFFCO Chowk, NH-48 to the Delhi border
   mahipalpur: [28.525, 77.1, 28.56, 77.15], // Mahipalpur, Rangpuri, Aerocity
   delhi: [28.596, 77.185, 28.665, 77.255], // Connaught Place, Jantar Mantar, Parliament, India Gate, New Delhi station, Red Fort
+  cp: [28.624, 77.208, 28.641, 77.229], // just Connaught Place, in detail (the 1:1 track, cpc)
 };
 
 const LAYERS = {
@@ -29,15 +31,20 @@ const LAYERS = {
   signals: '(node["highway"="traffic_signals"];node["crossing"="traffic_signals"];);',
   // named monuments and big buildings, for placing landmarks (only fetched where an area asks for it)
   sights: '(nwr["historic"]["name"];nwr["tourism"~"^(attraction|museum|artwork)$"]["name"];way["building"]["name"];nwr["government"]["name"];nwr["office"="government"]["name"];);',
+  // one neighbourhood in detail (only fetched where an area asks for it): every
+  // building's outline (with its floors, where mapped), the petrol pumps, the
+  // metro's street entrances, trees, compound walls, fences and hedges, and
+  // what is in the parks (the flagpole, an amphitheatre's seats and stage, paths)
+  detail: '(way["building"];relation["building"];nwr["amenity"="fuel"];node["railway"="subway_entrance"];node["natural"="tree"];way["barrier"~"^(wall|fence|hedge|retaining_wall)$"];node["man_made"="flagpole"];way["leisure"="bleachers"];way["amenity"="stage"];way["highway"="footway"];);',
 };
-const AREA_LAYERS = { delhi: [...Object.keys(LAYERS)] };
-const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;' };
+const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'] };
+const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;', detail: 'out geom tags;' };
 
 async function fetchLayer(area, layer) {
   const bbox = AREAS[area].join(',');
   const query = `[out:json][timeout:180][bbox:${bbox}];${LAYERS[layer]}${OUT[layer] || 'out geom;'}`;
   for (let attempt = 1; attempt <= 8; attempt++) {
-    const res = await fetch(ENDPOINT, {
+    const res = await fetch(ENDPOINTS[(attempt - 1) % ENDPOINTS.length], {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'AutoRushTrackBuilder/1.0' },
       body: 'data=' + encodeURIComponent(query),
@@ -54,7 +61,7 @@ const [onlyArea, onlyLayer] = process.argv.slice(2);
 mkdirSync(CACHE, { recursive: true });
 for (const area of Object.keys(AREAS)) {
   if (onlyArea && area !== onlyArea) continue;
-  for (const layer of AREA_LAYERS[area] || Object.keys(LAYERS).filter((l) => l !== 'sights')) {
+  for (const layer of AREA_LAYERS[area] || Object.keys(LAYERS).filter((l) => l !== 'sights' && l !== 'detail')) {
     if (onlyLayer && layer !== onlyLayer) continue;
     const file = join(CACHE, `${area}-${layer}.json`);
     if (existsSync(file) && !onlyLayer) {

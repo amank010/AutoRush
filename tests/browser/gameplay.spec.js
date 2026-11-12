@@ -13,7 +13,7 @@ test('every track completes a full simulated race in the actual game scene', asy
     g.params.set('police', 'off'); // (the autopilot running a red could get itself arrested: see police.spec.js)
   });
   const reports = [];
-  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort'];
+  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc'];
   for (const [index, id] of tracks.entries()) {
     await page.evaluate(async ({ index, id }) => {
       const g = window.__game;

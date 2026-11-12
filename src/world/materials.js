@@ -538,6 +538,8 @@ export function createMaterials({ lite = false } = {}) {
     checker: toon({ map: tex.checker }, ROAD),
     // vertex-coloured, untextured (trim, roofs, concrete, props, metro, flyover)
     plain: toon({ vertexColors: true }, { paint: 1.1, grime: 1 }),
+    // Connaught Place's whitewash: kept up, so little of the rain-streaked grime
+    stucco: toon({ vertexColors: true }, { paint: 0.7, grime: 0.22 }),
     // facades: map tinted by vertex colour + lit windows
     glass: toon({ map: glass.map, emissiveMap: glass.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.55, grime: 0.6, relief: relief('glass') }),
     concrete: toon({ map: concrete.map, emissiveMap: concrete.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.8, grime: 1, relief: relief('concrete') }),

@@ -342,3 +342,321 @@ footer.site nav {
 footer.site a {
   color: var(--ink);
 }
+
+/* ---- "Support" in the nav: gold, with a notification dot until the page
+   has been seen once (page.js sets .support-seen on <html>) */
+nav.site a.support-link {
+  position: relative; /* the dot hangs off its corner, out of the text's way */
+  margin-right: 6px;
+  color: var(--gold);
+  opacity: 0.95;
+}
+.new-dot {
+  position: absolute;
+  top: 1px;
+  right: -9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff3d6e;
+  animation: newDot 1.8s ease-out infinite;
+}
+@keyframes newDot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 61, 110, 0.7);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px rgba(255, 61, 110, 0);
+  }
+}
+.support-seen .new-dot {
+  display: none;
+}
+
+/* ---- support page */
+.support .give {
+  display: grid;
+  gap: 22px;
+  margin-top: 26px;
+  padding: 20px 18px;
+  border: 1px solid rgba(255, 210, 63, 0.35);
+  border-radius: 18px;
+  background: linear-gradient(160deg, #2c1656, var(--panel) 65%);
+}
+.support .give h2 {
+  margin: 0 0 12px;
+}
+.give-label {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+/* Phones get the amount buttons and the UPI-app link; laptops the QR steps.
+   With no script, the laptop version shows: the QR works everywhere. */
+.phone-only {
+  display: none;
+}
+.upi-phone .phone-only {
+  display: block;
+}
+.upi-phone .desk-only {
+  display: none;
+}
+.amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); /* six buttons: two even rows */
+  gap: 8px;
+}
+.amounts button {
+  min-height: 46px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 244, 232, 0.25);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+  font-size: 17px;
+  cursor: pointer;
+}
+.amounts button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: rgba(255, 210, 63, 0.16);
+  color: var(--gold);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.amounts button:focus-visible,
+.copy-btn:focus-visible,
+.pay-btn:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
+}
+.other-amt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--gold);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--gold);
+}
+.other-amt[hidden] {
+  display: none;
+}
+.other-amt input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 19px;
+  outline: none;
+}
+.other-amt input::placeholder {
+  color: var(--ink);
+  opacity: 0.4;
+  font-weight: 600;
+  font-size: 16px;
+}
+.pay-btn {
+  display: block;
+  margin-top: 14px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffb03a, var(--orange));
+  box-shadow: 0 5px 0 #9c4410;
+  color: #2a1000;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+  text-decoration: none;
+}
+.pay-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 3px 0 #9c4410;
+}
+.pay-btn.off {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.hint {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 210, 63, 0.1);
+  font-size: 15px;
+}
+.scan-note {
+  margin: 0;
+}
+.upi-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 18px;
+}
+.upi-id .give-label {
+  width: 100%;
+  margin: 0;
+}
+.upi-id code {
+  flex: 1000 1 auto;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.3);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.copy-btn {
+  /* beside the ID it stays its own size; wrapped onto a line of its own (small
+     phones) it fills that line */
+  flex: 1 0 auto;
+  max-width: 100%;
+  min-height: 42px;
+  padding: 0 18px;
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  background: none;
+  color: var(--gold);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.copy-btn.done {
+  border-color: #4cd97b;
+  color: #4cd97b;
+}
+.support .qr {
+  margin: 0;
+  justify-self: center;
+  width: 100%;
+  max-width: 220px;
+  text-align: center;
+}
+.support .qr img {
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+.save-qr {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.reasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.reason {
+  padding: 16px 18px 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.reason svg {
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.reason h3 {
+  margin: 6px 0 4px;
+}
+.reason p {
+  margin-top: 0;
+  font-size: 15px;
+  opacity: 0.85;
+}
+.pros {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 8px 22px;
+  padding: 0;
+  list-style: none;
+}
+.pros li {
+  position: relative;
+  margin: 0;
+  padding-left: 30px;
+}
+.pros li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #2e8b57 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5.5 10.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+.pros b {
+  color: var(--gold);
+}
+.small-print {
+  margin-top: 30px;
+  font-size: 14px;
+  opacity: 0.65;
+}
+.thanks {
+  margin-top: 18px;
+  font-size: 17px;
+  font-style: italic;
+  opacity: 0.85;
+}
+/* tablet and up: the QR beside the controls */
+@media (min-width: 640px) {
+  .support .give {
+    grid-template-columns: minmax(0, 1fr) 220px;
+    align-items: center;
+    gap: 30px;
+    padding: 26px;
+  }
+  .support .qr {
+    margin-top: 6px;
+  }
+}
+/* small phones: a little more room for the text */
+@media (max-width: 380px) {
+  .support .give {
+    padding: 18px 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-dot {
+    animation: none;
+  }
+}
+.other-amt input::-webkit-inner-spin-button,
+.other-amt input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.other-amt input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}

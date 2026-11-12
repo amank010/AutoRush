@@ -3,11 +3,12 @@ import { NH48 } from './nh48.js';
 import { MAHIPALPUR } from './mahipalpur.js';
 import { SANSAD } from './sansad.js';
 import { CP } from './cp.js';
+import { CPC } from './cpc.js';
 import { KARTAVYA } from './kartavya.js';
 import { REDFORT } from './redfort.js';
 
 /** Every race track. A race picks one of its city's (see Game.pickTrack). */
-export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT];
+export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC];
 
 /**
  * The cities a race can be in, in menu order. A cup runs every track of one

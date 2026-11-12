@@ -14,6 +14,12 @@ import { ownSite, localSite } from './core/ads.js';
 // local dev server (public/); on a portal build the menu's footer links would
 // 404, so they are dropped there.
 if (!ownSite() && !localSite()) document.getElementById('siteLinks')?.remove();
+// The dot on "Support" goes once the support page has been opened (page.js).
+try {
+  if (localStorage.getItem('autorush.supportSeen')) document.querySelector('#siteLinks .support-dot')?.remove();
+} catch {
+  // storage blocked: the dot stays
+}
 
 // The CrazyGames SDK has to be ready before anything reads a save or asks for
 // an ad, but not before the city starts building: the game waits on `sdkReady`

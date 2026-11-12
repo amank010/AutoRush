@@ -8,6 +8,7 @@ import { geoFrame } from '../track/route.js';
 import { TrackGrid } from './streets.js';
 import { Crowd } from '../people/Crowd.js';
 import { openWall } from './corridor.js';
+import { buildCPReal } from './cpReal.js';
 
 const C = (h) => new THREE.Color(h);
 const TERRACOTTA = C('#c4583a');
@@ -46,6 +47,13 @@ export function buildDelhi(world) {
   const group = new THREE.Group();
   group.name = 'delhi';
 
+  // Connaught Place at 1:1, from the real map (first: the rest fits round it)
+  if (cfg.cpReal) {
+    const cp = buildCPReal(world);
+    if (cp) group.add(cp);
+    const street = buildCPStreet(world);
+    if (street) group.add(street);
+  }
   if (cfg.jantarMantar) jantarMantar(ctx, cfg.jantarMantar);
   // (the police posts first: the protest claims the whole pavement round them)
   for (const p of cfg.police || []) policePost(ctx, p);
@@ -1377,12 +1385,21 @@ function giantFlag(ctx, cfg) {
   const { world, cb } = ctx;
   const [x, z] = ctx.toGame(cfg.at);
   const L = local(cb, x, z, 0);
-  L.box('plain', 0, 0.6, 0, 6, 1.2, 6, C('#d9cbb2'));
-  L.geo('plain', new THREE.CylinderGeometry(0.28, 0.55, 46, 10), 0, 23, 0, C('#cfd2d6'));
-  L.geo('plain', new THREE.SphereGeometry(0.6, 8, 6), 0, 46.2, 0, GOLD);
+  // (cfg.pole: the mast's height; Central Park's is 207 ft, its flag 90 x 60 ft)
+  const H = cfg.pole ?? 46;
+  const fw = cfg.w ?? 15;
+  const fh = cfg.h ?? 10;
+  const base = cfg.pole ? 1.6 : 1.2;
+  if (cfg.pole) {
+    // a round plinth with steps up to it
+    for (let i = 0; i < 3; i++) L.geo('plain', new THREE.CylinderGeometry(7 - i * 1.6, 7 - i * 1.6, 0.4, 28), 0, 0.2 + i * 0.4, 0, C('#d9cbb2').offsetHSL(0, 0, -0.03 * i));
+  } else L.box('plain', 0, 0.6, 0, 6, 1.2, 6, C('#d9cbb2'));
+  L.geo('plain', new THREE.CylinderGeometry(H * 0.006, H * 0.012, H, 12), 0, base + H / 2, 0, C('#cfd2d6'));
+  L.geo('plain', new THREE.SphereGeometry(H * 0.013, 10, 8), 0, base + H + 0.2, 0, GOLD);
   // the flag flies out from the top of the pole, readable both ways
-  L.flag(0, 45.7, 0, 15, 10);
-  world.occ.markRect(x, z, 7, 7, 0, 3);
+  L.flag(0, base + H - 0.3, 0, fw, fh);
+  world.occ.markRect(x, z, 14, 14, 0, 3);
+  world.clear.markRect(x, z, 2, 2, 0, 0, base + H + 1);
   world.landmarks.push({ name: 'Central Park flag', x, z });
 }
 
@@ -1652,5 +1669,434 @@ function metroKiosk(L, item, roundel, toPath = KIOSK.D / 2 + 1.4) {
   L.box('emissive', W / 2 + 1.1, 10.4, D / 2 - 0.6, 2.6, 2.6, 0.34, C('#ffffff').multiplyScalar(0.9));
   L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.41, 2.45, 0, false);
   L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.79, 2.45, Math.PI, false);
+}
+
+
+// ------------------------------------------------- Connaught Place at 1:1 (cpc)
+
+/**
+ * What lines the real CP lap (layout.delhi.cpStreet) beyond its blocks, at
+ * the map's own spots: the edge of Central Park along the Inner Circle (a
+ * hedge, then the green iron railing round the park), Palika Bazar's park
+ * along the Outer Circle (its sloping white plinth over the market's
+ * vents, the steel Charkha), the petrol pumps the map has by the lap, and
+ * the metro's street entrances where the map has them.
+ */
+export function buildCPStreet(world) {
+  const { track } = world;
+  const cfg = track.layout.delhi?.cpStreet;
+  if (!cfg) return null;
+  const cb = new ChunkedBuilder(400); // (few, big chunks: see cpReal.js)
+  const ctx = { world, track, cb, rnd: mulberry32(1931), G: geoFrame(track.layout.geo) };
+  for (const e of cfg.plinths || []) palikaPlinth(ctx, e);
+  if (cfg.charkha) charkha(ctx, cfg.charkha);
+  for (const site of world.cpPumps || []) petrolPump(ctx, site);
+  // (Rajiv Chowk's gates are built with the Inner Circle's apron: cpReal.js)
+  // wherever a park on the map meets the road: its hedge and railing (not along Palika's plinth)
+  parkFrontage(ctx, (cfg.plinths || []).map((e) => span(track, e.from, e.to)));
+  // (and nothing gets built in a park: the city rows that follow keep out)
+  keepParksOpen(ctx);
+  if (track.geo?.barriers) realBarriers(ctx);
+  const group = new THREE.Group();
+  group.name = 'cpStreet';
+  cb.build(group, { plain: world.mats.plain, glass: world.mats.glass, paver: world.mats.paver, grass: world.mats.grass, emissive: world.mats.emissiveVC, signBoard: world.signMats.board }, new Set(['plain']));
+  return group;
+}
+
+const RAIL_GREEN = C('#2f6b3a');
+const HEDGE = C('#4f8a3c');
+const HEDGE_DARK = C('#3f7531');
+
+/**
+ * The park side of the road from..to ([cp, m]) on `side`: behind the
+ * footpath a clipped hedge, and behind that the green iron railing (posts,
+ * two rails, bars), with a gate in it every so often.
+ */
+function parkEdge(ctx, { s0, len, side, gateEvery = 90 }) {
+  const { world, track, cb, rnd } = ctx;
+  const fr = {};
+  const hedgeD = CROSS.walkEnd + 0.9;
+  const railD = CROSS.walkEnd + 2.1;
+  let nextGate = gateEvery * 0.5;
+  for (let k = 0; k < len; k += 2) {
+    const s = s0 + k;
+    track.frameAt(s, fr);
+    const i = track.indexAt(s);
+    if (track.mouth?.[i] & (side < 0 ? 1 : 2)) continue; // (a street opening)
+    const ry = Math.atan2(fr.tx, fr.tz);
+    const at = (d) => [fr.x + fr.rx * side * d, fr.z + fr.rz * side * d];
+    const gate = k >= nextGate && k < nextGate + 4;
+    if (k >= nextGate + 4) nextGate += gateEvery;
+    // the hedge: two boxes, a darker base, the clipped top a touch lighter
+    const [hx, hz] = at(hedgeD);
+    if (!gate && world.occ.get(hx, hz) < 3) {
+      const h = 0.95 + rnd() * 0.12;
+      cb.get(hx, hz, 'plain').box(hx, h / 2, hz, 2.08, h, 1.25, ry, rnd() < 0.5 ? HEDGE : HEDGE_DARK);
+      cb.get(hx, hz, 'plain').box(hx, h + 0.06, hz, 1.9, 0.12, 1.05, ry, C('#5f9a46'), { faces: '+y+x-x+z-z' });
+    }
+    // the railing: a post every 2 m, top and bottom rails, three bars between
+    const [rx, rz] = at(railD);
+    if (gate || world.occ.get(rx, rz) >= 3) continue;
+    const B = cb.get(rx, rz, 'plain');
+    B.box(rx, 0.75, rz, 0.09, 1.5, 0.09, ry, RAIL_GREEN);
+    B.box(rx, 0.75, rz, 0.13, 0.08, 0.13, ry, C('#c9a227'), { faces: '+x-x+z-z+y' }); // (a gilt knob halfway)
+    B.box(rx, 1.42, rz, 0.05, 0.05, 2.0, ry, RAIL_GREEN);
+    B.box(rx, 0.18, rz, 0.05, 0.05, 2.0, ry, RAIL_GREEN);
+    for (const b of [-0.5, 0, 0.5]) {
+      const [bx, bz] = [rx + fr.tx * b, rz + fr.tz * b];
+      B.box(bx, 0.8, bz, 0.03, 1.25, 0.03, ry, RAIL_GREEN);
+    }
+    world.solids?.pole(rx, rz, 1.5);
+  }
+}
+
+/**
+ * Where a park on the map (geo.green) comes up to the race road: the hedge
+ * and green railing along it, from the map's park edge, not a guess. Leaves
+ * out the stretches given (Palika's plinth) and anything shorter than a
+ * plot's frontage.
+ */
+function parkFrontage(ctx, skip) {
+  const { track } = ctx;
+  const parks = (track.geo?.green || []).filter((g) => g.kind === 'park');
+  if (!parks.length) return;
+  const fr = {};
+  const inPark = (x, z) => parks.some((g) => inPoly(g.pts, x, z));
+  const skipped = (s) => skip.some(({ s0, len }) => track.inRange(s, s0 - 6, s0 + len + 6));
+  for (const side of [-1, 1]) {
+    let run = null;
+    const flush = () => {
+      if (run && run.len >= 16) parkEdge(ctx, { s0: run.s0, len: run.len, side });
+      run = null;
+    };
+    for (let s = 0; s < track.length; s += 2) {
+      track.frameAt(s, fr);
+      const d = side * (CROSS.walkEnd + 3);
+      const park = !skipped(s) && inPark(fr.x + fr.rx * d, fr.z + fr.rz * d);
+      if (park) {
+        if (!run) run = { s0: s, len: 0 };
+        run.len = s - run.s0;
+      } else flush();
+    }
+    flush();
+  }
+}
+
+/** Mark the map's parks as taken (occupancy 2: no building rows; trees still grow), clear of the road. */
+function keepParksOpen(ctx) {
+  const { world, track } = ctx;
+  const grid = (world.trackGrid ||= new TrackGrid(track));
+  const near = {};
+  const bb = track.layout.cityBounds;
+  for (const g of track.geo?.green || []) {
+    if (g.kind !== 'park') continue;
+    const P = g.pts;
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < P.length; k += 2) {
+      x0 = Math.min(x0, P[k]);
+      x1 = Math.max(x1, P[k]);
+      z0 = Math.min(z0, P[k + 1]);
+      z1 = Math.max(z1, P[k + 1]);
+    }
+    x0 = Math.max(x0, bb.minX - 160);
+    x1 = Math.min(x1, bb.maxX + 160);
+    z0 = Math.max(z0, bb.minZ - 160);
+    z1 = Math.min(z1, bb.maxZ + 160);
+    for (let z = z0; z <= z1; z += 3) {
+      for (let x = x0; x <= x1; x += 3) {
+        if (!inPoly(P, x, z)) continue;
+        const n = grid.nearest(x, z, near);
+        if (n && n.dist < CROSS.walkEnd + 2) continue; // (the footpath's trees and lamps)
+        if (world.occ.get(x, z) < 2) world.occ.markPoint(x, z, 2);
+      }
+    }
+  }
+}
+
+/**
+ * The map's compound walls, fences and hedges (geo.barriers) near the race
+ * road: a plastered wall with its coping, a green iron fence, a clipped
+ * hedge. Never on the road or its footpath, nor through a building.
+ */
+function realBarriers(ctx) {
+  const { world, track, cb } = ctx;
+  const grid = (world.trackGrid ||= new TrackGrid(track));
+  const near = {};
+  const keepOff = CROSS.walkEnd + 0.4;
+  const WALL = C('#e9e2d0');
+  const COPING = C('#cfc6b2');
+  for (const b of track.geo.barriers) {
+    const P = b.pts;
+    for (let k = 0; k + 3 < P.length; k += 2) {
+      const ax = P[k];
+      const az = P[k + 1];
+      const bx = P[k + 2];
+      const bz = P[k + 3];
+      const L = Math.hypot(bx - ax, bz - az);
+      const m = Math.max(1, Math.ceil(L / 2.5));
+      for (let t = 0; t < m; t++) {
+        const x0 = ax + ((bx - ax) * t) / m;
+        const z0 = az + ((bz - az) * t) / m;
+        const x1 = ax + ((bx - ax) * (t + 1)) / m;
+        const z1 = az + ((bz - az) * (t + 1)) / m;
+        const cx = (x0 + x1) / 2;
+        const cz = (z0 + z1) / 2;
+        const n = grid.nearest(cx, cz, near);
+        if (n && n.dist < keepOff) continue; // (on the road or its footpath)
+        if (n && n.dist > 70) continue; // (out of sight)
+        if (world.occ.get(cx, cz) >= 3) continue; // (in a building, a pump, a gate)
+        const len = Math.hypot(x1 - x0, z1 - z0) + 0.05;
+        const ry = Math.atan2(x1 - x0, z1 - z0);
+        if (b.kind === 'wall' || b.kind === 'retaining_wall') {
+          cb.get(cx, cz, 'plain').box(cx, 1.05, cz, 0.3, 2.1, len, ry, WALL);
+          cb.get(cx, cz, 'plain').box(cx, 2.16, cz, 0.42, 0.12, len, ry, COPING, { faces: '+x-x+y+z-z' });
+        } else if (b.kind === 'fence') {
+          cb.get(cx, cz, 'plain').box(cx, 0.8, cz, 0.08, 1.6, 0.08, ry, RAIL_GREEN);
+          cb.get(cx, cz, 'plain').box(cx, 1.5, cz, 0.05, 0.05, len, ry, RAIL_GREEN);
+          cb.get(cx, cz, 'plain').box(cx, 0.2, cz, 0.05, 0.05, len, ry, RAIL_GREEN);
+          for (const o of [-0.6, 0, 0.6]) {
+            const qx = cx + Math.sin(ry) * o * (len / 2.5);
+            const qz = cz + Math.cos(ry) * o * (len / 2.5);
+            cb.get(qx, qz, 'plain').box(qx, 0.85, qz, 0.03, 1.3, 0.03, ry, RAIL_GREEN);
+          }
+        } else {
+          cb.get(cx, cz, 'plain').box(cx, 0.55, cz, 0.95, 1.1, len, ry, HEDGE);
+        }
+        world.solids?.pole(cx, cz, 0.3);
+      }
+    }
+  }
+}
+
+/**
+ * Palika Bazar's park along the road from..to, as the drive shows it
+ * (0:58-1:20): the market is underground, and its park stands up behind the
+ * footpath on a long white wall whose face slopes back, dark louvres in it,
+ * a clipped hedge along its top and big trees behind; the raised lawn runs
+ * back DEPTH metres, a plastered retaining wall with a railing where it ends.
+ * Its trees stand on the lawn, not down on the ground under it.
+ */
+function palikaPlinth(ctx, { from, to, side, h = 1.9, depth = 42 }) {
+  const { world, track, cb, rnd } = ctx;
+  const { s0, len } = span(track, from, to);
+  const fr = {};
+  const fn = {};
+  const d0 = CROSS.walkEnd + 0.4;
+  const lean = 2.6;
+  const top = h + 0.24; // (the lawn)
+  const far = d0 + lean + depth;
+  const STONE = C('#efece4');
+  const SHADE = C('#d9d4c8');
+  const P = (f, d, y) => [f.x + f.rx * side * d, y, f.z + f.rz * side * d];
+  const quad = (B, a, b, c, d, col, uv) => (side > 0 ? B.quad(b, a, d, c, uv, col) : B.quad(a, b, c, d, uv, col));
+  let first = null;
+  let last = null;
+  let nextTree = 4;
+  for (let k = 0; k < len; k += 3) {
+    const s = s0 + k;
+    track.frameAt(s, fr);
+    track.frameAt(s + 3, fn);
+    const i = track.indexAt(s);
+    if (track.mouth?.[i] & (side < 0 ? 1 : 2)) continue;
+    first ??= s;
+    last = s + 3;
+    const B = cb.get(fr.x + fr.rx * side * d0, fr.z + fr.rz * side * d0, 'plain');
+    // the sloping face (from the footpath up and back), its coping
+    quad(B, P(fr, d0, 0.2), P(fn, d0, 0.2), P(fn, d0 + lean, h), P(fr, d0 + lean, h), k % 12 < 9 ? STONE : SHADE);
+    const b0 = P(fr, d0 + lean, h);
+    const b1 = P(fn, d0 + lean, h);
+    const [cx, cz] = [(b0[0] + b1[0]) / 2, (b0[2] + b1[2]) / 2];
+    const ry = Math.atan2(fr.tx, fr.tz);
+    B.box(cx, h + 0.12, cz, 3.04, 0.24, 0.55, ry, STONE, { faces: '+y+x-x+z-z' });
+    // a louvred vent in every other panel
+    if (k % 6 === 0) {
+      const m0 = P(fr, d0 + lean * 0.35 - 0.02, 0.2 + (h - 0.2) * 0.35);
+      const m1 = P(fn, d0 + lean * 0.35 - 0.02, 0.2 + (h - 0.2) * 0.35);
+      const n0 = P(fr, d0 + lean * 0.7 - 0.02, 0.2 + (h - 0.2) * 0.7);
+      const n1 = P(fn, d0 + lean * 0.7 - 0.02, 0.2 + (h - 0.2) * 0.7);
+      const shrink = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+      quad(B, shrink(m0, m1, 0.15), shrink(m0, m1, 0.85), shrink(n0, n1, 0.85), shrink(n0, n1, 0.15), C('#55585c'));
+    }
+    // the clipped hedge along the top, behind the coping
+    const [hx, , hz] = P(fr, d0 + lean + 0.9, 0);
+    const [hx1, , hz1] = P(fn, d0 + lean + 0.9, 0);
+    B.box((hx + hx1) / 2, top + 0.42, (hz + hz1) / 2, 1.1, 0.84, 3.05, ry, k % 9 < 6 ? HEDGE : HEDGE_DARK, { faces: '+x-x+y+z-z' });
+    // the raised lawn, back to its retaining wall
+    const G = cb.get(cx, cz, 'grass');
+    quad(G, P(fr, d0 + lean, top), P(fn, d0 + lean, top), P(fn, far, top), P(fr, far, top), C('#ffffff'), [0, 0, 1, 0, 1, depth / 3, 0, depth / 3]);
+    // the retaining wall at the back (facing away from the road) and its railing
+    const w0 = P(fr, far, 0);
+    const w1 = P(fn, far, 0);
+    const W = cb.get(w0[0], w0[2], 'plain');
+    quad(W, P(fn, far + 0.02, -0.05), P(fr, far + 0.02, -0.05), P(fr, far + 0.02, top + 0.3), P(fn, far + 0.02, top + 0.3), STONE);
+    W.box((w0[0] + w1[0]) / 2, top + 0.3 + 0.55, (w0[2] + w1[2]) / 2, 0.05, 1.1, 3.02, ry, C('#23282a'), { faces: '+x-x+y' });
+    // its trees: a row along the top, more across the lawn
+    if (k >= nextTree) {
+      const [tx, , tz] = P(fr, d0 + lean + 4 + rnd() * 3, 0);
+      world.treeRequests.push({ x: tx, z: tz, y: top, type: rnd() < 0.45 ? 'peepal' : 'round', lawn: true });
+      nextTree = k + 8 + rnd() * 5;
+    }
+    if (rnd() < 0.3) {
+      const [tx, , tz] = P(fr, d0 + lean + 12 + rnd() * (depth - 16), 0);
+      world.treeRequests.push({ x: tx, z: tz, y: top, type: rnd() < 0.5 ? 'peepal' : 'round', lawn: true });
+    }
+    // (taken: nothing else is built or planted on it, and nothing down on the ground under it)
+    for (let d = d0; d <= far; d += 2) world.occ.markPoint(fr.x + fr.rx * side * d, fr.z + fr.rz * side * d, 3);
+    world.solids?.pole(P(fr, d0, 0)[0], P(fr, d0, 0)[2], 0.6);
+  }
+  // the ends: the raised lawn's side walls
+  for (const [s, dirn] of [[first, -1], [last, 1]]) {
+    if (s == null) continue;
+    track.frameAt(s, fr);
+    const a0 = P(fr, d0, 0);
+    const a1 = P(fr, far, 0);
+    const B = cb.get(a0[0], a0[2], 'plain');
+    // (facing along the road, out of the plinth)
+    const pts = [P(fr, d0 + lean, -0.05), P(fr, far, -0.05), P(fr, far, top + 0.3), P(fr, d0 + lean, top + 0.3)];
+    if ((dirn > 0) === (side > 0)) B.quad(pts[0], pts[1], pts[2], pts[3], undefined, STONE);
+    else B.quad(pts[1], pts[0], pts[3], pts[2], undefined, STONE);
+    const tri = [P(fr, d0, 0.2), P(fr, d0 + lean, -0.05), P(fr, d0 + lean, h)];
+    if ((dirn > 0) === (side > 0)) B.quad(tri[0], tri[1], tri[2], tri[2], undefined, STONE);
+    else B.quad(tri[1], tri[0], tri[2], tri[2], undefined, STONE);
+    void a1;
+  }
+}
+
+/**
+ * The great steel Charkha (Gandhi's spinning wheel, put up in Palika's park
+ * in 2017): a wheel on an A-frame stand, the drive cord to the spindle, a
+ * long base on a granite plinth. at: real metres.
+ */
+function charkha(ctx, { at, size = 1, base = 0 }) {
+  const { world, track } = ctx;
+  const [x, z] = ctx.G.toGame(...at);
+  const ry = faceTrack(track, x, z) + Math.PI / 2;
+  const L = 9.2 * size;
+  if (!world.occ.rectFree(x, z, L + 2, 4, ry, 0.5)) return;
+  // (everything raised by `base`: Palika's park is up on the market's roof)
+  const cb = { get: (gx, gz, key) => raised(ctx.cb.get(gx, gz, key), base) };
+  const Lc = local(cb, x, z, ry, size);
+  const STEEL = C('#b9bdc2');
+  const DARK_STEEL = C('#6b7077');
+  Lc.box('plain', 0, 0.35, 0, L + 1.2, 0.7, 3.4, C('#8c8578'));
+  Lc.box('plain', 0, 0.82, 0, L, 0.24, 1.2, DARK_STEEL);
+  // the wheel: rim, hub, spokes, on its stand at one end
+  const R = 2.6;
+  const wx = -L / 2 + R + 0.6;
+  const wy = 0.94 + R + 0.5;
+  const q = new THREE.Quaternion().setFromAxisAngle(UP, ry);
+  const [cx, cz] = Lc.W(wx, 0);
+  for (const o of [-0.45, 0.45]) {
+    const [ox, oz] = Lc.W(wx, o);
+    cb.get(ox, oz, 'plain').addGeometry(new THREE.TorusGeometry(R, 0.09, 6, 36), new THREE.Matrix4().compose(new THREE.Vector3(ox, wy * size, oz), q, new THREE.Vector3(size, size, size)), STEEL);
+  }
+  cb.get(cx, cz, 'plain').addGeometry(new THREE.CylinderGeometry(0.22, 0.22, 1.1, 10).rotateX(Math.PI / 2), new THREE.Matrix4().compose(new THREE.Vector3(cx, wy * size, cz), q, new THREE.Vector3(size, size, size)), DARK_STEEL);
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a);
+    const [sx, sz] = Lc.W(wx + Math.cos(a + Math.PI / 2) * R * 0.5 * 0, 0);
+    cb.get(sx, sz, 'plain').addGeometry(new THREE.BoxGeometry(0.06, R * 2, 0.06), new THREE.Matrix4().compose(new THREE.Vector3(sx, wy * size, sz), q.clone().multiply(tilt), new THREE.Vector3(size, size, size)), STEEL);
+  }
+  // the A-frame either side of the wheel
+  for (const o of [-0.7, 0.7]) {
+    for (const lean of [-0.38, 0.38]) {
+      const [lx, lz] = Lc.W(wx + Math.sin(lean) * (wy / 2), o);
+      const t = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -lean);
+      cb.get(lx, lz, 'plain').addGeometry(new THREE.BoxGeometry(0.16, wy - 0.7, 0.16), new THREE.Matrix4().compose(new THREE.Vector3(lx, (0.94 + (wy - 0.7) / 2) * size, lz), q.clone().multiply(t), new THREE.Vector3(size, size, size)), DARK_STEEL);
+    }
+  }
+  // the spindle at the other end, and the cord running to it
+  Lc.box('plain', L / 2 - 0.8, 1.6, 0, 0.3, 1.3, 0.3, DARK_STEEL);
+  Lc.box('plain', L / 2 - 0.8, 2.25, 0, 1.2, 0.08, 0.08, STEEL);
+  Lc.box('plain', (wx + L / 2 - 0.8) / 2, (wy + 2.25) / 2 - 0.25, 0, L - R - 1.6, 0.04, 0.04, C('#e8e2d0'));
+  world.occ.markRect(x, z, (L + 2) * size, 4 * size, ry, 3);
+  world.solids?.pole(x, z, 2.5);
+  world.landmarks.push({ name: 'Charkha', x, z });
+}
+
+/** A builder that adds everything to `b` lifted by dy (boxes and geometries). */
+function raised(b, dy) {
+  if (!dy) return b;
+  return {
+    box: (x, y, z, ...rest) => b.box(x, y + dy, z, ...rest),
+    addGeometry: (g, m, ...rest) => b.addGeometry(g, new THREE.Matrix4().makeTranslation(0, dy, 0).multiply(m), ...rest),
+  };
+}
+
+/**
+ * A petrol pump on its forecourt (cpReal.pumpSites: the map's spot, cut out
+ * of the block it stands in front of), laid out as CP's are (the drive,
+ * 2:34 and 18:08): a canopy along the road, 22 m by 12 m with 5.5 m clear
+ * under it and a deep fascia, over two islands that run along the road with
+ * two 2.4 m dispensers each (a car pulls in beside them), the sales office
+ * at the back with its glass front, an air post, a pollution-check booth,
+ * and the price board up on a 7.5 m totem at the kerb. An invented
+ * company's colours (no real brand). Local frame: +z toward the road.
+ */
+function petrolPump(ctx, site) {
+  const { world, cb } = ctx;
+  const ry = site.ry;
+  const L = local(cb, site.x, site.z, ry);
+  const atlas = world.atlas;
+  const FOREST = C('#0f5f3a');
+  const AMBER = C('#f2b21b');
+  const WHITE_PAINT = C('#f4f2ea');
+  const len = site.halfLen * 2;
+  const dep = site.halfDepth * 2;
+  // the forecourt's concrete, from the kerb back to the block, its drain grating along the front
+  L.box('plain', 0, 0.07, 0, len, 0.14, dep, C('#c2bdb2'), { faces: '+y' });
+  L.box('plain', 0, 0.075, site.halfDepth - 0.4, len, 0.15, 0.3, C('#5d5f63'), { faces: '+y' });
+  const W = 22;
+  const D = 12;
+  const H = 5.5; // clear under it
+  const F = 1.4; // the fascia
+  const cz = 1.5; // (the canopy sits toward the road)
+  // ---- two islands along the road, two dispensers on each, the canopy's columns at their ends
+  for (const iz of [cz + 2.6, cz - 2.6]) {
+    L.box('plain', 0, 0.26, iz, 11, 0.24, 1.5, AMBER);
+    L.box('plain', 0, 0.39, iz, 10.8, 0.04, 1.3, C('#3b4048'), { faces: '+y' });
+    for (const ix of [-2.6, 2.6]) {
+      // the dispenser: body, the green head with its lit display both sides, the nozzles' holsters
+      L.box('plain', ix, 0.4 + 0.95, iz, 1.35, 1.9, 0.7, WHITE_PAINT);
+      L.box('plain', ix, 0.4 + 2.15, iz, 1.4, 0.5, 0.74, FOREST, { faces: '+x-x+y+z-z' });
+      for (const sz of [-1, 1]) {
+        L.box('emissive', ix, 0.4 + 1.55, iz + sz * 0.36, 0.7, 0.34, 0.02, C('#7bd3ff'), { faces: sz > 0 ? '+z' : '-z' });
+        L.box('plain', ix + 0.45, 0.4 + 1.0, iz + sz * 0.37, 0.16, 0.3, 0.06, C('#1f2226'), { faces: sz > 0 ? '+z' : '-z' });
+        L.box('plain', ix + 0.68, 0.4 + 0.75, iz + sz * 0.3, 0.05, 1.1, 0.05, C('#202226')); // (a hose)
+      }
+    }
+    for (const ix of [-4.8, 4.8]) {
+      L.box('plain', ix, 0.4 + H / 2, iz, 0.5, H, 0.5, WHITE_PAINT);
+      L.box('plain', ix, 0.4 + 0.5, iz, 0.62, 1.0, 0.62, AMBER); // (a crash guard)
+    }
+  }
+  // ---- the canopy: a deep white box with the company's band round it, lights in its soffit
+  L.box('plain', 0, 0.4 + H + F / 2, cz, W, F, D, WHITE_PAINT);
+  for (const [x, z, sx, sz, faces] of [[0, cz + D / 2 + 0.02, W, 0.04, '+z'], [0, cz - D / 2 - 0.02, W, 0.04, '-z'], [W / 2 + 0.02, cz, 0.04, D, '+x'], [-W / 2 - 0.02, cz, 0.04, D, '-x']]) {
+    L.box('plain', x, 0.4 + H + 0.45, z, sx, 0.62, sz, FOREST, { faces });
+    L.box('plain', x, 0.4 + H + F - 0.15, z, sx, 0.24, sz, AMBER, { faces });
+  }
+  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.95, cz + D / 2 + 0.05, W * 0.5);
+  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.95, cz - D / 2 - 0.05, W * 0.5, Math.PI);
+  for (const lx of [-7.5, -2.5, 2.5, 7.5]) for (const lz of [cz - 3, cz + 3]) L.box('emissive', lx, 0.4 + H - 0.01, lz, 2.4, 0.04, 1.2, C('#ffffff').multiplyScalar(0.92), { faces: '-y' });
+  // ---- the sales office at the back: glass front under a fascia; the air post; the PUC booth
+  const bz = -site.halfDepth + 3.2;
+  L.box('plain', 4, 1.9, bz, 11, 3.8, 5, WHITE_PAINT);
+  L.box('glass', 4, 1.6, bz + 2.53, 9, 2.6, 0.06, C('#bfe0ee'), { faces: '+z', tile: [3, 2] });
+  L.box('plain', 4, 3.55, bz + 2.56, 11.2, 0.55, 0.12, FOREST, { faces: '+z+y-y' });
+  L.box('plain', 4, 3.95, bz, 11.4, 0.3, 5.4, C('#e7e3d8'), { faces: '+y+z' });
+  L.box('plain', W / 2 + 0.8, 1.2, cz + D / 2 - 0.6, 0.6, 2.4, 0.6, C('#d7262f'));
+  L.box('plain', -site.halfLen + 2.2, 1.3, -site.halfDepth + 2.4, 2.6, 2.6, 2.4, C('#2c6cb0'));
+  L.box('plain', -site.halfLen + 2.2, 2.7, -site.halfDepth + 2.4, 2.9, 0.22, 2.7, AMBER);
+  // ---- the price board on its 7.5 m totem at the kerb, read by traffic coming up
+  const pyl = local(cb, ...L.W(-site.halfLen + 1.6, site.halfDepth - 1.4), ry + 0.45);
+  pyl.box('plain', 0, 3.75, 0, 2.2, 7.5, 0.6, FOREST);
+  pyl.box('plain', 0, 7.6, 0, 2.4, 0.3, 0.7, AMBER);
+  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 4.6, 0.31, 1.95);
+  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 4.6, -0.31, 1.95, Math.PI);
+  world.occ.markRect(site.x, site.z, len, dep, ry, 3);
+  world.clear.markRect(site.x, site.z, len, dep, ry, 0, H + F + 3);
+  for (const iz of [cz + 2.6, cz - 2.6]) for (const ix of [-4.8, 4.8]) world.solids?.pole(...L.W(ix, iz), 0.4);
+  world.landmarks.push({ name: 'petrol pump', x: site.x, z: site.z });
 }
 

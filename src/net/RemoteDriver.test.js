@@ -4,6 +4,7 @@ import { RemoteDriver, FLAG } from './RemoteDriver.js';
 import { Vehicle } from '../vehicles/Vehicle.js';
 import { Track, wrapAngle } from '../track/Track.js';
 import { TRACKS } from '../track/layouts/index.js';
+import { MAHIPALPUR } from '../track/layouts/mahipalpur.js';
 import { LIVERIES } from '../vehicles/liveries.js';
 
 function setup() {
@@ -116,6 +117,73 @@ test('a rescue jumps the auto the way its driver saw it, even with the next pose
   driver.update(0.05, 2350);
   assert.ok(Math.hypot(v.pos.x - (d[1] + 2.5), v.pos.z - (d[3] + 21)) < 0.3, 'drawn where it was put');
   assert.ok(Math.abs(wrapAngle(v.heading - (d[4] + 0.8))) < 0.05, 'facing the way it was put');
+});
+
+// A friend taking the Mahipalpur gali (a shortcut lane at street level) at
+// 15 m/s: in along the race road, through the lane, out onto the road again,
+// streaming poses as Game._sendPose does (y is the lane's 0 in there), each
+// landing 290 ms late. Returns what this browser draws at 60 fps.
+function gali() {
+  const track = new Track(MAHIPALPUR);
+  const sc = track.shortcuts[0];
+  const v = new Vehicle({ track, livery: LIVERIES[0], model: {} });
+  v.syncModel = () => {};
+  const driver = new RemoteDriver(v, track);
+  const speed = 15;
+  const LEAD = 60; // m of race road before the lane and after it
+  const at = (dist) => {
+    if (dist < LEAD) {
+      const f = track.frameAt(sc.sIn - LEAD + dist);
+      return { x: f.x, y: f.y, z: f.z, h: f.heading, lane: false };
+    }
+    if (dist < LEAD + sc.length) {
+      const u = dist - LEAD;
+      const k = Math.min(sc.N - 2, Math.floor(u / sc.ds));
+      const t = u / sc.ds - k;
+      const tx = sc.tx[k];
+      const tz = sc.tz[k];
+      return { x: sc.x[k] + (sc.x[k + 1] - sc.x[k]) * t, y: 0, z: sc.z[k] + (sc.z[k + 1] - sc.z[k]) * t, h: Math.atan2(tx, tz), lane: u > sc.mouthIn && u < sc.mouthOut };
+    }
+    const f = track.frameAt(sc.sOut + (dist - LEAD - sc.length));
+    return { x: f.x, y: f.y, z: f.z, h: f.heading, lane: false };
+  };
+  const total = LEAD * 2 + sc.length;
+  const ms = (total / speed) * 1000;
+  const poses = [];
+  for (let t = 0; t <= ms; t += 50) {
+    const p = at((speed * t) / 1000);
+    const q = at(Math.max(0, speed * (t - 50)) / 1000);
+    const turn = t >= 50 ? wrapAngle(p.h - q.h) / 0.05 : 0;
+    poses.push({ landed: t + 290, d: [t, p.x, p.y, p.z, p.h, Math.sin(p.h) * speed, Math.cos(p.h) * speed, speed, turn, 0, 0, FLAG.throttle, 0, 0] });
+  }
+  const frames = [];
+  let i = 0;
+  for (let T = 0; T <= ms + 290; T += 1000 / 60) {
+    while (i < poses.length && poses[i].landed <= T) driver.push(poses[i++].d, T);
+    driver.update(1 / 60, T);
+    if (driver.pose) frames.push({ T, y: v.pos.y, x: v.pos.x, z: v.pos.z, truth: at((speed * T) / 1000), proj: { ...v.proj } });
+  }
+  return { frames, track, sc };
+}
+
+test('a friend driving a shortcut lane is drawn on the lane, not up in the air', () => {
+  const { frames } = gali();
+  const inLane = frames.filter((f) => f.truth.lane);
+  assert.ok(inLane.length > 300, 'the friend must actually drive the lane');
+  const highest = Math.max(...inLane.map((f) => f.y));
+  assert.ok(highest < 0.3, `drawn ${highest.toFixed(2)} m above the lane (the nearest bit of race road is up on the flyover)`);
+  // and off the race road to everyone's eyes, as the player's own browser has it
+  assert.ok(inLane.every((f) => Math.abs(f.proj.d) > 8), 'counted as off the race road while in the lane');
+});
+
+test('out of a shortcut lane, a friend is drawn on the race road again, where they are', () => {
+  const { frames, track } = gali();
+  const last = frames.slice(-30);
+  for (const f of last) {
+    assert.ok(Math.hypot(f.x - f.truth.x, f.z - f.truth.z) < 2, `${Math.hypot(f.x - f.truth.x, f.z - f.truth.z).toFixed(1)} m from where the friend is`);
+    assert.ok(Math.abs(f.y - f.truth.y) < 0.3, `drawn at ${f.y.toFixed(2)} m, the road is at ${f.truth.y.toFixed(2)} m`);
+    assert.ok(Math.abs(f.proj.d) < track.halfWidth, 'on the race road again');
+  }
 });
 
 test('back on its wheels after a flip, poses sent during the flip do not drag the auto about', () => {

@@ -1306,6 +1306,12 @@ export class Game {
     // race in slow motion below 20 fps
     const dt = Math.min(raw, 1 / 15);
     this.last = now;
+    // what the frame really took, and frame time over the last ~0.75 s: a
+    // takedown's cut scene keeps to the clock on the wall, and is left out
+    // when the game is crawling (see Crashes)
+    this.rawDt = raw;
+    const ft = Math.min(raw, 0.25);
+    this.frameTime = this.frameTime == null ? ft : this.frameTime + (ft - this.frameTime) * Math.min(1, raw / 0.75);
     this._adaptQuality(raw);
     const driving = (this.state === 'race' || this.state === 'countdown') && !this.paused && !this.netMenu && !this.settingsUI.isOpen;
     this.input.poll(raw, driving);
@@ -1390,6 +1396,13 @@ export class Game {
    */
   _adaptQuality(raw) {
     if (this.qDone) return;
+    // a takedown's cut scene is the heaviest moment of a race and says
+    // nothing about the rest of it; and a new tier recompiles shaders, which
+    // on a slow laptop is seconds of a frozen frame in the middle of the scene
+    if (this.crashes?.cine) {
+      this.qSum = this.qN = 0;
+      return;
+    }
     // capped, so one long hitch (a track build, a tab switch) barely moves the mean
     this.qSum = (this.qSum ?? 0) + Math.min(raw, 0.25);
     this.qN = (this.qN ?? 0) + 1;

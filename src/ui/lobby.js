@@ -330,7 +330,8 @@ export class LobbyUI {
     if (seg.dataset.city !== city) {
       seg.dataset.city = city;
       const btn = (v, text) => `<button data-v="${v}">${text}</button>`;
-      seg.innerHTML = btn('random', 'Random') + TRACKS.filter((t) => t.city === city).map((t) => btn(t.id, t.tag || t.short)).join('');
+      // (a track newer than the server is offered once the server lists it: layout.needs)
+      seg.innerHTML = btn('random', 'Random') + TRACKS.filter((t) => t.city === city && (!t.needs || mp.supports(t.needs))).map((t) => btn(t.id, t.tag || t.short)).join('');
     }
     const canEdit = host && room.phase === 'lobby';
     for (const seg of $('roomOpts').querySelectorAll('.seg')) {

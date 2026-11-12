@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
-import { ROAD_WIDTH } from '../track/geoData.js';
+import { streetWidth } from '../track/geoData.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { TrackGrid } from './streets.js';
 import { addSignQuad } from './signs.js';
@@ -42,17 +42,17 @@ export function findJunctions(track) {
     const s1 = track.cpS[r.to[0]] + r.to[1];
     for (let i = 0; i < N; i++) if (track.inRange(i * track.ds, s0, s1)) divided[i] = 1;
   }
-  const band = (cls) => CROSS.walkEnd + ROAD_WIDTH[cls] / 2;
+  const band = (w) => CROSS.walkEnd + w / 2;
   const level = (i) => track.y[i] < 0.25 && track.y[i] > -0.05;
   const found = [];
   const n = {};
 
-  const record = (out, inn, cls) => {
+  const record = (out, inn, cls, w) => {
     const m = grid.nearest(out[0], out[1], {});
     if (!m) return;
     const i = m.i;
     const side = m.d < 0 ? -1 : 1;
-    if (Math.abs(m.d) > band(cls) + 4 || !level(i)) return;
+    if (Math.abs(m.d) > band(w) + 4 || !level(i)) return;
     if (side > 0 && (divided[i] || track.exD?.[i])) return; // (across the opposite carriageway, or the expressway)
     let ux = out[0] - inn[0];
     let uz = out[1] - inn[1];
@@ -63,15 +63,15 @@ export function findJunctions(track) {
     if (along > 0.82) return; // a street running alongside, not into the road
     const s = i * track.ds;
     if (s < 45 || s > track.length - 30) return; // the grid and the finish line
-    const w = ROAD_WIDTH[cls];
     // half the opening along the road: wider for a street meeting it at a
     // slant, plus a flare for the corners
     const span = Math.min(2.2 * w, w / Math.sqrt(1 - along * along)) / 2 + 2.5;
-    found.push({ i, s, side, w, cls, span, reach: band(cls) + 1.5, ux, uz });
+    found.push({ i, s, side, w, cls, span, reach: band(w) + 1.5, ux, uz });
   };
 
   for (const road of geo.roads) {
     if (road.cls > maxCls || road.tunnel || road.bridge) continue;
+    const rw = streetWidth(L, road);
     const P = road.pts;
     const S = [];
     for (let k = 0; k + 3 < P.length; k += 2) {
@@ -84,10 +84,10 @@ export function findJunctions(track) {
     let was = null;
     for (let k = 0; k < S.length; k++) {
       const hit = grid.nearest(S[k][0], S[k][1], n);
-      const inside = !!hit && Math.abs(n.d) < band(road.cls) && Math.abs(n.t) < 3 && track.y[n.i] < RAMP_SOLID_BELOW;
+      const inside = !!hit && Math.abs(n.d) < band(rw) && Math.abs(n.t) < 3 && track.y[n.i] < RAMP_SOLID_BELOW;
       if (was !== null && inside !== was) {
-        if (inside) record(S[k - 1], S[k], road.cls);
-        else record(S[k], S[k - 1], road.cls);
+        if (inside) record(S[k - 1], S[k], road.cls, rw);
+        else record(S[k], S[k - 1], road.cls, rw);
       }
       was = inside;
     }
@@ -156,6 +156,7 @@ export function buildJunctions(world) {
   const line = CROSS.HW + CROSS.CURB + 0.35;
   const disc = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20);
   const discQ = new THREE.Quaternion();
+  const islands = track.layout.env?.junctions === 'island';
   for (const j of track.junctions) {
     if (j.open) {
       // a shortcut's way in: a yellow SHORTCUT board just before it
@@ -180,6 +181,12 @@ export function buildJunctions(world) {
       continue;
     }
     const open = Math.max(1.2, j.span - 0.8); // all the way across the opening
+    if (islands) {
+      // (layout.env.junctions 'island', Connaught Place: a kerbed traffic
+      // island across the mouth, as CP's junctions have, planted on top)
+      trafficIsland(cb, track, j, open);
+      continue;
+    }
     const step = panel ? 2.5 : 1.85;
     const n = Math.max(1, Math.round((open * 2) / step));
     for (let k = 0; k < n; k++) {
@@ -234,3 +241,42 @@ export function buildJunctions(world) {
   cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board }, new Set(['plain']));
   return group;
 }
+
+/**
+ * A kerbed traffic island along a junction's mouth, at the road's edge: kerb
+ * stones painted black and yellow in metre lengths, a planted top (a low
+ * clipped hedge, flowers), a bollard at each end.
+ */
+function trafficIsland(cb, track, j, open) {
+  const fr = {};
+  const W = 1.9; // across
+  const Hk = 0.25; // the kerb's height
+  const d0 = CROSS.HW + CROSS.CURB + 0.1;
+  const dm = j.side * (d0 + W / 2);
+  const n = Math.max(2, Math.round(open * 2));
+  for (let k = 0; k < n; k++) {
+    const s = j.s - open + ((k + 0.5) * open * 2) / n;
+    const len = (open * 2) / n + 0.02;
+    track.frameAt(s, fr);
+    const x = fr.x + fr.rx * dm;
+    const z = fr.z + fr.rz * dm;
+    const ry = Math.atan2(fr.tx, fr.tz);
+    const paint = k % 2 ? KERB_YELLOW : KERB_BLACK;
+    // the kerb all round (its sides painted), grass on top, a low shrub now and then
+    cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, len, ry, paint, { faces: '+x-x+y' });
+    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.01, z, W - 0.36, 0.02, len, ry, C('#6f9a4a'), { faces: '+y' });
+    if (k % 4 === 2) cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.2, z, 0.8, 0.4, 0.8, ry, C('#4f8a3c'), { faces: '+x-x+y+z-z' });
+  }
+  // the ends: rounded off by a bollard each, the kerb painted across
+  for (const e of [-1, 1]) {
+    track.frameAt(j.s + e * (open + 0.3), fr);
+    const x = fr.x + fr.rx * dm;
+    const z = fr.z + fr.rz * dm;
+    const ry = Math.atan2(fr.tx, fr.tz);
+    cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, 0.6, ry, KERB_YELLOW, { faces: '+x-x+y+z-z' });
+    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.45, z, 0.22, 0.9, 0.22, ry, KERB_BLACK);
+    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.75, z, 0.24, 0.16, 0.24, ry, KERB_YELLOW, { faces: '+x-x+y+z-z' });
+  }
+}
+const KERB_YELLOW = C('#f2c21b');
+const KERB_BLACK = C('#1d1d22');

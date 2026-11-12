@@ -16,6 +16,15 @@
     if (target === here) a.setAttribute('aria-current', 'page');
   });
 
+  // The dot on "Support" is a one-time notice: gone once the page has been
+  // opened. The game's menu reads the same key (main.js).
+  try {
+    if (here === 'support.html') localStorage.setItem('autorush.supportSeen', '1');
+    if (localStorage.getItem('autorush.supportSeen')) document.documentElement.classList.add('support-seen');
+  } catch (err) {
+    // storage blocked: the dot just stays
+  }
+
   var ownSite = /^(www\.)?autorush\.autos$/.test(location.hostname) && window.top === window.self;
 
   document.querySelectorAll('aside.ad').forEach(function (slot) {

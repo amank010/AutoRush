@@ -21,9 +21,10 @@ const SLUGS = {
   nh48: 'nh-48',
   mahipalpur: 'mahipalpur',
   sansad: 'jantar-mantar',
-  cp: 'connaught-place',
+  cp: 'new-delhi-station', // the old CP lap (Chelmsford Rd, the station flyover, Minto Bridge)
   kartavya: 'kartavya-path',
   redfort: 'red-fort',
+  cpc: 'connaught-place', // the real-size CP circles
 };
 
 const W = 760; // drawn width in px; the height follows the lap's shape

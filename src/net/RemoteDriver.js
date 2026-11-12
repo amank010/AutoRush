@@ -96,6 +96,14 @@ function predict(p, t, track, out) {
 const P = {};
 const Q = {};
 const FR = {};
+const RP = {};
+
+/** Inside the race road's walls (on it, or up on its footpath), as Vehicle keeps an auto. */
+function onRoad(track, proj, halfW) {
+  const d = proj.d;
+  const wall = track.wallL ? (d < 0 ? track.wallL : track.wallR)[proj.index] : track.halfWidth;
+  return Math.abs(d) <= wall - halfW;
+}
 
 /**
  * Drives a friend's auto from the poses their browser streams (~20 a
@@ -182,7 +190,7 @@ export class RemoteDriver {
     // right deck at a crossing), to follow the road over a longer gap
     const tr = this.track;
     const pr = tr.project(p.x, p.z, this.placed ? this.v.proj.index : -1, this.poseProj, p.y);
-    if (Math.abs(pr.d) <= tr.halfWidth + ROAD_EDGE) {
+    if (!this.sc && Math.abs(pr.d) <= tr.halfWidth + ROAD_EDGE) {
       const fr = tr.frameAt(pr.s, FR);
       p.road = { s: pr.s, d: pr.d, along: p.vx * fr.tx + p.vz * fr.tz, side: p.vx * fr.rx + p.vz * fr.rz, angle: wrapAngle(p.heading - fr.heading) };
     }
@@ -259,10 +267,11 @@ export class RemoteDriver {
       this.track.project(P.x, P.z, -1, v.proj, p.y); // y picks the deck at a crossing
       this.placed = true;
     }
-    // on the ground (the road, or up on the footpath), or flying over a
-    // crest (falling from where the pose had it)
+    // on the ground (the road, or up on the footpath; a shortcut's lane, at
+    // street level), or flying over a crest (falling from where the pose had it)
+    const lane = this._lane(snap);
     v.air = !!(p.flags & FLAG.air);
-    const ground = v.proj.y + surfaceAt(this.track, v.proj.index, v.proj.d);
+    const ground = lane ? 0 : v.proj.y + surfaceAt(this.track, v.proj.index, v.proj.d);
     v.groundY = ground;
     v.pos.y = v.air ? Math.max(ground, p.y + p.vy * ahead - 4.9 * ahead * ahead) : ground;
     v.vy = v.air ? p.vy - 9.81 * ahead : 0;
@@ -284,5 +293,53 @@ export class RemoteDriver {
     v.progress = p.progress + Math.max(0, p.speed) * ahead;
     if (!v.finished) v.lapsDone = p.laps;
     v.snapRender();
+  }
+
+  /**
+   * The shortcut lane under the drawn auto, if it is on one, decided the way
+   * Vehicle._shortcut decides it for the player driving it: into a lane
+   * through one of its openings (anywhere along it when the auto is first
+   * put down), out again near either end once it is back on the road. In a
+   * lane the auto is at street level and, to everyone's eyes, off the road
+   * beside the stretch the lane skips (Vehicle._laneWalls). The nearest bit
+   * of race road can be a flyover a long way off: its height would lift the
+   * auto into the air.
+   */
+  _lane(fresh) {
+    const v = this.v;
+    const tr = this.track;
+    const list = tr.shortcuts;
+    if (!list?.length) return (this.sc = null);
+    const sp = (this.scProj ||= { index: -1, u: 0, d: 0, past: false });
+    if (fresh) this.sc = null;
+    let sc = this.sc;
+    if (sc) {
+      sc.project(v.pos.x, v.pos.z, sp, sp.index);
+      if (sp.past || sp.u < sc.mouthIn || sp.u > sc.mouthOut) {
+        // near an end: back on the race road there? (looked for at the
+        // lane's end: the nearest road could be anywhere)
+        tr.project(v.pos.x, v.pos.z, tr.indexAt(sc.lapS(tr, sp.u)), RP);
+        if (sp.past || onRoad(tr, RP, v.halfW)) {
+          Object.assign(v.proj, RP);
+          return (this.sc = null);
+        }
+      }
+    } else {
+      if (onRoad(tr, v.proj, v.halfW)) return null;
+      for (const c of list) {
+        c.project(v.pos.x, v.pos.z, sp, -1);
+        if (!sp.past && Math.abs(sp.d) < c.halfWidth + 1 && (fresh || sp.u < c.mouthIn + 6 || sp.u > c.mouthOut - 6)) {
+          sc = this.sc = c;
+          break;
+        }
+      }
+      if (!sc) return null;
+    }
+    const s = sc.lapS(tr, sp.u);
+    v.proj.s = s;
+    v.proj.index = tr.indexAt(s);
+    v.proj.d = (sp.u < sc.length / 2 ? sc.side0 : sc.side1) * (tr.halfWidth + 6);
+    v.proj.y = 0;
+    return sc;
   }
 }

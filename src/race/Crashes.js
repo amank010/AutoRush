@@ -31,6 +31,8 @@ const ORBIT = 3.1; // round the flipping auto, back → side → front
 const RAMP = 1.3; // time speeding back up as the autos come out of the smoke
 const EMERGE_MAX = 3.4;
 const EXIT = 0.9; // blend back into the chase camera
+const LONGEST = ORBIT + EMERGE_MAX + EXIT + 1.5; // whatever happens, it is over by then
+const SLOWEST = 1 / 14; // s a frame: a game slower than this gets the crash alone (the scene would crawl)
 const WORDS = ['DHADAAM!', 'DHISHOOM!', 'KHATAAK!', 'DHAMAKA!'];
 
 const $ = (id) => document.getElementById(id);
@@ -116,7 +118,7 @@ export class Crashes {
     }
     const init = CrashBody.launch(victim, striker, closing, Math.random);
     const left = g.laps * g.track.length - g.player.progress;
-    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine;
+    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !(g.frameTime > SLOWEST);
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);
     if (striker === g.player) {
@@ -306,7 +308,18 @@ export class Crashes {
     }
     this.scrapeLevel = scrape;
     this.debris.update(dt, g.track, g.camera.position);
-    if (this.cine) this._updateCine(realDt);
+    if (this.cine) this._updateCine(this._wallDt(realDt));
+  }
+
+  /**
+   * How long the frame really took. The game's clock stops at 1/15 s a frame
+   * (a slow device races in slow motion rather than jumping about), but the
+   * cut scene keeps to the clock on the wall: on it, a laptop drawing 5
+   * frames a second sat in the scene for half a minute, as if frozen.
+   */
+  _wallDt(dt) {
+    const raw = this.game.rawDt;
+    return raw > dt ? Math.min(raw, 2) : dt;
   }
 
   // ------------------------------------------------------------ cinematic
@@ -359,6 +372,7 @@ export class Crashes {
     if (g.state !== 'race' || g.player.crash) return this._endCine(true);
     c.t += dt;
     c.phaseT += dt;
+    if (c.t > LONGEST) return this._endCine(false);
     if (c.phase === 'orbit' && c.t >= ORBIT) this._phase('emerge');
     else if (c.phase === 'emerge') {
       const passed = g.track.deltaS(g.player.proj.s, c.camS) < 1.2;
@@ -427,7 +441,7 @@ export class Crashes {
   camera(dt) {
     const g = this.game;
     const cam = g.camera;
-    if (this.cine) return this._cineCamera(dt);
+    if (this.cine) return this._cineCamera(this._wallDt(dt));
     const p = g.player;
     const cc = this.crashCam;
     if (!cc || !p) return;

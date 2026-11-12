@@ -548,6 +548,59 @@ def test_new_builds_together_race():
     assert room.race["track"] in ("sansad", "cp", "kartavya", "redfort")
 
 
+NEW = ["delhi", "roads2", "roads3", "cpc"]
+OLD = ["delhi", "roads2", "roads3"]
+
+
+def test_the_real_cp_track_races_only_with_builds_that_have_it():
+    lobby, room, players, conns = make_city_room([NEW, OLD])
+    room.handle(players[0], {"t": "settings", "city": "delhi", "track": "cpc"}, 0)
+    assert room.settings["track"] == "cpc"
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and "Connaught Place" in e.value.msg and room.phase == "lobby"
+
+
+def test_new_builds_race_the_real_cp_track():
+    lobby, room, players, conns = make_city_room([NEW, NEW])
+    room.handle(players[0], {"t": "settings", "city": "delhi", "track": "cpc"}, 0)
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.race["track"] == "cpc"
+
+
+def test_random_leaves_out_a_track_someone_cannot_build():
+    lobby, room, players, conns = make_city_room([NEW, OLD])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    seen = []
+    for i in range(12):
+        now = i * 1e7
+        room.handle(players[0], {"t": "start"}, now)
+        seen.append(room.race["track"])
+        room.tick(now + LOAD_TIMEOUT_MS + 1)
+        room.tick(now + 5e6)
+    assert set(seen) == {"sansad", "cp", "kartavya", "redfort"}
+
+
+def test_random_includes_the_real_cp_track_when_everyone_has_it():
+    lobby, room, players, conns = make_city_room([NEW, NEW])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    seen = []
+    for i in range(10):
+        now = i * 1e7
+        room.handle(players[0], {"t": "start"}, now)
+        seen.append(room.race["track"])
+        room.tick(now + LOAD_TIMEOUT_MS + 1)
+        room.tick(now + 5e6)
+    assert set(seen) == {"sansad", "cp", "kartavya", "redfort", "cpc"}
+    assert all(a != b for a, b in zip(seen, seen[1:]))
+
+
+def test_the_server_says_it_knows_the_real_cp_track():
+    lobby, room, players, conns = make_city_room([NEW, NEW])
+    welcome = next(m for m in conns[0].sent if m["t"] == "welcome")
+    assert "cpc" in welcome["features"]
+
+
 def test_morning_is_a_time_of_day():
     lobby, room, players, conns = make_room(2)
     room.handle(players[0], {"t": "settings", "time": "morning"}, 0)

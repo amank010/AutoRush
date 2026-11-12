@@ -16,14 +16,17 @@ function roadSpots(track) {
   const pattern = [[-3.5, 3.5], [0], [3.2], [-3.2], [0]];
   let k = 0;
   // one group roughly every 125 m (the hand-placed Cyber City lap has the
-  // same density), on straights or gentle bends only
+  // same density), on straights or gentle bends only; a short lap with tight
+  // corners can ask for them closer (layout.nitroEvery) to keep the same
+  // cans to the kilometre as the others
+  const every = track.layout.nitroEvery ?? 125;
   for (let s = 80; s < track.length - 60; s += 10) {
     let gentle = true;
     for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
     if (!gentle) continue;
     for (const d of pattern[k % pattern.length]) spots.push([s, d]);
     k++;
-    s += 115;
+    s += every - 10;
   }
   return spots;
 }

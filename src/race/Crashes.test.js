@@ -7,6 +7,7 @@ import { Vehicle } from '../vehicles/Vehicle.js';
 import { LIVERIES } from '../vehicles/liveries.js';
 import { CrashBody } from '../vehicles/CrashBody.js';
 import { Crashes } from './Crashes.js';
+import { RacingData } from '../vehicles/AIDriver.js';
 
 /** Just enough of a Game for a crash to start (its effects go nowhere). */
 function fakeGame(net = null) {
@@ -102,4 +103,56 @@ test('no wreck for a friend’s auto, a finished one, or after the race', () => 
     crashes.slam(v);
     assert.equal(v.crash, null);
   }
+});
+
+// ---- the first takedown's cut scene (needs a little of the page)
+function cineGame() {
+  const el = () => ({ classList: { add() {}, remove() {} }, textContent: '', offsetWidth: 0 });
+  globalThis.document ??= { body: el(), getElementById: () => el() };
+  const g = fakeGame();
+  const { game, v } = g;
+  game.racing = new RacingData(game.track);
+  game.rewards = { scratch() {}, takedown() {} };
+  v.model.root = { visible: true };
+  // a rival 6 m ahead, going the same way
+  const rival = new Vehicle({ track: game.track, livery: LIVERIES[1], model: {} });
+  rival.syncModel = () => {};
+  rival.place(306, 0);
+  game.vehicles.push(rival);
+  return { ...g, rival };
+}
+
+/** Wall-clock seconds the cut scene lasts at `fps` (the game's clock stops at 1/15 s a frame). */
+function sceneLength(fps) {
+  const { game, v, rival, crashes } = cineGame();
+  game.frameTime = 1 / 60; // (smooth right up to the hit)
+  crashes.takedown(rival, v, 12);
+  assert.ok(crashes.cine, 'the first takedown gets the cut scene');
+  const raw = 1 / fps;
+  const dt = Math.min(raw, 1 / 15);
+  let wall = 0;
+  while (crashes.cine && wall < 120) {
+    game.rawDt = raw;
+    crashes.update(dt * crashes.timeScale, dt);
+    wall += raw;
+  }
+  return wall;
+}
+
+test('the cut scene keeps to the clock on the wall, so a slow laptop is not stuck in it', () => {
+  const smooth = sceneLength(60);
+  const slow = sceneLength(4);
+  assert.ok(smooth > 5 && smooth < 9, `${smooth.toFixed(1)} s at 60 fps`);
+  // at 4 fps the game's clock runs at a quarter of the wall's: on it the scene took ~28 s
+  assert.ok(Math.abs(slow - smooth) < 1, `${slow.toFixed(1)} s at 4 fps against ${smooth.toFixed(1)} s at 60`);
+});
+
+test('a game already crawling gets the crash alone, without the slow-motion scene', () => {
+  const { game, v, rival, crashes } = cineGame();
+  game.frameTime = 1 / 8;
+  crashes.takedown(rival, v, 12);
+  assert.ok(rival.crash, 'it still goes over');
+  assert.equal(crashes.cine, null);
+  assert.equal(crashes.timeScale, 1);
+  assert.equal(crashes.cineUsed, false, 'the scene is kept for a takedown when it runs smoothly');
 });

@@ -58,10 +58,11 @@ export const CP = {
   id: 'cp',
   city: 'delhi',
   rev: 1,
-  name: 'CONNAUGHT PLACE',
-  short: 'Connaught Place',
-  tag: 'CP', // (a short label where room is tight: the lobby's track buttons)
-  tagline: 'Round the CP circles past Palika Bazar, over the New Delhi station flyover',
+  // (Connaught Place itself, at its real size, is its own track now: cpc.js)
+  name: 'NEW DELHI STATION',
+  short: 'New Delhi Station',
+  tag: 'NDLS', // (a short label where room is tight: the lobby's track buttons)
+  tagline: 'From the CP circles over the New Delhi station flyover, back under Minto Bridge',
   halfWidth: 8, // the CP circles and Chelmsford Road
   sampleSpacing: 1.0,
   // Connaught Place: white plaster, grey stone, heritage lamps

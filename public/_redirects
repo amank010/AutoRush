@@ -17,6 +17,10 @@
 /updates/ /changelog.html 301
 /about /about.html 301
 /about/ /about.html 301
+/support /support.html 301
+/support/ /support.html 301
+/donate /support.html 301
+/donate/ /support.html 301
 /contact /contact.html 301
 /contact/ /contact.html 301
 /privacy /privacy.html 301
@@ -28,5 +32,6 @@
 /tracks/mahipalpur /tracks/mahipalpur.html 301
 /tracks/jantar-mantar /tracks/jantar-mantar.html 301
 /tracks/connaught-place /tracks/connaught-place.html 301
+/tracks/new-delhi-station /tracks/new-delhi-station.html 301
 /tracks/kartavya-path /tracks/kartavya-path.html 301
 /tracks/red-fort /tracks/red-fort.html 301

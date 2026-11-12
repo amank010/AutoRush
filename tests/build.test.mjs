@@ -29,7 +29,7 @@ for (const dir of ['dist', 'dist-portal']) {
   test(`${dir}: vehicle, all map chunks, music and sampled sounds are packaged`, () => {
     const assets = readdirSync(join(dir, 'assets'));
     assert.ok(assets.some(f => f.endsWith('.glb')));
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort']) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc']) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
     for (const sfx of ['coins', 'coins-big', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.wav')).subarray(0, 4).toString(), 'RIFF');
     assert.equal(readdirSync(join(dir, 'music')).filter(f => f.endsWith('.m4a')).length, 3);
     assert.ok(existsSync(join(dir, 'map-data-credits.txt')));
@@ -38,7 +38,7 @@ for (const dir of ['dist', 'dist-portal']) {
 }
 
 test('portal strips advertising and site navigation while retaining privacy and credits', () => {
-  for (const f of ['ads.txt', 'robots.txt', 'sitemap.xml', 'page.js', 'how-to-play.html', 'about.html', 'terms.html', 'tracks.html', 'tracks', 'changelog.html']) assert.equal(existsSync(join('dist-portal', f)), false, f);
+  for (const f of ['ads.txt', 'robots.txt', 'sitemap.xml', 'page.js', 'how-to-play.html', 'about.html', 'terms.html', 'tracks.html', 'tracks', 'changelog.html', 'support.html', 'support.js', 'upi-qr.jpg', 'GpayQR.jpeg']) assert.equal(existsSync(join('dist-portal', f)), false, f);
   const privacy = readFileSync('dist-portal/privacy.html', 'utf8');
   assert.ok(!privacy.includes('nav class="site"'));
   for (const f of readdirSync('dist-portal', { recursive: true }).filter(f => /\.(html|js|css)$/.test(f))) {

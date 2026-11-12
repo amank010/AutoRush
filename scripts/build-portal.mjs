@@ -45,6 +45,10 @@ const SITE_ONLY = [
   'tracks.html',
   'tracks', // the track guides, their screenshots and maps
   'changelog.html',
+  'support.html', // UPI payments to the developer: never inside a portal's copy
+  'support.js',
+  'upi-qr.jpg',
+  'GpayQR.jpeg',
   'page.js', // nav highlighting and ad slots: nothing left for it to do here
 ];
 for (const f of SITE_ONLY) rmSync(join(out, f), { force: true, recursive: true });
@@ -102,6 +106,9 @@ strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 const shipped = globSync(join(out, '**/*.{html,js,css}')).map((f) => readFileSync(f, 'utf8')).join('');
 if (/googlesyndication|adsbygoogle|pub-9020731041350452|AW-18482582946/.test(shipped)) {
   throw new Error('ad code still in the portal build');
+}
+if (/okaxis|upi:\/\//.test(shipped)) {
+  throw new Error('UPI support details still in the portal build');
 }
 if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
   throw new Error('Google Analytics missing from the portal build');

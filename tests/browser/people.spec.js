@@ -341,7 +341,7 @@ test.describe('people', () => {
 
   test('nobody and nothing stands on the road, on any track', async ({ page }) => {
     test.setTimeout(300_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const on = await page.evaluate(() => {
@@ -485,7 +485,7 @@ test.describe('people', () => {
     // (a player judges by what they see: a kerb, a footpath or a strip of grass in the way is no way at all,
     // even where an auto could bump over it)
     test.setTimeout(420_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const r = await page.evaluate(() => {
@@ -702,7 +702,7 @@ test.describe('people', () => {
 
   test('the footer links show on a local server, as on the site', async ({ page }) => {
     await boot(page, 'police=off');
-    await expect(page.locator('#siteLinks a')).toHaveCount(7);
+    await expect(page.locator('#siteLinks a')).toHaveCount(6);
     await expect(page.locator('#siteLinks')).toBeVisible();
   });
 });

@@ -856,6 +856,27 @@ export const CP_SHOPS = [
   ['SHAHI SHOES', '#4a148c', '#ffd54f'],
   ['DILLI DENIM', '#0d47a1', '#ffffff'],
   ['PURANI KITAAB', '#3e2723', '#ffcc80'],
+  // (invented, in the colours CP's frontages carry: no real brand)
+  ['CHAI SUTTA', '#0f6b3c', '#ffffff'],
+  ['RAJA TAILORS', '#b71c1c', '#fff3d6'],
+  ['MOTI MAHAL SWEETS', '#ffd54f', '#7a1f12'],
+  ['GALAXY MOBILES', '#c62828', '#ffffff'],
+  ['KHAN BROS JEWELLERS', '#1b1b22', '#e8c06a'],
+  ['ROYAL BANK OF DILLI', '#0d3c78', '#ffffff'],
+  ['PIZZA PALACE', '#d32f2f', '#ffeb3b'],
+  ['SURYA WATCHES', '#ffffff', '#b71c1c'],
+  ['NEW BOMBAY CLOTH HOUSE', '#fff8e1', '#1b5e20'],
+  ['THE GARMENT CO.', '#212121', '#f5f5f5'],
+  ['DOSA EXPRESS', '#2e7d32', '#ffeb3b'],
+  ['VIVA ELECTRONICS', '#1565c0', '#ffffff'],
+  ['CP TRAVELS', '#ffffff', '#0d47a1'],
+  ['GUPTA MEDICOS', '#e53935', '#ffffff'],
+  ['BEANS & BREW', '#4e342e', '#fff3e0'],
+  ['SPORTS ZONE', '#000000', '#ffca28'],
+  ['MEHTA OPTICIANS', '#f5f5f5', '#c62828'],
+  ['SHREE LEATHER', '#6d4c41', '#ffffff'],
+  ['ICE CREAM PARLOUR', '#f8bbd0', '#880e4f'],
+  ['DELHI STATIONERS', '#fbc02d', '#1a237e'],
 ];
 
 /** Cloth banner: tied between poles, bold Devanagari over English. */
@@ -948,6 +969,37 @@ function registerDelhiSigns(atlas) {
     ctx.fillStyle = '#f7e7b6';
     ctx.font = `900 ${h * 0.3}px ${SANS}`;
     ctx.fillText('IR', w * 0.355, h * 0.52);
+  });
+  // Rajiv Chowk's gate boards (the metro's blue, Hindi over English, the gate's number)
+  for (let n = 1; n <= 8; n++) atlas.add('rc_gate_' + n, 384, 192, boardText([{ text: 'राजीव चौक मेट्रो स्टेशन', scale: 0.5 }, { text: 'RAJIV CHOWK METRO STATION', weight: 800, scale: 0.42 }, { text: 'GATE NO. ' + n, weight: 900, scale: 0.6 }], { bg: '#1d4fa8', fg: '#ffffff', border: '#ffffff', radius: 6 }));
+  // petrol pumps (CP has several in its blocks): an invented company, no real brand
+  atlas.add('fuel_fascia', 1024, 112, boardText([{ text: 'DILLI FUELS  •  दिल्ली फ़्यूल्स', weight: 900, scale: 0.66 }], { bg: '#f4f2ea', fg: '#0f5f3a', border: '#f2b21b', radius: 4 }));
+  atlas.add('fuel_price', 320, 448, (ctx, w, h) => {
+    ctx.fillStyle = '#0f5f3a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#f2b21b';
+    ctx.fillRect(0, 0, w, h * 0.2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0f5f3a';
+    ctx.font = `900 ${h * 0.1}px ${SANS}`;
+    ctx.fillText('DILLI FUELS', w / 2, h * 0.1);
+    const rows = [['पेट्रोल', 'PETROL', '96.72'], ['डीज़ल', 'DIESEL', '89.62'], ['CNG', 'CNG', '75.09']];
+    rows.forEach(([hi, en, price], k) => {
+      const y = h * (0.32 + k * 0.23);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `800 ${h * 0.055}px ${HINDI}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(hi, w * 0.08, y - h * 0.04);
+      ctx.font = `800 ${h * 0.045}px ${SANS}`;
+      ctx.fillText(en, w * 0.08, y + h * 0.04);
+      ctx.fillStyle = '#111111';
+      ctx.fillRect(w * 0.48, y - h * 0.075, w * 0.45, h * 0.15);
+      ctx.fillStyle = '#ff3b2f';
+      ctx.font = `700 ${h * 0.09}px "Courier New", monospace`;
+      ctx.textAlign = 'center';
+      ctx.fillText(price, w * 0.705, y + h * 0.005);
+    });
   });
   atlas.add('palika_board', 768, 192, (ctx, w, h) => {
     ctx.fillStyle = '#1d3f9c';
