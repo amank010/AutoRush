@@ -21,6 +21,8 @@ import time
 from collections import deque
 from typing import Any, Protocol
 
+from . import chatfilter
+
 PROTOCOL = 1
 PIN_DIGITS = 4
 MAX_PLAYERS = 8  # the game's grid has eight slots
@@ -67,7 +69,18 @@ CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
 # beyond the original protocol; clients only use what is listed ("wreck": a
 # racer's own auto going over after hitting something solid, sent as a crash
 # whose victim is the sender)
-FEATURES = ("crash", "cities", "wreck", "cpc")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice")
+# chat: typed messages (cleaned and filtered here, see chatfilter.py) and quick
+# chat (a preset phrase or emoji, sent as an id: clients show the ones they know)
+CHAT_KEEP = 30  # recent messages a room keeps for anyone joining or coming back
+CHAT_BURST = 5.0  # messages a player can send at once…
+CHAT_REFILL_MS = 1200.0  # …then one more each this often
+CHAT_IDS = 64  # quick-chat ids are 0..63
+# voice: the audio goes straight between browsers (WebRTC). The server only
+# keeps who is in voice and passes the setup messages ("rtc") between two
+# players who both are; it never carries a byte of sound.
+VOICE_BURST = 8.0  # joining voice / unmuting, at once…
+VOICE_REFILL_MS = 500.0  # …then once each this often (leaving and muting always go through)
 
 
 def now_ms() -> float:
@@ -104,6 +117,24 @@ class Conn(Protocol):
     def close(self, code: int = 1000) -> None: ...
 
 
+class Bucket:
+    """A token bucket: `size` at once, then one more every `refill_ms`."""
+
+    def __init__(self, size: float, refill_ms: float, now: float):
+        self.size = size
+        self.refill_ms = refill_ms
+        self.tokens = size
+        self.stamp = now
+
+    def take(self, now: float) -> bool:
+        self.tokens = min(self.size, self.tokens + max(0.0, now - self.stamp) / self.refill_ms)
+        self.stamp = now
+        if self.tokens >= 1:
+            self.tokens -= 1
+            return True
+        return False
+
+
 class GameError(Exception):
     """A request the server refuses; `code` is for the client, `msg` for people."""
 
@@ -124,6 +155,11 @@ class Player:
         self.online = True
         self.offline_since = 0.0
         self.joined = now
+        self.voice = False  # in the room's voice chat
+        self.mic = False  # …with the microphone on (others see who is muted)
+        self.color = 0  # the player's colour in the room (chat names): unique among those in it, 0..MAX_PLAYERS-1
+        self.chat_limit = Bucket(CHAT_BURST, CHAT_REFILL_MS, now)
+        self.voice_limit = Bucket(VOICE_BURST, VOICE_REFILL_MS, now)
         self.reset_race()
 
     def reset_race(self) -> None:
@@ -146,6 +182,9 @@ class Player:
             "livery": self.livery,
             "online": self.online,
             "inRace": self.in_race,
+            "voice": self.voice,
+            "mic": self.mic,
+            "color": self.color,
         }
 
 
@@ -164,6 +203,12 @@ class Room:
         self.last_track = ""
         self.touched = now
         self.owner_ip = ""  # the address that opened it (see Lobby.MAX_ROOMS_PER_IP)
+        self.chat: deque[dict] = deque(maxlen=CHAT_KEEP)
+        self.chat_seq = 0
+        # voice: TURN credentials for this room's players, when the server has a
+        # TURN key (see ice.py): (good until, servers), and a fetch in flight
+        self.ice_cache: tuple[float, list] | None = None
+        self.ice_task: Any = None
 
     # ------------------------------------------------------------ messaging
     def snapshot(self) -> dict:
@@ -200,6 +245,9 @@ class Room:
         pid = f"p{self.next_pid}"
         self.next_pid += 1
         player = Player(pid, name, livery, conn, now, caps)
+        # (the first colour nobody in the room has: everyone in it reads differently in the chat)
+        taken_colors = {p.color for p in self.players.values()}
+        player.color = next(c for c in range(MAX_PLAYERS) if c not in taken_colors)
         self.players[pid] = player
         if not self.host:
             self.host = pid
@@ -207,7 +255,10 @@ class Room:
         return player
 
     def welcome(self, player: Player) -> None:
-        player.send(dumps({"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot(), "features": list(FEATURES)}))
+        msg = {"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot(), "features": list(FEATURES)}
+        if self.chat:
+            msg["chat"] = list(self.chat)  # what was said before (or while the connection was down)
+        player.send(dumps(msg))
         # someone rejoining after the race ended still gets to see how it went
         if self.last_results and player.pid in {r["pid"] for r in self.last_results["rows"]}:
             player.send(dumps(self.last_results))
@@ -272,6 +323,12 @@ class Room:
             self._retire(player, now)
         elif t == "kick":
             self._kick(player, msg.get("pid"), now)
+        elif t == "chat":
+            self._chat(player, msg, now)
+        elif t == "voice":
+            self._voice(player, msg, now)
+        elif t == "rtc":
+            self._relay_rtc(player, msg.get("to"), msg.get("d"))
         else:
             raise GameError("bad_request", f"Unknown message {t!r}")
 
@@ -437,6 +494,62 @@ class Room:
         if len(d) > 12:
             player.progress = float(d[12])
         self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
+
+    # ------------------------------------------------------- chat and voice
+    def _chat(self, player: Player, msg: dict, now: float) -> None:
+        """A message to everyone in the room, the sender too (that echo is
+        its receipt: `c`, the sender's own number for the message, comes
+        back with it). Numbered `n` across the room, in the order sent."""
+        c = msg.get("c")
+        cid = c if type(c) is int and 0 <= c < 1_000_000_000 else None
+        kind = msg.get("k")
+        out: dict = {"t": "chat", "n": 0, "p": player.pid, "name": player.name, "lv": player.livery, "co": player.color, "k": kind}
+        if kind == "t":
+            text = chatfilter.clean(msg.get("x"))
+            if not text:
+                player.send(dumps({"t": "chatno", "c": cid, "why": "empty"}))
+                return
+            out["x"] = text
+        elif kind in ("q", "e"):  # a quick phrase or an emoji, by number
+            i = msg.get("i")
+            if type(i) is not int or not 0 <= i < CHAT_IDS:
+                return
+            out["i"] = i
+        else:
+            return
+        if not player.chat_limit.take(now):
+            player.send(dumps({"t": "chatno", "c": cid, "why": "slow"}))
+            return
+        self.chat_seq += 1
+        out["n"] = self.chat_seq
+        if cid is not None:
+            out["c"] = cid
+        self.chat.append(out)
+        self.broadcast(out)
+
+    def _voice(self, player: Player, msg: dict, now: float) -> None:
+        """Into or out of the room's voice chat, with the mic on or muted."""
+        on = msg.get("on") is True
+        mic = on and msg.get("mic") is True
+        if (on, mic) == (player.voice, player.mic):
+            return
+        # (joining and unmuting are limited; leaving and muting always go through)
+        if ((on and not player.voice) or (mic and not player.mic)) and not player.voice_limit.take(now):
+            return  # the client sees its state in the room and asks again
+        player.voice = on
+        player.mic = mic
+        self.broadcast_room()
+
+    def _relay_rtc(self, player: Player, to: Any, d: Any) -> None:
+        """A voice setup message (offer, answer, network candidates) for one
+        player, who has to be in voice too: nobody else ever sees it (it
+        holds the sender's network addresses)."""
+        target = self.players.get(to) if isinstance(to, str) else None
+        if target is None or target is player or not player.voice or not target.voice:
+            return
+        if not isinstance(d, dict):
+            return
+        target.send(dumps({"t": "rtc", "p": player.pid, "d": d}))
 
     def _relay_crash(self, player: Player, victim_pid: Any, d: Any, now: float) -> None:
         """
@@ -682,6 +795,10 @@ class Lobby:
             raise GameError("gone", "Your seat in that room has gone")
         if "caps" in msg:  # a refreshed page can resume with a newer build
             player.caps = clean_caps(msg.get("caps"))
+        # a page reloaded into its seat is out of voice until it joins again;
+        # one back from a dropped connection says whether it still is
+        player.voice = msg.get("voice") is True
+        player.mic = player.voice and msg.get("mic") is True
         room.resume(player, conn, now)
         return room, player
 
@@ -701,4 +818,5 @@ class Lobby:
             "rooms": len(self.rooms),
             "players": sum(len(r.players) for r in self.rooms.values()),
             "racing": sum(1 for r in self.rooms.values() if r.phase != "lobby"),
+            "voice": sum(1 for r in self.rooms.values() for p in r.players.values() if p.voice),
         }

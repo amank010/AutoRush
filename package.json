@@ -17,7 +17,8 @@
     "test:build": "npm run build && npm run build:portal && node --test tests/build.test.mjs",
     "preview": "vite preview --host",
     "server": "node scripts/server.mjs",
-    "build:portal": "node scripts/build-portal.mjs"
+    "build:portal": "node scripts/build-portal.mjs",
+    "build:itch": "node scripts/build-portal.mjs --itch"
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.0",

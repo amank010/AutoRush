@@ -450,6 +450,11 @@ export const SHOPS = [
 ];
 
 export const ROAD_SIGNS = {
+  // over the way into the Sikanderpur underpass (the drive, 3:12)
+  rs_sikanderpur_up: [
+    { dir: 'up', en: 'DLF 5, Sector 42-43', hi: 'डी.एल.एफ.-5, सेक्टर 42-43' },
+    { dir: 'up', en: 'Raghvendra Marg', hi: 'राघवेंद्र मार्ग' },
+  ],
   rs_cyber: [
     { dir: 'up', en: 'Cyber City', hi: 'साइबर सिटी' },
     { dir: 'right', en: 'Golf Course Road', hi: 'गोल्फ कोर्स रोड' },
@@ -947,12 +952,17 @@ function registerDelhiSigns(atlas) {
   atlas.add('barricade', 512, 112, barricadePanel);
   atlas.add('police_side', 512, 112, boardText([{ text: 'DELHI POLICE', weight: 900, scale: 0.6 }, { text: 'दिल्ली पुलिस', scale: 0.55 }], { bg: '#f4f4f2', fg: '#123c8c', border: '#c62828', radius: 4 }));
   atlas.add('jantar_board', 512, 128, boardText([{ text: 'JANTAR MANTAR', weight: 800, scale: 0.62 }, { text: 'जंतर मंतर  •  1724', scale: 0.6 }], { bg: '#5d3a1f', fg: '#fff3d6', border: '#e0c08a', radius: 10 }));
-  atlas.add('ndls_name', 1024, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#f7e7b6';
-    ctx.fillRect(0, 0, w, h);
+  // New Delhi station's name, Hindi, the railway's roundel, English, Urdu: on
+  // a cream board; white on the blue box over the Paharganj porch; and as
+  // dark letters alone (no board: the 'cut' material) along Ajmeri Gate's roof
+  const ndlsName = (bg, fg, ring, ringText) => (ctx, w, h) => {
+    if (bg) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#7a1f12';
+    ctx.fillStyle = fg;
     const s1 = fitFont(ctx, 'नई दिल्ली', w * 0.3, h * 0.62, 800, HINDI);
     ctx.font = `800 ${s1}px ${HINDI}`;
     ctx.fillText('नई दिल्ली', w * 0.2, h * 0.56);
@@ -964,12 +974,15 @@ function registerDelhiSigns(atlas) {
     // a railway roundel between the Hindi and English
     ctx.beginPath();
     ctx.arc(w * 0.355, h * 0.5, h * 0.3, 0, Math.PI * 2);
-    ctx.fillStyle = '#b71c1c';
+    ctx.fillStyle = ring;
     ctx.fill();
-    ctx.fillStyle = '#f7e7b6';
+    ctx.fillStyle = ringText;
     ctx.font = `900 ${h * 0.3}px ${SANS}`;
     ctx.fillText('IR', w * 0.355, h * 0.52);
-  });
+  };
+  atlas.add('ndls_name', 1024, 128, ndlsName('#f7e7b6', '#7a1f12', '#b71c1c', '#f7e7b6'));
+  atlas.add('ndls_name_blue', 1024, 128, ndlsName('#1e5fae', '#ffffff', '#c62828', '#ffffff'));
+  atlas.add('ndls_letters', 1024, 128, ndlsName(null, '#4a2a1c', '#c0392b', '#f3e3c8'));
   // Rajiv Chowk's gate boards (the metro's blue, Hindi over English, the gate's number)
   for (let n = 1; n <= 8; n++) atlas.add('rc_gate_' + n, 384, 192, boardText([{ text: 'राजीव चौक मेट्रो स्टेशन', scale: 0.5 }, { text: 'RAJIV CHOWK METRO STATION', weight: 800, scale: 0.42 }, { text: 'GATE NO. ' + n, weight: 900, scale: 0.6 }], { bg: '#1d4fa8', fg: '#ffffff', border: '#ffffff', radius: 6 }));
   // petrol pumps (CP has several in its blocks): an invented company, no real brand

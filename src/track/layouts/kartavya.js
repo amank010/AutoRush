@@ -62,7 +62,9 @@ export const KARTAVYA = {
     { name: 'kartavya', kind: 'rajpath', from: [m.vijayChowk, 40], to: [m.hexW, -20], style: 'boulevard' },
     { name: 'hexagon', kind: 'hexagon', from: [m.hexW, -20], to: [m.hexNW, 0], style: 'boulevard' },
     { name: 'rpr2', kind: 'lutyens', from: [m.hexNW, 0], to: [m.rpr, 0], style: 'boulevard' },
-    { name: 'rpr', kind: 'govt', from: [m.rpr, 0], to: [m.rotary45, 0], style: 'boulevard' },
+    // (west of Janpath: the ministries on the left are set pieces, delhi.ministries; on
+    // the right walled compounds and bungalows behind trees, no more ministries)
+    { name: 'rpr', kind: 'lutyens', from: [m.rpr, 0], to: [m.rotary45, 0], style: 'boulevard' },
     { name: 'vijayChowk', kind: 'govt', from: [m.rotary45, 0], to: [m.vijayChowk, 40], style: 'boulevard' },
   ],
 
@@ -77,6 +79,17 @@ export const KARTAVYA = {
     indiaGate: { at: [15608, -15804], canopy: [15768, -15794], memorial: [15955, -15785] },
     rashtrapati: { at: [12676, -15963], north: [13288, -16046], south: [13275, -15808] },
     parliament: { oldAt: [13524, -16275], newAt: [13722, -16267] },
+    // along Dr Rajendra Prasad Road, from their real outlines (OSM; the three
+    // Kartavya Bhavans from the CPWD plans and 2025 imagery): real heights
+    ministries: [
+      { name: 'Kartavya Bhavan 1', box: [14964, -16182, 15117, -16040], h: 32, style: 'ccs' },
+      { name: 'Kartavya Bhavan 2', box: [14785, -16182, 14937, -16040], h: 32, style: 'ccs' },
+      { name: 'Kartavya Bhavan 3', box: [14604, -16182, 14759, -16040], h: 32, style: 'ccs' },
+      { name: 'National Archives', box: [14380, -16118, 14508, -16011], h: 12, style: 'archives', front: 30 },
+      { name: 'Shastri Bhawan', box: [14115, -16203, 14349, -16102], h: 25, style: 'shastri' },
+      { name: 'Krishi Bhawan', box: [13987, -16219, 14092, -16081], h: 18, style: 'shastri' },
+      { name: 'Hyderabad House', box: [15386, -16197, 15514, -16089], h: 15, style: 'hyderabad' },
+    ],
     metro: true,
   },
 
@@ -87,10 +100,8 @@ export const KARTAVYA = {
 
   decor: {
     hoardings: [],
-    gantries: [
-      { cp: m.janpath, off: 60, signs: ['rs_indiagate'] },
-      { cp: m.rpr, off: -40, signs: ['rs_rb'] },
-    ],
+    // (no overhead gantries: the 2026 drive has none here, only boards on posts)
+    gantries: [],
     slogans: [
       { cp: m.start, off: 80, key: 'sl_delhi_lane' },
       { cp: m.janpath, off: 140, key: 'sl_delhi_belt' },

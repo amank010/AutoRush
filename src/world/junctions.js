@@ -253,7 +253,11 @@ function trafficIsland(cb, track, j, open) {
   const Hk = 0.25; // the kerb's height
   const d0 = CROSS.HW + CROSS.CURB + 0.1;
   const dm = j.side * (d0 + W / 2);
-  const n = Math.max(2, Math.round(open * 2));
+  // as CP's are (the drive, 0:57, 15:08): paved on top, nothing planted; on
+  // the Outer Circle the kerb painted yellow and black in blocks about
+  // 0.65 m long, round the Inner Circle plain grey
+  const plain = track.zoneAt?.(j.s)?.kind === 'cpcInner';
+  const n = Math.max(2, Math.round((open * 2) / 0.65));
   for (let k = 0; k < n; k++) {
     const s = j.s - open + ((k + 0.5) * open * 2) / n;
     const len = (open * 2) / n + 0.02;
@@ -261,11 +265,10 @@ function trafficIsland(cb, track, j, open) {
     const x = fr.x + fr.rx * dm;
     const z = fr.z + fr.rz * dm;
     const ry = Math.atan2(fr.tx, fr.tz);
-    const paint = k % 2 ? KERB_YELLOW : KERB_BLACK;
-    // the kerb all round (its sides painted), grass on top, a low shrub now and then
+    const paint = plain ? KERB_GREY : k % 2 ? KERB_YELLOW : KERB_BLACK;
+    // the kerb all round (its sides painted), paving on top
     cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, len, ry, paint, { faces: '+x-x+y' });
-    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.01, z, W - 0.36, 0.02, len, ry, C('#6f9a4a'), { faces: '+y' });
-    if (k % 4 === 2) cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.2, z, 0.8, 0.4, 0.8, ry, C('#4f8a3c'), { faces: '+x-x+y+z-z' });
+    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.01, z, W - 0.36, 0.02, len, ry, ISLAND_PAVING, { faces: '+y' });
   }
   // the ends: rounded off by a bollard each, the kerb painted across
   for (const e of [-1, 1]) {
@@ -273,10 +276,12 @@ function trafficIsland(cb, track, j, open) {
     const x = fr.x + fr.rx * dm;
     const z = fr.z + fr.rz * dm;
     const ry = Math.atan2(fr.tx, fr.tz);
-    cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, 0.6, ry, KERB_YELLOW, { faces: '+x-x+y+z-z' });
+    cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, 0.6, ry, plain ? KERB_GREY : KERB_YELLOW, { faces: '+x-x+y+z-z' });
     cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.45, z, 0.22, 0.9, 0.22, ry, KERB_BLACK);
-    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.75, z, 0.24, 0.16, 0.24, ry, KERB_YELLOW, { faces: '+x-x+y+z-z' });
+    cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.75, z, 0.24, 0.16, 0.24, ry, plain ? KERB_GREY : KERB_YELLOW, { faces: '+x-x+y+z-z' });
   }
 }
 const KERB_YELLOW = C('#f2c21b');
 const KERB_BLACK = C('#1d1d22');
+const KERB_GREY = C('#a9a59c');
+const ISLAND_PAVING = C('#b9a89a');

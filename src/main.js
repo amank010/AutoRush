@@ -9,17 +9,11 @@ import { HomeLayout } from './ui/home.js';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
 import { ownSite, localSite } from './core/ads.js';
+import { linkMode, setupSiteLinks } from './core/siteLinks.js';
 
-// The About / Privacy / Terms pages only exist on autorush.autos and on a
-// local dev server (public/); on a portal build the menu's footer links would
-// 404, so they are dropped there.
-if (!ownSite() && !localSite()) document.getElementById('siteLinks')?.remove();
-// The dot on "Support" goes once the support page has been opened (page.js).
-try {
-  if (localStorage.getItem('autorush.supportSeen')) document.querySelector('#siteLinks .support-dot')?.remove();
-} catch {
-  // storage blocked: the dot stays
-}
+// The menu's links to How to play, Tracks, Support…: as they are on our own
+// site, pointed at autorush.autos on itch.io, gone on other portals.
+setupSiteLinks(document.getElementById('siteLinks'), linkMode(ownSite() || localSite(), location.hostname));
 
 // The CrazyGames SDK has to be ready before anything reads a save or asks for
 // an ad, but not before the city starts building: the game waits on `sdkReady`

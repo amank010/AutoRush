@@ -534,7 +534,8 @@ export function buildVegetation(world) {
     // footpath trees (between lamp posts)
     // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
     const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000 }[zone] || 16;
-    if (k % spacing === 8) {
+    // (none beside an underpass's cutting where its wall tops have a railing or a hedge, not trees)
+    if (k % spacing === 8 && !track.underpasses?.some((u) => u.tops && track.inRange(s, u.s0 - 6, u.s1 + 6))) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
       const kind =
         zone === 'golf' || zone === 'cyber' || zone === 'aerocity' || zone === 'expressway'
@@ -611,6 +612,14 @@ export function buildVegetation(world) {
     const hit = world.trackGrid.nearest(x, z, nearest);
     return !!hit && hit.d > 0 && hit.d < CROSS.oppStart && !!track.medianClear[hit.i];
   };
+  // (the occupancy grid lets a tree onto the road band, 1, for the footpath's
+  // own: a tree moved out of a lamp post's way must not land on a carriageway,
+  // this one or another stretch of the lap that comes close at a corner)
+  const onCarriageway = (x, z) => {
+    world.trackGrid ||= new TrackGrid(track);
+    const hit = world.trackGrid.nearest(x, z, nearest);
+    return !!hit && hit.dist < track.halfWidth + 1;
+  };
   // no tree may grow up through a flyover, the metro viaduct, a canopy or a building
   for (const [type, list] of Object.entries(lists)) {
     const g = geos[type];
@@ -630,7 +639,7 @@ export function buildVegetation(world) {
       for (const off of [2, -2, 4, -4, 6, -6]) {
         const x = it.x + it.tx * off;
         const z = it.z + it.tz * off;
-        if (occ.get(x, z) < 2 && !poles.poleNear(x, z, radius * it.s) && (it.lawn || !hitsBuilding(x, z, radius * it.s))) {
+        if (occ.get(x, z) < 2 && !onCarriageway(x, z) && !poles.poleNear(x, z, radius * it.s) && (it.lawn || !hitsBuilding(x, z, radius * it.s))) {
           it.x = x;
           it.z = z;
           return true;

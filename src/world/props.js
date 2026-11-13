@@ -137,6 +137,44 @@ export function buildPropsPhase1(world) {
     occ.markRect(x, z, 16, 6, fr.heading, 3);
   }
 
+  // ---- an underpass's wall tops and the board over its way in
+  // (layout.underpasses[].tops / .sign). Sikanderpur's (the drive, 3:06-3:18):
+  // a steel pipe railing on the outer wall's coping, a clipped hedge with
+  // bougainvillea along the median's, the blue direction board on the fascia
+  for (const u of track.underpasses || []) {
+    const T = track.halfWidth + 0.45; // (the middle of the walls' tops)
+    const PARA = 1.0; // (their height over the ground, roadMesh.js)
+    const STEEL = C('#9aa3ad');
+    for (let s = u.s0, n = 0; u.tops && s < u.s1; s += 2, n++) {
+      const i = track.indexAt(s);
+      if (!track.sunk[i] || track.roofed[i]) continue;
+      track.frameAt(s, fr);
+      const ry = Math.atan2(fr.tx, fr.tz);
+      for (const [side, kind] of [[-1, u.tops.left], [1, u.tops.right]]) {
+        const x = fr.x + fr.rx * side * T;
+        const z = fr.z + fr.rz * side * T;
+        const B = cb.get(x, z, 'plain');
+        if (kind === 'railing') {
+          B.box(x, PARA + 0.55, z, 0.06, 1.1, 0.06, ry, STEEL);
+          for (const y of [PARA + 0.45, PARA + 1.05]) B.box(x, y, z, 0.07, 0.07, 2.02, ry, STEEL, { faces: '+x-x+y-y' });
+        } else if (kind === 'hedge') {
+          B.box(x, PARA + 0.45, z, 0.7, 0.9, 2.04, ry, n % 3 ? C('#4f8a3c') : C('#5f9a46'), { faces: '+x-x+y' });
+          if (n % 5 === 1) B.box(x, PARA + 0.95, z, 0.8, 0.35, 1.2, ry, C('#c2307a'), { faces: '+x-x+y+z-z' });
+        }
+      }
+    }
+    const item = u.sign && atlas.get(u.sign);
+    if (item) {
+      // on the fascia over the way in, read by the race coming down the ramp
+      track.frameAt(u.r0 - 1.2, fr);
+      const d = -track.halfWidth * 0.3;
+      const x = fr.x + fr.rx * d;
+      const z = fr.z + fr.rz * d;
+      const w = 3.8;
+      addSignQuad(cb.get(x, z, 'signBoard'), item, x, 0.05, z, w, w / item.aspect, fr.heading + Math.PI);
+    }
+  }
+
   const group = new THREE.Group();
   group.name = 'props1';
   cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board, signNeon: world.signMats.neon, emissive: world.mats.emissiveVC }, new Set(['plain']));

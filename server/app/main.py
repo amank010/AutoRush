@@ -15,6 +15,9 @@ Environment:
   PROXY_HOPS       reverse proxies in front of the server (default 1, as on
                    Render, Railway or Fly); 0 when clients connect directly.
                    Used to find the player's real address for rate limits.
+  TURN_KEY_ID      optional: a Cloudflare Realtime TURN key, so voice chat
+  TURN_KEY_API_TOKEN  also works on networks with no direct path between
+                   players (see ice.py). Without them: STUN only.
 """
 
 from __future__ import annotations
@@ -30,9 +33,10 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+from .ice import IceServers
 from .rooms import GameError, Lobby, Player, Room, dumps, now_ms
 
-MAX_MESSAGE = 2048  # bytes; a pose update is ~150
+MAX_MESSAGE = 2048  # bytes; a pose update is ~150 (voice setup is sent in parts below this)
 SEND_QUEUE = 400  # messages waiting for one slow client before we give up on it
 RATE = 60.0  # messages per second a client may send (poses are 20/s)
 BURST = 120.0
@@ -41,6 +45,8 @@ TICK_S = 0.25
 IDLE_TIMEOUT_S = 20.0  # clients ping every 2 s; silence means a frozen or vanished page
 
 lobby = Lobby()
+ice = IceServers()
+_tasks: set[asyncio.Task] = set()  # (asyncio keeps only weak references to running tasks)
 allowed_origins = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 proxy_hops = int(os.environ.get("PROXY_HOPS", "1"))
 
@@ -145,7 +151,19 @@ app = FastAPI(title="Auto Rush multiplayer", lifespan=lifespan, docs_url=None, r
 
 @app.get("/health")
 async def health():
-    return {"ok": True, **lobby.stats()}
+    return {"ok": True, **lobby.stats(), "turn": ice.turn}
+
+
+async def _send_ice(conn: Connection, room: Room) -> None:
+    """The STUN/TURN servers for a player who has just joined voice."""
+    servers = await ice.for_room(room)
+    conn.send(dumps({"t": "ice", "servers": servers}))
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
 
 
 def _client_ip(ws: WebSocket) -> str:
@@ -224,6 +242,9 @@ async def ws_endpoint(ws: WebSocket):
                     room = player = None
                 else:
                     room.handle(player, msg, now)
+                    # (on joining voice, and again when a connection failed: fresh servers)
+                    if t == "voice" and player.voice and msg.get("ice") is True:
+                        _spawn(_send_ice(conn, room))
             except GameError as e:
                 err(e.code, e.msg)
     except WebSocketDisconnect:

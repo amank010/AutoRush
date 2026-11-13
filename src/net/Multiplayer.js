@@ -7,7 +7,9 @@
  * other half of the protocol is server/app/rooms.py.
  *
  * Events (mp.on(name, fn)): status, room, prepare, go, state, horn, finish,
- * results, left, kicked, lost, error.
+ * results, left, kicked, lost, error; and for chat and voice: welcome
+ * (with the room's recent chat), chat, chatno (one of ours refused), rtc
+ * (a friend's voice setup message), ice (STUN/TURN servers for voice).
  */
 
 export const PROTOCOL = 1;
@@ -61,6 +63,7 @@ export class Multiplayer {
     this.handlers = {};
     this.pending = null;
     this.features = new Set(); // what this server can do beyond the basics (from its welcome)
+    this.voiceState = { on: false, mic: false }; // ours, as last told to the server (and again on reconnecting)
     // Leaving the page (a reload, a link, closing the tab) must drop the
     // socket: otherwise a page frozen in the back/forward cache keeps it
     // open and looks online. The server keeps the seat, so a reload or
@@ -120,7 +123,12 @@ export class Multiplayer {
   /** Take back a seat kept from before a page reload (see savedSeat). */
   async resume(seat) {
     await this._open();
-    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL, caps: CAPS });
+    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL, caps: CAPS, ...this._voiceResume() });
+  }
+
+  /** (a reloaded page is out of voice; one back from a dropped connection may still be in it) */
+  _voiceResume() {
+    return { voice: this.voiceState.on, mic: this.voiceState.mic };
   }
 
   /** The seat this tab held in room `pin` before a reload, if any. */
@@ -169,6 +177,24 @@ export class Multiplayer {
   /** Does the server relay `name` (e.g. 'crash')? Older servers answer unknown messages with an error. */
   supports(name) {
     return this.features.has(name);
+  }
+
+  /** A chat message (see chatlog.js); false when this server has no chat. */
+  chat(msg) {
+    if (!this.supports('chat') || this.ws?.readyState !== WebSocket.OPEN) return false;
+    this._send(msg);
+    return true;
+  }
+
+  /** Into or out of voice chat, the mic on or off; `ice`: send the STUN/TURN servers too. */
+  voice(on, mic, ice = false) {
+    this.voiceState = { on: !!on, mic: !!on && !!mic };
+    if (this.supports('voice')) this._send({ t: 'voice', on: !!on, mic: !!on && !!mic, ...(ice ? { ice: true } : {}) });
+  }
+
+  /** A voice setup message for friend `pid` (the server passes it to them alone). */
+  rtc(pid, d) {
+    if (this.supports('voice')) this._send({ t: 'rtc', to: pid, d });
   }
 
   /** We flipped `pid`'s auto: d = [server time, …CrashBody.pack, closing speed]. */
@@ -288,7 +314,7 @@ export class Multiplayer {
     while (this.room && performance.now() < until) {
       try {
         await this._open();
-        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS });
+        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS, ...this._voiceResume() });
         this.reconnecting = false;
         return;
       } catch (err) {
@@ -365,9 +391,22 @@ export class Multiplayer {
         this.features = new Set(Array.isArray(m.features) ? m.features : []);
         this._setRoom(m.room);
         this._saveSeat();
+        this._emit('welcome', m); // (the room's recent chat: before 'online', so a resend goes after it)
         this._setStatus('online');
         this.pending?.resolve(m);
         this.pending = null;
+        break;
+      case 'chat':
+        this._emit('chat', m);
+        break;
+      case 'chatno':
+        this._emit('chatno', m.c, m.why);
+        break;
+      case 'rtc':
+        this._emit('rtc', m.p, m.d);
+        break;
+      case 'ice':
+        this._emit('ice', m.servers);
         break;
       case 'room':
         this._setRoom(m.room);
@@ -415,6 +454,7 @@ export class Multiplayer {
     if (!this.room) return;
     this.room = null;
     this.me = this.token = null;
+    this.voiceState = { on: false, mic: false };
     try {
       sessionStorage.removeItem(SEAT_KEY);
     } catch {

@@ -21,9 +21,9 @@ import { TrackGrid } from './streets.js';
  *    gates where the map has them;
  *  - Central Park as a park, not a wood: trees round its edge, palms, open
  *    lawns, paths, the amphitheatre and the flag where they really are;
- *  - every other building from its real outline, as tall as the map says,
- *    and CP-style frontages along the Outer Circle's outer side where the
- *    map has none.
+ *  - every other building from its real outline, as tall as the map (or
+ *    the building's own record) says; where the map has none along the
+ *    Outer Circle's outer side, big trees and a low wall, as in the drive.
  *
  * Everything put down is marked in the occupancy grid (and is solid where an
  * auto can reach): the city fill and the trees keep out.
@@ -56,7 +56,7 @@ export function buildCPReal(world) {
     for (const g of ctx.gates) rcGate(ctx, g);
   }
   realBuildings(ctx, rings);
-  outerFrontage(ctx);
+  outerVerge(ctx);
   centralPark(ctx);
   const group = new THREE.Group();
   group.name = 'cpReal';
@@ -430,15 +430,23 @@ const signedArea = (P) => {
   return a / 2;
 };
 
-/** How much further back from (x, z) a petrol pump's forecourt reaches (0: none in front of it). */
+/**
+ * How much further back from (x, z) a petrol pump's forecourt reaches (0:
+ * none in front of it): the block stands 2 m behind the forecourt (the
+ * drive, 2:35), and its frontage eases back to its line over 14 m either
+ * side, not a notch cut into it.
+ */
 function forecourt(ctx, x, z) {
+  const EASE = 14;
   let most = 0;
   for (const h of ctx.holes) {
     const dx = x - h.x;
     const dz = z - h.z;
-    if (Math.abs(dx * h.tx + dz * h.tz) > h.halfLen) continue;
+    const along = Math.abs(dx * h.tx + dz * h.tz);
+    if (along > h.halfLen + EASE) continue;
     const away = dx * h.rx + dz * h.rz; // (from the forecourt's middle, away from the road)
-    if (Math.abs(away) < h.halfDepth + 8) most = Math.max(most, h.halfDepth - away + 0.5);
+    const k = along <= h.halfLen ? 1 : 1 - (along - h.halfLen) / EASE;
+    if (Math.abs(away) < h.halfDepth + 8) most = Math.max(most, (h.halfDepth - away + 2) * k);
   }
   return most;
 }
@@ -820,10 +828,11 @@ const inHole = (holes, x, z, pad = 0) => holes.some((h) => {
 
 /**
  * Where the map's petrol pumps by the race road go: a forecourt from the
- * kerb back into the block it stands in front of, along the road at the
- * map's spot. CP's pumps (one in front of a block on the Outer Circle, two
- * on Radial Road 7) have a canopy along the road over two islands, the
- * office behind: about 28 m of frontage and 19 m deep.
+ * kerb back to the block it stands in front of, along the road at the map's
+ * spot. CP's pumps (one in front of a block on the Outer Circle, two on
+ * Radial Road 7) are small: the map's forecourts are 20-24 m along the road
+ * and 10-12 m deep, a canopy over one island of dispensers, the block 2 m
+ * behind (the drive, 2:33-2:35, 17:51, 18:08).
  * [{ x, z, ry (its front to the road), s, side, tx, tz, rx, rz (the road's
  * frame there, rx/rz pointing away from the road), halfLen, halfDepth }]
  */
@@ -835,13 +844,13 @@ export function pumpSites(track, geo) {
     const side = pr.d < 0 ? -1 : 1;
     const fr = track.frameAt(pr.s, {});
     const front = track.halfWidth + CROSS.CURB + 0.6; // (the forecourt starts at the kerb)
-    const depth = 19;
+    const depth = 11;
     const d = side * (front + depth / 2);
     out.push({
       x: fr.x + fr.rx * d, z: fr.z + fr.rz * d, s: pr.s, side, brand: f.brand,
       ry: Math.atan2(-fr.rx * side, -fr.rz * side),
       tx: fr.tx, tz: fr.tz, rx: fr.rx * side, rz: fr.rz * side,
-      halfLen: 14, halfDepth: depth / 2,
+      halfLen: 12, halfDepth: depth / 2,
     });
   }
   return out;
@@ -868,7 +877,7 @@ const ARCH_FRAME = new THREE.RingGeometry(1, 1.16, 14, 1, 0, Math.PI);
  * The parking apron between the Inner Circle and its blocks, as the drive
  * shows it (14:40-16:46): behind the road's footpath a planted island (a
  * low hedge, a black iron railing on the road side, big trees, gaps where
- * cars turn in), then asphalt with two rows of bays painted on it out to the
+ * cars turn in, on unbroken in front of the metro's gates), then asphalt with two rows of bays painted on it out to the
  * colonnade. No cars (the user asked for none).
  */
 function innerApron(ctx, rings, sector) {
@@ -934,7 +943,8 @@ function innerApron(ctx, rings, sector) {
     const t0 = s / len;
     const t1 = Math.min(1, (s + 2) / len);
     const a = pt((t0 + t1) / 2, ISL / 2);
-    if (gateAt(ctx, a[0], a[1], 1.5)) continue;
+    // (the island runs on unbroken in front of a gate: only the gate's own footprint stops it)
+    if (gateAt(ctx, a[0], a[1], -1.4)) continue;
     const b0 = pt(t0, ISL / 2);
     const b1 = pt(t1, ISL / 2);
     const L = Math.hypot(b1[0] - b0[0], b1[1] - b0[1]) + 0.04;
@@ -964,8 +974,10 @@ function innerApron(ctx, rings, sector) {
 
 /**
  * The metro's street entrances where the map has them (Rajiv Chowk's eight,
- * all round the Inner Circle): where each one goes in the apron (or behind
- * the park's railing), turned along the circle. [{ x, z, ry, ref, len, wid }]
+ * all round the Inner Circle): where each one goes, behind the road's
+ * island (the map has them 13-15 m from the circle's centre line), turned
+ * along the circle, and which end the race meets first (its stair head).
+ * [{ x, z, ry, ref, len, wid, head (-1/+1: the stair head's end in local x), sector }]
  */
 function gateSites(ctx, rings) {
   const out = [];
@@ -973,21 +985,32 @@ function gateSites(ctx, rings) {
   const track = ctx.track;
   const off = (e) => Math.abs(track.project(e.x, e.z, -1, {}).d);
   const list = (ctx.geo.entrances || []).filter((e) => e.station === 'Rajiv Chowk' && e.ref >= 0).sort((a, b) => off(a) - off(b));
+  const LEN = 21;
+  const WID = 3.5;
   for (const e of list) {
     if (out.some((g) => g.ref === e.ref)) continue;
     const a = bearingOf(e.x, e.z);
     const r = Math.hypot(e.x, e.z);
     const rc = radiusAt(rings.inner, a);
-    const IN = rings.hw.circle + 0.15 + 2.6; // (behind the island)
+    const IN = rings.hw.circle + 0.15 + 2.6; // (the island's back)
     let rr;
-    if (r >= rc) rr = Math.min(Math.max(r, rc + IN + 4.2), rc + INNER_COL - 6);
+    if (r >= rc) rr = rc + Math.max(16, IN + WID / 2 + 0.8);
     else rr = Math.min(r, rc - rings.hw.circle - 6); // (in the park)
     const [ux, uz] = dirOf(a);
     const x = ux * rr;
     const z = uz * rr;
-    if (ctx.onRoad(x, z, 3)) continue;
+    if (ctx.onRoad(x, z, 2)) continue;
     // along the circle: local x on its tangent, +z away from the centre
-    out.push({ x, z, ry: Math.atan2(ux, uz), ref: e.ref, len: 19, wid: 7, park: r < rc });
+    const ry = Math.atan2(ux, uz);
+    // the race's way past it: the stair head is the end it meets first
+    const pr = track.project(x, z, -1, {});
+    const fr = track.frameAt(pr.s, {});
+    const head = Math.cos(ry) * fr.tx - Math.sin(ry) * fr.tz > 0 ? -1 : 1;
+    const sector = rings.sectors.find((sc) => {
+      const d = ((a - sc.a0) % TAU + TAU) % TAU;
+      return d <= ((sc.a1 - sc.a0) % TAU + TAU) % TAU;
+    });
+    out.push({ x, z, ry, ref: e.ref, len: LEN, wid: WID, head, sector, rc, IN, park: r < rc });
   }
   return out;
 }
@@ -1003,11 +1026,15 @@ const gateAt = (ctx, x, z, pad = 0) => ctx.gates.some((g) => {
 });
 
 /**
- * A Rajiv Chowk gate as the drive shows them (gate 4, 15:11): the stairs
- * down under a long white shell that rises from the paving to about 3.4 m
- * at the mouth, granite at its foot, steel rails along its ridge; round it
- * a paved enclosure inside a hedge and a black iron railing, open at the
- * mouth; the blue gate board on its post; a glass lift tower.
+ * A Rajiv Chowk gate as the drive and photos show them (gate 3, 9:08 and
+ * 15:08-15:11): a stair cover of smooth pale-grey granite, about 21 m by
+ * 3.5 m. From the stair head (the end the race meets first) its two side
+ * walls rise straight from 0.7 m to 2.3 m over a third of its length, a
+ * flat hood carries on at 2.3 m, and the far end sweeps down to the paving
+ * in a quarter round. A galvanised bar railing on the low walls round the
+ * stair head; the island's hedge and railing run on unbroken in front of it.
+ * The blue gate board stands on its own post where the radial road comes
+ * in; a lit advert panel by the far end. No lift (there is none at these gates).
  */
 function rcGate(ctx, g) {
   const { world, cb, atlas } = ctx;
@@ -1015,116 +1042,149 @@ function rcGate(ctx, g) {
   const s = Math.sin(g.ry);
   const W = (lx, lz) => [g.x + lx * c + lz * s, g.z - lx * s + lz * c];
   const L = g.len;
-  const half = L / 2;
-  const B = cb.get(g.x, g.z, 'stucco');
-  const F = cb.get(g.x, g.z, 'fine');
-  // the enclosure's paving
-  const pave = (lx, lz, sx, sz, col) => {
-    const [x, z] = W(lx, lz);
-    cb.get(x, z, 'paver').box(x, 0.06, z, sx, 0.12, sz, g.ry, col, { faces: '+y' });
-  };
-  pave(0, 0, L + 3.4, g.wid + 2.4, C('#ffffff'));
-  // ---- the shell: a low vault over the stairs, rising from the paving at -x to its mouth at +x
-  const N = 12;
-  const M = 8;
-  const hw = 2.6;
-  const geo = new THREE.BufferGeometry();
+  const hw = g.wid / 2;
+  const T = 0.3; // (the walls' thickness)
+  const STONE = C('#a8aaa7');
+  const STONE_TOP = C('#b9bbb8');
+  const JOINT = C('#7d807e');
+  const STEEL = C('#9aa0a2');
+  // along it: u 0 at the stair head, 1 at the far end
+  const lxAt = (u) => g.head * (L / 2 - u * L);
+  const hAt = (u) => (u < 0.35 ? 0.7 + (1.6 * u) / 0.35 : u < 0.7 ? 2.3 : 2.3 * Math.sqrt(Math.max(0, 1 - ((u - 0.7) / 0.3) ** 2)));
+  const OPEN = 0.35; // (the stairs are open to the sky this far; the hood covers the rest)
+  // the paving it stands on
+  {
+    const [x, z] = W(0, 0);
+    cb.get(x, z, 'paver').box(x, 0.05, z, L + 2.4, 0.1, g.wid + 2.2, g.ry, C('#ffffff'), { faces: '+y' });
+  }
+  // ---- the walls and the hood, as one mesh: strips along it
+  const N = 28;
   const pos = [];
+  const col = [];
   const idx = [];
-  const hAt = (u) => 0.5 + 2.9 * Math.pow(u, 1.15); // (u: 0 at the low end, 1 at the mouth)
-  for (let i = 0; i <= N; i++) {
-    const u = i / N;
-    const lx = -half + u * (L - 1.2);
-    for (let j = 0; j <= M; j++) {
-      const v = j / M;
-      const ang = Math.PI * v;
-      const lz = -Math.cos(ang) * hw;
-      const ly = hAt(u) * (0.62 + 0.38 * Math.sin(ang));
-      pos.push(lx, ly, lz);
+  const quad = (a, b, cc, d, k) => {
+    const base = pos.length / 3;
+    for (const p of [a, b, cc, d]) {
+      const [x, z] = W(p[0], p[2]);
+      pos.push(x, p[1], z);
+      col.push(k.r, k.g, k.b);
     }
-  }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  // (a quad faces the side its corners run anticlockwise round; the strips run from the
+  // head toward -head in local x, so which way round each goes depends on the head's end)
+  const face = (a, b, cc, d, k, flip) => (flip ? quad(b, a, d, cc, k) : quad(a, b, cc, d, k));
+  const Hd = g.head;
   for (let i = 0; i < N; i++) {
-    for (let j = 0; j < M; j++) {
-      const a = i * (M + 1) + j;
-      const b = a + M + 1;
-      idx.push(a, a + 1, b, b, a + 1, b + 1);
+    const u0 = i / N;
+    const u1 = (i + 1) / N;
+    const x0 = lxAt(u0);
+    const x1 = lxAt(u1);
+    const h0 = hAt(u0);
+    const h1 = hAt(u1);
+    const covered = u0 >= OPEN - 1e-6;
+    for (const sz of [-1, 1]) {
+      // outside face of the wall
+      face([x0, 0, sz * hw], [x1, 0, sz * hw], [x1, h1, sz * hw], [x0, h0, sz * hw], STONE, sz === Hd);
+      if (!covered) {
+        // inside face, and the wall's top
+        face([x0, 0, sz * (hw - T)], [x1, 0, sz * (hw - T)], [x1, h1, sz * (hw - T)], [x0, h0, sz * (hw - T)], STONE, sz !== Hd);
+        face([x0, h0, sz * (hw - T)], [x1, h1, sz * (hw - T)], [x1, h1, sz * hw], [x0, h0, sz * hw], STONE_TOP, sz !== Hd);
+      }
     }
+    // the hood's top, right across
+    if (covered) face([x0, h0, -hw], [x1, h1, -hw], [x1, h1, hw], [x0, h0, hw], STONE_TOP, Hd < 0);
   }
+  const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const q = new THREE.Quaternion().setFromAxisAngle(UP, g.ry);
-  B.addGeometry(geo, new THREE.Matrix4().compose(new THREE.Vector3(g.x, 0.1, g.z), q, ONE), LIME);
-  // its sides down to the paving, a granite band at the foot
+  cb.get(g.x, g.z, 'plain').addGeometry(geo, new THREE.Matrix4(), C('#ffffff'));
+  const F = cb.get(g.x, g.z, 'fine');
+  // the hood's edge over the stairs: its fascia, and the shade under it (the stairs going down)
+  {
+    const lx = lxAt(OPEN);
+    const [x, z] = W(lx, 0);
+    F.box(x, 2.3 - 0.25, z, 0.3, 0.5, g.wid - 2 * T, g.ry, STONE, { faces: '+x-x-y' });
+    // (in shade, not black: the stairs turn down out of sight under it)
+    const [dx, dz] = W(lx - g.head * 0.6, 0);
+    F.box(dx, 1.03, dz, 0.05, 2.06, g.wid - 2 * T, g.ry, C('#45484b'), { faces: g.head > 0 ? '+x' : '-x' });
+  }
+  // the walls' ends at the stair head
   for (const sz of [-1, 1]) {
-    for (let i = 0; i < N; i++) {
-      const lx0 = -half + (i / N) * (L - 1.2);
-      const lx1 = -half + ((i + 1) / N) * (L - 1.2);
-      const y0 = hAt(i / N) * 0.62 + 0.1;
-      const y1 = hAt((i + 1) / N) * 0.62 + 0.1;
-      const [ax, az] = W(lx0, sz * hw);
-      const [bx, bz] = W(lx1, sz * hw);
-      if (sz > 0) B.quad([ax, 0.1, az], [bx, 0.1, bz], [bx, y1, bz], [ax, y0, az], undefined, LIME);
-      else B.quad([bx, 0.1, bz], [ax, 0.1, az], [ax, y0, az], [bx, y1, bz], undefined, LIME);
-    }
-    const [gx, gz] = W(-0.6, sz * (hw + 0.05));
-    F.box(gx, 0.35, gz, L - 1.2, 0.5, 0.12, g.ry, GRANITE, { faces: sz > 0 ? '+z+y' : '-z+y' });
+    const [x, z] = W(lxAt(0), sz * (hw - T / 2));
+    F.box(x, 0.35, z, 0.02, 0.7, T, g.ry, STONE_TOP);
   }
-  // the mouth: a dark opening framed in steel, the first steps going down
-  const [mx, mz] = W(half - 1.2, 0);
-  F.box(mx, 1.75, mz, 0.06, 3.3, hw * 2 - 0.3, g.ry, DARK, { faces: '+x' });
-  F.box(mx, 3.42, mz, 0.3, 0.16, hw * 2 + 0.1, g.ry, C('#9aa3ad'), { faces: '+x+y-y' });
+  // the stairs in the open part: steps going down, darker the further in
+  for (let k = 0; k < 7; k++) {
+    const u = 0.04 + (k / 7) * (OPEN - 0.06);
+    const [x, z] = W(lxAt(u), 0);
+    const v = 0.62 - k * 0.055;
+    F.box(x, 0.11, z, (OPEN * L) / 7 - 0.12, 0.02, g.wid - 2 * T - 0.05, g.ry, new THREE.Color(v, v, v * 1.01), { faces: '+y' });
+  }
+  // joints in the granite every 1.2 m, on both walls' outsides
+  for (let u = 0.06; u < 0.97; u += 1.2 / L) {
+    const h = hAt(u) - 0.06;
+    if (h < 0.3) continue;
+    for (const sz of [-1, 1]) {
+      const [x, z] = W(lxAt(u), sz * (hw + 0.005));
+      F.box(x, h / 2, z, 0.04, h, 0.01, g.ry, JOINT, { faces: sz > 0 ? '+z' : '-z' });
+    }
+  }
+  // the bar railing on the low walls round the stair head (1.1 m over the wall where it starts)
   for (const sz of [-1, 1]) {
-    const [px, pz] = W(half - 1.2, sz * hw);
-    F.box(px, 1.75, pz, 0.18, 3.4, 0.18, g.ry, C('#9aa3ad'));
-  }
-  for (let i = 0; i < 4; i++) {
-    const g2 = 0.55 - i * 0.12;
-    const [tx, tz] = W(half - 0.2 - i * 0.3, 0);
-    F.box(tx, 0.13 - i * 0.02, tz, 0.3, 0.04, hw * 2 - 0.4, g.ry, new THREE.Color(g2, g2, g2), { faces: '+y' });
-  }
-  // a steel rail along the ridge
-  for (let i = 0; i < N; i += 3) {
-    const lx = -half + (i / N) * (L - 1.2);
-    const [rx, rz] = W(lx, 0);
-    F.box(rx, hAt(i / N) + 0.25, rz, 0.06, 0.5, 0.06, g.ry, C('#9aa3ad'));
-  }
-  // ---- the enclosure: hedge and black iron railing round it, open at the mouth
-  const ex = L / 2 + 1.5;
-  const ez = g.wid / 2 + 1.0;
-  const run = (lx0, lz0, lx1, lz1) => {
-    const len = Math.hypot(lx1 - lx0, lz1 - lz0);
-    const [x, z] = W((lx0 + lx1) / 2, (lz0 + lz1) / 2);
-    const ry = g.ry + Math.atan2(lx1 - lx0, lz1 - lz0);
-    F.box(x, 0.4, z, 0.9, 0.8, len, ry, HEDGE);
-    F.box(x, 1.12, z, 0.04, 0.05, len, ry, IRON, { faces: '+x-x+y' });
-    F.box(x, 0.2, z, 0.04, 0.05, len, ry, IRON, { faces: '+x-x+y' });
-    for (let t = 0; t <= len; t += 2.2) {
-      const [px, pz] = W(lx0 + ((lx1 - lx0) * t) / len, lz0 + ((lz1 - lz0) * t) / len);
-      F.box(px, 0.58, pz, 0.06, 1.16, 0.06, g.ry, IRON);
+    const [ax, az] = W(lxAt(0), sz * (hw - T / 2));
+    const [bx, bz] = W(lxAt(0.2), sz * (hw - T / 2));
+    const len = Math.hypot(bx - ax, bz - az);
+    const top = 1.8;
+    F.box((ax + bx) / 2, top, (az + bz) / 2, 0.05, 0.05, len, Math.atan2(bx - ax, bz - az), STEEL, { faces: '+x-x+y' });
+    for (let t = 0; t <= 1.0001; t += 0.125) {
+      const u = 0.2 * t;
+      const [px, pz] = W(lxAt(u), sz * (hw - T / 2));
+      const y0 = hAt(u);
+      if (top - y0 > 0.1) F.box(px, (y0 + top) / 2, pz, 0.03, top - y0, 0.03, g.ry, STEEL);
     }
-  };
-  run(-ex, -ez, ex, -ez);
-  run(-ex, ez, ex - 3.2, ez); // (the way in: the mouth's corner)
-  run(-ex, -ez, -ex, ez);
-  // ---- the gate's board on its post, and a lift tower at the low end
+  }
+  // ---- the lit advert panel by the far end: a dark blue screen under a white cap
+  {
+    const [kx, kz] = W(lxAt(1) - g.head * 1.6, 0);
+    F.box(kx, 1.4, kz, 0.6, 2.8, 1.3, g.ry, C('#1d2c6b'));
+    cb.get(kx, kz, 'emissive').box(kx, 1.55, kz, 0.62, 2.0, 1.1, g.ry, C('#2b4fb0').multiplyScalar(0.7), { faces: '+x-x' });
+    F.box(kx, 2.86, kz, 0.75, 0.14, 1.45, g.ry, C('#f4f4f2'), { faces: '+x-x+z-z+y' });
+  }
+  // ---- the gate's board on its own post, where the radial road on the stair head's side comes in
   const board = atlas.get('rc_gate_' + g.ref);
-  const [bx, bz] = W(ex - 1.2, ez + 0.4);
-  F.box(bx, 1.9, bz, 0.12, 3.8, 0.12, g.ry, C('#9aa3ad'));
-  if (board) {
-    addSignQuad(cb.get(bx, bz, 'signBoard'), board, bx, 3.35, bz, 1.7, 1.7 / board.aspect, g.ry + Math.PI / 2 + 0.6);
-    addSignQuad(cb.get(bx, bz, 'signBoard'), board, bx, 3.35, bz, 1.7, 1.7 / board.aspect, g.ry - Math.PI / 2 + 0.6);
+  if (g.sector && !g.park) {
+    const r = g.rc + g.IN - 1.3; // (on the island, at its end by the zebra)
+    const [hx2, hz2] = W(lxAt(0), 0);
+    const aHead = bearingOf(hx2, hz2);
+    const aGate = bearingOf(g.x, g.z);
+    let dA = aHead - aGate;
+    if (dA > Math.PI) dA -= TAU;
+    if (dA < -Math.PI) dA += TAU;
+    const low = dA < 0; // (the head is toward the sector's lower bearing: its 'from' road)
+    const rad = low ? g.sector.from : g.sector.to;
+    const a = radialAt(rad, r) + (low ? 1 : -1) * Math.asin(Math.min(0.99, 12.5 / r));
+    const [ux, uz] = dirOf(a);
+    const bx = ux * r;
+    const bz = uz * r;
+    F.box(bx, 1.45, bz, 0.09, 2.9, 0.09, g.ry, C('#8f969a'));
+    if (board) {
+      // (square to the circle: read by the traffic coming round)
+      const ryB = a + (low ? -Math.PI / 2 : Math.PI / 2);
+      const w = 1.2;
+      addSignQuad(cb.get(bx, bz, 'signBoard'), board, bx, 2.75, bz, w, w / board.aspect, ryB);
+      addSignQuad(cb.get(bx, bz, 'signBoard'), board, bx, 2.75, bz, w, w / board.aspect, ryB + Math.PI);
+    }
+    world.solids?.pole(bx, bz, 0.3);
   }
-  const [lx, lz] = W(-half + 1.4, -g.wid / 2 - 0.2);
-  cb.get(lx, lz, 'glass').box(lx, 2.0, lz, 2.4, 4.0, 2.4, g.ry, C('#5d7d93'), { faces: '+x-x+z-z', tile: [2.4, 4] });
-  F.box(lx, 4.1, lz, 2.7, 0.24, 2.7, g.ry, LIME, { faces: '+x-x+z-z+y' });
-  world.occ.markRect(g.x, g.z, L + 4, g.wid + 3, g.ry, 3);
-  world.clear.markRect(g.x, g.z, L + 4, g.wid + 3, g.ry, 0, 6);
-  world.solids?.pole(g.x, g.z, 3);
+  world.occ.markRect(g.x, g.z, L + 2.4, g.wid + 2.2, g.ry, 3);
+  world.clear.markRect(g.x, g.z, L + 2.4, g.wid + 2.2, g.ry, 0, 4);
+  for (const u of [0.15, 0.5, 0.85]) world.solids?.pole(...W(lxAt(u), 0), 2);
   world.landmarks.push({ name: 'Rajiv Chowk gate ' + g.ref, x: g.x, z: g.z });
   world.stationNames.push({ key: 'dst_rajivchowk', x: g.x, z: g.z, gate: true });
 }
-const ONE = new THREE.Vector3(1, 1, 1);
 
 // ----------------------------------------------------- Central Park, Palika
 
@@ -1252,83 +1312,88 @@ function resample(P, step) {
   return out;
 }
 
-// --------------------------------------- the Outer Circle's outer frontage
+// ---------------------------------------- the Outer Circle's outer side
 
 /**
  * Along the Outer Circle's outer side where the map has no building: what
- * stands there in the drive (0:58-1:08, 3:20-4:20) — whitewashed three- and
- * four-storey blocks in the same Georgian manner as CP's own, some with a
- * colonnade, set back behind the big trees along the footpath. Real
- * outlines (OSM) go up first; these only fill between them.
+ * the drive shows there (0:38-0:53, 2:05-2:55, 5:20-5:46) is big old trees
+ * in the compounds behind the footpath and low plastered walls along it, a
+ * single-storey shed here and there (those are on the map), not more of
+ * CP's blocks. The footpath's own row of trees comes with the street
+ * (vegetation.js); this adds the row behind it and the low wall, only where
+ * nothing on the map stands (a building, its own compound wall or fence).
  */
-function outerFrontage(ctx) {
-  const { world, track, rnd } = ctx;
+function outerVerge(ctx) {
+  const { world, track, rnd, cb, geo } = ctx;
   const zone = track.zones.find((z) => z.kind === 'cpcOuter');
   if (!zone) return;
   let len = zone.s1 - zone.s0;
   if (len < 0) len += track.length;
   const fr = {};
-  for (let s = 6; s < len - 6; ) {
+  const wallD = CROSS.walkEnd + 0.5;
+  const WALL = C('#ece6d6');
+  const COPING = C('#d2c9b5');
+  // (the map's own walls and fences are built by delhi.js: no second wall beside one)
+  const mapped = (x, z) => (geo.barriers || []).some((b) => {
+    for (let k = 0; k + 3 < b.pts.length; k += 2) if (segDist(x, z, b.pts[k], b.pts[k + 1], b.pts[k + 2], b.pts[k + 3]) < 5) return true;
+    return false;
+  });
+  let nextTree = 3 + rnd() * 6;
+  for (let s = 2; s < len - 2; s += 2.5) {
     const sAbs = zone.s0 + s;
-    const i = track.indexAt(sAbs);
-    if (track.mouth?.[i] & 1) {
-      s += 4;
-      continue;
-    }
+    if (track.mouth?.[track.indexAt(sAbs)] & 1) continue; // (a street opening)
     track.frameAt(sAbs, fr);
-    const w = 20 + rnd() * 14;
-    const d = 16 + rnd() * 6;
-    const back = CROSS.walkEnd + 5 + rnd() * 6; // (a forecourt, the trees)
-    // (clear of side streets the whole width)
-    let clear = true;
-    for (let o = -w / 2 - 3; o <= w / 2 + 3 && clear; o += 2) if (track.mouth?.[track.indexAt(sAbs + o)] & 1) clear = false;
-    const dc = -(back + d / 2);
-    const x = fr.x + fr.rx * dc;
-    const z = fr.z + fr.rz * dc;
-    const ry = Math.atan2(fr.rx, fr.rz); // (its front, local +z, to the road: the road is at +right… of the block)
-    if (!clear || !world.occ.rectFree(x, z, w + 2, d + 2, ry, 0.5)) {
-      s += 5;
-      continue;
+    // (the outer side is the left: the lap runs clockwise)
+    const P = (d) => [fr.x - fr.rx * d, fr.z - fr.rz * d];
+    const ry = Math.atan2(fr.tx, fr.tz);
+    // the low wall at the back of the footpath, 1.2 m, its coping
+    const [wx, wz] = P(wallD);
+    if (!ctx.onRoad(wx, wz, 0.4) && world.occ.get(wx, wz) < 2 && world.occ.get(...P(wallD + 2.5)) < 3 && !mapped(wx, wz)) {
+      const B = cb.get(wx, wz, 'plain');
+      B.box(wx, 0.6, wz, 0.3, 1.2, 2.55, ry, WALL);
+      B.box(wx, 1.26, wz, 0.42, 0.12, 2.55, ry, COPING, { faces: '+x-x+y+z-z' });
+      world.solids?.pole(wx, wz, 0.3);
     }
-    const style = blockStyle(rnd);
-    style.floors = 3 + Math.floor(rnd() * 2);
-    style.height = GROUND + FLOOR * (style.floors - 1);
-    style.colonnade = rnd() < 0.4;
-    const rect = rectOutline(x, z, ry, w, d);
-    const shop = style.colonnade ? rectOutline(x, z, ry, w, d, ARCADE) : rect;
-    buildBlock(ctx, rect, shop, style);
-    markPoly(world, rect.pts);
-    s += w + 2 + rnd() * 5;
+    // the big trees behind it (neem, peepal), 12-18 m
+    if (s >= nextTree) {
+      const [tx, tz] = P(wallD + 3.5 + rnd() * 4);
+      // (clear of every stretch of the road: at a corner another one comes close)
+      if (!ctx.onRoad(tx, tz, 3) && world.occ.get(tx, tz) < 2 && world.occ.get(tx + 2.5, tz) < 3 && world.occ.get(tx - 2.5, tz) < 3 && world.occ.get(tx, tz + 2.5) < 3 && world.occ.get(tx, tz - 2.5) < 3) {
+        world.treeRequests.push({ x: tx, z: tz, type: rnd() < 0.45 ? 'peepal' : 'round', lawn: true });
+        world.occ.markCircle(tx, tz, 2.5, 2);
+      }
+      nextTree = s + 8 + rnd() * 5;
+    }
   }
-}
-
-/**
- * A rectangular block centred at (x, z), turned ry (local +z toward the
- * road), w along the road and d deep; the side facing the road is its front,
- * `inset` further back (the shop line behind a colonnade).
- */
-function rectOutline(x, z, ry, w, d, inset = 0) {
-  const c = Math.cos(ry);
-  const s = Math.sin(ry);
-  const W = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c];
-  const f = d / 2 - inset;
-  // (the front walked so that its right side is +z, toward the road)
-  const pts = [W(w / 2, f), W(-w / 2, f), W(-w / 2, -d / 2), W(w / 2, -d / 2)];
-  return orient({ pts, kinds: ['front', 'back', 'back', 'back'] });
 }
 
 // ------------------------------------------------ every other building round CP
 
 // heights (floors) for the map's named buildings whose floors it doesn't
 // have, as the drive shows them
-const FLOORS = { 'Gopaldas Bhawan': 25, 'Kailash Building': 26, 'Oriental Building': 4, 'VFS Global': 7, 'Janpath Bhawan': 6, 'Super Bazar': 2, 'Super Bazar Compound': 2, 'Barakhamba Road Fire Station': 3, 'Mayur Bhawan': 4 };
+const FLOORS = { 'Kailash Building': 26, 'Oriental Building': 4, 'VFS Global': 7, 'Janpath Bhawan': 6, 'Super Bazar': 2, 'Super Bazar Compound': 2, 'Barakhamba Road Fire Station': 3, 'Mayur Bhawan': 4 };
+// heights (m) where the map's floors would build them wrong (floors x 3.5 m),
+// from the buildings' own records and the drive: Gopaldas Bhawan is 80.7 m
+// (20 floors of 4 m), Statesman House 72 m (17 floors), Jeevan Bharti 45 m,
+// the Regal Building three tall storeys, the mosque on the Outer Circle's
+// west side one (refs: 2026-11-13 CP research)
+const HEIGHTS = { 'Gopaldas Bhawan': 80.7, 'Statesman House': 72, 'Jeevan Bharti': 45, 'Regal Building': 15, 'Masjid Abdus Salam': 5.5 };
+// buildings the map has no name for, by where they stand (real metres, the
+// outline's middle within 20 m): the long colonnaded block on the Outer
+// Circle between Sansad Marg and Baba Kharak Singh Marg (OSM way 103176783)
+const NAMED_AT = [[14380, -17745, 'Regal Building']];
 // the towers that make CP's skyline, in their own colours
 const LOOKS = {
-  'Statesman House': { key: 'sandstone', col: C('#d8b48a'), crown: true },
+  // buff sandstone, small windows, the tall recess toward CP, balconies round its top
+  'Statesman House': { key: 'concrete', col: C('#c8ac8b'), statesman: true },
   'Jeevan Bharti': { key: 'glass', col: C('#8a3b2c'), frame: C('#9c4a36') }, // (LIC: dark red glass in a granite frame)
-  'Gopaldas Bhawan': { key: 'concrete', col: C('#f0efea'), bands: C('#2f3236') },
+  // every floor a dark glass ribbon between white bands that stand out from it, no window grid
+  'Gopaldas Bhawan': { key: 'plain', col: C('#3d4148'), ribbons: { floor: 4, band: 1.7, col: C('#e9e9e6') } },
   'New Delhi House': { key: 'concrete', col: C('#e7dcc8') },
   'Kailash Building': { key: 'concrete', col: C('#e9e6df') },
+  'Regal Building': { key: 'colonial', col: C('#f2efe6') },
+  // whitewashed, a teal band under its parapet
+  'Masjid Abdus Salam': { key: 'plain', col: C('#f4f3ee'), bands: C('#2f8f8a'), bandAt: [4.4] },
 };
 
 /**
@@ -1392,25 +1457,36 @@ function realBuildings(ctx, rings) {
     let blocked = false;
     for (let k = 0; k < n && !blocked; k++) if (occ.get(P[k * 2], P[k * 2 + 1]) >= 3) blocked = true;
     if (blocked || occ.get(x, z) >= 3) continue;
-    const floors = b.levels > 0 ? b.levels : FLOORS[b.name] ?? (area > 2500 ? 5 : area > 900 ? 4 : area > 300 ? 3 : 2) + Math.floor(rnd() * 2);
-    const h = b.height > 0 ? b.height : floors * 3.5 + 1;
-    const look = LOOKS[b.name];
+    const name = b.name || namedAt(track, x, z);
+    // (a small outline the map gives no floors is a shed, a kiosk, a guard room: one storey)
+    const floors = b.levels > 0 ? b.levels : FLOORS[name] ?? (area > 2500 ? 5 : area > 900 ? 4 : area > 300 ? 3 : area > 150 ? 2 : 1) + (area > 150 ? Math.floor(rnd() * 2) : 0);
+    const h = HEIGHTS[name] ?? (b.height > 0 ? b.height : floors * 3.5 + 1);
+    const look = LOOKS[name];
     const tall = h > 22;
     const key = look?.key || (tall ? 'concrete' : 'colonial');
     const col = look?.col || (tall ? C(['#e8e2d6', '#dcd6cc', '#ece7dc', '#d9d2c3'][Math.floor(rnd() * 4)]) : C(['#f2efe6', '#ebe4d4', '#f4f1ea'][Math.floor(rnd() * 3)]));
     const tile = FACADE_TILE[key] || FACADE_TILE.concrete;
     prismOf(cb, P, h, key, col, tile, rnd());
-    if (look?.bands) for (let y = 4; y < h - 2; y += 3.5) ringBand(cb, P, y, 0.55, look.bands);
+    if (look?.bands) for (const y of look.bandAt || []) ringBand(cb, P, y, 0.55, look.bands);
     if (look?.frame) for (let y = 3.5; y < h; y += 7) ringBand(cb, P, y, 0.9, look.frame);
-    if (look?.crown) crownOf(cb, P, h, look.col);
+    // (the white bands: the floor slab and the sill wall under each ribbon of glass)
+    if (look?.ribbons) for (let y = 0; y < h - 1; y += look.ribbons.floor) ringBand(cb, P, y + look.ribbons.band / 2, look.ribbons.band, look.ribbons.col, 0.3);
+    if (look?.statesman) statesmanHouse(cb, P, h, look.col);
     // the parapet round the roof
     ringBand(cb, P, h + 0.45, 0.9, col.clone().multiplyScalar(0.92), 0.15);
     const ring = [];
     for (let k = 0; k < n; k++) ring.push([P[k * 2], P[k * 2 + 1]]);
     markPoly(world, ring);
-    world.landmarks.push({ name: b.name || 'building', x, z });
+    world.landmarks.push({ name: name || 'building', x, z });
   }
-  void track;
+}
+
+/** The name of an outline the map leaves unnamed (NAMED_AT), from where it stands. */
+function namedAt(track, x, z) {
+  const [ox, oz] = track.layout.geo.origin;
+  const sc = track.layout.geo.scale;
+  for (const [rx, rz, name] of NAMED_AT) if (Math.hypot((rx - ox) * sc - x, (rz - oz) * sc - z) < 20) return name;
+  return null;
 }
 
 /** Walls round an outline (flat [x, z, ...]) to height h, and its roof. */
@@ -1496,22 +1572,65 @@ function ringBand(cb, P, y, th, col, out = 0.08, key = 'plain') {
   }
 }
 
-/** Statesman House's crown: a stepped top, a drum above it. */
-function crownOf(cb, P, h, col) {
+/**
+ * Statesman House as the drive shows it (5:20, 18:20): a drum of buff
+ * sandstone with small windows, cut by one tall recess that faces CP (dark,
+ * set back between two piers) up to a deep curved hood two thirds of the way
+ * up where the building's name runs; above it the windows go on, and the
+ * top floors have curved balconies right round.
+ */
+function statesmanHouse(cb, P, h, col) {
   const n = P.length / 2;
   let x = 0;
   let z = 0;
-  let rr = 0;
   for (let k = 0; k < n; k++) {
     x += P[k * 2];
     z += P[k * 2 + 1];
   }
   x /= n;
   z /= n;
-  for (let k = 0; k < n; k++) rr = Math.max(rr, Math.hypot(P[k * 2] - x, P[k * 2 + 1] - z));
-  const B = cb.get(x, z, 'sandstone');
-  for (let s = 0; s < 3; s++) {
-    const r = rr * (0.62 - s * 0.14);
-    B.addGeometry(new THREE.CylinderGeometry(r, r * 1.04, 2.6, 18), new THREE.Matrix4().makeTranslation(x, h + 1.3 + s * 2.6, z), col.clone().multiplyScalar(1 - s * 0.05), [r * 2, 2.6], null);
+  // toward CP's centre (the game's origin on this track)
+  const L = Math.hypot(x, z) || 1;
+  const ux = -x / L;
+  const uz = -z / L;
+  // where the outline is, that way: the nearest crossing of a ray from the middle
+  let face = 0;
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n;
+    const ax = P[k * 2] - x;
+    const az = P[k * 2 + 1] - z;
+    const ex = P[j * 2] - x - ax;
+    const ez = P[j * 2 + 1] - z - az;
+    const den = ux * ez - uz * ex;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = (ax * ez - az * ex) / den;
+    const v = (ax * uz - az * ux) / den;
+    if (t > 0 && v >= 0 && v <= 1) face = Math.max(face, t);
   }
+  if (!face) return;
+  const ry = Math.atan2(ux, uz);
+  const tx = uz;
+  const tz = -ux;
+  const at = (d, o) => [x + ux * d + tx * o, z + uz * d + tz * o];
+  const top = h * 0.66;
+  const B = cb.get(x, z, 'concrete');
+  const S = cb.get(x, z, 'plain');
+  const REVEAL = C('#9c8268');
+  // the recess: its back wall, darker, between two piers that stand a metre
+  // out of the drum (the drum itself is solid: the piers make it read as set back)
+  const [rx, rz] = at(face + 0.1, 0);
+  B.box(rx, (top - 4) / 2 + 4, rz, 11, top - 4, 0.2, ry, C('#4f453c'), { faces: '+z', tile: FACADE_TILE.concrete });
+  for (const o of [-1, 1]) {
+    const [px, pz] = at(face - 0.2, o * 6.6);
+    B.box(px, top / 2 + 2, pz, 2.2, top + 4, 2.4, ry, col.clone().multiplyScalar(1.1), { faces: '+x-x+z' });
+  }
+  // the hood over it: a deep curved band with the name, a darker soffit
+  const [hx, hz] = at(face + 0.4, 0);
+  S.box(hx, top + 1.4, hz, 15.6, 2.8, 3.4, ry, col.clone().multiplyScalar(1.15), { faces: '+x-x+z+y' });
+  S.box(hx, top - 0.02, hz, 15.4, 0.06, 3.3, ry, REVEAL.clone().multiplyScalar(0.6), { faces: '-y' });
+  // the entrance at its foot, under a canopy
+  const [ex, ez] = at(face + 1.6, 0);
+  S.box(ex, 4.4, ez, 12, 0.5, 3.4, ry, col.clone().multiplyScalar(1.04));
+  // the top floors: curved balconies all the way round
+  for (let k = 1; k <= 4; k++) ringBand(cb, P, h - k * 3.6 + 0.6, 1.1, col.clone().multiplyScalar(1.05 - k * 0.02), 0.9);
 }

@@ -15,6 +15,7 @@ const LAYERS = [
   ['daily', ['dailyClaim']],
   ['chalPop', ['chalPopClose']],
   ['pause', ['resumeBtn']],
+  ['chat', ['chatClose']], // (as a sheet over a screen; docked beside the room it is part of the room)
   ['results', ['againBtn', 'mpRoomBtn']],
   ['garage', ['garRace', 'garBack']],
   ['lobby', ['mpStart', 'mpCreate', 'lobbyBack']],
@@ -31,7 +32,7 @@ export class PadNav {
   layer() {
     for (const [id, home] of LAYERS) {
       const el = document.getElementById(id);
-      if (el && shown(el)) return { el, home };
+      if (el && shown(el) && !el.classList.contains('as-dock') && !el.classList.contains('as-pop')) return { el, home };
     }
     return null;
   }

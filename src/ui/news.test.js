@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newsDue, indiaDay, NEWS } from './news.js';
+
+test('the update card comes a few times, never after the player closed it, and stops on its date', () => {
+  const day = '2026-11-14';
+  assert.equal(newsDue(null, day), true); // (never seen)
+  assert.equal(newsDue({ id: NEWS.id, seen: 1 }, day), true);
+  assert.equal(newsDue({ id: NEWS.id, seen: NEWS.shows }, day), false); // (seen enough)
+  assert.equal(newsDue({ id: NEWS.id, seen: 1, closed: true }, day), false); // (closed with ×)
+  assert.equal(newsDue(null, '2026-12-16'), false); // (past its date: nothing to take down)
+  assert.equal(newsDue(null, NEWS.until), true);
+  // a later announcement shows again, whatever happened to this one
+  assert.equal(newsDue({ id: NEWS.id, seen: 9, closed: true }, day, { id: 'next', until: '2027-01-01', shows: 3 }), true);
+  assert.equal(newsDue({ id: 'next', seen: 'x' }, day, { id: 'next', until: '2027-01-01', shows: 3 }), true); // (junk saved: shown, then counted)
+});
+
+test('the date is India’s, where the players are', () => {
+  // 20:00 UTC on the 14th is already the 15th in India
+  assert.equal(indiaDay(Date.UTC(2026, 10, 14, 20, 0)), '2026-11-15');
+  assert.equal(indiaDay(Date.UTC(2026, 10, 14, 10, 0)), '2026-11-14');
+});

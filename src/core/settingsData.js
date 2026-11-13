@@ -3,6 +3,8 @@ import { CAMERA_MODES, CAMERA_DEFAULT } from './ChaseCamera.js';
 
 const pick = (value, choices, fallback) => choices.includes(value) ? value : fallback;
 const volume = value => Number.isFinite(value) ? Math.max(0, Math.min(10, Math.round(value))) : 8;
+/** The music's level in multiplayer, until the player sets one: low, so friends in voice chat come through. */
+export const MP_MUSIC_DEFAULT = 2;
 
 /** Saved settings and debug URLs are data, and may come from older builds. */
 export function normalizeSettings(raw, params = new URLSearchParams()) {
@@ -15,6 +17,7 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     difficulty: pick(s.difficulty, ['easy', 'normal', 'hard'], 'normal'),
     time: pick(params.get('time'), ['morning', 'sunset', 'night'], pick(s.time, ['morning', 'sunset', 'night'], 'sunset')),
     musicVol: volume(s.musicVol),
+    musicVolMp: Number.isFinite(s.musicVolMp) ? volume(s.musicVolMp) : MP_MUSIC_DEFAULT,
     sfxVol: volume(s.sfxVol),
     rumble: pick(s.rumble, [0, 0.5, 1], 1),
     camera: Number.isInteger(s.camera) && s.camera >= 0 && s.camera < CAMERA_MODES.length ? s.camera : CAMERA_DEFAULT,

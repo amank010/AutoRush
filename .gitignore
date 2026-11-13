@@ -12,6 +12,7 @@ test-results
 playwright-report
 dist-test
 dist-portal
+dist-itch
 qa-artifacts
 
 # raw OpenStreetMap downloads (scripts/geo/fetch-osm.mjs)

@@ -15,14 +15,20 @@
  * privacy.html stays: the multiplayer lobby links to it on every platform.
  * Its site nav goes, since the pages it points at are gone.
  *
- *   node scripts/build-portal.mjs [outDir]
+ * With --itch (npm run build:itch) the menu's row of links (How to play,
+ * Tracks, Support…) stays in: itch.io allows links out of a game, and
+ * core/siteLinks.js points them at autorush.autos there. CrazyGames does not,
+ * so the default build strips the row.
+ *
+ *   node scripts/build-portal.mjs [outDir] [--itch]
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync, readFileSync, writeFileSync, existsSync, globSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 
-const out = process.argv[2] || 'dist-portal';
+const itch = process.argv.includes('--itch');
+const out = process.argv.slice(2).find((a) => !a.startsWith('--')) || (itch ? 'dist-itch' : 'dist-portal');
 
 const require = createRequire(import.meta.url);
 const vite = join(dirname(require.resolve('vite/package.json')), 'bin/vite.js');
@@ -50,6 +56,8 @@ const SITE_ONLY = [
   'upi-qr.jpg',
   'GpayQR.jpeg',
   'page.js', // nav highlighting and ad slots: nothing left for it to do here
+  '_headers', // Cloudflare settings for autorush.autos
+  '_redirects',
 ];
 for (const f of SITE_ONLY) rmSync(join(out, f), { force: true, recursive: true });
 
@@ -98,7 +106,7 @@ function strip(file, extra = []) {
   writeFileSync(path, html);
 }
 
-strip('index.html', [AD_SLOT, MENU_SITE_LINKS]);
+strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS]);
 strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
 // Belt and braces: nothing in the shipped build may mention an ad network,
@@ -113,5 +121,8 @@ if (/okaxis|upi:\/\//.test(shipped)) {
 if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
   throw new Error('Google Analytics missing from the portal build');
 }
+if (readFileSync(join(out, 'index.html'), 'utf8').includes('id="siteLinks"') !== itch) {
+  throw new Error(itch ? 'the itch.io build lost the menu links' : 'menu links left in the CrazyGames build');
+}
 
-console.log(`\nPortal build in ${out}/ — Google Analytics only, no ad code, no site-only pages.`);
+console.log(`\n${itch ? 'itch.io' : 'Portal'} build in ${out}/ — Google Analytics only, no ad code, no site-only pages${itch ? '; menu links point at autorush.autos' : ''}.`);

@@ -63,6 +63,7 @@ export function buildDelhi(world) {
   if (cfg.gurdwara) gurdwara(ctx, cfg.gurdwara);
   if (cfg.indiaGate) indiaGate(ctx, cfg.indiaGate);
   if (cfg.rashtrapati) rashtrapati(ctx, cfg.rashtrapati);
+  if (cfg.ministries) ministries(ctx, cfg.ministries);
   if (cfg.redFort) redFort(ctx, cfg.redFort);
   if (cfg.jamaMasjid) jamaMasjid(ctx, cfg.jamaMasjid);
   if (cfg.newDelhiStation) newDelhiStation(ctx, cfg.newDelhiStation);
@@ -83,8 +84,10 @@ export function buildDelhi(world) {
       paver: world.mats.paver,
       signBoard: world.signMats.board,
       signToon: world.signMats.toon,
+      signCut: world.signMats.cut,
+      shop: world.mats.shop,
     },
-    new Set(['glass', 'concrete', 'plain'])
+    new Set(['glass', 'concrete', 'plain', 'shop'])
   );
   ctx.crowd.build(world, group);
   return group;
@@ -1256,55 +1259,262 @@ function jamaMasjid(ctx, cfg) {
 
 // ---------------------------------------------------------------- CP and the station
 
-/** New Delhi railway station: the Paharganj front, the Ajmeri Gate side, platform sheds and trains. */
+/**
+ * The real buildings along a track's avenues where the map has their
+ * outlines (Dr Rajendra Prasad Road: Shastri Bhawan, Krishi Bhawan, the
+ * National Archives, the three new Kartavya Bhavans; Hyderabad House):
+ * each from its real outline (an axis-aligned box in real metres), at the
+ * track's scale like its monuments, as tall as it really is, its front to
+ * the road; where the scaled map brings it onto the footpath it is moved
+ * back. cfg: [{ name, box: [x0, z0, x1, z1], h, style, front (m of lawn kept
+ * open in front of it) }]
+ */
+function ministries(ctx, list) {
+  const { world, track, cb } = ctx;
+  const fr = {};
+  for (const b of list) {
+    const [ax, az] = ctx.toGame([b.box[0], b.box[1]]);
+    const [bx, bz] = ctx.toGame([b.box[2], b.box[3]]);
+    let x = (ax + bx) / 2;
+    let z = (az + bz) / 2;
+    const pr = track.project(x, z, -1, {});
+    const side = pr.d < 0 ? -1 : 1;
+    track.frameAt(pr.s, fr);
+    // its size along the road and across it
+    const W = Math.abs(bx - ax);
+    const D = Math.abs(bz - az);
+    const w = Math.abs(fr.tx) * W + Math.abs(fr.tz) * D;
+    const d = Math.abs(fr.rx) * W + Math.abs(fr.rz) * D;
+    // (off the footpath, and its wall or railing clear of it)
+    const near = Math.abs(pr.d) - d / 2;
+    const min = CROSS.walkEnd + 5;
+    if (near < min) {
+      x += fr.rx * side * (min - near);
+      z += fr.rz * side * (min - near);
+    }
+    const ry = Math.atan2(-fr.rx * side, -fr.rz * side);
+    if (!world.occ.rectFree(x, z, w, d, ry, 0)) continue;
+    const L = local(cb, x, z, ry);
+    MINISTRY_STYLES[b.style](L, w, d, b.h);
+    world.occ.markRect(x, z, w + 2, d + 2, ry, 3);
+    // (its lawn in front, kept open: no made-up block on it)
+    if (b.front) world.occ.markRect(...L.W(0, d / 2 + b.front / 2), w, b.front, ry, 3);
+    world.landmarks.push({ name: b.name, x, z });
+  }
+}
+
+// how each of them looks (local frame: +z to the road, centred on the footprint)
+const MINISTRY_STYLES = {
+  // Kartavya Bhavan (2024-25): buff sandstone in a grid of slots over a red
+  // sandstone base, a red band round the top, glass up the corners, behind
+  // a red sandstone boundary wall
+  ccs(L, w, d, h) {
+    const RED = C('#5c3a3d');
+    L.box('plain', 0, 2.5, 0, w, 5, d, RED, { faces: '+x-x+z-z' });
+    L.box('concrete', 0, 5 + (h - 8) / 2, 0, w - 0.4, h - 8, d - 0.4, C('#c9bdb1'), { faces: '+x-x+z-z', tile: FACADE_TILE.sandstone });
+    L.box('plain', 0, h - 1.5, 0, w + 0.3, 3, d + 0.3, RED, { faces: '+x-x+z-z+y' });
+    for (const sx of [-1, 1]) L.box('glass', sx * (w / 2 - 5), 5 + (h - 8) / 2, d / 2 - 4, 10.4, h - 8, 8.4, C('#86bae3'), { faces: sx > 0 ? '+x+z' : '-x+z', tile: FACADE_TILE.glass });
+    L.box('plain', 0, 1.35, d / 2 + 4, w + 8, 2.7, 0.5, C('#8c4a3c'), { faces: '+x-x+z-z' });
+    L.box('plain', 0, 2.78, d / 2 + 4, w + 8.2, 0.16, 0.7, C('#a5604f'), { faces: '+x-x+z-z+y' });
+  },
+  // Shastri Bhawan, Krishi Bhawan (1950s): off-white, an oxide-red band at
+  // every floor, a red ground storey, behind an iron railing on a red plinth
+  shastri(L, w, d, h) {
+    const RED = C('#6e3134');
+    L.box('plain', 0, 1.6, 0, w, 3.2, d, C('#9a4a40'), { faces: '+x-x+z-z' });
+    L.box('concrete', 0, 3.2 + (h - 3.2) / 2, 0, w - 0.3, h - 3.2, d - 0.3, C('#e4e2dc'), { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
+    for (let y = 6.4; y < h - 0.5; y += 3.2) L.box('plain', 0, y, 0, w + 0.1, 0.45, d + 0.1, RED, { faces: '+x-x+z-z' });
+    L.box('plain', 0, h + 0.4, 0, w + 0.4, 0.8, d + 0.4, C('#d8d5ce'), { faces: '+x-x+z-z+y' });
+    L.box('plain', 0, 0.3, d / 2 + 4, w + 6, 0.6, 0.7, C('#8c4a3c'), { faces: '+x-x+z-z+y' });
+    L.box('plain', 0, 2.5, d / 2 + 4, w + 6, 0.06, 0.06, IRON);
+    L.box('plain', 0, 0.75, d / 2 + 4, w + 6, 0.06, 0.06, IRON);
+    for (let o = -(w + 6) / 2; o <= (w + 6) / 2; o += 0.5) L.box('plain', o, 1.6, d / 2 + 4, 0.04, 2.0, 0.04, IRON, { faces: '+x-x+z-z' });
+  },
+  // the National Archives (1926), a Lutyens building: red sandstone below, buff above, a cornice
+  archives(L, w, d, h) {
+    L.box('plain', 0, 2, 0, w, 4, d, C('#9a4a40'), { faces: '+x-x+z-z' });
+    L.box('concrete', 0, 4 + (h - 4) / 2, 0, w - 0.4, h - 4, d - 0.4, C('#e2cfae'), { faces: '+x-x+z-z', tile: FACADE_TILE.sandstone });
+    L.box('plain', 0, h + 0.4, 0, w + 0.8, 0.8, d + 0.8, C('#cdb48c'), { faces: '+x-x+z-z+y' });
+  },
+  // Hyderabad House (1928): cream over a red base, its dome in the middle
+  hyderabad(L, w, d, h) {
+    L.box('plain', 0, 1.5, 0, w, 3, d, C('#9a4a40'), { faces: '+x-x+z-z' });
+    L.box('concrete', 0, 3 + (h - 3) / 2, 0, w - 0.4, h - 3, d - 0.4, C('#efe6d2'), { faces: '+x-x+z-z', tile: FACADE_TILE.sandstone });
+    L.box('plain', 0, h + 0.4, 0, w + 0.6, 0.8, d + 0.6, C('#d9c7a6'), { faces: '+x-x+z-z+y' });
+    L.geo('plain', new THREE.CylinderGeometry(6, 6, 4, 20), 0, h + 2, 0, C('#efe6d2'));
+    L.geo('plain', new THREE.SphereGeometry(6, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2), 0, h + 4, 0, C('#e6dcc6'));
+  },
+};
+const IRON = C('#23282a');
+
+/**
+ * New Delhi station's Paharganj front as it stands since its rebuilding
+ * began (photos 2022-2026, the July 2026 drive): a cream block of five
+ * storeys, 58 m along the road, 30 m deep, 21 m up, shops along its foot
+ * under a band of murals, three rows of windows, an orange tiled band at the
+ * top with a blue glazed band set back on the roof, four yellow Y struts
+ * across its face and the clock at its south end; to its north the entrance
+ * porch, 44 m by up to 18.5 m, 7.5 m up on grey columns, a 2 m khaki fascia
+ * and the station's name in white on a blue box above it, a two-storey block
+ * behind; north of that the old building is gone: site hoardings and a
+ * crane. Its local +z faces the road; +x is turned to point north.
+ */
+function paharganjFront(ctx, at) {
+  const { world, track, cb } = ctx;
+  const [x0, z0] = ctx.toGame(at);
+  const ry0 = faceTrack(track, x0, z0);
+  // (room for the porch out in front, short of the road: the track is at 0.56 here, the forecourt shrinks with it)
+  const porchD = Math.max(10, Math.min(18.5, distToTrack(track, x0, z0) - 15 - CROSS.walkEnd - 6));
+  const spot = fitRect(world, x0, z0, 104, 32, ry0, 30, 1);
+  if (!spot) return;
+  const ry = faceTrack(track, spot[0], spot[1]);
+  const L = local(cb, spot[0], spot[1], ry);
+  const N = Math.sin(ry) > 0 ? 1 : -1; // (local x pointing north)
+  const CREAM = C('#d9c9a0');
+  const ORANGE = C('#e8834a');
+  const YELLOW = C('#f2c81c');
+  const KHAKI = C('#ae8c5c');
+  const bx = -N * 22; // the block, 58 m long
+  const F = 15; // its front face (local z)
+  // ---- the block: shops, the mural band, the floors above, the top bands
+  L.box('shop', bx, 2.25, 0, 58, 4.5, 30, C('#efe6d4'), { faces: '+z', tile: FACADE_TILE.shop });
+  L.box('plain', bx, 2.25, 0, 58, 4.5, 30, CREAM, { faces: '+x-x-z' });
+  L.box('concrete', bx, 13.25, 0, 58, 10.5, 30, CREAM, { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
+  L.box('plain', bx, 6.25, 0, 58, 3.5, 30, CREAM, { faces: '+x-x-z' });
+  const murals = ['#d63c8c', '#4caf50', '#f2c81c', '#3fa7d6', '#e8834a', '#8e44ad', '#4caf50', '#d63c8c'].map(C);
+  for (let k = 0; k < 8; k++) L.box('plain', bx - 29 + 3.6 + k * 7.1, 6.25, F + 0.06, 6.8, 3.3, 0.12, murals[k], { faces: '+z+y-y' });
+  L.box('plain', bx, 19.75, 0, 58.6, 2.5, 30.6, ORANGE, { faces: '+x-x+z-z+y' });
+  for (let k = 0; k <= 22; k++) L.box('plain', bx - 28 + k * (56 / 22), 21.3, F + 0.4, 0.5, 0.6, 0.5, C('#d9465e'));
+  L.box('glass', bx, 22.3, -2, 56, 2.6, 24, C('#1f8fd0'), { faces: '+x-x+z-z', tile: [3, 2.6] });
+  L.box('plain', bx, 23.7, -2, 56.4, 0.2, 24.4, C('#dfe3e6'), { faces: '+y' });
+  // the four yellow Y struts across the floors, standing out of the face
+  for (const o of [-16.5, -5.5, 5.5, 16.5]) {
+    L.box('plain', bx + o, 10.5, F + 0.5, 0.8, 5, 0.5, YELLOW);
+    for (const t of [-1, 1]) L.geo('plain', new THREE.BoxGeometry(0.8, 6.6, 0.5).rotateZ(-t * 0.5), bx + o + t * 1.55, 15.8, F + 0.5, YELLOW);
+  }
+  // the clock at the south end, 4 m across, 16 m up
+  {
+    const cx = bx - N * 23;
+    L.geo('plain', new THREE.CylinderGeometry(2.15, 2.15, 0.3, 28).rotateX(Math.PI / 2), cx, 16, F + 0.2, C('#c9a227'));
+    L.geo('plain', new THREE.CylinderGeometry(1.95, 1.95, 0.3, 28).rotateX(Math.PI / 2), cx, 16, F + 0.3, C('#fbfaf5'));
+    L.geo('plain', new THREE.BoxGeometry(0.16, 1.6, 0.06).translate(0, 0.7, 0).rotateZ(-0.6), cx, 16, F + 0.48, C('#1d1d22'));
+    L.geo('plain', new THREE.BoxGeometry(0.12, 1.1, 0.06).translate(0, 0.5, 0).rotateZ(2.2), cx, 16, F + 0.5, C('#1d1d22'));
+  }
+  // ---- the porch to the north, and the two-storey block behind it
+  const px = N * 29.25;
+  L.box('concrete', px, 4.5, 2, 44.5, 9, 26, C('#d9894a'), { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
+  const pz = F - 2 + porchD / 2;
+  L.box('plain', px, 8.5, pz, 44.5, 2, porchD, KHAKI, { faces: '+x-x+z-z+y' });
+  L.box('plain', px, 7.48, pz, 44.3, 0.04, porchD - 0.2, C('#e4ddd0'), { faces: '-y' });
+  for (const lz of [pz - porchD / 2 + 2.5, pz + porchD / 2 - 2]) {
+    for (const lx of [-14, 0, 14]) L.geo('plain', new THREE.CylinderGeometry(0.45, 0.45, 7.5, 12), px + lx, 3.75, lz, C('#9aa0a6'));
+  }
+  // the station's name: white on a blue box, up on the porch
+  L.box('plain', px, 11.25, pz + porchD / 2 - 2, 17.4, 3.5, 1.2, C('#1e5fae'));
+  L.sign('signBoard', world.atlas.get('ndls_name_blue'), px, 11.25, pz + porchD / 2 - 1.38, 17);
+  world.occ.markRect(...L.W(px, pz), 44.5, porchD, ry, 3);
+  world.clear.markRect(...L.W(px, pz), 44.5, porchD, ry, 7.4, 9.6);
+  // ---- north of it, where the old building came down: site hoardings and a crane
+  const hx0 = N * 52;
+  const [sx, sz] = L.W(N * 68, 0);
+  if (world.occ.rectFree(sx, sz, 30, 28, ry, 0.5)) {
+    const panels = ['#1e5fae', '#2e9a48', '#f4f4f2'].map(C);
+    for (let k = 0; k < 10; k++) L.box('plain', hx0 + N * (1.5 + k * 3), 1.5, F - 1, 3, 3, 0.15, panels[k % 3]);
+    const mx = N * 70;
+    L.box('plain', mx, 22, -4, 1.8, 44, 1.8, C('#f2c21b'));
+    L.box('plain', mx + N * 12, 44.6, -4, 40, 1.2, 1.4, C('#f2c21b'));
+    L.box('plain', mx - N * 14, 44.4, -4, 2.6, 2.2, 2.4, C('#8f8f8f'));
+    L.box('plain', mx, 42.8, -2.6, 1.8, 2.0, 1.4, C('#3b4048'));
+    world.occ.markRect(sx, sz, 30, 28, ry, 3);
+  }
+  world.occ.markRect(...L.W(bx + N * 7, 0), 104, 32, ry, 3);
+  world.landmarks.push({ name: 'New Delhi station', x: spot[0], z: spot[1] });
+}
+
+/**
+ * New Delhi station's Ajmeri Gate front as it has been since its 2021
+ * makeover (photos 2017-2024): a long terracotta-red building, 139 m by
+ * 24 m and about 15 m high on a flight of steps, two tiers of white paired
+ * Tuscan columns along its front (the ground tier about 4 m, a yellow
+ * string course, the upper about 6 m, a yellow cornice and a red band over
+ * them), painted panels of Delhi's monuments on yellow and green between the
+ * upper columns, red end pavilions with arches, and the station's name in
+ * dark letters along the roof. Where the map's spot has no room for all of
+ * it, it is shortened (never scaled).
+ */
+function ajmeriFront(ctx, at) {
+  const { world, track, cb } = ctx;
+  const [x0, z0] = ctx.toGame(at);
+  const ry0 = faceTrack(track, x0, z0);
+  let len = 0;
+  let spot = null;
+  for (const l of [139, 110, 85, 62]) {
+    spot = fitRect(world, x0, z0, l + 2, 27, ry0, 30, 1);
+    if (spot) {
+      len = l;
+      break;
+    }
+  }
+  if (!spot) return;
+  const ry = faceTrack(track, spot[0], spot[1]);
+  const L = local(cb, spot[0], spot[1], ry);
+  const RED = C('#c8553f');
+  const WHITE = C('#f6f1e6');
+  const GOLD = C('#d2a854');
+  const STEP = 0.9;
+  const FR = 9.5; // the wall behind the columns (local z); the columns stand out at 11.2
+  const half = len / 2;
+  L.box('plain', 0, STEP / 2, 1, len + 2, STEP, 27, C('#b9b2a6'), { faces: '+x-x+z-z+y' });
+  for (let k = 1; k <= 3; k++) L.box('plain', 0, STEP - k * 0.3 + 0.15, 13.5 + k * 0.4, len, 0.3, 0.4, C('#c9c2b6'), { faces: '+z+y' });
+  L.box('concrete', 0, STEP + 7, -1.5, len - 16, 14, 22, RED, { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
+  // the string course and the cornice run right along, over the colonnade
+  L.box('plain', 0, STEP + 4.6, 0, len - 16, 1.2, 24.4, GOLD, { faces: '+x-x+z-z+y-y' });
+  L.box('plain', 0, STEP + 11.4, 0, len - 16, 1.0, 24.6, C('#dfbd75'), { faces: '+x-x+z-z-y' });
+  L.box('plain', 0, STEP + 12.6, 0, len - 16, 1.4, 24.2, RED, { faces: '+x-x+z-z+y' });
+  // the paired columns, both tiers, every 4.7 m; the monuments' panels between the upper pairs
+  const n = Math.floor((len - 18) / 4.7);
+  const x1 = -((n - 1) * 4.7) / 2;
+  const shaft = (h) => new THREE.CylinderGeometry(0.3, 0.36, h, 10);
+  for (let k = 0; k < n; k++) {
+    const cx = x1 + k * 4.7;
+    for (const o of [-0.55, 0.55]) {
+      L.geo('plain', shaft(3.6), cx + o, STEP + 2.0, 11.2, WHITE);
+      L.box('plain', cx + o, STEP + 0.15, 11.2, 0.8, 0.3, 0.8, WHITE);
+      L.geo('plain', shaft(5.4), cx + o, STEP + 5.2 + 2.7, 11.2, WHITE);
+      L.box('plain', cx + o, STEP + 10.75, 11.2, 0.8, 0.3, 0.8, WHITE);
+    }
+    if (k < n - 1) {
+      const mx = cx + 2.35;
+      L.box('plain', mx, STEP + 6.9, FR + 0.06, 3.2, 1.8, 0.1, C('#86a53e'), { faces: '+z' });
+      L.box('plain', mx, STEP + 9.1, FR + 0.06, 3.2, 2.6, 0.1, C('#dbc25e'), { faces: '+z' });
+      // (a monument in silhouette: a dome on its drum, or a tower)
+      if (k % 2) {
+        L.box('plain', mx, STEP + 8.6, FR + 0.13, 1.4, 1.0, 0.05, C('#b5523b'), { faces: '+z' });
+        L.box('plain', mx, STEP + 9.5, FR + 0.13, 0.8, 0.8, 0.05, C('#b5523b'), { faces: '+z' });
+      } else L.box('plain', mx, STEP + 9.0, FR + 0.13, 0.5, 2.0, 0.05, C('#4f6f8f'), { faces: '+z' });
+    }
+  }
+  // the end pavilions, red, an arch in each
+  for (const e of [-1, 1]) {
+    const ex = e * (half - 4);
+    L.box('plain', ex, STEP + 8, 0.5, 8, 16, 25, RED, { faces: '+x-x+z-z+y' });
+    L.box('plain', ex, STEP + 2.6, 13.02, 3.4, 5.2, 0.04, C('#3a2a24'), { faces: '+z' });
+    L.geo('plain', new THREE.CylinderGeometry(1.7, 1.7, 0.04, 16, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2), ex, STEP + 5.2, 13.02, C('#3a2a24'));
+    L.box('plain', ex, STEP + 16.2, 0.5, 8.6, 0.5, 25.6, C('#dfbd75'), { faces: '+x-x+z-z+y' });
+  }
+  // the name along the roof, in letters with nothing behind them
+  const name = world.atlas.get('ndls_letters');
+  L.sign('signCut', name, 0, STEP + 14.6, FR + 1.2, Math.min(30, len * 0.3));
+  L.sign('signCut', name, 0, STEP + 14.6, FR + 1.18, Math.min(30, len * 0.3), Math.PI);
+  world.occ.markRect(spot[0], spot[1], len + 4, 29, ry, 3);
+  world.landmarks.push({ name: 'New Delhi station, Ajmeri Gate', x: spot[0], z: spot[1] });
+}
+
+/** New Delhi railway station: its two fronts (above), the platforms' sheds and a few trains. */
 function newDelhiStation(ctx, cfg) {
   const { world, track, cb, rnd } = ctx;
-  if (cfg.paharganj) {
-    const [x0, z0] = ctx.toGame(cfg.paharganj);
-    const ry = faceTrack(track, x0, z0);
-    const spot = fitRect(world, x0, z0, 84, 24, ry, 30, 1);
-    if (spot) {
-      const L = local(cb, spot[0], spot[1], ry);
-      const salmon = C('#ec8a6c');
-      const cream = C('#f3e3b0');
-      L.box('concrete', 0, 7, -1, 82, 14, 20, salmon, { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
-      L.box('plain', 0, 14.5, -1, 83, 1, 21, cream);
-      L.box('plain', 0, 7.2, 9.05, 82, 0.6, 0.2, cream);
-      // the colonnade and the painted panels between its columns
-      const panels = ['#f6c62a', '#7cc46a', '#5aa8e0', '#f6c62a', '#e86a9a', '#7cc46a', '#5aa8e0'].map(C);
-      for (let k = -7; k <= 7; k++) {
-        L.geo('plain', new THREE.CylinderGeometry(0.55, 0.6, 12, 10), k * 3.2, 7.2, 10.4, C('#f8f4ea'));
-        if (k < 7) L.box('plain', k * 3.2 + 1.6, 9.2, 9.2, 2.4, 5.6, 0.2, panels[(k + 7) % panels.length]);
-      }
-      L.box('plain', 0, 13.4, 10.6, 50, 1.4, 1.6, cream);
-      L.sign('signBoard', world.atlas.get('ndls_name'), 0, 16.2, 9.6, 26);
-      L.box('plain', 0, 16.2, 9.4, 27, 2.6, 0.3, cream);
-      // the green shelters on the forecourt
-      for (const sx of [-1, 1]) {
-        L.box('plain', sx * 30, 3.4, 14, 14, 0.25, 6, C('#2f7d4a'));
-        for (const px of [-6, 6]) L.box('plain', sx * 30 + px, 1.7, 16.5, 0.18, 3.4, 0.18, C('#9aa0aa'));
-      }
-      L.box('plain', 30, 20, -6, 0.3, 12, 0.3, C('#d8d8d8'));
-      L.flag(30, 25.85, -6, 3.6, 2.4);
-      world.occ.markRect(spot[0], spot[1], 86, 32, ry, 3);
-      world.clear.markRect(...L.W(0, 14), 86, 8, ry, 3.0, 3.8);
-      world.landmarks.push({ name: 'New Delhi station', x: spot[0], z: spot[1] });
-    }
-  }
-  if (cfg.ajmeri) {
-    const [x0, z0] = ctx.toGame(cfg.ajmeri);
-    const ry = faceTrack(track, x0, z0);
-    const spot = fitRect(world, x0, z0, 60, 20, ry, 30, 1);
-    if (spot) {
-      const L = local(cb, spot[0], spot[1], ry);
-      L.box('concrete', 0, 7, 0, 58, 14, 18, C('#b5523b'), { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
-      L.box('plain', 18, 10, 0, 18, 20, 16, C('#e98aa0'));
-      L.box('glass', -6, 3, 9.05, 20, 5, 0.2, C('#9ecfe8'), { tile: [4, 3.6] });
-      L.box('plain', 0, 14.4, 0, 59, 0.8, 19, C('#f0e6d8'));
-      L.sign('signBoard', world.atlas.get('ndls_name'), -6, 12, 9.2, 18);
-      world.occ.markRect(spot[0], spot[1], 62, 22, ry, 3);
-    }
-  }
+  if (cfg.paharganj) paharganjFront(ctx, cfg.paharganj);
+  if (cfg.ajmeri) ajmeriFront(ctx, cfg.ajmeri);
   // platform sheds over the tracks (clear of the flyover) and a few trains
   const geo = track.geo;
   if (!geo) return;
@@ -1333,7 +1543,7 @@ function newDelhiStation(ctx, cfg) {
         const ox = x + Math.cos(ry) * 4.6;
         const oz = z - Math.sin(ry) * 4.6;
         if (world.clear.blocked(ox, oz, 0, 7, 3)) continue;
-        cb.get(ox, oz, 'plain').box(ox, 6.1, oz, 7, 0.3, 12.2, ry, C('#6f8a78'));
+        cb.get(ox, oz, 'plain').box(ox, 6.1, oz, 7, 0.3, 12.2, ry, C('#2f6fc0')); // (blue sheeting, as the platforms' are)
         cb.get(ox, oz, 'plain').box(ox, 3, oz, 0.3, 6, 0.3, ry, C('#9aa0aa'));
         cb.get(ox, oz, 'plain').box(ox, 0.45, oz, 5, 0.9, 12.2, ry, C('#c9c2b4'));
         world.clear.markRect(ox, oz, 7, 12.2, ry, 5.8, 6.4);
@@ -1705,50 +1915,79 @@ export function buildCPStreet(world) {
 
 const RAIL_GREEN = C('#2f6b3a');
 const HEDGE = C('#4f8a3c');
-const HEDGE_DARK = C('#3f7531');
 
 /**
- * The park side of the road from..to ([cp, m]) on `side`: behind the
- * footpath a clipped hedge, and behind that the green iron railing (posts,
- * two rails, bars), with a gate in it every so often.
+ * The park side of the road from..to ([cp, m]) on `side`, as the drive
+ * shows CP's (9:00-15:20, 0:38-0:53): behind the footpath a red sandstone
+ * plinth 0.35 m high, and on it the railing, with an opening every so
+ * often. Round Central Park (the Inner Circle) the railing is bright green,
+ * 1.7 m, with a row of hoops along its top; along Palika's park before
+ * Sansad Marg it is a plain dark bar railing, 1.9 m, big trees behind it.
  */
 function parkEdge(ctx, { s0, len, side, gateEvery = 90 }) {
   const { world, track, cb, rnd } = ctx;
   const fr = {};
-  const hedgeD = CROSS.walkEnd + 0.9;
-  const railD = CROSS.walkEnd + 2.1;
+  const plinthD = CROSS.walkEnd + 0.35;
   let nextGate = gateEvery * 0.5;
+  let nextTree = 3 + rnd() * 5;
   for (let k = 0; k < len; k += 2) {
     const s = s0 + k;
     track.frameAt(s, fr);
     const i = track.indexAt(s);
     if (track.mouth?.[i] & (side < 0 ? 1 : 2)) continue; // (a street opening)
+    // (Palika's park is on the Outer Circle; every other park edge on the lap is Central Park's)
+    const inner = track.zones[track.zoneIndex[i]]?.kind !== 'cpcOuter';
     const ry = Math.atan2(fr.tx, fr.tz);
     const at = (d) => [fr.x + fr.rx * side * d, fr.z + fr.rz * side * d];
     const gate = k >= nextGate && k < nextGate + 4;
     if (k >= nextGate + 4) nextGate += gateEvery;
-    // the hedge: two boxes, a darker base, the clipped top a touch lighter
-    const [hx, hz] = at(hedgeD);
-    if (!gate && world.occ.get(hx, hz) < 3) {
-      const h = 0.95 + rnd() * 0.12;
-      cb.get(hx, hz, 'plain').box(hx, h / 2, hz, 2.08, h, 1.25, ry, rnd() < 0.5 ? HEDGE : HEDGE_DARK);
-      cb.get(hx, hz, 'plain').box(hx, h + 0.06, hz, 1.9, 0.12, 1.05, ry, C('#5f9a46'), { faces: '+y+x-x+z-z' });
+    const [px, pz] = at(plinthD);
+    if (world.occ.get(px, pz) >= 3) continue;
+    const B = cb.get(px, pz, 'plain');
+    // the plinth, red sandstone, its top a shade lighter
+    B.box(px, 0.17, pz, 0.7, 0.34, 2.04, ry, PLINTH_RED, { faces: '+x-x+y' });
+    B.box(px, 0.35, pz, 0.74, 0.03, 2.04, ry, PLINTH_TOP, { faces: '+x-x+y' });
+    // (Palika's park: a row of big peepal and neem just behind the railing;
+    // Central Park's trees are planted with the park, cpReal.js)
+    if (!inner && k >= nextTree) {
+      const [tx, tz] = at(CROSS.walkEnd + 4 + rnd() * 3);
+      // (clear of every stretch of the road, not just this one: a corner brings another close)
+      const n = world.trackGrid?.nearest(tx, tz, {});
+      if (world.occ.get(tx, tz) < 3 && (!n || n.dist > CROSS.walkEnd + 3)) world.treeRequests.push({ x: tx, z: tz, type: rnd() < 0.5 ? 'peepal' : 'round', lawn: true });
+      nextTree = k + 8 + rnd() * 5;
     }
-    // the railing: a post every 2 m, top and bottom rails, three bars between
-    const [rx, rz] = at(railD);
-    if (gate || world.occ.get(rx, rz) >= 3) continue;
-    const B = cb.get(rx, rz, 'plain');
-    B.box(rx, 0.75, rz, 0.09, 1.5, 0.09, ry, RAIL_GREEN);
-    B.box(rx, 0.75, rz, 0.13, 0.08, 0.13, ry, C('#c9a227'), { faces: '+x-x+z-z+y' }); // (a gilt knob halfway)
-    B.box(rx, 1.42, rz, 0.05, 0.05, 2.0, ry, RAIL_GREEN);
-    B.box(rx, 0.18, rz, 0.05, 0.05, 2.0, ry, RAIL_GREEN);
-    for (const b of [-0.5, 0, 0.5]) {
-      const [bx, bz] = [rx + fr.tx * b, rz + fr.tz * b];
-      B.box(bx, 0.8, bz, 0.03, 1.25, 0.03, ry, RAIL_GREEN);
+    if (gate) continue;
+    const y0 = 0.36;
+    const H = inner ? 1.7 : 1.9;
+    const col = inner ? RAIL_BRIGHT : IRON_DARK;
+    // a post, the top and bottom rails, the bars between
+    B.box(px, y0 + H / 2, pz, 0.08, H, 0.08, ry, col);
+    B.box(px, y0 + H - 0.06, pz, 0.05, 0.05, 2.0, ry, col, { faces: '+x-x+y-y' });
+    B.box(px, y0 + 0.12, pz, 0.05, 0.05, 2.0, ry, col, { faces: '+x-x+y' });
+    const nb = inner ? 7 : 12;
+    for (let b = 1; b < nb; b++) {
+      const o = -1 + (2 * b) / nb;
+      B.box(px + fr.tx * o, y0 + H / 2, pz + fr.tz * o, 0.025, H - 0.14, 0.025, ry, col, { faces: '+x-x+z-z' });
     }
-    world.solids?.pole(rx, rz, 1.5);
+    // Central Park's hoops along the top rail (not on a phone: hundreds of them)
+    if (inner && !world.lite) {
+      const q = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, ry + Math.PI / 2);
+      for (const o of [-0.67, 0, 0.67]) {
+        const m = new THREE.Matrix4().compose(new THREE.Vector3(px + fr.tx * o, y0 + H - 0.04, pz + fr.tz * o), q, UNIT);
+        B.addGeometry(HOOP, m, col);
+      }
+    }
+    world.solids?.pole(px, pz, 1.5);
   }
 }
+const RAIL_BRIGHT = C('#2e9a45');
+const IRON_DARK = C('#23282a');
+const PLINTH_RED = C('#9a5d4b');
+const PLINTH_TOP = C('#b07a66');
+// (a hoop: half a ring standing on the rail, in the railing's plane)
+const HOOP = new THREE.TorusGeometry(0.2, 0.014, 3, 8, Math.PI);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const UNIT = new THREE.Vector3(1, 1, 1);
 
 /**
  * Where a park on the map (geo.green) comes up to the race road: the hedge
@@ -1870,28 +2109,51 @@ function realBarriers(ctx) {
 
 /**
  * Palika Bazar's park along the road from..to, as the drive shows it
- * (0:58-1:20): the market is underground, and its park stands up behind the
- * footpath on a long white wall whose face slopes back, dark louvres in it,
- * a clipped hedge along its top and big trees behind; the raised lawn runs
- * back DEPTH metres, a plastered retaining wall with a railing where it ends.
- * Its trees stand on the lawn, not down on the ground under it.
+ * (0:57-1:29; only from Sansad Marg to Baba Kharak Singh Marg: before
+ * Sansad Marg the park meets the road with a railing): the market is
+ * underground and its park stands up behind the footpath. From the road: a
+ * platform 0.4 m up on a red sandstone riser, 2.7 m deep; then the white
+ * wall, its lower band upright (1.1 m) with a row of dark barred vents and
+ * plain panels set in it, its upper band leaning back to the lawn 2.8 m up;
+ * round clipped bushes and big trees on the lawn, which runs back DEPTH
+ * metres to a plastered retaining wall with a railing. Its trees stand on
+ * the lawn, not down on the ground under it.
  */
-function palikaPlinth(ctx, { from, to, side, h = 1.9, depth = 42 }) {
+function palikaPlinth(ctx, { from, to, side, depth = 42 }) {
   const { world, track, cb, rnd } = ctx;
   const { s0, len } = span(track, from, to);
   const fr = {};
   const fn = {};
-  const d0 = CROSS.walkEnd + 0.4;
-  const lean = 2.6;
-  const top = h + 0.24; // (the lawn)
-  const far = d0 + lean + depth;
-  const STONE = C('#efece4');
-  const SHADE = C('#d9d4c8');
+  const PH = 0.4; // the platform's height
+  const PD = 2.7; // its depth
+  const LOW = 1.1; // the wall's upright band
+  const UP = 1.3; // its leaning band (rise)
+  const RUN = 0.55; // (and how far back it leans: about 67 degrees)
+  const d0 = CROSS.walkEnd;
+  const dW = d0 + PD;
+  const top = PH + LOW + UP; // (the lawn)
+  const far = dW + RUN + depth;
+  const WHITE = C('#e6e4dc');
+  const WHITE_SHADE = C('#d9d6cc');
+  const RISER = C('#8c5446');
+  const PLATFORM = C('#b8917f');
+  const VENT = C('#2a2c2e');
+  const PANEL = C('#d2cfc6');
   const P = (f, d, y) => [f.x + f.rx * side * d, y, f.z + f.rz * side * d];
   const quad = (B, a, b, c, d, col, uv) => (side > 0 ? B.quad(b, a, d, c, uv, col) : B.quad(a, b, c, d, uv, col));
+  // (a face toward the road or the sky, from its near/low edge (dA, yA) to its far/high one (dB, yB))
+  const strip = (B, dA, yA, dB, yB, col, t0 = 0, t1 = 1) => {
+    const lerp = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+    const a0 = P(fr, dA, yA);
+    const a1 = P(fn, dA, yA);
+    const b0 = P(fr, dB, yB);
+    const b1 = P(fn, dB, yB);
+    quad(B, lerp(a0, a1, t0), lerp(a0, a1, t1), lerp(b0, b1, t1), lerp(b0, b1, t0), col);
+  };
   let first = null;
   let last = null;
   let nextTree = 4;
+  let nextBush = 6;
   for (let k = 0; k < len; k += 3) {
     const s = s0 + k;
     track.frameAt(s, fr);
@@ -1901,64 +2163,70 @@ function palikaPlinth(ctx, { from, to, side, h = 1.9, depth = 42 }) {
     first ??= s;
     last = s + 3;
     const B = cb.get(fr.x + fr.rx * side * d0, fr.z + fr.rz * side * d0, 'plain');
-    // the sloping face (from the footpath up and back), its coping
-    quad(B, P(fr, d0, 0.2), P(fn, d0, 0.2), P(fn, d0 + lean, h), P(fr, d0 + lean, h), k % 12 < 9 ? STONE : SHADE);
-    const b0 = P(fr, d0 + lean, h);
-    const b1 = P(fn, d0 + lean, h);
-    const [cx, cz] = [(b0[0] + b1[0]) / 2, (b0[2] + b1[2]) / 2];
     const ry = Math.atan2(fr.tx, fr.tz);
-    B.box(cx, h + 0.12, cz, 3.04, 0.24, 0.55, ry, STONE, { faces: '+y+x-x+z-z' });
-    // a louvred vent in every other panel
-    if (k % 6 === 0) {
-      const m0 = P(fr, d0 + lean * 0.35 - 0.02, 0.2 + (h - 0.2) * 0.35);
-      const m1 = P(fn, d0 + lean * 0.35 - 0.02, 0.2 + (h - 0.2) * 0.35);
-      const n0 = P(fr, d0 + lean * 0.7 - 0.02, 0.2 + (h - 0.2) * 0.7);
-      const n1 = P(fn, d0 + lean * 0.7 - 0.02, 0.2 + (h - 0.2) * 0.7);
-      const shrink = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
-      quad(B, shrink(m0, m1, 0.15), shrink(m0, m1, 0.85), shrink(n0, n1, 0.85), shrink(n0, n1, 0.15), C('#55585c'));
-    }
-    // the clipped hedge along the top, behind the coping
-    const [hx, , hz] = P(fr, d0 + lean + 0.9, 0);
-    const [hx1, , hz1] = P(fn, d0 + lean + 0.9, 0);
-    B.box((hx + hx1) / 2, top + 0.42, (hz + hz1) / 2, 1.1, 0.84, 3.05, ry, k % 9 < 6 ? HEDGE : HEDGE_DARK, { faces: '+x-x+y+z-z' });
+    // the platform: its red riser, its top
+    strip(B, d0, 0, d0, PH, RISER);
+    strip(B, d0, PH, dW, PH, PLATFORM);
+    // the wall: the upright band, the leaning band, the ledge between them, the coping
+    strip(B, dW, PH, dW, PH + LOW, WHITE);
+    strip(B, dW, PH + LOW, dW + RUN, top, k % 12 < 9 ? WHITE : WHITE_SHADE);
+    const [lx, , lz] = P(fr, dW - 0.05, 0);
+    const [lx1, , lz1] = P(fn, dW - 0.05, 0);
+    B.box((lx + lx1) / 2, PH + LOW, (lz + lz1) / 2, 0.14, 0.07, 3.02, ry, WHITE_SHADE, { faces: '+x-x+y' });
+    const [cx, , cz] = P(fr, dW + RUN + 0.15, 0);
+    const [cx1, , cz1] = P(fn, dW + RUN + 0.15, 0);
+    B.box((cx + cx1) / 2, top + 0.05, (cz + cz1) / 2, 0.4, 0.1, 3.02, ry, WHITE, { faces: '+y+x-x' });
+    // in the upright band: a run of dark barred vents, a plain panel set in, now and then a big grille
+    const m = k % 15;
+    if (k % 60 === 30) strip(B, dW - 0.02, PH + 0.2, dW - 0.02, PH + 1.0, VENT, 0.05, 0.95);
+    else if (m < 9) strip(B, dW - 0.02, PH + 0.42, dW - 0.02, PH + 0.92, VENT, 0.12, 0.62);
+    else if (m === 9) strip(B, dW - 0.02, PH + 0.25, dW - 0.02, PH + 0.95, PANEL, 0.08, 0.92);
     // the raised lawn, back to its retaining wall
     const G = cb.get(cx, cz, 'grass');
-    quad(G, P(fr, d0 + lean, top), P(fn, d0 + lean, top), P(fn, far, top), P(fr, far, top), C('#ffffff'), [0, 0, 1, 0, 1, depth / 3, 0, depth / 3]);
+    quad(G, P(fr, dW + RUN + 0.3, top), P(fn, dW + RUN + 0.3, top), P(fn, far, top), P(fr, far, top), C('#ffffff'), [0, 0, 1, 0, 1, depth / 3, 0, depth / 3]);
     // the retaining wall at the back (facing away from the road) and its railing
     const w0 = P(fr, far, 0);
     const w1 = P(fn, far, 0);
-    const W = cb.get(w0[0], w0[2], 'plain');
-    quad(W, P(fn, far + 0.02, -0.05), P(fr, far + 0.02, -0.05), P(fr, far + 0.02, top + 0.3), P(fn, far + 0.02, top + 0.3), STONE);
-    W.box((w0[0] + w1[0]) / 2, top + 0.3 + 0.55, (w0[2] + w1[2]) / 2, 0.05, 1.1, 3.02, ry, C('#23282a'), { faces: '+x-x+y' });
-    // its trees: a row along the top, more across the lawn
+    const Wb = cb.get(w0[0], w0[2], 'plain');
+    quad(Wb, P(fn, far + 0.02, -0.05), P(fr, far + 0.02, -0.05), P(fr, far + 0.02, top + 0.3), P(fn, far + 0.02, top + 0.3), WHITE);
+    Wb.box((w0[0] + w1[0]) / 2, top + 0.3 + 0.55, (w0[2] + w1[2]) / 2, 0.05, 1.1, 3.02, ry, C('#23282a'), { faces: '+x-x+y' });
+    // round clipped bushes near the edge; trees along the top, more across the lawn
+    if (k >= nextBush) {
+      const [bx, , bz] = P(fr, dW + RUN + 2.2, 0);
+      world.treeRequests.push({ x: bx, z: bz, y: top, type: 'bush', lawn: true });
+      nextBush = k + 12 + rnd() * 8;
+    }
     if (k >= nextTree) {
-      const [tx, , tz] = P(fr, d0 + lean + 4 + rnd() * 3, 0);
+      const [tx, , tz] = P(fr, dW + RUN + 5 + rnd() * 3, 0);
       world.treeRequests.push({ x: tx, z: tz, y: top, type: rnd() < 0.45 ? 'peepal' : 'round', lawn: true });
       nextTree = k + 8 + rnd() * 5;
     }
     if (rnd() < 0.3) {
-      const [tx, , tz] = P(fr, d0 + lean + 12 + rnd() * (depth - 16), 0);
+      const [tx, , tz] = P(fr, dW + RUN + 12 + rnd() * (depth - 16), 0);
       world.treeRequests.push({ x: tx, z: tz, y: top, type: rnd() < 0.5 ? 'peepal' : 'round', lawn: true });
     }
     // (taken: nothing else is built or planted on it, and nothing down on the ground under it)
     for (let d = d0; d <= far; d += 2) world.occ.markPoint(fr.x + fr.rx * side * d, fr.z + fr.rz * side * d, 3);
     world.solids?.pole(P(fr, d0, 0)[0], P(fr, d0, 0)[2], 0.6);
   }
-  // the ends: the raised lawn's side walls
+  // the ends: the raised lawn's side walls, the platform's and the wall's profile
   for (const [s, dirn] of [[first, -1], [last, 1]]) {
     if (s == null) continue;
     track.frameAt(s, fr);
-    const a0 = P(fr, d0, 0);
-    const a1 = P(fr, far, 0);
-    const B = cb.get(a0[0], a0[2], 'plain');
+    const B = cb.get(...[P(fr, d0, 0)[0], P(fr, d0, 0)[2]], 'plain');
     // (facing along the road, out of the plinth)
-    const pts = [P(fr, d0 + lean, -0.05), P(fr, far, -0.05), P(fr, far, top + 0.3), P(fr, d0 + lean, top + 0.3)];
-    if ((dirn > 0) === (side > 0)) B.quad(pts[0], pts[1], pts[2], pts[3], undefined, STONE);
-    else B.quad(pts[1], pts[0], pts[3], pts[2], undefined, STONE);
-    const tri = [P(fr, d0, 0.2), P(fr, d0 + lean, -0.05), P(fr, d0 + lean, h)];
-    if ((dirn > 0) === (side > 0)) B.quad(tri[0], tri[1], tri[2], tri[2], undefined, STONE);
-    else B.quad(tri[1], tri[0], tri[2], tri[2], undefined, STONE);
-    void a1;
+    const out = (dirn > 0) === (side > 0);
+    const rect = (dA, dB, y0, y1, col) => {
+      const q = [P(fr, dA, y0), P(fr, dB, y0), P(fr, dB, y1), P(fr, dA, y1)];
+      if (out) B.quad(q[0], q[1], q[2], q[3], undefined, col);
+      else B.quad(q[1], q[0], q[3], q[2], undefined, col);
+    };
+    rect(d0, dW, -0.05, PH, RISER);
+    rect(dW, far, -0.05, PH + LOW, WHITE);
+    rect(dW + RUN, far, PH + LOW, top + 0.3, WHITE);
+    const tri = [P(fr, dW, PH + LOW), P(fr, dW + RUN, PH + LOW), P(fr, dW + RUN, top)];
+    if (out) B.quad(tri[0], tri[1], tri[2], tri[2], undefined, WHITE);
+    else B.quad(tri[1], tri[0], tri[2], tri[2], undefined, WHITE);
   }
 }
 
@@ -2024,14 +2292,15 @@ function raised(b, dy) {
 }
 
 /**
- * A petrol pump on its forecourt (cpReal.pumpSites: the map's spot, cut out
- * of the block it stands in front of), laid out as CP's are (the drive,
- * 2:34 and 18:08): a canopy along the road, 22 m by 12 m with 5.5 m clear
- * under it and a deep fascia, over two islands that run along the road with
- * two 2.4 m dispensers each (a car pulls in beside them), the sales office
- * at the back with its glass front, an air post, a pollution-check booth,
- * and the price board up on a 7.5 m totem at the kerb. An invented
- * company's colours (no real brand). Local frame: +z toward the road.
+ * A petrol pump on its forecourt (cpReal.pumpSites: the map's spot, the
+ * block 2 m behind it), laid out as CP's are (the drive, 2:33-2:35, 17:51,
+ * 18:08): a flat canopy about 14 m along the road and 7 m deep, 5 m clear
+ * under it, a fascia about a metre deep; under it one island along the road
+ * with the canopy's columns and two dispensers (cars pull in either side);
+ * the pollution-check kiosk at the kerb and the price board on its 8 m
+ * totem at the far end. No sales office of its own: it is in the block
+ * behind. An invented company's colours (no real brand). Local frame: +z
+ * toward the road.
  */
 function petrolPump(ctx, site) {
   const { world, cb } = ctx;
@@ -2046,16 +2315,17 @@ function petrolPump(ctx, site) {
   // the forecourt's concrete, from the kerb back to the block, its drain grating along the front
   L.box('plain', 0, 0.07, 0, len, 0.14, dep, C('#c2bdb2'), { faces: '+y' });
   L.box('plain', 0, 0.075, site.halfDepth - 0.4, len, 0.15, 0.3, C('#5d5f63'), { faces: '+y' });
-  const W = 22;
-  const D = 12;
-  const H = 5.5; // clear under it
-  const F = 1.4; // the fascia
-  const cz = 1.5; // (the canopy sits toward the road)
-  // ---- two islands along the road, two dispensers on each, the canopy's columns at their ends
-  for (const iz of [cz + 2.6, cz - 2.6]) {
-    L.box('plain', 0, 0.26, iz, 11, 0.24, 1.5, AMBER);
-    L.box('plain', 0, 0.39, iz, 10.8, 0.04, 1.3, C('#3b4048'), { faces: '+y' });
-    for (const ix of [-2.6, 2.6]) {
+  const W = 14;
+  const D = 7;
+  const H = 4.6; // (+ the island's 0.4: 5 m clear over the forecourt)
+  const F = 1.0; // the fascia
+  const cz = -0.5; // (a lane for cars either side of the island)
+  // ---- the island along the road: two dispensers, the canopy's columns at its ends
+  {
+    const iz = cz;
+    L.box('plain', 0, 0.26, iz, 12, 0.24, 1.5, AMBER);
+    L.box('plain', 0, 0.39, iz, 11.8, 0.04, 1.3, C('#3b4048'), { faces: '+y' });
+    for (const ix of [-2.4, 2.4]) {
       // the dispenser: body, the green head with its lit display both sides, the nozzles' holsters
       L.box('plain', ix, 0.4 + 0.95, iz, 1.35, 1.9, 0.7, WHITE_PAINT);
       L.box('plain', ix, 0.4 + 2.15, iz, 1.4, 0.5, 0.74, FOREST, { faces: '+x-x+y+z-z' });
@@ -2065,38 +2335,36 @@ function petrolPump(ctx, site) {
         L.box('plain', ix + 0.68, 0.4 + 0.75, iz + sz * 0.3, 0.05, 1.1, 0.05, C('#202226')); // (a hose)
       }
     }
-    for (const ix of [-4.8, 4.8]) {
-      L.box('plain', ix, 0.4 + H / 2, iz, 0.5, H, 0.5, WHITE_PAINT);
-      L.box('plain', ix, 0.4 + 0.5, iz, 0.62, 1.0, 0.62, AMBER); // (a crash guard)
+    for (const ix of [-5.2, 5.2]) {
+      L.box('plain', ix, 0.4 + H / 2, iz, 0.6, H, 0.6, WHITE_PAINT);
+      L.box('plain', ix, 0.4 + 0.5, iz, 0.72, 1.0, 0.72, AMBER); // (a crash guard)
     }
   }
-  // ---- the canopy: a deep white box with the company's band round it, lights in its soffit
+  // ---- the canopy: a flat white box with the company's band round it, lights in its soffit
   L.box('plain', 0, 0.4 + H + F / 2, cz, W, F, D, WHITE_PAINT);
   for (const [x, z, sx, sz, faces] of [[0, cz + D / 2 + 0.02, W, 0.04, '+z'], [0, cz - D / 2 - 0.02, W, 0.04, '-z'], [W / 2 + 0.02, cz, 0.04, D, '+x'], [-W / 2 - 0.02, cz, 0.04, D, '-x']]) {
-    L.box('plain', x, 0.4 + H + 0.45, z, sx, 0.62, sz, FOREST, { faces });
-    L.box('plain', x, 0.4 + H + F - 0.15, z, sx, 0.24, sz, AMBER, { faces });
+    L.box('plain', x, 0.4 + H + 0.38, z, sx, 0.56, sz, FOREST, { faces });
+    L.box('plain', x, 0.4 + H + F - 0.11, z, sx, 0.2, sz, AMBER, { faces });
   }
-  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.95, cz + D / 2 + 0.05, W * 0.5);
-  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.95, cz - D / 2 - 0.05, W * 0.5, Math.PI);
-  for (const lx of [-7.5, -2.5, 2.5, 7.5]) for (const lz of [cz - 3, cz + 3]) L.box('emissive', lx, 0.4 + H - 0.01, lz, 2.4, 0.04, 1.2, C('#ffffff').multiplyScalar(0.92), { faces: '-y' });
-  // ---- the sales office at the back: glass front under a fascia; the air post; the PUC booth
-  const bz = -site.halfDepth + 3.2;
-  L.box('plain', 4, 1.9, bz, 11, 3.8, 5, WHITE_PAINT);
-  L.box('glass', 4, 1.6, bz + 2.53, 9, 2.6, 0.06, C('#bfe0ee'), { faces: '+z', tile: [3, 2] });
-  L.box('plain', 4, 3.55, bz + 2.56, 11.2, 0.55, 0.12, FOREST, { faces: '+z+y-y' });
-  L.box('plain', 4, 3.95, bz, 11.4, 0.3, 5.4, C('#e7e3d8'), { faces: '+y+z' });
+  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.42, cz + D / 2 + 0.05, 4.6);
+  L.sign('signBoard', atlas.get('fuel_fascia'), 0, 0.4 + H + 0.42, cz - D / 2 - 0.05, 4.6, Math.PI);
+  for (const lx of [-4.5, -1.5, 1.5, 4.5]) for (const lz of [cz - 1.9, cz + 1.9]) L.box('emissive', lx, 0.4 + H - 0.01, lz, 2.0, 0.04, 1.0, C('#ffffff').multiplyScalar(0.92), { faces: '-y' });
+  // ---- the air post; the pollution-check kiosk at the kerb (yellow, a blue roof)
   L.box('plain', W / 2 + 0.8, 1.2, cz + D / 2 - 0.6, 0.6, 2.4, 0.6, C('#d7262f'));
-  L.box('plain', -site.halfLen + 2.2, 1.3, -site.halfDepth + 2.4, 2.6, 2.6, 2.4, C('#2c6cb0'));
-  L.box('plain', -site.halfLen + 2.2, 2.7, -site.halfDepth + 2.4, 2.9, 0.22, 2.7, AMBER);
-  // ---- the price board on its 7.5 m totem at the kerb, read by traffic coming up
-  const pyl = local(cb, ...L.W(-site.halfLen + 1.6, site.halfDepth - 1.4), ry + 0.45);
-  pyl.box('plain', 0, 3.75, 0, 2.2, 7.5, 0.6, FOREST);
-  pyl.box('plain', 0, 7.6, 0, 2.4, 0.3, 0.7, AMBER);
-  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 4.6, 0.31, 1.95);
-  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 4.6, -0.31, 1.95, Math.PI);
+  const kx = -site.halfLen + 4.4;
+  const kz = site.halfDepth - 1.4;
+  L.box('plain', kx, 1.25, kz, 2.4, 2.5, 1.7, AMBER);
+  L.box('plain', kx, 2.62, kz, 2.8, 0.24, 2.1, C('#2c6cb0'));
+  // ---- the price board on its 8 m totem at the far end by the kerb, read by traffic coming up
+  const pyl = local(cb, ...L.W(-site.halfLen + 1.4, site.halfDepth - 1.0), ry + 0.45);
+  pyl.box('plain', 0, 4.0, 0, 2.2, 8.0, 0.6, FOREST);
+  pyl.box('plain', 0, 8.1, 0, 2.4, 0.3, 0.7, AMBER);
+  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 5.0, 0.31, 1.95);
+  pyl.sign('signBoard', atlas.get('fuel_price'), 0, 5.0, -0.31, 1.95, Math.PI);
   world.occ.markRect(site.x, site.z, len, dep, ry, 3);
   world.clear.markRect(site.x, site.z, len, dep, ry, 0, H + F + 3);
-  for (const iz of [cz + 2.6, cz - 2.6]) for (const ix of [-4.8, 4.8]) world.solids?.pole(...L.W(ix, iz), 0.4);
+  for (const ix of [-5.2, 5.2]) world.solids?.pole(...L.W(ix, cz), 0.45);
+  world.solids?.pole(...L.W(kx, kz), 1.0);
   world.landmarks.push({ name: 'petrol pump', x: site.x, z: site.z });
 }
 

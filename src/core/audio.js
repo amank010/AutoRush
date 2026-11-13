@@ -7,6 +7,7 @@ const MUSIC_MENU = 0.42;
 
 /** The settings' volume steps run 0..VOL_STEPS; VOL_DEFAULT is the mix as designed. */
 export const VOL_STEPS = 10;
+const TALK_DUCK = 0.55; // the world's level while a friend talks in voice chat
 export const VOL_DEFAULT = 8;
 /** Square law: each step sounds about as big as the last. 10 is ~+4 dB, 1 is -36 dB. */
 const volGain = (step) => (step / VOL_DEFAULT) ** 2;
@@ -166,7 +167,9 @@ export class AudioEngine {
     this.duck.type = 'lowpass';
     this.duck.frequency.value = ctx.sampleRate / 2;
     this.duck.Q.value = 0;
-    this.world.connect(this.duck).connect(this.master);
+    // friends talking in voice chat: the world dips under their voices (talkDuck)
+    this.talkGain = ctx.createGain();
+    this.world.connect(this.duck).connect(this.talkGain).connect(this.master);
     // the player's volume settings: music, and everything else
     this.musicVol = ctx.createGain();
     this.musicVol.connect(this.world);
@@ -1200,6 +1203,16 @@ export class AudioEngine {
     this.duck.frequency.setTargetAtTime(f, t, 0.05);
     this.world.gain.setTargetAtTime(1 - amount * 0.35, t, 0.05);
     this.warp = 1 - amount * 0.45;
+  }
+
+  /**
+   * Voice chat: while a friend talks, music, engines and the city dip so
+   * their voice is clear (quickly down, slowly back up between sentences).
+   */
+  talkDuck(on) {
+    if (!this.ready || on === !!this.talking) return;
+    this.talking = on;
+    this.talkGain.gain.setTargetAtTime(on ? TALK_DUCK : 1, this.now, on ? 0.06 : 0.35);
   }
 
   // ------------------------------------------------------------ weather

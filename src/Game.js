@@ -32,7 +32,7 @@ import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
 import { CG } from './core/crazygames.js';
-import { SLOTS, showAd, ownSite } from './core/ads.js';
+import { SLOTS, showAd, ownSite, localSite } from './core/ads.js';
 import { conversion, track } from './core/gtag.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
 import { PointsHUD, fmtPts } from './ui/points.js';
@@ -44,6 +44,11 @@ import { RaceSetupUI } from './ui/race-setup.js';
 import { CityUnlockUI } from './ui/cities.js';
 import { PadNav } from './ui/padnav.js';
 import { Multiplayer, serverUrl } from './net/Multiplayer.js';
+import { ChatLog } from './net/chatlog.js';
+import { VoiceChat } from './net/Voice.js';
+import { CommsUI } from './ui/comms.js';
+import { NewsCard } from './ui/news.js';
+import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
@@ -281,6 +286,7 @@ export class Game {
       time: saved.time,
       weather: this.startRain ? 'rain' : 'clear',
       musicVol: saved.musicVol ?? VOL_DEFAULT,
+      musicVolMp: saved.musicVolMp, // (in a multiplayer room: its own level, low to start with)
       sfxVol: saved.sfxVol ?? VOL_DEFAULT,
       rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
       camera: saved.camera, // the view behind the auto (CAMERA_MODES)
@@ -398,6 +404,7 @@ export class Game {
   }
 
   _bootNotes() {
+    this._maybeNews();
     // a greeting, once a visit (tests that ask for no pop-ups get none of it)
     if (this.festival === 'diwali' && !this.greeted && !this.params.get('nodaily')) {
       this.greeted = true;
@@ -473,7 +480,8 @@ export class Game {
       pads: this.input.pads,
       haptics: this.haptics,
       onVolume: (kind, step) => {
-        s[kind === 'music' ? 'musicVol' : 'sfxVol'] = step;
+        // (the music's level in a room is the multiplayer one: single-player keeps its own)
+        s[kind === 'music' ? (this.mp?.inRoom ? 'musicVolMp' : 'musicVol') : 'sfxVol'] = step;
         this._saveSettings();
       },
       onRumble: (scale) => {
@@ -915,6 +923,7 @@ export class Game {
     CG.gameplayStop();
     this._endNetRace();
     this.state = state;
+    this.comms?.setMode(state === 'lobby' ? 'lobby' : 'off');
     this.paused = false;
     this.netMenu = false;
     this.autopilot = null;
@@ -1070,6 +1079,7 @@ export class Game {
     this.laps = laps;
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
+    this.comms?.setMode(this.net ? 'race' : 'off');
     this.paused = false;
     this.netMenu = false;
     this.racesPlayed = (this.racesPlayed || 0) + 1;
@@ -1124,7 +1134,10 @@ export class Game {
       const open = force ?? !this.netMenu;
       if (open === this.netMenu) return;
       this.netMenu = open;
-      if (open) this.input.clear();
+      if (open) {
+        this.input.clear();
+        this.comms?.close();
+      }
       $('pause').classList.toggle('hidden', !open);
       $('pauseTitle').textContent = 'RACE MENU';
       $('pausePts').textContent = fmtPts(this.rewards?.total || 0);
@@ -1169,6 +1182,7 @@ export class Game {
       if (a === 'pause') this.settingsUI.close();
       return;
     }
+    if (this.comms && this.mp?.inRoom && this._commsKey(a)) return;
     if (this.state === 'menu') {
       if (!$('setup').classList.contains('hidden')) {
         if (a === 'pause' || a === 'enter') this._closeSetup();
@@ -1221,6 +1235,30 @@ export class Game {
     } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1))) {
       this._showResults();
     }
+  }
+
+  /** Chat and voice keys in a room (T / Enter: chat, V: mic, Esc: close the chat). True if used. */
+  _commsKey(a) {
+    const c = this.comms;
+    const racing = this.state === 'race' || this.state === 'countdown';
+    if (a === 'pause' && c.open) {
+      c.close();
+      return true;
+    }
+    if (a === 'chat' || (a === 'enter' && racing && this.net && !this.netMenu)) {
+      if (this.netMenu) return true;
+      c.openChat({ type: true });
+      return true;
+    }
+    if (a === 'mic') {
+      if (!c.voiceOn) return true;
+      const was = this.voice.on;
+      this.voice.toggleMic().then(() => {
+        if (racing && this.voice.on) this.hud.toast(!was ? (this.voice.micLive ? 'VOICE ON' : 'LISTENING') : this.voice.micLive ? 'MIC ON' : 'MIC OFF');
+      });
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -2095,6 +2133,7 @@ export class Game {
     if (this.state === 'results') return;
     CG.gameplayStop();
     this.state = 'results';
+    this.comms?.setMode(this.net ? 'results' : 'off');
     this.hud.show(false);
     const race = this.race;
     const L = this.track.length;
@@ -2282,6 +2321,24 @@ export class Game {
     }
     $('upPop').classList.remove('hidden');
     this.audio.popup();
+  }
+
+  /**
+   * The "new update" card, once the home screen is free (after the daily
+   * bonus, never on the way into a friend's room). Tests that ask for no
+   * pop-ups get none; ?news=1 shows it anyway.
+   */
+  _maybeNews(tries = 0) {
+    if (!this.news || this.pendingRoom || this.instantRoom) return;
+    const force = this.params.get('news') === '1';
+    if (!force && (this.params.get('view') || this.params.get('nodaily'))) return;
+    clearTimeout(this.newsTimer);
+    this.newsTimer = setTimeout(() => {
+      if (this.state !== 'menu' || this.settingsUI.isOpen || !$('daily').classList.contains('hidden')) return;
+      // (a banner, e.g. the rain's, has the top of the screen: after it)
+      if ($('notify').classList.contains('show') && tries < 8) return this._maybeNews(tries + 1);
+      this.news.maybeShow({ force });
+    }, tries ? 800 : 600);
   }
 
   /** The daily bonus pop-up, once per calendar day. */
@@ -2475,6 +2532,7 @@ export class Game {
     this.audio.init();
     this.audio.click();
     this.state = 'garage';
+    this.comms?.setMode('away');
     this.paused = false;
     this.autopilot = null;
     CG.gameplayStop();
@@ -2584,7 +2642,9 @@ export class Game {
     const panel = this._rect(document.querySelector('.lobby-panel'));
     // portrait: above the panel; landscape: to its right
     if (W / H <= 0.8) return { l: 0, r: W, t: 16, b: panel ? panel.top + 12 : H * 0.45 };
-    return { l: panel ? panel.right : W * 0.4, r: W, t: 20, b: H - 20 };
+    // (wide screens: the room chat is docked on the right)
+    const dock = document.body.classList.contains('chat-docked') ? this._rect('chat') : null;
+    return { l: panel ? panel.right : W * 0.4, r: dock ? Math.max(dock.left - 8, (panel?.right || 0) + 120) : W, t: 20, b: H - 20 };
   }
 
   /** Screen space the upgrade cards leave for the auto. */
@@ -2655,6 +2715,10 @@ export class Game {
   _initMultiplayer(url) {
     const mp = (this.mp = new Multiplayer(url));
     $('mpBtn').classList.remove('hidden');
+    // the "new update" card (chat and voice chat): only where there is multiplayer to try
+    this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname) });
+    this.chat = new ChatLog();
+    this.voice = new VoiceChat(mp, { onChange: (what) => this._onVoice(what), audioCtx: () => this.audio.ctx });
     this.lobby = new LobbyUI(mp, {
       store,
       audio: this.audio,
@@ -2665,6 +2729,18 @@ export class Game {
       onJoined: (resumed) => this._onJoined(resumed),
       ownsCity: (id) => this.profile.ownsCity(id),
       onLockedCity: (id) => this.cityUnlockUI.open(id),
+      voice: this.voice,
+      onMute: (pid) => this._muteFriend(pid),
+    });
+    this.comms = new CommsUI({
+      mp,
+      chat: this.chat,
+      voice: this.voice,
+      hud: this.hud,
+      audio: this.audio,
+      lobby: this.lobby,
+      autoOf: (pid) => this.net?.byPid.get(pid) || null,
+      flash: (text) => this.lobby.flash(text, 'warn'),
     });
     // on CrazyGames, rooms show the player's username (friends recognise it)
     this.accountReady = CG.username().then((name) => name && this.lobby.setAccountName(name));
@@ -2697,7 +2773,30 @@ export class Game {
       .on('left', (pid, reason) => this._onNetLeft(pid, reason))
       .on('kicked', () => this._netExit('The host removed you from the room', true))
       .on('lost', () => this._netExit('Lost the connection to the room — join again with the PIN'))
-      .on('error', (err) => this.lobby.flash(err.message));
+      .on('error', (err) => this.lobby.flash(err.message))
+      .on('welcome', (m) => this.comms.onWelcome(m))
+      .on('chat', (m) => this.comms.onChat(m))
+      .on('chatno', (c, why) => this.comms.onRefused(c, why))
+      .on('rtc', (pid, d) => this.voice.onRtc(pid, d))
+      .on('ice', (servers) => this.voice.onIce(servers));
+  }
+
+  /** Voice chat changed (joined, a friend connected, a mic muted, someone talking…). */
+  _onVoice(what) {
+    if (what === 'talk') return this.comms.talk();
+    this.comms.renderVoice();
+    if (what !== 'blocked' && this.lobby.visible) this.lobby.render();
+  }
+
+  /** Mute (or unmute) a friend, here only: their chat disappears and their voice goes quiet. */
+  _muteFriend(pid) {
+    const muted = !this.voice.mutedPids.has(pid);
+    this.voice.muteFriend(pid, muted);
+    this.audio.click();
+    this.lobby.render();
+    this.comms.renderLog();
+    const name = this.mp.player(pid)?.name || 'That racer';
+    this.lobby.flash(muted ? `${name} is muted: you won’t see their chat or hear them` : `${name} is unmuted`, 'warn');
   }
 
   /**
@@ -2774,6 +2873,19 @@ export class Game {
 
   _onRoom(room) {
     if (room) this.lastPin = room.pin; // to offer it again if the connection is lost
+    // into a room: the music goes to its multiplayer level (low, for voice chat); out of it, back
+    if (!!room !== !!this.musicInRoom) {
+      this.musicInRoom = !!room;
+      const s = this.settings;
+      this.audio.setVolume('music', room ? s.musicVolMp : s.musicVol, { unmute: false });
+      this.settingsUI?.refresh();
+    }
+    this.voice.reconcile(room); // (out of the room: out of voice)
+    if (!room) this.comms.reset();
+    else {
+      this.comms.layout();
+      this.comms.renderVoice();
+    }
     this._platformRoom(room);
     document.body.classList.toggle('mp', !!room);
     this._roomUrl(room?.pin);
@@ -2797,6 +2909,7 @@ export class Game {
 
   _onNetStatus(st) {
     if (this.lobby.visible) this.lobby.render();
+    this.voice.onStatus(st);
     if (!this.net) return;
     const racing = this.state === 'race' || this.state === 'countdown';
     if (st === 'reconnecting' && racing) this.hud.toast('RECONNECTING…');
@@ -2870,11 +2983,13 @@ export class Game {
     const p = (this.player = this.fleet[mine ? lvIdx(mine.livery) : this.settings.livery]);
     const taken = new Set([p]);
     net.byPid.set(me, p);
+    p.pid = me;
     for (const pl of m.players) {
       if (pl.pid === me) continue;
       const v = this._raceAuto(lvIdx(pl.livery), taken);
       taken.add(v);
       v.name = pl.name;
+      v.pid = pl.pid;
       v.remote = true;
       v.isPlayer = true; // a person: picks up every N2O canister it drives through
       v.stats = v.livery.stats; // (their upgrades live in their own browser)
@@ -3047,6 +3162,7 @@ export class Game {
     this.net = null;
     for (const v of this._allAutos()) {
       v.remote = false;
+      v.pid = null;
       v.gone = v.absent = v.dnf = false;
     }
   }

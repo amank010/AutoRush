@@ -92,3 +92,35 @@ test('call-outs that come together are shown one after another, quickly', async 
   expect(seq[2].at, 'all three within about two seconds').toBeLessThan(2300);
   expect(seq[1].at - seq[0].at, 'each gets its moment').toBeGreaterThan(700);
 });
+
+test('the "new update" card: a few seconds on the home screen, clear of its buttons; × keeps it away; none for tests', async ({ page }) => {
+  // tests that ask for no pop-ups get none
+  await boot(page, 'nodaily=1');
+  await page.waitForTimeout(1500);
+  await expect(page.locator('#news')).toBeHidden();
+  // ?news=1: shown anyway
+  await boot(page, 'nodaily=1&news=1');
+  const news = page.locator('#news');
+  await expect(news).toBeVisible();
+  await expect(page.locator('#newsTitle')).toHaveText('CHAT & VOICE CHAT');
+  await expect(page.locator('#newsSupport')).toHaveAttribute('href', 'support.html');
+  await expect(page.locator('#news .support-dot')).toBeVisible();
+  // it covers none of the home screen's buttons, chips or the sound hint
+  // (only pairs with the card: the gear sits inside the chips' bar by design)
+  expect((await clashes(page, ['#news', '#startBtn', '#mpBtn', '#setupBtn', '#settingsBtn', '.wallet-bar', '#soundHint', '#siteLinks', '#autoCard', '.home-city'])).filter((c) => c.includes('#news'))).toEqual([]);
+  // it goes by itself
+  await expect(news).toBeHidden({ timeout: 6000 });
+  // × closes it at once, and it stays closed on the next visit
+  await page.evaluate(() => localStorage.removeItem('autorush.news'));
+  await boot(page, 'news=1&nodaily=1');
+  await expect(news).toBeVisible();
+  await page.locator('#newsClose').click();
+  await expect(news).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news')).closed)).toBe(true);
+  // anything done elsewhere (a race started) takes it away too
+  await page.evaluate(() => localStorage.removeItem('autorush.news'));
+  await boot(page, 'news=1&nodaily=1');
+  await expect(news).toBeVisible();
+  await page.locator('#startBtn').click();
+  await expect(news).toBeHidden();
+});

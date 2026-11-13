@@ -288,3 +288,140 @@ test('a phone joins a desktop host: every online screen fits, look-back, both si
     await phoneContext.close();
   }
 });
+
+test('chat, quick chat with a thumb on the gas, the filter, and voice straight between the players', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'Chrome’s fake microphone drives the voice');
+  test.setTimeout(240_000);
+  // (a browser per player, each with a fake microphone playing a tone)
+  const opts = info.project.use.launchOptions || {};
+  const launch = () => browser.browserType().launch({ ...opts, args: [...(opts.args || []), '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  const [hb, pb] = await Promise.all([launch(), launch()]);
+  const errors = [];
+  try {
+    const host = await (await hb.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 720 }, permissions: ['microphone'] })).newPage();
+    const phone = await (await pb.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, permissions: ['microphone'] })).newPage();
+    for (const p of [host, phone]) {
+      p.on('pageerror', (e) => errors.push(e.message));
+      await p.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+      await boot(p);
+    }
+    await host.locator('#mpBtn').click();
+    await host.locator('#mpName').fill('Desk host');
+    await host.locator('#mpCreate').click();
+    await expect(host.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await phone.locator('#mpBtn').click();
+    await phone.locator('#mpName').fill('Phone racer');
+    await phone.locator('#mpPin').fill(await host.evaluate(() => window.__game.mp.room.pin));
+    await expect(phone.locator('#roomCount')).toHaveText('2/8');
+    // multiplayer music is quieter (2 bars), for voice chat; each racer has a colour of their own
+    expect(await host.evaluate(() => window.__game.audio.volume.music)).toBe(2);
+    const nameColors = await host.locator('#roomPlayers .pl-name').evaluateAll((els) => els.map((e) => e.style.color));
+    expect(new Set(nameColors).size).toBe(2);
+    // wide: docked beside the room; phone: a pill, and a bubble when a message comes
+    await expect(host.locator('#chat.as-dock')).toBeVisible();
+    await expect(phone.locator('#chat')).toBeHidden();
+    await host.locator('#chatInput').fill('you b3nch0d, wait 2 min');
+    await host.locator('#chatInput').press('Enter');
+    await expect(phone.locator('#chatPeek')).toContainText('you *******, wait 2 min');
+    // (on screen and on top: the room panel scrolls, and must not clip it)
+    expect(await phone.evaluate(() => { const el = document.querySelector('#chatPeek'); const r = el.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && el.contains(hit); })).toBe(true);
+    await expect(phone.locator('#chatPillBadge')).toHaveText('1');
+    await expect.poll(() => host.evaluate(() => window.__game.chat.items.at(-1))).toMatchObject({ state: 'sent', text: 'you *******, wait 2 min' });
+    await phone.locator('#chatPill').tap();
+    await expect(phone.locator('#chat.as-sheet')).toBeVisible();
+    await phone.locator('#chatInput').fill('चलो भाई!');
+    await phone.locator('#chatInput').press('Enter');
+    await expect(host.locator('#chatLog')).toContainText('चलो भाई!');
+    // over a dimmed screen; × closes it, and the tap doesn't fall through to the CHAT pill under it
+    await expect(phone.locator('#chatScrim')).toBeVisible();
+    await phone.locator('#chatClose').tap();
+    await phone.waitForTimeout(500);
+    await expect(phone.locator('#chat')).toBeHidden();
+    await expect(phone.locator('#chatScrim')).toBeHidden();
+    // a laptop window too small to dock the chat (or zoomed in): the top row stays on one line, with icons
+    await host.setViewportSize({ width: 870, height: 722 });
+    await expect.poll(() => host.evaluate(() => document.querySelector('.lobby-head').classList.contains('tight'))).toBe(true);
+    expect(await host.evaluate(() => document.querySelector('#lobbyBack').getBoundingClientRect().height)).toBeLessThan(60);
+    expect(await reachable(host, '#lobby')).toEqual([]);
+    // …and the chat opens beside the room panel, not over it; a click outside closes it
+    await host.locator('#chatPill').click();
+    expect(await host.evaluate(() => document.querySelector('#chat').getBoundingClientRect().left >= document.querySelector('.lobby-panel').getBoundingClientRect().right - 1)).toBe(true);
+    await host.mouse.click(200, 400);
+    await expect(host.locator('#chat')).toBeHidden();
+    await host.setViewportSize({ width: 1280, height: 720 });
+    // voice: straight between the browsers, nothing through the race server while talking
+    await host.locator('#voiceJoin').click();
+    await phone.locator('#voiceJoin').tap();
+    const connected = (p) => p.evaluate(() => { const v = window.__game.voice; return v.peers.size === 1 && [...v.peers.values()][0].state === 'connected'; });
+    await expect.poll(() => connected(host), { timeout: 20_000 }).toBe(true);
+    await expect.poll(() => connected(phone), { timeout: 20_000 }).toBe(true);
+    const received = (p) => p.evaluate(async () => {
+      const rep = await [...window.__game.voice.peers.values()][0].pc.getStats();
+      let n = 0;
+      rep.forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') n = s.packetsReceived; });
+      return n;
+    });
+    const before = [await received(host), await received(phone)];
+    await host.waitForTimeout(2000);
+    expect(await received(host)).toBeGreaterThan(before[0] + 50);
+    expect(await received(phone)).toBeGreaterThan(before[1] + 50);
+    // every room control, and the chat sheet, still fit the smallest phones with voice on
+    for (const [width, height] of [[320, 568], [360, 640], [568, 320], [640, 360]]) {
+      await phone.setViewportSize({ width, height });
+      await phone.evaluate(() => new Promise(requestAnimationFrame));
+      expect(await reachable(phone, '#lobby'), `the room at ${width}x${height}`).toEqual([]);
+      await phone.locator('#chatPill').tap();
+      expect(await reachable(phone, '#chat'), `the chat sheet at ${width}x${height}`).toEqual([]);
+      await phone.locator('#chatClose').tap();
+      await expect(phone.locator('#chat')).toBeHidden();
+    }
+    await phone.setViewportSize({ width: 390, height: 844 });
+    // mute shows on the other side
+    await phone.locator('#voiceMic').tap();
+    await expect(host.locator('#roomPlayers .pl-voice.off')).toHaveCount(1);
+    await phone.locator('#voiceMic').tap();
+    await expect(host.locator('#roomPlayers .pl-voice.off')).toHaveCount(0);
+    // the race: chat with the other thumb holding GAS (phones send no click for a second finger)
+    await host.locator('[data-mp="laps"] [data-v="1"]').click();
+    await host.locator('#mpStart').click();
+    await Promise.all([host, phone].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
+    expect(await hudClashes(phone)).toEqual([]);
+    const cdp = await phone.context().newCDPSession(phone);
+    const centre = (sel) => phone.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    const gas = await centre('#gasBtn');
+    const tapWithGas = async (sel, id) => {
+      const at = await centre(sel);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...gas, id: 1 }, { ...at, id }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [{ ...at, id }] });
+    };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...gas, id: 1 }] });
+    await tapWithGas('#hudChat', 2);
+    await expect(phone.locator('#chat.as-pop')).toBeVisible();
+    await tapWithGas('#chatQuick .chat-q:nth-child(2)', 3);
+    await expect(phone.locator('#chat')).toBeVisible(); // (open, to read the replies)
+    await expect(phone.locator('#chatLog')).toContainText('Nice drift!');
+    expect(await phone.evaluate(() => window.__game.input.throttle)).toBe(1);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await phone.locator('#chatClose').tap();
+    await expect(phone.locator('#chat')).toBeHidden();
+    await expect(host.locator('#chatFeed')).toContainText('Nice drift!');
+    await expect(host.locator('.name-tag .tag-say.show')).toHaveText('Nice drift!');
+    // a keyboard: T to type, Enter to send, and the auto drives again
+    await host.keyboard.press('t');
+    await host.keyboard.type('catch me');
+    expect(await host.evaluate(() => window.__game.input.throttle)).toBe(0);
+    await host.keyboard.press('Enter');
+    // sent: the box stays open with it in, and the keys drive the auto again
+    await expect(host.locator('#chat.as-pop')).toBeVisible();
+    await expect(host.locator('#chatLog')).toContainText('catch me');
+    await host.keyboard.down('ArrowUp');
+    await expect.poll(() => host.evaluate(() => window.__game.input.throttle)).toBe(1);
+    await host.keyboard.up('ArrowUp');
+    await expect(phone.locator('#chatFeed')).toContainText('catch me');
+    expect(await connected(host)).toBe(true); // (voice carries on into the race)
+    expect(errors).toEqual([]);
+  } finally {
+    await hb.close();
+    await pb.close();
+  }
+});

@@ -80,6 +80,8 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | P / Esc | Pause |
 | M | Mute |
 | R | Put the auto back on the road |
+| T (or Enter in a race) | Chat, in an online room |
+| V | Voice chat: mic on / off (joins voice if not in it) |
 
 **Controller** (Xbox / PlayStation names; anything in the browser's standard layout works):
 
@@ -378,6 +380,39 @@ server) opens the multiplayer screen:
 5. The leaderboard fills in as friends cross the line (the rest get a minute
    after the winner). **BACK TO ROOM** for a rematch.
 
+**Chat** (`src/ui/comms.js`, `src/net/chatlog.js`): docked beside the room on
+wide screens, a sheet from the CHAT pill on phones and after a race, a
+drop-down under the HUD's chat button in a race. Quick chat (8 phrases, 8
+emoji) is sent as a number, never as text; typed messages (120 characters) are
+cleaned and filtered on the server (`server/app/chatfilter.py`: English and
+Hindi, Latin and Devanagari, with the usual disguises). Each message comes back
+to its sender as its receipt; one sent while the connection was down is matched
+against the history the server sends on reconnecting and resent only if it
+never arrived. In a race, messages show in a feed under the race info and as a
+bubble over the sender's auto; the race's chat box shows the first four
+phrases and the emoji, and grows taller on big screens. Each player has a
+colour slot from the server (`color`, the lowest free of 8), used for names in
+the chat and the racers list. On screens too small to dock it the chat opens
+as a panel (right side when landscape, a bottom sheet when upright) over a
+dimmed, blurred screen. The room's top row turns CHAT, then Leave, into icons
+when it doesn't fit (`LobbyUI.fitHead`, measured, so zoom is covered). In a
+room the music uses its own level, `settings.musicVolMp` (2 to start). The mid-race buttons read taps from pointer
+events, so they work with the other thumb on GAS (phones send no click for a
+second finger).
+
+**Voice chat** (`src/net/Voice.js`): opt-in (JOIN VOICE asks for the mic), then
+a WebRTC mesh: each pair of players in voice has its own connection, so sound
+goes straight between browsers and never through the race server, which only
+passes the setup messages (`rtc`) and hands out STUN/TURN servers
+(`server/app/ice.py`). The lower player number makes the offer, so two browsers
+never call each other at once; a failed connection is rebuilt by that player
+with backoff. Opus mono at up to 32 kbit/s with DTX and in-band FEC, echo
+cancelling and noise suppression on, playback through plain `<audio>`
+elements. Who is talking comes from RTP audio levels; the game's world sound
+dips while a friend talks (`AudioEngine.talkDuck`). A player without a mic
+joins to listen. Anyone can mute a player for themselves (their chat and
+voice).
+
 Online races pay Rush points like any other race (difficulty ×1). Nobody can
 pause an online race: P / Esc opens a menu while your auto coasts. A dropped
 connection reconnects to the same seat, and reloading the page in a room
@@ -526,9 +561,12 @@ src/
   progress/          player profile (points, unlocks, upgrades, streaks), race rewards,
                      daily challenges
   net/               multiplayer: Multiplayer.js (connection, clock sync, room),
-                     RemoteDriver.js (friends' autos from their streamed poses)
+                     RemoteDriver.js (friends' autos from their streamed poses),
+                     chatlog.js (room chat, receipts, quick chat), Voice.js
+                     (voice chat: WebRTC between the players)
   ui/                hud.js (HUD, minimap, name tags), points.js (in-race points),
                      garage.js (upgrade garage), lobby.js (multiplayer screens),
+                     comms.js (chat panel, race chat feed, voice buttons),
                      challenges.js (challenge rows, next-goal bar)
 server/              the multiplayer server (FastAPI + WebSockets) — see server/README.md
 ```

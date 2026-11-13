@@ -85,7 +85,7 @@ export class SettingsUI {
   open(opener = document.activeElement) {
     if (this.isOpen) return;
     this.returnFocus = opener;
-    this.background = [...document.querySelectorAll('body > .screen, body > #hud')].filter(el => el !== this.root);
+    this.background = [...document.querySelectorAll('body > .screen, body > #hud, body > #chat, body > #chatScrim')].filter(el => el !== this.root);
     this.previousInert = this.background.map(el => el.inert);
     this.background.forEach(el => { el.inert = true; });
     this.root.classList.remove('hidden');

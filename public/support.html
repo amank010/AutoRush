@@ -65,21 +65,9 @@
         <div class="give-main">
           <h2 id="payTitle">Pay by UPI</h2>
 
-          <!-- Phones: pick an amount, then hand over to the UPI app. -->
+          <!-- Phones: straight to the player's UPI app, which asks for the amount. -->
           <div class="phone-only">
-            <div class="amounts" role="group" aria-label="Amount">
-              <button type="button" data-amt="11">₹11</button>
-              <button type="button" data-amt="21">₹21</button>
-              <button type="button" data-amt="51" aria-pressed="true">₹51</button>
-              <button type="button" data-amt="101">₹101</button>
-              <button type="button" data-amt="251">₹251</button>
-              <button type="button" data-amt="other">Other</button>
-            </div>
-            <label class="other-amt" id="otherWrap" hidden>
-              <span>₹</span>
-              <input id="otherAmt" type="number" inputmode="numeric" min="1" max="100000" step="1" placeholder="Any amount from 1" aria-label="Amount in rupees" />
-            </label>
-            <a class="pay-btn" id="payBtn" href="upi://pay?pa=amanksingh010@okaxis&amp;pn=Aman%20Singh&amp;am=51.00&amp;cu=INR&amp;tn=Auto%20Rush%20support">Pay <span id="payAmt">₹51</span> with a UPI app</a>
+            <a class="pay-btn" id="payBtn" href="upi://pay?pa=amanksingh010@okaxis&amp;pn=Aman%20Singh&amp;cu=INR&amp;tn=Auto%20Rush%20support">Pay with a UPI app</a>
             <p class="hint" id="payHint" hidden>No app opened? Copy the UPI ID below and pay it from any UPI app.</p>
           </div>
 

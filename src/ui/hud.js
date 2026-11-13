@@ -15,6 +15,7 @@ export const ordinal = (n) => {
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
+const SAY_TIME = 3200; // ms a chat bubble stays over a friend's auto
 const POP_TIME = 0.9; // s: a centre pop's animation (.countdown.pop)
 
 export function fmtTime(t) {
@@ -83,7 +84,7 @@ export class HUD {
     // drifts 24 px up as it fades, a points chip 10, the pill bumps 8% bigger)
     this.stackParts = [
       ['.race-info', true], ['#minimap', true], ['#ptsBox', true], ['#police', true, [4, 4]],
-      ['#notify', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 5]], ['#driftTag', false], ['#wrongWay', false],
+      ['#notify', false], ['#chatFeed', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 5]], ['#driftTag', false], ['#wrongWay', false],
     ].map(([sel, fixed, pad = [0, 0]]) => ({ el: document.querySelector(sel), fixed, pad, shift: 0 }));
   }
 
@@ -193,7 +194,8 @@ export class HUD {
     this._driftOn = false;
     this._driftEndAt = 0;
     this.last = {};
-    // online: a name tag over every friend's auto
+    // online: a name tag over every friend's auto (with their chat bubble, and a light while they talk)
+    for (const t of this.tagEls.values()) clearTimeout(t.sayTimer);
     this.el.tags.innerHTML = '';
     this.tagEls = new Map();
     for (const v of vehicles) {
@@ -204,10 +206,31 @@ export class HUD {
       const pos = document.createElement('b');
       const name = document.createElement('span');
       name.textContent = v.name;
-      tag.append(pos, name);
+      const talk = document.createElement('i');
+      talk.className = 'tag-talk';
+      const say = document.createElement('em');
+      say.className = 'tag-say';
+      tag.append(pos, name, talk, say);
       this.el.tags.appendChild(tag);
-      this.tagEls.set(v, { tag, pos, shown: false, x: '', pos0: '' });
+      this.tagEls.set(v, { tag, pos, say, sayTimer: 0, shown: false, x: '', pos0: '' });
     }
+  }
+
+  /** A chat bubble over a friend's auto (emoji: big, on its own). */
+  say(v, text, emoji = false) {
+    const t = this.tagEls.get(v);
+    if (!t || !text) return;
+    t.say.textContent = text.length > 34 ? text.slice(0, 32) + '…' : text;
+    t.say.className = 'tag-say' + (emoji ? ' emoji' : '');
+    void t.say.offsetWidth; // (restart the pop)
+    t.say.classList.add('show');
+    clearTimeout(t.sayTimer);
+    t.sayTimer = setTimeout(() => t.say.classList.remove('show'), SAY_TIME);
+  }
+
+  /** Voice chat: light up the name tags of the friends talking (isTalking(pid)). */
+  talking(isTalking) {
+    for (const [v, t] of this.tagEls) t.tag.classList.toggle('talk', !!v.pid && isTalking(v.pid));
   }
 
   countdown(text, go = false, cls = '') {

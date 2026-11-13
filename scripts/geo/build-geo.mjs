@@ -243,18 +243,25 @@ function buildDetail(els, f, nameIdx, parkRings = []) {
       if (line.some(near)) barriers.push([BARRIER_KINDS.indexOf(t.barrier), ...encode(rdp(line, 0.5))]);
       continue;
     }
-    if (t.building && e.type === 'way' && e.geometry?.length > 3) {
+    // a building mapped as one outline (a way), or as a multipolygon (a
+    // relation: its outer rings, from member ways joined end to end; a
+    // courtyard, an inner ring, can't be seen from the street)
+    const outlines = !t.building ? [] : e.type === 'way' ? (e.geometry?.length > 3 ? [e.geometry] : []) : e.type === 'relation' ? outerRings(e.members) : [];
+    if (outlines.length) {
       const levels = t['building:levels'] != null ? parseFloat(t['building:levels']) : -1;
-      const under = t.location === 'underground' || parseFloat(t.layer) < 0 || levels === 0 || t.building === 'train_station';
+      // (a stadium's outline is its stands round an open ground, not a block)
+      const under = t.location === 'underground' || parseFloat(t.layer) < 0 || levels === 0 || t.building === 'train_station' || t.building === 'stadium';
       if (under) continue;
-      const ring = e.geometry.map((p) => lonLatToReal(p.lon, p.lat));
-      if (!ring.some(near)) continue;
-      const P = simplifyRing(ring, 0.6);
-      if (P.length < 3) continue;
-      const h = t.height != null ? Math.round(parseFloat(t.height) * 10) : -1;
-      let kind = BUILDING_KINDS.indexOf(t.building);
-      if (kind < 0) kind = t.amenity === 'place_of_worship' ? BUILDING_KINDS.indexOf('religious') : BUILDING_KINDS.length - 1;
-      buildings.push([Number.isFinite(levels) ? levels : -1, Number.isFinite(h) ? h : -1, nameIdx(t.name || null), kind, ...encode(P)]);
+      for (const geom of outlines) {
+        const ring = geom.map((p) => lonLatToReal(p.lon, p.lat));
+        if (!ring.some(near)) continue;
+        const P = simplifyRing(ring, 0.6);
+        if (P.length < 3) continue;
+        const h = t.height != null ? Math.round(parseFloat(t.height) * 10) : -1;
+        let kind = BUILDING_KINDS.indexOf(t.building);
+        if (kind < 0) kind = t.amenity === 'place_of_worship' ? BUILDING_KINDS.indexOf('religious') : BUILDING_KINDS.length - 1;
+        buildings.push([Number.isFinite(levels) ? levels : -1, Number.isFinite(h) ? h : -1, nameIdx(t.name || null), kind, ...encode(P)]);
+      }
     } else if (t.amenity === 'fuel') {
       const p = at(e);
       if (p && near(p)) fuel.push([nameIdx(t.brand || t.name || null), Math.round(p[0]), Math.round(p[1])]);
@@ -268,6 +275,36 @@ function buildDetail(els, f, nameIdx, parkRings = []) {
     }
   }
   return { buildingKinds: BUILDING_KINDS, buildings, fuel, entrances, trees, barrierKinds: BARRIER_KINDS, barriers, flagpoles, seats, stages, paths };
+}
+
+/**
+ * A multipolygon's outer rings (lists of {lat, lon}, closed like a way's:
+ * the last point is the first again): its outer member ways, joined where one ends at
+ * another's end (a ring is often mapped in several pieces).
+ */
+function outerRings(members = []) {
+  const key = (p) => `${p.lat},${p.lon}`;
+  const parts = members.filter((m) => m.type === 'way' && m.role === 'outer' && m.geometry?.length > 1).map((m) => m.geometry.slice());
+  const rings = [];
+  while (parts.length) {
+    let run = parts.shift();
+    for (let joined = true; joined && key(run[0]) !== key(run[run.length - 1]); ) {
+      joined = false;
+      const end = key(run[run.length - 1]);
+      for (let k = 0; k < parts.length; k++) {
+        const q = parts[k];
+        if (key(q[0]) === end) run = run.concat(q.slice(1));
+        else if (key(q[q.length - 1]) === end) run = run.concat(q.slice(0, -1).reverse());
+        else continue;
+        parts.splice(k, 1);
+        joined = true;
+        break;
+      }
+    }
+    // (an unclosed piece the map left broken: no ring to build)
+    if (run.length > 3 && key(run[0]) === key(run[run.length - 1])) rings.push(run);
+  }
+  return rings;
 }
 
 function centroid(P) {

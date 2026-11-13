@@ -41,6 +41,9 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `s {d: [...]}` | a pose, relayed as is |
 | `horn`, `finish {race, time, best}`, `retire`, `leave` | race |
 | `crash {p, d}` | I flipped racer `p`'s auto: `d` = [server time, its starting state (13 numbers), closing speed]; one every 0.4 s at most |
+| `chat {k, x \| i, c}` | a message to the room: `k` `t` (typed text `x`, ≤ 120 characters, cleaned and filtered here), `q` (quick phrase number `i`) or `e` (emoji number `i`); `c` is the sender's own number for it (5 at once, then one every 1.2 s) |
+| `voice {on, mic, ice?}` | into / out of voice chat, mic on or muted; `ice: true` asks for the STUN/TURN servers |
+| `rtc {to, d}` | a voice setup message (offer / answer in parts, network candidates, `retry`) for player `to`; passed on only if both are in voice |
 
 | Server → client | |
 | --- | --- |
@@ -50,9 +53,57 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `go {race, at}` | green light at server time `at` |
 | `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip) |
 | `results {rows, final}`, `kicked` | after |
+| `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 |
+| `chatno {c, why}` | one of yours refused: `slow` (too many at once) or `empty` |
+| `ice {servers}` | STUN/TURN servers for voice (after `voice` with `ice: true`) |
+| `rtc {p, d}` | a voice setup message from player `p` |
 
 The rules and limits are in `app/rooms.py`; the socket handling (send
 queues, rate limit, idle timeout) in `app/main.py`.
+
+### Chat and voice chat
+
+**Chat** goes through this server: it is tiny next to the poses (a message is
+about 100 bytes to each player; a room racing sends tens of kilobytes a
+second of poses). Typed text is cleaned and filtered in `app/chatfilter.py`
+(English and Hindi abuse, in Latin letters and Devanagari, with the usual
+disguises; careful with innocent words like *class*, *Scunthorpe*, *Niger* or
+*chhod do*). Quick chat is a number, so it needs no filter. The last 30
+messages of a room are kept in memory for anyone joining or reconnecting.
+
+**Voice never passes through this server.** Every two players in voice talk
+over their own WebRTC connection; the server only passes their setup messages
+(`rtc`, a few kilobytes per pair, in parts under the 2 KB message limit) and
+only between two players who are both in voice. While people talk, the race
+server sees nothing but the usual pings.
+
+Browsers find a direct path with a STUN server (Cloudflare's, free and
+unlimited). Some networks allow no direct path; for those, set a **Cloudflare
+Realtime TURN key** and the server hands each room short-lived TURN
+credentials (24 h; see `app/ice.py`):
+
+1. Create a TURN key in the Cloudflare dashboard's Realtime (formerly Calls)
+   section, <https://dash.cloudflare.com/?to=/:account/calls>, and copy the
+   key's ID and its API token. The token is a secret: it goes only into the
+   server's environment, never into the game or the repo.
+2. On Render: the service → **Environment** → add `TURN_KEY_ID` and
+   `TURN_KEY_API_TOKEN`. Render ignores `sync: false` variables in
+   `render.yaml` for a service that already exists, so they have to be set
+   here. **Save only** before deploying new code (one restart instead of two),
+   or **Save and deploy**.
+3. `https://<service>/health` then shows `"turn": true`.
+
+Cost: Cloudflare's pricing page gives the first 1,000 GB a month free, shared
+between TURN and its SFU, then $0.05/GB; the TURN page itself only lists
+$0.05/GB for TURN used without the SFU, so check the account's billing page.
+Only pairs that can't connect directly use the relay; one relayed pair talking
+for an hour is roughly 30 MB (about $0.0015 at $0.05/GB). Without the key,
+voice works on every network that allows a direct path (most home Wi-Fi and
+mobile data).
+
+**Deploy this server before the game build that has chat:** the welcome lists
+`chat` and `voice` in `features`, and the game shows chat and voice only to a
+server that has them. Old game builds ignore the new messages.
 
 ## Run it locally
 

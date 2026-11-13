@@ -129,8 +129,11 @@ export const CPC = {
     cpReal: { centre: [14663, -17981] },
     cpStreet: {
       // (the parks' hedges and railings come from the map's parks: buildCPStreet)
-      // Palika Bazar's park along the Outer Circle, Radial Road 1 to Radial Road 2 (on the right)
-      plinths: [{ from: [m.janpath, 22], to: [m.bks, -26], side: 1 }],
+      // Palika Bazar's raised park along the Outer Circle (on the right): its
+      // white wall only from just past Sansad Marg to Baba Kharak Singh Marg
+      // (the drive, 0:57-1:29); from Janpath to Sansad Marg the park meets the
+      // road with a railing, under big trees
+      plinths: [{ from: [m.sansad, 26], to: [m.bks, -26], side: 1 }],
       charkha: { at: [14397, -17849], base: 2.14 }, // (on the park, up on the market's roof)
     },
     // the 207 ft flag where the map has its mast (south-west of the park's middle), a 90 x 60 ft flag

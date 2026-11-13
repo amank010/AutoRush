@@ -421,11 +421,41 @@ export function buildBuildings(world) {
     brandSign(m.key, sx, h - 1, sz, ry, w * 0.8, 0.1);
   }
 
-  /** Hotel: a glass tower with HOTEL lit along its crown. */
-  function hotel(x, z, ry, w, d, h) {
+  /** Hotel: a glass tower with HOTEL lit along its crown (a real one the map has: its own look, HOTEL_LOOKS). */
+  function hotel(x, z, ry, w, d, h, look = null) {
+    if (look === 'meridien') return leMeridien(x, z, ry, w, d);
+    if (look === 'eros') return erosHotel(x, z, ry, w, d);
     glassTower(x, z, ry, w, d, h, 1, false);
     const [fx, fz] = L2W(x, z, ry, 0, (d - 2) / 2);
     brandSign('place_hotel', fx, h - 1.2, fz, ry, (w - 2) * 0.8, 0.35);
+  }
+
+  /**
+   * Le Méridien, Windsor Place (photos; the 2026 drive, seen up Janpath over
+   * the trees): about 70 m of silver-blue reflective glass, maroon piers up
+   * its corners and a maroon band round its crown, on a cream podium. No
+   * name up top (it is on the podium).
+   */
+  function leMeridien(x, z, ry, w, d) {
+    const h = 70;
+    const POD = 9;
+    const MAROON = C('#7a3e44');
+    cb.get(x, z, 'plain').box(x, POD / 2, z, w + 10, POD, d + 10, ry, C('#fad9c5'), { faces: '+x-x+z-z+y' });
+    cb.get(x, z, 'heroGlass').box(x, POD + (h - POD) / 2, z, w - 2, h - POD, d - 2, ry, C('#bcc9d9'), { faces: '+x-x+z-z' });
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const [cx, cz] = L2W(x, z, ry, sx * (w / 2 - 1), sz * (d / 2 - 1));
+      cb.get(cx, cz, 'plain').box(cx, POD + (h - POD) / 2, cz, 2.6, h - POD, 2.6, ry, MAROON);
+    }
+    cb.get(x, z, 'plain').box(x, h - 2.2, z, w + 0.4, 4.4, d + 0.4, ry, MAROON, { faces: '+x-x+z-z+y' });
+    roofStuff(x, z, ry, w - 4, d - 4, h, C('#cfc9c2'));
+  }
+
+  /** Shangri-La's Eros: a white concrete tower of about 19 floors, its windows in long strips, a stepped top. */
+  function erosHotel(x, z, ry, w, d) {
+    const h = 64;
+    cb.get(x, z, 'plain').box(x, h / 2, z, w, h, d, ry, C('#eeece6'), { faces: '+x-x+z-z+y' });
+    for (let y = 5; y < h - 3; y += 3.3) cb.get(x, z, 'plain').box(x, y, z, w + 0.1, 1.5, d + 0.1, ry, C('#4a5560'), { faces: '+x-x+z-z' });
+    for (const k of [0, 1, 2]) cb.get(x, z, 'plain').box(x, h + 1.2 + k * 2.4, z, w - 6 - k * 5, 2.4, d - 6 - k * 4, ry, C('#e4e1da'), { faces: '+x-x+z-z+y' });
   }
 
   /** Hospital: a white block with a red-cross board over the entrance. */
@@ -549,7 +579,12 @@ export function buildBuildings(world) {
     }
   }
 
-  /** Government block in Dholpur sandstone: red plinth, cream above, chhatris on the roof. */
+  /**
+   * Government block in Dholpur sandstone: red plinth, cream above, a flat
+   * roof behind its cornice. (No chhatris: in New Delhi only North and South
+   * Block, Rashtrapati Bhavan, India Gate's canopy and Parliament's gates
+   * have them; the ministries along the avenues have none.)
+   */
   function govtBlock(x, z, ry, w, d, h) {
     const plinth = 4.2;
     cb.get(x, z, 'plain').box(x, plinth / 2, z, w, plinth, d, ry, RED_SANDSTONE, { faces: '+x-x+z-z' });
@@ -562,16 +597,6 @@ export function buildBuildings(world) {
       const pb = cb.get(x, z, 'plain');
       pb.box(x, 0.5, z, w + 0.34, 1.0, d + 0.34, ry, RED_SANDSTONE.clone().multiplyScalar(0.84), RING);
       pb.box(x, plinth, z, w + 0.26, 0.3, d + 0.26, ry, SANDSTONE, RING);
-    }
-    // chhatris at the corners: four posts and a little dome
-    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      const [cx, cz] = L2W(x, z, ry, sx * (w / 2 - 3), sz * (d / 2 - 3));
-      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        const [px, pz] = L2W(cx, cz, ry, ox * 1.1, oz * 1.1);
-        cb.get(px, pz, 'plain').box(px, h + 2.1, pz, 0.3, 2.2, 0.3, ry, SANDSTONE);
-      }
-      cb.get(cx, cz, 'plain').box(cx, h + 3.3, cz, 3, 0.3, 3, ry, C('#c9a878'));
-      cb.get(cx, cz, 'plain').addGeometry(new THREE.SphereGeometry(1.3, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.Matrix4().makeTranslation(cx, h + 3.4, cz), SANDSTONE);
     }
     // portico on the road side
     const [px, pz] = L2W(x, z, ry, 0, d / 2 + 2.5);
@@ -933,6 +958,10 @@ export function buildBuildings(world) {
   if (track.geo && world.trackGrid) {
     const bbx = track.layout.cityBounds;
     const SIZE = { mall: [64, 46], hotel: [28, 22], hospital: [44, 26] };
+    // the real hotels the map has, by where they stand (real metres): their own looks
+    const geoF = geoFrame(track.layout.geo);
+    const HOTEL_LOOKS = [[14454, -16454, 'meridien'], [14469, -16699, 'eros']].map(([rx, rz, look]) => [...geoF.toGame(rx, rz), look]);
+    const lookAt = (x, z) => HOTEL_LOOKS.find(([hx, hz]) => Math.hypot(hx - x, hz - z) < 12)?.[2] ?? null;
     const CAP = { mall: 4, hotel: 8, hospital: 3 };
     const count = {};
     const placed = [];
@@ -950,7 +979,7 @@ export function buildBuildings(world) {
         const ry = n && n.dist < 160 ? Math.atan2(track.x[n.i] - x, track.z[n.i] - z) : 0;
         if (!occ.rectFree(x, z, w, d, ry, 2)) continue;
         if (pl.kind === 'mall') mall(x, z, ry, w, d, range(18, 24));
-        else if (pl.kind === 'hotel') hotel(x, z, ry, w, d, range(34, 56));
+        else if (pl.kind === 'hotel') hotel(x, z, ry, w, d, range(34, 56), track.layout.city === 'delhi' ? lookAt(pl.x, pl.z) : null);
         else hospital(x, z, ry, w, d, range(18, 26));
         occ.markRect(x, z, w + 2, d + 2, ry, 3);
         placed.push({ x, z });

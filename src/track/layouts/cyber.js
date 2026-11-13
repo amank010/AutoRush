@@ -166,7 +166,9 @@ export const CYBER_CITY = {
   // The Sikanderpur Underpass (on the map, under the Rapid Metro and the
   // crossing at the top of Golf Course Road): down into a cutting, under the
   // junction, and up again before the turn onto MG Road.
-  underpasses: [{ from: [m.sikBend, 12], to: [m.sikanderpur, -8], depth: 4.8, roof: [[m.golf, -32], [m.golf, -6]], name: 'SIKANDERPUR UNDERPASS' }],
+  // (its wall tops and the board over the way in as the drive shows them:
+  // a pipe railing on the outer wall, a hedge on the median's; no trees)
+  underpasses: [{ from: [m.sikBend, 12], to: [m.sikanderpur, -8], depth: 4.8, roof: [[m.golf, -32], [m.golf, -6]], name: 'SIKANDERPUR UNDERPASS', tops: { left: 'railing', right: 'hedge' }, sign: 'rs_sikanderpur_up' }],
 
   // Yellow Line stations straddling MG Road (control point + metres).
   stations: [

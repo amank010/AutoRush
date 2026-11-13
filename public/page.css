@@ -407,67 +407,10 @@ nav.site a.support-link {
 .upi-phone .desk-only {
   display: none;
 }
-.amounts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)); /* six buttons: two even rows */
-  gap: 8px;
-}
-.amounts button {
-  min-height: 46px;
-  padding: 0 6px;
-  border: 1px solid rgba(255, 244, 232, 0.25);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ink);
-  font: inherit;
-  font-weight: 800;
-  font-size: 17px;
-  cursor: pointer;
-}
-.amounts button[aria-pressed='true'] {
-  border-color: var(--gold);
-  background: rgba(255, 210, 63, 0.16);
-  color: var(--gold);
-  box-shadow: inset 0 0 0 1px var(--gold);
-}
-.amounts button:focus-visible,
 .copy-btn:focus-visible,
 .pay-btn:focus-visible {
   outline: 2px solid var(--orange);
   outline-offset: 2px;
-}
-.other-amt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 0 14px;
-  border: 1px solid var(--gold);
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.25);
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--gold);
-}
-.other-amt[hidden] {
-  display: none;
-}
-.other-amt input {
-  flex: 1;
-  min-width: 0;
-  min-height: 48px;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  font-size: 19px;
-  outline: none;
-}
-.other-amt input::placeholder {
-  color: var(--ink);
-  opacity: 0.4;
-  font-weight: 600;
-  font-size: 16px;
 }
 .pay-btn {
   display: block;
@@ -485,10 +428,6 @@ nav.site a.support-link {
 .pay-btn:active {
   transform: translateY(2px);
   box-shadow: 0 3px 0 #9c4410;
-}
-.pay-btn.off {
-  opacity: 0.45;
-  pointer-events: none;
 }
 .hint {
   margin: 12px 0 0;
@@ -651,12 +590,4 @@ nav.site a.support-link {
     animation: none;
   }
 }
-.other-amt input::-webkit-inner-spin-button,
-.other-amt input::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.other-amt input {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
+

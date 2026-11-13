@@ -1,6 +1,7 @@
 import { LIVERIES } from '../vehicles/liveries.js';
 import { TRACKS, CITIES } from '../track/layouts/index.js';
 import { Multiplayer, MpError } from '../net/Multiplayer.js';
+import { colorFor } from '../net/chatlog.js';
 
 const $ = (id) => document.getElementById(id);
 const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
@@ -20,7 +21,8 @@ export const MAX_NAME = 20; // CrazyGames usernames are up to 20 characters
 export class LobbyUI {
   /**
    * opts: store (save function), audio, livery() -> current livery id,
-   * onCycleAuto(dir), onBack(), link(pin) -> share URL, onJoined(resumed).
+   * onCycleAuto(dir), onBack(), link(pin) -> share URL, onJoined(resumed);
+   * voice (VoiceChat: who is in voice, talking or muted here), onMute(pid).
    */
   constructor(mp, opts) {
     this.mp = mp;
@@ -36,6 +38,30 @@ export class LobbyUI {
     }));
     this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
     this._bind();
+    window.addEventListener('resize', () => this.fitHead());
+  }
+
+  /**
+   * The top row (Back / Leave, the title, CHAT) on one line: when it doesn't
+   * fit, CHAT becomes just its icon, then Leave too, then the small line
+   * over the title goes. Measured, not guessed from the screen size, so it
+   * holds at any zoom, font and language.
+   */
+  fitHead() {
+    const head = this.root.querySelector('.lobby-head');
+    if (!head || !this.visible) return;
+    const levels = ['tight', 'tighter', 'tightest'];
+    head.classList.remove(...levels);
+    const fits = () => {
+      const kids = [...head.children].filter((el) => el.offsetParent && !/absolute|fixed/.test(getComputedStyle(el).position));
+      const gap = parseFloat(getComputedStyle(head).columnGap) || 0;
+      const need = kids.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + gap * Math.max(0, kids.length - 1);
+      return need <= head.clientWidth + 0.5;
+    };
+    for (const level of levels) {
+      if (fits()) break;
+      head.classList.add(level);
+    }
   }
 
   get visible() {
@@ -126,6 +152,8 @@ export class LobbyUI {
     $('roomPlayers').addEventListener('click', (e) => {
       const b = e.target.closest('.kick');
       if (b) this.mp.kick(b.dataset.pid);
+      const m = e.target.closest('.pl-mute');
+      if (m) this.o.onMute?.(m.dataset.pid);
     });
     $('mpCopy').addEventListener('click', () => this._copy());
     const share = $('mpShare');
@@ -264,9 +292,10 @@ export class LobbyUI {
     this.root.classList.toggle('in-room', !!room);
     $('lobbyEntry').classList.toggle('hidden', !!room);
     $('lobbyRoom').classList.toggle('hidden', !room);
-    $('lobbyBack').textContent = room ? '‹ Leave' : '‹ Back';
+    $('lobbyBackWord').textContent = room ? ' Leave' : ' Back';
     $('lobbyBack').setAttribute('aria-label', room ? 'Leave the room' : 'Back to the menu');
     if (room) this._renderRoom(room);
+    this.fitHead();
   }
 
   _renderRoom(room) {
@@ -291,6 +320,8 @@ export class LobbyUI {
         const name = document.createElement('span');
         name.className = 'pl-name';
         name.textContent = p.name;
+        // (the same colour as their name in the chat)
+        if (mp.supports('chat')) name.style.color = colorFor(p.color, p.pid);
         li.append(sw, name);
         const tag = (text, cls = '') => {
           const t = document.createElement('em');
@@ -302,17 +333,44 @@ export class LobbyUI {
         if (p.pid === mp.me) tag('YOU', 'you');
         if (!p.online) tag('OFFLINE', 'off');
         else if (room.phase !== 'lobby' && p.inRace) tag('RACING', 'racing');
+        const voice = this.o.voice;
+        const muted = p.pid !== mp.me && !!voice?.mutedPids.has(p.pid);
+        // (everything after the name and its tags sits at the row's right end)
+        const right = document.createElement('span');
+        right.className = 'pl-right';
+        li.append(right);
+        // in voice: a mic (crossed out when they muted it), lit while they talk
+        if (p.voice && mp.supports('voice')) {
+          const v = document.createElement('i');
+          v.className = 'pl-voice' + (p.mic ? '' : ' off') + (muted ? ' hushed' : '') + (voice?.talking.has(p.pid) ? ' talk' : '');
+          v.dataset.talk = p.pid;
+          v.title = p.mic ? 'In voice chat' : 'In voice chat, mic muted';
+          v.innerHTML = `<svg><use href="#${p.mic ? 'i-mic' : 'i-mic-off'}" /></svg>`;
+          right.append(v);
+        }
         const auto = document.createElement('small');
         auto.className = 'pl-auto';
         auto.textContent = lv.name;
-        li.append(auto);
+        right.append(auto);
+        // anyone else: mute them here (their chat and their voice), just for this player
+        if (p.pid !== mp.me && mp.supports('chat')) {
+          const m = document.createElement('button');
+          m.className = 'pl-mute' + (muted ? ' on' : '');
+          m.dataset.pid = p.pid;
+          m.setAttribute('aria-pressed', String(muted));
+          m.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ${p.name}`);
+          m.title = muted ? `Unmute ${p.name}` : `Mute ${p.name} (chat and voice, only for you)`;
+          m.innerHTML = `<svg><use href="#${muted ? 'i-sound-off' : 'i-sound'}" /></svg>`;
+          right.append(m);
+          if (muted) li.classList.add('muted');
+        }
         if (host && p.pid !== mp.me) {
           const k = document.createElement('button');
           k.className = 'kick';
           k.dataset.pid = p.pid;
           k.textContent = '✕';
           k.setAttribute('aria-label', `Remove ${p.name}`);
-          li.append(k);
+          right.append(k);
         }
         return li;
       })

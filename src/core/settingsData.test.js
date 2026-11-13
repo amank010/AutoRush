@@ -24,6 +24,15 @@ test('valid settings and explicit time overrides are preserved', () => {
   assert.equal(normalizeSettings({}).camera, 1);
 });
 
+test('multiplayer has its own music level: low until the player picks one', () => {
+  assert.equal(normalizeSettings({}).musicVolMp, 2);
+  assert.equal(normalizeSettings({ musicVolMp: 'x' }).musicVolMp, 2);
+  assert.equal(normalizeSettings({ musicVolMp: 7 }).musicVolMp, 7);
+  assert.equal(normalizeSettings({ musicVolMp: 0 }).musicVolMp, 0);
+  assert.equal(normalizeSettings({ musicVolMp: 99 }).musicVolMp, 10);
+  assert.equal(normalizeSettings({ musicVol: 9 }).musicVol, 9); // (the single-player level is its own)
+});
+
 test('render scale is finite and bounded for malformed and extreme URLs', () => {
   for (const value of ['NaN', 'Infinity', '-1', '0', '1e999', null]) assert.equal(renderRatio(value, 2, 1.5), 1.5);
   assert.equal(renderRatio('100', 4, 1.5), 3);

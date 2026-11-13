@@ -31,7 +31,8 @@ export class Input {
       ShiftLeft: 'drift', ShiftRight: 'drift',
       KeyB: 'back',
     };
-    const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter' };
+    // (T and V only do something in an online room: chat, and the voice chat mic)
+    const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter', KeyT: 'chat', KeyV: 'mic' };
     // in a portal's iframe these would scroll the page around the game
     const scrollKeys = new Set(['PageUp', 'PageDown', 'Home', 'End']);
 

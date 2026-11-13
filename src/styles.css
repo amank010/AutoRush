@@ -7756,3 +7756,1166 @@ body.festive-diwali .logo-festive {
   body.festive-diwali .logo-festive { display: none; }
 }
 
+
+/* ====================================================== chat and voice
+   (ui/comms.js) The room chat: docked beside the room on wide screens, a
+   sheet from the bottom on phones and after a race, a drop-down under the
+   HUD's chat button in a race. Voice chat: JOIN VOICE / MIC / LEAVE over
+   the racers, a mic on each racer in voice (lit while they talk), and the
+   race's MIC button beside pause. */
+.badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 22px;
+  height: 22px;
+  padding: 3px 5px 0;
+  border-radius: 999px;
+  background: var(--green);
+  border: 2px solid var(--cream);
+  color: var(--ink);
+  font: 700 15px/1 var(--hud);
+  letter-spacing: 0;
+  text-align: center;
+  text-shadow: none;
+  box-shadow: 0 2px 0 var(--ink);
+  animation: dotPulse 1.1s ease-in-out infinite;
+}
+.voice-sinks {
+  display: none;
+}
+
+/* ---- the panel */
+.chat {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  background: rgba(26, 16, 48, 0.95);
+  border: 3px solid rgba(255, 244, 232, 0.9);
+  border-radius: 18px;
+  box-shadow: 6px 6px 0 rgba(255, 79, 139, 0.45);
+  color: var(--cream);
+  pointer-events: auto;
+  touch-action: pan-y;
+  container-type: inline-size; /* (the phrases' layout follows the panel's width) */
+}
+.chat.hidden {
+  display: none;
+}
+/* behind the chat when it opens over a screen: dimmed and softly blurred,
+   like the pause and results screens; a tap on it closes the chat */
+.chat-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgba(15, 8, 30, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: fadeIn 0.2s ease-out;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.chat-ico {
+  width: 22px;
+  height: 22px;
+  color: var(--yellow);
+  margin-top: -3px;
+}
+.chat-title {
+  font: 400 28px/1 var(--display);
+  letter-spacing: 0.06em;
+  color: var(--yellow);
+  -webkit-text-stroke: 1.5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 2px 2px 0 var(--pink);
+}
+.chat-sub {
+  flex: 1;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+.chat-x {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 244, 232, 0.6);
+  background: transparent;
+  color: var(--cream);
+  font: 600 24px/1 var(--hud);
+  padding: 3px 0 0;
+  cursor: pointer;
+}
+.chat-x:hover {
+  background: rgba(255, 79, 139, 0.45);
+}
+.chat-log {
+  list-style: none;
+  margin: 0;
+  padding: 2px 4px 2px 0;
+  flex: 1 1 auto;
+  min-height: 48px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 244, 232, 0.3) transparent;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chat-log > :first-child {
+  margin-top: auto;
+}
+.chat-line {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font: 700 16px/1.25 var(--hindi);
+  letter-spacing: 0.01em;
+  padding: 4px 10px 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  align-self: flex-start;
+}
+.chat-line.mine {
+  align-self: flex-end;
+  background: rgba(255, 79, 139, 0.28);
+}
+.chat-who {
+  font: 600 17px/1 var(--hud);
+  letter-spacing: 0.05em;
+  color: var(--c, var(--yellow)); /* (each player's own colour: NAME_COLORS in chatlog.js) */
+  text-shadow: 1px 1px 0 var(--ink);
+  margin-right: 6px;
+}
+.chat-line.mine .chat-who {
+  opacity: 0.85;
+}
+.chat-line.k-e .chat-text {
+  font-size: 24px;
+  line-height: 1;
+  vertical-align: -3px;
+}
+.chat-line.sending {
+  opacity: 0.6;
+}
+.chat-line.failed {
+  cursor: pointer;
+  outline: 2px dashed #ff9a9a;
+}
+.chat-state {
+  display: block;
+  font: 600 13px/1.2 var(--hud);
+  letter-spacing: 0.06em;
+  opacity: 0.85;
+}
+.chat-line.failed .chat-state {
+  color: #ff9a9a;
+}
+.chat-empty {
+  margin: auto 0;
+  text-align: center;
+  font-size: 17px;
+  letter-spacing: 0.03em;
+  opacity: 0.6;
+}
+/* (each phrase as wide as its words: two rows at phone width, never cut off) */
+.chat-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-q {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  border-radius: 10px;
+  border: 2px solid rgba(255, 244, 232, 0.55);
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--cream);
+  font: 600 16px/1 var(--hud);
+  letter-spacing: 0.02em;
+  padding: 3px 7px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.chat-emoji {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+}
+.chat-e {
+  min-width: 0;
+  height: 38px;
+  border-radius: 10px;
+  border: none;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 23px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+/* (a wide panel: two even rows of four, not seven and one) */
+@container (min-width: 460px) {
+  .chat-quick {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.chat-q:hover,
+.chat-e:hover {
+  background: rgba(255, 79, 139, 0.38);
+}
+.chat-q:active,
+.chat-e:active {
+  transform: scale(0.93);
+}
+.chat-form {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+.chat-in {
+  flex: 1;
+  min-width: 0;
+  font: 700 17px/1.2 var(--hindi);
+  color: var(--cream);
+  background: rgba(0, 0, 0, 0.4);
+  border: 2px solid rgba(255, 244, 232, 0.55);
+  border-radius: 12px;
+  padding: 8px 12px 6px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chat-in:focus {
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 3px rgba(255, 210, 63, 0.25);
+}
+.chat-in::placeholder {
+  color: rgba(255, 244, 232, 0.4);
+}
+.chat-send {
+  flex: none;
+  width: 44px;
+  border-radius: 12px;
+  border: 2px solid var(--cream);
+  background: var(--grad);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--ink);
+}
+.chat-send svg {
+  width: 22px;
+  height: 22px;
+}
+.chat-kbd {
+  display: none;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  border-radius: 12px;
+  border: 2px dashed rgba(255, 244, 232, 0.55);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--cream);
+  font: 600 16px/1 var(--hud);
+  letter-spacing: 0.1em;
+  padding-top: 3px;
+  cursor: pointer;
+}
+.chat-kbd svg {
+  width: 20px;
+  height: 20px;
+  margin-top: -3px;
+}
+/* a phone mid-race: taps first, the keyboard only when asked for */
+.chat.as-pop:not(.typing) .chat-kbd {
+  display: flex;
+}
+.chat.as-pop:not(.typing) .chat-in,
+.chat.as-pop:not(.typing) .chat-send {
+  display: none;
+}
+
+/* docked beside the room (wide screens) */
+.chat.as-dock {
+  top: 22px;
+  right: 24px;
+  bottom: 22px;
+  width: clamp(330px, 28vw, 400px);
+}
+body.chat-docked #lobby {
+  background: linear-gradient(90deg, rgba(18, 10, 36, 0.86) 0%, rgba(18, 10, 36, 0.4) 40%, rgba(18, 10, 36, 0) 55%, rgba(18, 10, 36, 0.35) 80%, rgba(18, 10, 36, 0.6) 100%);
+}
+/* over a screen (phones, the results, windows too small to dock it): a
+   panel on the right when the screen is wider than tall, where it clears
+   the room's panel if there is room… */
+.chat.as-sheet {
+  background: rgb(26, 16, 48); /* (solid: nothing of the screen behind shows through) */
+  top: 12px;
+  right: 12px;
+  bottom: max(12px, var(--kb, 0px));
+  width: clamp(300px, calc(100vw - 530px), 400px);
+  max-width: calc(100vw - 24px);
+  animation: chatIn 0.2s ease-out;
+}
+@keyframes chatIn {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+/* …and a sheet from the bottom when it is upright */
+@media (max-aspect-ratio: 4/5) {
+  .chat.as-sheet {
+    top: auto;
+    right: auto;
+    left: 50%;
+    bottom: var(--kb, 0px);
+    translate: -50% 0;
+    width: min(560px, 100vw);
+    max-width: none;
+    height: min(62vh, 520px);
+    max-height: calc(100% - var(--kb, 0px) - 12px);
+    border-radius: 20px 20px 0 0;
+    border-bottom-width: 0;
+    box-shadow: 0 -6px 0 rgba(255, 79, 139, 0.35);
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+    animation-name: chatUp;
+  }
+}
+@keyframes chatUp {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+/* a drop-down under the race HUD's chat button */
+.chat.as-pop {
+  top: 74px;
+  right: 22px;
+  width: min(400px, calc(100vw - 24px));
+  gap: 7px;
+  padding: 10px 12px 12px;
+  animation: chatDown 0.16s ease-out;
+}
+.chat.as-pop .chat-log {
+  flex: none;
+  min-height: min(30vh, 300px); /* (big screens: a proper window of the chat) */
+  max-height: min(48vh, 460px);
+}
+.chat.as-pop .chat-q:nth-child(n + 5) {
+  display: none; /* (mid-race: the first four only) */
+}
+.chat.as-pop .chat-quick {
+  gap: 5px;
+}
+.chat.as-pop .chat-q {
+  height: 30px;
+  font-size: 15px;
+  padding: 2px 6px 0;
+  border-radius: 9px;
+}
+.chat.as-pop .chat-e {
+  height: 32px;
+  font-size: 19px;
+}
+@keyframes chatDown {
+  from {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+}
+
+/* ---- the room: chat pill (phones), voice buttons, racers in voice */
+.lobby-head > * {
+  flex-shrink: 0;
+}
+.lobby-head #lobbyBack,
+.lobby-head .gar-kicker,
+.lobby-head .lobby-name {
+  white-space: nowrap;
+}
+.lobby-head .chat-pill {
+  margin-left: auto;
+  font-size: 17px;
+  padding: 7px 13px 4px;
+}
+/* (lobby.js fitHead: tight = CHAT shows just its icon, tighter = Leave too, tightest = no kicker) */
+.lobby-head.tight .chat-pill span {
+  display: none;
+}
+.lobby-head.tight .chat-pill {
+  padding: 8px 12px 7px;
+}
+.lobby-head.tight .chat-pill svg {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.lobby-head.tighter .bk-word {
+  display: none;
+}
+.lobby-head.tighter #lobbyBack {
+  padding-inline: 16px;
+}
+.lobby-head.tightest .gar-kicker {
+  display: none;
+}
+.chat-pill span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* a new message, for a moment: a bubble by the pill (over the auto when the
+   phone is upright). Fixed, placed from the pill (comms.js): the room panel
+   scrolls, and would clip it. */
+.chat-peek {
+  position: fixed;
+  z-index: 12;
+  max-width: min(330px, calc(100vw - 24px));
+  padding: 8px 12px 6px;
+  border-radius: 14px;
+  border: 2px solid var(--ink);
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  font: 700 16px/1.2 var(--hindi);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: peekIn 0.2s ease-out;
+}
+.chat-peek.hidden {
+  display: none;
+}
+.chat-peek b {
+  font: 600 17px/1 var(--hud);
+  letter-spacing: 0.04em;
+  color: var(--magenta);
+  margin-right: 6px;
+}
+@keyframes peekIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+}
+.players-head {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+}
+.voice-ctl {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  letter-spacing: 0;
+  opacity: 1;
+}
+.voice-ctl.hidden {
+  display: none;
+}
+.voice-btn {
+  font-size: 15px;
+  padding: 5px 11px 2px;
+  border-width: 2px;
+}
+.voice-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.voice-btn .vi-off,
+.voice-btn.muted .vi-on {
+  display: none;
+}
+.voice-btn.muted .vi-off {
+  display: block;
+}
+#voiceMic {
+  background: linear-gradient(90deg, #39e07c, #1fae8c);
+}
+#voiceMic.muted {
+  background: #5b5470;
+}
+.voice-leave {
+  background: rgba(0, 0, 0, 0.4);
+}
+.voice-btn:disabled {
+  filter: grayscale(0.6) brightness(0.85);
+}
+.voice-note {
+  margin-top: -6px;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  text-align: center;
+  opacity: 0.85;
+}
+.voice-note.warn {
+  color: var(--yellow);
+}
+.voice-note.tap {
+  cursor: pointer;
+  text-decoration: underline;
+}
+.voice-note.hidden {
+  display: none;
+}
+.pl-voice {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -3px;
+  border-radius: 50%;
+  color: var(--green);
+}
+.pl-voice svg {
+  width: 17px;
+  height: 17px;
+}
+.pl-voice.off,
+.pl-voice.hushed {
+  color: rgba(255, 244, 232, 0.45);
+}
+.pl-voice.talk {
+  background: var(--green);
+  color: var(--ink);
+  box-shadow: 0 0 0 3px rgba(57, 224, 124, 0.35);
+  animation: talkPulse 0.5s ease-in-out infinite alternate;
+}
+@keyframes talkPulse {
+  to {
+    box-shadow: 0 0 0 6px rgba(57, 224, 124, 0.12);
+  }
+}
+.pl-mute {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: -2px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 244, 232, 0.4);
+  background: transparent;
+  color: var(--cream);
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.pl-mute svg {
+  width: 16px;
+  height: 16px;
+}
+.pl-mute.on {
+  opacity: 1;
+  border-color: #ff9a9a;
+  color: #ff9a9a;
+}
+.players li.muted .pl-name {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  opacity: 0.7;
+}
+.pl-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.players li .pl-right > .pl-auto,
+.players.many li .pl-right > .kick {
+  margin-left: 0;
+}
+.pl-right > .pl-auto {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- the race: chat and mic beside pause, the feed under the race info */
+.hud-chip {
+  pointer-events: auto;
+  position: absolute;
+  top: 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 3px solid var(--cream);
+  background: rgba(28, 18, 52, 0.72);
+  color: var(--cream);
+  box-shadow: 0 3px 0 var(--ink);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hud-chip.hidden {
+  display: none;
+}
+.hud-chip svg {
+  grid-area: 1 / 1;
+  width: 24px;
+  height: 24px;
+}
+.hud-chip:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.hud-chip:focus:not(:focus-visible) {
+  outline: none;
+}
+.hud-chat {
+  right: 142px;
+}
+.hud-chat.on {
+  background: var(--grad);
+}
+.hud-mic {
+  right: 86px;
+}
+.hud-mic .vi-off,
+.hud-mic .vi-ear {
+  display: none;
+}
+.hud-mic.off svg {
+  opacity: 0.55;
+}
+.hud-mic.live {
+  border-color: var(--green);
+  color: var(--green);
+}
+.hud-mic.muted {
+  border-color: #ff7a7a;
+  color: #ff9a9a;
+}
+.hud-mic.muted .vi-on {
+  display: none;
+}
+.hud-mic.muted .vi-off {
+  display: block;
+}
+.hud-mic.ear {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+.hud-mic.ear .vi-on {
+  display: none;
+}
+.hud-mic.ear .vi-ear {
+  display: block;
+}
+.hud-mic.live.talk {
+  background: rgba(57, 224, 124, 0.35);
+  animation: talkPulse 0.5s ease-in-out infinite alternate;
+}
+.chat-feed {
+  position: absolute;
+  top: 120px;
+  left: 24px;
+  max-width: min(440px, 38vw);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+.chat-feed.hidden,
+.chat-feed:empty {
+  display: none;
+}
+.chat-feed .chat-line {
+  background: rgba(20, 12, 40, 0.72);
+  border: 2px solid rgba(255, 244, 232, 0.22);
+  font-size: 17px;
+  text-shadow: 1px 1px 0 var(--ink);
+  animation: feedIn 0.22s ease-out;
+  transition: opacity 0.4s, transform 0.4s;
+}
+.chat-feed .chat-line.mine {
+  align-self: flex-start;
+  background: rgba(70, 20, 60, 0.72);
+}
+.chat-feed .chat-line.out {
+  opacity: 0;
+  transform: translateX(-14px);
+}
+@keyframes feedIn {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+/* a friend's chat bubble over their name tag, and a light while they talk */
+.tag-talk {
+  display: none;
+  width: 10px;
+  height: 10px;
+  margin: -2px -4px 0 0;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(57, 224, 124, 0.35);
+}
+.name-tag.talk {
+  border-color: var(--green);
+}
+.name-tag.talk .tag-talk {
+  display: block;
+  animation: talkPulse 0.5s ease-in-out infinite alternate;
+}
+.tag-say {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  left: 50%;
+  translate: -50% 0;
+  scale: 0.5;
+  opacity: 0;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 11px 3px;
+  border-radius: 12px;
+  background: var(--cream);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+  font: 700 16px/1.2 var(--hindi);
+  font-style: normal;
+  letter-spacing: 0.01em;
+  transform-origin: 50% 100%;
+  transition: scale 0.16s ease-out, opacity 0.16s ease-out;
+  pointer-events: none;
+}
+.tag-say.show {
+  scale: 1;
+  opacity: 1;
+}
+.tag-say.emoji {
+  font-size: 32px;
+  line-height: 1;
+  padding: 4px 8px 2px;
+}
+
+/* ---- the results: CHAT beside BACK TO ROOM */
+.mp-chat-btn {
+  position: relative;
+}
+.mp-chat-btn svg {
+  color: var(--cream);
+}
+.mp-chat-btn.hidden {
+  display: none;
+}
+
+/* phones and short frames (the compact HUD) */
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .hud-chip {
+    top: 7px;
+    width: 40px;
+    height: 40px;
+    border-width: 2.5px;
+  }
+  .hud-chip svg {
+    width: 20px;
+    height: 20px;
+  }
+  .hud-chat {
+    right: 112px;
+  }
+  .hud-mic {
+    right: 62px;
+  }
+  .badge {
+    top: -7px;
+    right: -7px;
+    min-width: 19px;
+    height: 19px;
+    font-size: 13px;
+  }
+  .chat-feed {
+    top: 78px;
+    left: 14px;
+    max-width: min(360px, calc(100vw - 150px));
+  }
+  .chat-feed .chat-line {
+    font-size: 14px;
+    padding: 3px 8px 2px;
+  }
+  .chat-feed .chat-who {
+    font-size: 15px;
+  }
+  .chat.as-pop {
+    top: 54px;
+    right: 12px;
+    width: min(360px, calc(100vw - 24px));
+  }
+  .chat.as-pop .chat-log {
+    min-height: 0;
+    max-height: 96px;
+  }
+  .chat.as-pop .chat-log .chat-empty {
+    display: none;
+  }
+  .chat.as-pop .chat-q {
+    height: 28px;
+    font-size: 14px;
+  }
+  .chat-q {
+    height: 34px;
+    font-size: 16px;
+  }
+  .chat-e {
+    height: 36px;
+    font-size: 21px;
+  }
+  .tag-say {
+    font-size: 14px;
+    max-width: 180px;
+  }
+  .tag-say.emoji {
+    font-size: 26px;
+  }
+  .lobby-head .chat-pill {
+    font-size: 15px;
+    padding: 6px 10px 3px;
+  }
+  .lobby-head.tight .chat-pill {
+    padding: 7px 10px 6px;
+  }
+}
+/* phones held sideways */
+@media (max-height: 520px) {
+  .chat.as-sheet {
+    top: 8px;
+    right: 8px;
+    bottom: max(8px, var(--kb, 0px));
+    width: clamp(300px, 56vw, 400px);
+    padding-bottom: 12px;
+  }
+  .chat.as-pop .chat-log {
+    max-height: 50px;
+  }
+}
+@media (max-height: 380px) {
+  .chat {
+    gap: 5px;
+    padding: 8px 10px 10px;
+  }
+  .chat-head {
+    min-height: 24px;
+  }
+  .chat-title {
+    font-size: 22px;
+  }
+  .chat-q {
+    height: 30px;
+    font-size: 15px;
+  }
+  .chat-e {
+    height: 32px;
+    font-size: 19px;
+  }
+  .chat.as-pop .chat-log {
+    display: none;
+  }
+  .chat-in {
+    padding: 6px 10px 4px;
+  }
+}
+@media (max-width: 400px) {
+  .voice-btn {
+    font-size: 14px;
+    padding: 5px 9px 2px;
+  }
+}
+
+/* ====================================================== "New update"
+   (ui/news.js) A card on the home screen for a few seconds: what is new,
+   with a link to the Support page. Top right, under the wallet, on wide
+   screens; under the logo when the phone is upright. The bar along its
+   bottom drains as it runs out; hovering it holds the bar (and the card). */
+.news {
+  position: fixed;
+  z-index: 31; /* (over the "tap for sound" hint, 30, it may sit on; under the banners, 40) */
+  top: 84px;
+  right: 24px;
+  width: min(370px, calc(100vw - 32px));
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 14px;
+  padding: 14px 18px 16px 16px;
+  border: 3px solid var(--cream);
+  border-radius: 18px;
+  background: rgb(26, 16, 48); /* (solid: the logo or the sound hint it may cover don't show through) */
+  box-shadow: 6px 6px 0 rgba(255, 79, 139, 0.5);
+  color: var(--cream);
+  overflow: hidden;
+  animation: newsIn 0.34s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+.news.out {
+  animation: newsOut 0.2s ease-in forwards;
+  pointer-events: none;
+}
+@keyframes newsIn {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.95);
+  }
+}
+@keyframes newsOut {
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+}
+.news-icons {
+  display: flex;
+  align-items: flex-start;
+  padding-bottom: 14px;
+}
+.news-ico {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 3px solid var(--cream);
+  box-shadow: 0 3px 0 var(--ink);
+  background: var(--grad);
+}
+/* (ni-: not .chat, the chat panel's own class) */
+.news-ico.ni-mic {
+  margin: 16px 0 0 -14px;
+  background: linear-gradient(90deg, #39e07c, #1fae8c);
+}
+.news-ico svg {
+  width: 23px;
+  height: 23px;
+  color: #fff;
+}
+.news-head {
+  min-width: 0;
+  padding-right: 18px; /* (clear of the ×) */
+}
+.news-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 600 14px/1 var(--hud);
+  letter-spacing: 0.24em;
+  opacity: 0.9;
+}
+.news-new {
+  padding: 3px 6px 1px;
+  border-radius: 5px;
+  background: var(--yellow);
+  color: var(--ink);
+  font: 700 12px/1 var(--hud);
+  letter-spacing: 0.1em;
+  animation: newsNew 1.2s ease-in-out infinite;
+}
+@keyframes newsNew {
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 210, 63, 0.25);
+  }
+}
+.news-title {
+  margin-top: 4px;
+  font: 400 32px/1 var(--display);
+  letter-spacing: 0.04em;
+  color: var(--yellow);
+  -webkit-text-stroke: 1.5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--pink);
+}
+.news-text {
+  grid-column: 1 / -1;
+  margin: 2px 0 0;
+  font: 600 18px/1.18 var(--hud);
+  letter-spacing: 0.03em;
+  opacity: 0.92;
+}
+.news-foot {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(255, 244, 232, 0.16);
+  text-align: center;
+}
+/* (the Support link, with the menu's blinking dot: a quiet footnote, never the
+   point of the card) */
+.news-support {
+  position: relative;
+  margin-right: 7px;
+  color: var(--cream);
+  opacity: 0.6;
+  font: 600 14px/1 var(--hud);
+  letter-spacing: 0.08em;
+  text-decoration: none;
+}
+.news-support:hover,
+.news-support:focus-visible {
+  opacity: 1;
+  color: var(--yellow);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.news-x {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 244, 232, 0.6);
+  background: transparent;
+  color: var(--cream);
+  font: 600 22px/1 var(--hud);
+  padding: 3px 0 0;
+  cursor: pointer;
+}
+.news-x:hover {
+  background: rgba(255, 79, 139, 0.45);
+}
+.news-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  background: var(--grad);
+  transform-origin: left;
+  animation: newsTimer var(--news-ms, 3000ms) linear forwards;
+}
+.news:hover .news-timer,
+.news:focus-within .news-timer {
+  animation-play-state: paused;
+}
+@keyframes newsTimer {
+  to {
+    transform: scaleX(0);
+  }
+}
+body.touch .news-x::after {
+  content: '';
+  position: absolute;
+  inset: -8px; /* (a thumb-sized target) */
+}
+/* phones upright: under the logo and the sound hint, over the auto */
+@media (max-aspect-ratio: 4/5) {
+  .news {
+    top: 212px;
+    right: auto;
+    left: 50%;
+    translate: -50% 0;
+  }
+}
+/* short screens (phones held sideways): smaller, top right beside the menu */
+@media (max-height: 520px) {
+  .news {
+    top: 58px;
+    right: 12px;
+    width: min(340px, 46vw);
+    padding: 10px 14px 12px 12px;
+    column-gap: 10px;
+  }
+  .news-ico {
+    width: 38px;
+    height: 38px;
+  }
+  .news-ico svg {
+    width: 19px;
+    height: 19px;
+  }
+  .news-title {
+    font-size: 25px;
+  }
+  .news-text {
+    font-size: 15px;
+  }
+  .news-support {
+    font-size: 13px;
+  }
+  .news-foot {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+}
+/* narrow phones: a compact card, the title on one line, well clear of START */
+@media (max-width: 420px) {
+  .news {
+    padding: 11px 14px 13px 12px;
+    column-gap: 10px;
+  }
+  .news-ico {
+    width: 36px;
+    height: 36px;
+    border-width: 2.5px;
+  }
+  .news-ico.ni-mic {
+    margin: 13px 0 0 -11px;
+  }
+  .news-ico svg {
+    width: 18px;
+    height: 18px;
+  }
+  .news-icons {
+    padding-bottom: 10px;
+  }
+  .news-kicker {
+    font-size: 12px;
+  }
+  .news-title {
+    font-size: 24px;
+  }
+  .news-text {
+    font-size: 16px;
+  }
+  .news-foot {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+  .news-support {
+    font-size: 13px;
+  }
+}
+@media (max-width: 420px) and (max-height: 700px) {
+  .news {
+    top: 176px; /* (small phones: the logo and the sound hint sit higher) */
+  }
+}
+@media (max-height: 520px) and (max-width: 600px) {
+  .news-title {
+    font-size: 21px; /* (one line on the smallest phones held sideways) */
+  }
+}

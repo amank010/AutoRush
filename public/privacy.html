@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Privacy Policy — Auto Rush</title>
-    <meta name="description" content="What Auto Rush stores on your device, how Google AdSense advertising and cookies are used, and what the multiplayer server does with your name and IP address." />
+    <meta name="description" content="What Auto Rush stores on your device, how Google AdSense advertising and cookies are used, what the multiplayer server does with your name, chat and IP address, and how voice chat connects you to your friends." />
     <link rel="canonical" href="https://autorush.autos/privacy.html" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="page.css" />
@@ -65,7 +65,8 @@
         This policy covers the Auto Rush website at autorush.autos and the game on
         it. The short version: there are no accounts, nothing is sold, and the only
         parties that receive any data about you are Google — for advertising — and
-        our own race server when you choose to play with friends. If you choose to
+        our own race server when you choose to play with friends (and, if you
+        join voice chat, the friends you talk to). If you choose to
         support the game by UPI, the payment also shows the developer your name
         and UPI ID.
       </p>
@@ -131,7 +132,47 @@
           Rooms, race settings and results exist only in the server's memory while
           people are playing, and are discarded the moment a room is empty.
         </li>
+        <li>
+          <strong>Chat.</strong> Messages you send in a room (typed messages,
+          quick messages and emoji) go through the server to the other players in
+          that room. The server keeps a room's last 30 messages in memory, so a
+          friend who joins late or whose connection dropped can read what was
+          said, and forgets them when the room is empty. Messages are not logged
+          or stored anywhere else. Typed messages pass an automatic filter that
+          stars out common abusive words before anyone sees them.
+        </li>
       </ul>
+      <h3>Voice chat</h3>
+      <p>
+        Voice chat is off until you tap <strong>JOIN VOICE</strong> in a room;
+        only then does your browser ask to use your microphone, and you can
+        mute it or leave voice at any time. While you are in voice:
+      </p>
+      <ul>
+        <li>
+          Your voice goes <strong>directly from your device to the devices of the
+          other players in voice</strong>, encrypted (WebRTC). It does not pass
+          through our server and is never recorded by us.
+        </li>
+        <li>
+          To set up that direct connection, your browser and theirs exchange
+          network addresses, including your IP address. So, as with any call
+          app, the friends you voice-chat with could see your IP address. If you
+          don't want that, don't join voice: typed and quick chat go through our
+          server and never show your address to anyone.
+        </li>
+        <li>
+          To find a direct path through your router, your browser asks a public
+          STUN service (Cloudflare's or Google's) for its own public address. On
+          networks with no direct path (some offices, schools and mobile
+          networks), the encrypted sound may be passed through a relay run by
+          Cloudflare, which carries it without being able to listen to it.
+        </li>
+      </ul>
+      <p>
+        You can mute any player, which hides their chat and silences their voice
+        on your screen only, and the room's host can remove a player from the room.
+      </p>
       <p>There are no accounts and no passwords, and none of this is ever sold or shared.</p>
 
       <aside class="ad" data-slot="" data-name="privacy-mid">

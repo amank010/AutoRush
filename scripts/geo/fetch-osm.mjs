@@ -38,7 +38,10 @@ const LAYERS = {
   detail: '(way["building"];relation["building"];nwr["amenity"="fuel"];node["railway"="subway_entrance"];node["natural"="tree"];way["barrier"~"^(wall|fence|hedge|retaining_wall)$"];node["man_made"="flagpole"];way["leisure"="bleachers"];way["amenity"="stage"];way["highway"="footway"];);',
 };
 const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'] };
-const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;', detail: 'out geom tags;' };
+// (detail is `out geom;`, not `out geom tags;`: without the body a relation
+// comes with no members, and a building mapped as a multipolygon, such as
+// Statesman House, would have no outline)
+const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;', detail: 'out geom;' };
 
 async function fetchLayer(area, layer) {
   const bbox = AREAS[area].join(',');

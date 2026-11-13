@@ -192,6 +192,31 @@
         <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
         <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
       </symbol>
+      <symbol id="i-sound-off" viewBox="0 0 24 24">
+        <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
+        <path d="M16.2 9.2l5 5.6M21.2 9.2l-5 5.6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24">
+        <rect x="8.4" y="2.2" width="7.2" height="12.4" rx="3.6" fill="currentColor" />
+        <path d="M5.2 11.2a6.8 6.8 0 0 0 13.6 0M12 18.2v3.3M8.6 21.6h6.8" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24">
+        <rect x="8.4" y="2.2" width="7.2" height="12.4" rx="3.6" fill="currentColor" opacity="0.5" />
+        <path d="M5.2 11.2a6.8 6.8 0 0 0 13.6 0M12 18.2v3.3M8.6 21.6h6.8" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" opacity="0.5" />
+        <path d="M3.6 3.2 20.4 20.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-headset" viewBox="0 0 24 24">
+        <path d="M4.2 14.5V12a7.8 7.8 0 0 1 15.6 0v2.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+        <rect x="2.6" y="13" width="5.2" height="8.2" rx="2.2" fill="currentColor" />
+        <rect x="16.2" y="13" width="5.2" height="8.2" rx="2.2" fill="currentColor" />
+      </symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24">
+        <path d="M4.2 3.8h15.6a2.2 2.2 0 0 1 2.2 2.2v9.2a2.2 2.2 0 0 1-2.2 2.2h-9.1l-4.9 3.9v-3.9H4.2A2.2 2.2 0 0 1 2 15.2V6a2.2 2.2 0 0 1 2.2-2.2z" fill="currentColor" />
+        <circle cx="7.8" cy="10.6" r="1.45" fill="#1b1233" /><circle cx="12" cy="10.6" r="1.45" fill="#1b1233" /><circle cx="16.2" cy="10.6" r="1.45" fill="#1b1233" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24">
+        <path d="M2.8 11.1 20.5 3.3c.7-.3 1.4.4 1.1 1.1l-7.8 17.7c-.3.7-1.3.7-1.5-.1L10.4 15 3 13.1c-.8-.2-.9-1.3-.2-1.6z" fill="currentColor" />
+      </symbol>
       <symbol id="i-pad" viewBox="0 0 24 24">
         <path fill="currentColor" fill-rule="evenodd" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4zM7 9v1.5H5.5v1.6H7v1.5h1.6v-1.5h1.5v-1.6H8.6V9zm9.6.3a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm-2 2.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm4 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2z" />
       </symbol>
@@ -410,15 +435,31 @@
       </dialog>
 
 
+    <!-- "New update" on the home screen, for a few seconds (ui/news.js) -->
+    <aside id="news" class="news hidden" role="status" aria-live="polite" aria-labelledby="newsTitle">
+      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-chat"><svg><use href="#i-chat" /></svg></i><i class="news-ico ni-mic"><svg><use href="#i-mic" /></svg></i></span>
+      <div class="news-head">
+        <div class="news-kicker"><b class="news-new">NEW</b>UPDATE</div>
+        <div class="news-title" id="newsTitle">CHAT &amp; VOICE CHAT</div>
+      </div>
+      <p class="news-text">Now in multiplayer: quick chat, emoji, typed messages and voice with your friends.</p>
+      <div class="news-foot"><a class="news-support" id="newsSupport" href="support.html">Support Auto Rush<i class="support-dot" aria-hidden="true"></i></a></div>
+      <button class="news-x" id="newsClose" aria-label="Close">×</button>
+      <i class="news-timer" id="newsTimer" aria-hidden="true"></i>
+    </aside>
+
     <!-- Multiplayer: pick a name and create or join a room, then the room itself -->
     <div id="lobby" class="screen hidden">
       <div class="lobby-panel">
         <div class="lobby-head">
-          <button class="btn back" id="lobbyBack" data-pad-back>‹ Back</button>
+          <button class="btn back" id="lobbyBack" data-pad-back aria-label="Back to the menu"><span class="bk-arrow" aria-hidden="true">‹</span><span class="bk-word" id="lobbyBackWord"> Back</span></button>
           <div class="lobby-title">
             <div class="gar-kicker">PLAY WITH FRIENDS</div>
             <div class="lobby-name">MULTIPLAYER</div>
           </div>
+          <!-- phones: the room chat opens as a sheet (ui/comms.js); wide screens have it docked -->
+          <button class="pill-btn chat-pill hidden" id="chatPill" aria-label="Open the room chat"><svg><use href="#i-chat" /></svg><span>CHAT</span><b class="badge hidden" id="chatPillBadge"></b></button>
+          <div class="chat-peek hidden" id="chatPeek" role="status"></div>
         </div>
 
         <div class="lobby-view" id="lobbyEntry">
@@ -434,7 +475,7 @@
           </form>
           <div class="lobby-msg" id="mpMsg" role="status"></div>
           <div class="lobby-help">Create a room and share its 4-digit PIN. Friends type it here, on their own phone or computer — up to 8 racers, no sign-up.</div>
-          <a class="privacy-link" href="privacy.html" target="_blank" rel="noopener">How your name and IP are used online</a>
+          <a class="privacy-link" href="privacy.html" target="_blank" rel="noopener">How your name, chat and IP are used online</a>
         </div>
 
         <div class="lobby-view hidden" id="lobbyRoom">
@@ -449,8 +490,17 @@
               <button class="pill-btn hidden" id="mpShare">SHARE</button>
             </div>
           </div>
-          <div class="players-head"><span>RACERS</span><span id="roomCount">1/8</span></div>
+          <div class="players-head">
+            <span>RACERS</span><span id="roomCount">1/8</span>
+            <!-- voice chat: straight between the players' browsers (net/Voice.js) -->
+            <span class="voice-ctl hidden" id="voiceCtl">
+              <button class="pill-btn voice-btn" id="voiceJoin"><svg><use href="#i-headset" /></svg><span>JOIN VOICE</span></button>
+              <button class="pill-btn voice-btn hidden" id="voiceMic" aria-pressed="true"><svg class="vi-on"><use href="#i-mic" /></svg><svg class="vi-off"><use href="#i-mic-off" /></svg><span id="voiceMicText">MIC ON</span></button>
+              <button class="pill-btn voice-btn voice-leave hidden" id="voiceLeave" aria-label="Leave voice chat"><span>LEAVE</span></button>
+            </span>
+          </div>
           <ul class="players" id="roomPlayers"></ul>
+          <div class="voice-note hidden" id="voiceNote" role="status"></div>
           </div>
           <div class="room-col">
           <div class="my-auto">
@@ -494,6 +544,10 @@
       <!-- a police chase: the screen's edges pulse red and blue -->
       <div id="polEdge" class="pol-edge" aria-hidden="true"></div>
       <button class="pause-btn" id="pauseBtn" aria-label="Pause"><i></i><i></i></button>
+      <!-- online: chat and the mic, left of pause (ui/comms.js) -->
+      <button class="hud-chip hud-chat hidden" id="hudChat" aria-label="Chat"><svg><use href="#i-chat" /></svg><b class="badge hidden" id="hudChatBadge"></b></button>
+      <button class="hud-chip hud-mic hidden" id="hudMic" aria-label="Join voice chat"><svg class="vi-on"><use href="#i-mic" /></svg><svg class="vi-off"><use href="#i-mic-off" /></svg><svg class="vi-ear"><use href="#i-headset" /></svg></button>
+      <ol class="chat-feed" id="chatFeed" aria-live="polite"></ol>
 
       <div class="race-info">
         <div class="ri-top">
@@ -604,6 +658,7 @@
         </div>
         <div class="row mp-only">
           <button class="big-btn" id="mpRoomBtn">BACK TO ROOM</button>
+          <button class="btn sec-btn mp-chat-btn" id="mpChatBtn"><svg><use href="#i-chat" /></svg><span>Chat</span><b class="badge hidden" id="mpChatBadge"></b></button>
           <button class="btn sec-btn" id="mpQuitBtn"><span>Leave room</span></button>
         </div>
       </div>
@@ -630,6 +685,27 @@
         </div>
       </div>
     </div>
+
+    <!-- Room chat (ui/comms.js): typed messages, quick phrases and emoji.
+         Docked beside the room on wide screens, a sheet on phones and after
+         a race, a drop-down under the HUD's chat button in a race. -->
+    <div id="chatScrim" class="chat-scrim hidden" aria-hidden="true"></div>
+    <section id="chat" class="chat hidden" aria-label="Room chat">
+      <div class="chat-head">
+        <svg class="chat-ico" aria-hidden="true"><use href="#i-chat" /></svg>
+        <span class="chat-title">CHAT</span>
+        <span class="chat-sub" id="chatSub"></span>
+        <button class="chat-x" id="chatClose" aria-label="Close the chat" data-pad-back>×</button>
+      </div>
+      <ol class="chat-log" id="chatLog" aria-live="polite"></ol>
+      <div class="chat-quick" id="chatQuick" role="group" aria-label="Quick chat"></div>
+      <div class="chat-emoji" id="chatEmoji" role="group" aria-label="Emoji"></div>
+      <form class="chat-form" id="chatForm" autocomplete="off">
+        <button type="button" class="chat-kbd" id="chatKbd"><svg aria-hidden="true"><use href="#i-keys" /></svg><span>TYPE A MESSAGE</span></button>
+        <input class="chat-in" id="chatInput" maxlength="120" placeholder="Type a message…" enterkeyhint="send" autocomplete="off" autocapitalize="sentences" spellcheck="false" aria-label="Message" />
+        <button class="chat-send" id="chatSend" type="submit" aria-label="Send"><svg aria-hidden="true"><use href="#i-send" /></svg></button>
+      </form>
+    </section>
 
     <!-- Upgrade garage: the auto in the showroom with a card on each part -->
     <div id="garage" class="screen hidden">
@@ -697,6 +773,7 @@
             <output class="vol-num" aria-live="polite">80%</output>
           </div>
           <p class="set-note">Effects: engines, horns, crashes and the city.</p>
+          <p class="set-note mp-only">In multiplayer the music has a level of its own, lower to start with, so friends in voice chat are easy to hear.</p>
           <p class="set-note set-credit">Tyre squeal: “car tire squeal skid loop” by audible-edge (CC BY 3.0). Nitro, coins and impacts: Kenney, rubberduck (CC0). 3D models, adapted: alnmathew, Bongblender, 99.Miles, Nikitos &amp; 3130, Nodeaxis Interactive (see model-credits.txt).</p>
         </section>
 
@@ -727,6 +804,8 @@
               <dt>Pause</dt><dd><kbd>P</kbd> or <kbd>Esc</kbd></dd>
               <dt>Mute</dt><dd><kbd>M</kbd></dd>
               <dt>Start / next race</dt><dd><kbd>Enter</kbd></dd>
+              <dt>Chat (online)</dt><dd><kbd>T</kbd> or <kbd>Enter</kbd> in a race</dd>
+              <dt>Mic on / off (online)</dt><dd><kbd>V</kbd></dd>
             </dl>
           </div>
 
@@ -771,6 +850,7 @@
               <dt>Nitro</dt><dd><b class="pb sh">N₂O</b> above GAS, once it glows</dd>
               <dt>Drift</dt><dd><b class="pb sh">DRIFT</b> above BRAKE: hold it and steer</dd>
               <dt>Pause</dt><dd><b class="pb sh">❚❚</b> top right</dd>
+              <dt>Chat, mic (online)</dt><dd>left of <b class="pb sh">❚❚</b></dd>
             </dl>
             <p class="set-note">Hold your phone sideways to see more of the road.</p>
           </div>

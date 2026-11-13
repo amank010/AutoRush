@@ -15,3 +15,9 @@ services:
         value: 3.13.0
       - key: ALLOWED_ORIGINS # optional, e.g. https://autorush.autos
         sync: false
+      # optional: a Cloudflare Realtime TURN key, so voice chat also works on
+      # networks with no direct path between players (server/README.md)
+      - key: TURN_KEY_ID
+        sync: false
+      - key: TURN_KEY_API_TOKEN
+        sync: false
