@@ -185,6 +185,7 @@ long request timeout (WebSockets count as requests).
 | `ALLOWED_ORIGINS` | any | Comma-separated page origins allowed to connect; `*` wildcards work. With the game on CrazyGames too: `https://autorush.autos,https://www.autorush.autos,https://*.crazygames.com` (add `https://*.itch.zone` for itch). A game page whose origin isn't listed gets HTTP 403 and no multiplayer. Empty permits any origin; room PINs and per-seat resume tokens remain the access controls. |
 | `PROXY_HOPS` | `1` | Number of trusted reverse proxies in front of the server, used to find each player's address for rate limiting. Match the actual deployment chain; use `0` if clients connect directly. |
 | `STATIC_DIR` | — | Also serve a built game from `/` (single-service deployment: build with `VITE_MP_URL=/ws`). |
+| `ADMIN_TOKEN` | — | A password (16+ characters) that turns on `/admin`: a live view of the chat messages the open rooms hold in memory (their last 30 each), refreshed every 4 s. Rooms are shown by number, never PIN, and no addresses; nothing is written anywhere. Unset, `/admin` is a 404. The privacy page says the operator can see this. |
 
 ### One service for everything (optional)
 

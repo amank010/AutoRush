@@ -204,7 +204,9 @@ class Room:
         self.touched = now
         self.owner_ip = ""  # the address that opened it (see Lobby.MAX_ROOMS_PER_IP)
         self.chat: deque[dict] = deque(maxlen=CHAT_KEEP)
+        self.chat_at: deque[float] = deque(maxlen=CHAT_KEEP)  # when each of those was said (now_ms)
         self.chat_seq = 0
+        self.serial = 0  # a number for the operator's chat view (Lobby.recent_chat), not the PIN
         # voice: TURN credentials for this room's players, when the server has a
         # TURN key (see ice.py): (good until, servers), and a fetch in flight
         self.ice_cache: tuple[float, list] | None = None
@@ -525,6 +527,7 @@ class Room:
         if cid is not None:
             out["c"] = cid
         self.chat.append(out)
+        self.chat_at.append(now)
         self.broadcast(out)
 
     def _voice(self, player: Player, msg: dict, now: float) -> None:
@@ -724,6 +727,7 @@ class Lobby:
         self.rooms: dict[str, Room] = {}
         self.fails: dict[str, deque] = {}
         self.creates: dict[str, deque] = {}
+        self.serials = 0
 
     def _new_pin(self) -> str:
         lo, hi = 10 ** (PIN_DIGITS - 1), 10**PIN_DIGITS - 1
@@ -765,6 +769,8 @@ class Lobby:
             raise GameError("busy", "The server is full right now — try again in a minute")
         room = Room(self._new_pin(), now)
         room.owner_ip = ip
+        self.serials += 1
+        room.serial = self.serials
         self.creates[ip].append(now)
         self.rooms[room.pin] = room
         player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")))
@@ -812,6 +818,35 @@ class Lobby:
                     q.popleft()
                 if not q:
                     del book[ip]
+
+    def recent_chat(self, now: float) -> list[dict]:
+        """What is being said right now, for the operator (main.py, /admin): the
+        messages each open room already keeps in memory (CHAT_KEEP, for late
+        joiners), nothing more. A room is shown by its number, never its PIN
+        (the view can't be used to walk into a private room), and nobody's
+        address is in it. Rooms with the latest messages first."""
+        out = []
+        for room in self.rooms.values():
+            if not room.chat:
+                continue
+            msgs = []
+            for m, at in zip(room.chat, room.chat_at):
+                item = {"ago": round((now - at) / 1000.0), "name": m.get("name", ""), "k": m.get("k")}
+                if m.get("k") == "t":
+                    item["x"] = m.get("x", "")
+                else:
+                    item["i"] = m.get("i")
+                msgs.append(item)
+            out.append({
+                "room": room.serial,
+                "phase": room.phase,
+                "track": room.settings.get("track"),
+                "players": len(room.players),
+                "online": sum(1 for p in room.players.values() if p.online),
+                "chat": msgs,
+            })
+        out.sort(key=lambda r: r["chat"][-1]["ago"])
+        return out
 
     def stats(self) -> dict:
         return {

@@ -3,6 +3,8 @@
 Run locally:   uvicorn app.main:app --reload --port 8000   (from server/)
 Endpoints:     GET /health     room/player counts (for uptime checks)
                WS  /ws         the game protocol (see rooms.py and README)
+               GET /admin      the operator's look at what is being said in
+                               the rooms right now (only with ADMIN_TOKEN)
 
 Environment:
   ALLOWED_ORIGINS  comma-separated list of page origins allowed to connect,
@@ -15,6 +17,10 @@ Environment:
   PROXY_HOPS       reverse proxies in front of the server (default 1, as on
                    Render, Railway or Fly); 0 when clients connect directly.
                    Used to find the player's real address for rate limits.
+  ADMIN_TOKEN      optional: a password (16+ characters) for /admin, a live
+                   view of the chat messages the rooms hold in memory (their
+                   last 30 each, see rooms.py). Unset: /admin doesn't exist.
+                   Nothing is written anywhere: it shows what is in memory.
   TURN_KEY_ID      optional: a Cloudflare Realtime TURN key, so voice chat
   TURN_KEY_API_TOKEN  also works on networks with no direct path between
                    players (see ice.py). Without them: STUN only.
@@ -26,11 +32,14 @@ import asyncio
 import json
 import math
 import os
+import secrets
+from collections import deque
 from fnmatch import fnmatchcase
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .ice import IceServers
@@ -154,6 +163,125 @@ async def health():
     return {"ok": True, **lobby.stats(), "turn": ice.turn}
 
 
+# ---------------------------------------------------------------- the operator
+# /admin: what is being said in the rooms right now, for whoever runs the
+# server. Off unless ADMIN_TOKEN is set (16+ characters). It reads only what
+# the rooms already keep in memory for late joiners (rooms.py, CHAT_KEEP) and
+# writes nothing: no log, no file. Rooms are shown by number, never by PIN,
+# and no addresses. The password goes in a header (a query string would end
+# up in the host's request logs).
+ADMIN_FAILS = 10  # wrong passwords per address per minute
+_admin_fails: dict[str, deque] = {}
+_PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY"}
+
+
+def _admin_token() -> str:
+    token = os.environ.get("ADMIN_TOKEN", "").strip()
+    return token if len(token) >= 16 else ""
+
+
+@app.get("/admin")
+async def admin_page():
+    if not _admin_token():
+        return Response(status_code=404)
+    return HTMLResponse(ADMIN_PAGE, headers={**_PRIVATE, "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
+
+
+@app.get("/admin/chat")
+async def admin_chat(request: Request):
+    token = _admin_token()
+    if not token:
+        return Response(status_code=404)
+    ip = _client_ip(request)
+    now = now_ms()
+    q = _admin_fails.setdefault(ip, deque())
+    while q and now - q[0] > 60_000:
+        q.popleft()
+    if not q:
+        _admin_fails.pop(ip, None)
+    if len(q) >= ADMIN_FAILS:
+        return Response(status_code=429, headers=_PRIVATE)
+    given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not secrets.compare_digest(given.encode(), token.encode()):
+        _admin_fails.setdefault(ip, deque()).append(now)
+        return Response(status_code=401, headers=_PRIVATE)
+    st = lobby.stats()
+    return JSONResponse({"rooms": lobby.recent_chat(now), "rooms_open": st["rooms"], "players": st["players"]}, headers=_PRIVATE)
+
+
+# (the quick-chat phrases and emoji, by number, as src/net/chatlog.js has them: keep in step)
+ADMIN_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>Auto Rush · chat now</title>
+<style>
+  :root { color-scheme: dark; --bg: #14121a; --card: #1f1c28; --line: #332e40; --text: #ece8f4; --dim: #9b93ad; --accent: #ffd23f; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 18px; margin: 4px 0 2px; } .dim { color: var(--dim); font-size: 13px; }
+  form { display: flex; gap: 8px; margin: 16px 0; } input { flex: 1; min-width: 0; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; }
+  button { padding: 10px 14px; border-radius: 8px; border: 0; background: var(--accent); color: #1b1b22; font-weight: 700; font: inherit; cursor: pointer; }
+  .room { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 12px 0; }
+  .room h2 { font-size: 14px; margin: 0 0 6px; color: var(--dim); font-weight: 600; }
+  .msg { display: grid; grid-template-columns: 52px 110px 1fr; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
+  .msg:first-of-type { border-top: 0; } .ago { color: var(--dim); font-size: 12px; } .name { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .text { overflow-wrap: anywhere; } .quick { color: var(--dim); font-style: italic; } [hidden] { display: none !important; }
+  @media (max-width: 480px) { .msg { grid-template-columns: 44px 1fr; } .msg .text { grid-column: 1 / -1; } }
+</style></head>
+<body><main>
+  <h1>Chat in the rooms right now</h1>
+  <p class="dim">The last 30 messages each open room keeps in memory. Nothing here is saved; it's gone when the room empties. Updates every 4 seconds.</p>
+  <form id="f"><input id="pw" type="password" placeholder="ADMIN_TOKEN" autocomplete="current-password"><button>Show</button></form>
+  <p id="status" class="dim"></p>
+  <div id="rooms"></div>
+</main>
+<script>
+const PHRASES = ['GG', 'Nice drift!', 'Wait for me!', 'Let’s go!', 'Rematch?', 'Ready!', 'Sorry!', 'Catch me!'];
+const EMOJI = ['😂', '🔥', '👍', '😮', '😎', '🙏', '👏', '🏁'];
+const $ = (id) => document.getElementById(id);
+let token = '';
+try { token = sessionStorage.getItem('ar_admin') || ''; } catch (e) {}
+const ago = (s) => (s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h');
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+async function load() {
+  if (!token) return;
+  let r;
+  try { r = await fetch('/admin/chat', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' }); } catch (e) { $('status').textContent = 'Server not reachable'; return; }
+  if (r.status === 401) { $('status').textContent = 'Wrong password'; token = ''; try { sessionStorage.removeItem('ar_admin'); } catch (e) {} return; }
+  if (r.status === 429) { $('status').textContent = 'Too many wrong tries: wait a minute'; return; }
+  if (!r.ok) { $('status').textContent = 'Error ' + r.status; return; }
+  const d = await r.json();
+  $('f').hidden = true;
+  const n = (k, one) => k + ' ' + one + (k === 1 ? '' : 's');
+  $('status').textContent = n(d.rooms_open, 'room') + ' open, ' + n(d.players, 'player') + ' (' + d.rooms.length + ' with chat) · ' + new Date().toLocaleTimeString();
+  const box = $('rooms');
+  box.replaceChildren();
+  for (const room of d.rooms) {
+    const c = el('section', 'room');
+    c.append(el('h2', null, 'Room ' + room.room + ' · ' + room.phase + ' · ' + room.track + ' · ' + room.online + '/' + room.players + ' here'));
+    for (const m of room.chat.slice().reverse()) {
+      const row = el('div', 'msg');
+      row.append(el('span', 'ago', ago(m.ago)), el('span', 'name', m.name));
+      if (m.k === 't') row.append(el('span', 'text', m.x));
+      else row.append(el('span', 'text quick', m.k === 'e' ? (EMOJI[m.i] || 'emoji #' + m.i) : (PHRASES[m.i] || 'quick #' + m.i)));
+      c.append(row);
+    }
+    box.append(c);
+  }
+  if (!d.rooms.length) box.append(el('p', 'dim', 'No messages in any open room.'));
+}
+$('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  token = $('pw').value.trim();
+  try { sessionStorage.setItem('ar_admin', token); } catch (e2) {}
+  $('pw').value = '';
+  load();
+});
+load();
+setInterval(load, 4000);
+</script></body></html>
+"""
+
+
 async def _send_ice(conn: Connection, room: Room) -> None:
     """The STUN/TURN servers for a player who has just joined voice."""
     servers = await ice.for_room(room)
@@ -166,7 +294,7 @@ def _spawn(coro) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-def _client_ip(ws: WebSocket) -> str:
+def _client_ip(ws: WebSocket | Request) -> str:
     """The player's address. Behind a proxy the socket peer is the proxy, and
     each proxy appends the address it saw to X-Forwarded-For: count PROXY_HOPS
     from the right. (The leftmost entries are whatever the client sent, so
