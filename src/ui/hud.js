@@ -17,6 +17,14 @@ export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
 const SAY_TIME = 3200; // ms a chat bubble stays over a friend's auto
 const POP_TIME = 0.9; // s: a centre pop's animation (.countdown.pop)
+const POL_MIN_SCALE = 0.55; // the siren pill shrinks this far to stay in the strip along the top
+/** Upright screens: a race banner is anchored above the pedals and can't be pushed (must match styles.css). */
+const LOW_BANNER_QUERY = '(max-aspect-ratio: 4/5)';
+/** Phones held upright: the stylesheet puts the siren pill under the points box (must match styles.css). */
+const POL_CORNER_QUERY = '(max-aspect-ratio: 4/5) and (max-width: 500px)';
+const FIT_MIN = 0.45; // a centre pop or call-out shrinks to no less than this of its size
+/** With no room for everything (HUD._giveWay), what waits out of sight first: the lowest. */
+const GIVE_WAY = { ptsFeed: 1, notify: 2, toast: 3, driftTag: 4, wrongWay: 5 };
 
 export function fmtTime(t) {
   if (!isFinite(t)) return '--:--';
@@ -72,6 +80,7 @@ export class HUD {
         t.className = 'toast';
         void t.offsetWidth; // restart the animation
         t.className = 'toast show ' + (it.cls || '');
+        this._fitCallout(t);
         this.restack();
       },
       out: (it) => (t.className = 'toast out ' + (it.cls || '')),
@@ -81,11 +90,23 @@ export class HUD {
     this._stackT = 0;
     // what keeps its place (fixed) and what makes way (see stack.js), top to bottom
     // (pad: px each one's animation carries it up and down past its box: a call-out
-    // drifts 24 px up as it fades, a points chip 10, the pill bumps 8% bigger)
+    // drifts 24 px up as it fades and pops in from 20 px below (12 of them seen), a points chip 10,
+    // the pill bumps 8% bigger)
     this.stackParts = [
-      ['.race-info', true], ['#minimap', true], ['#ptsBox', true], ['#police', true, [4, 4]],
-      ['#notify', false], ['#chatFeed', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 5]], ['#driftTag', false], ['#wrongWay', false],
+      // (online, the chat feed stays where it is under the race info: what's in
+      // the middle steps down past it, rather than shoving it down onto the road)
+      ['.race-info', true], ['#minimap', true], ['#ptsBox', true], ['#police', true, [4, 4]], ['#countdown', true], ['#chatFeed', true],
+      ['#notify', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 12]], ['#driftTag', false], ['#wrongWay', false],
     ].map(([sel, fixed, pad = [0, 0]]) => ({ el: document.querySelector(sel), fixed, pad, shift: 0 }));
+    const all = (sels) => sels.map((sel) => document.querySelector(sel)).filter(Boolean);
+    // what a banner up in the strip along the top keeps clear of, either side (_fitBanner)
+    this.sides = all(['.race-info', '#minimap', '#ptsBox', '#pauseBtn', '#hudChat', '#hudMic', '#chatFeed']);
+    // the siren pill's neighbours along the top (_fitPolice), the chat feed's on the right (_fitChat)
+    this.polSides = all(['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#minimap', '#ptsBox']);
+    this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic']);
+    this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn']);
+    // what a centre pop (3-2-1, BUSTED!…) must not cover (_fitPop)
+    this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn']);
   }
 
   show(on) {
@@ -105,21 +126,20 @@ export class HUD {
    */
   restack() {
     if (!document.body.classList.contains('racing')) return;
-    const boxes = this.stackParts.map((part) => {
-      const el = part.el;
-      if (!el || !this._shown(el)) return null;
-      const r = el.getBoundingClientRect(); // (across: transforms and all)
-      const top = el.offsetTop + (el.offsetParent ? el.offsetParent.getBoundingClientRect().top : 0) - part.shift; // (down: as laid out)
-      const h = el.offsetHeight;
-      if (h < 2 || r.width < 2) return null;
-      return { x0: r.left, x1: r.right, y0: top - part.pad[0], h: h + part.pad[0] + part.pad[1], fixed: part.fixed };
-    });
+    this._fitPolice();
+    this._fitChat();
+    this._fitBanner();
+    this._refitPop();
+    const boxes = this._stackBoxes();
     const shift = stackColumn(boxes, { gap: 6, bottom: innerHeight - 8 });
     this.stackParts.forEach((part, i) => {
-      if (part.fixed || shift[i] === part.shift) return;
-      part.shift = shift[i];
-      part.el.style.marginTop = shift[i] ? `${shift[i]}px` : '';
+      if (part.fixed) return;
+      const want = boxes[i]?.fixed ? 0 : shift[i]; // (an anchored banner keeps no push from before a turn of the phone)
+      if (want === part.shift) return;
+      part.shift = want;
+      part.el.style.marginTop = want ? `${want}px` : '';
     });
+    this._giveWay(boxes, shift);
     // (a horn's word that a banner or a call-out has just come on over: gone)
     if (this._comics?.length) {
       const read = this.stackParts.filter((p, i) => boxes[i] && !p.fixed).map((p) => p.el.getBoundingClientRect());
@@ -131,17 +151,255 @@ export class HUD {
     }
   }
 
+  /**
+   * A screen too small for everything at once (a little phone: the pill, the
+   * chat, chips, a banner and a call-out between the race info and the
+   * pedals): whatever still lands on something waits out of sight until there
+   * is room, the one that matters least first. The points chips (the total in
+   * the points box still counts up), then a banner under a call-out. Decided
+   * from the same boxes every time, so nothing flickers.
+   */
+  _giveWay(boxes, shift) {
+    // (a held banner, the update's countdown, outranks every call-out)
+    const rank = (part, b) => (part.fixed || b.fixed ? Infinity : part.el.classList.contains('held') ? 8 : GIVE_WAY[part.el.id] ?? 9);
+    const at = this.stackParts.map((part, i) => {
+      const b = boxes[i];
+      if (!b) return null;
+      const dy = part.fixed || b.fixed ? 0 : shift[i];
+      return { part, r: rank(part, b), x0: b.x0, x1: b.x1, y0: b.y0 + dy + part.pad[0], y1: b.y0 + b.h + dy - part.pad[1] };
+    });
+    const hide = new Set();
+    for (const a of at) {
+      if (!a || a.r === Infinity) continue;
+      for (const b of at) {
+        if (!b || b === a || hide.has(b.part.el)) continue;
+        const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (ox > 2 && oy > 2 && a.r < b.r) hide.add(a.part.el);
+      }
+    }
+    for (const part of this.stackParts) if (!part.fixed) part.el.classList.toggle('no-room', hide.has(part.el));
+  }
+
+  /**
+   * Each stack part's box as stackColumn has them (null: not on screen), where
+   * it sits on its own. A movable one's `floor` is the top of the buttons along
+   * the bottom under it (nothing is pushed down onto them); an upright screen
+   * anchors the banner above the pedals, so there it is fixed.
+   */
+  _stackBoxes() {
+    const pads = this.bottomPads.filter((el) => this._shown(el)).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 2);
+    const lowBanner = matchMedia(LOW_BANNER_QUERY).matches;
+    return this.stackParts.map((part) => {
+      const el = part.el;
+      if (!el || !this._shown(el)) return null;
+      if (el === this.el.countdown) return this._popBox(el);
+      if (lowBanner && el.id === 'notify') {
+        const r = el.getBoundingClientRect();
+        return r.height > 2 ? { x0: r.left, x1: r.right, y0: r.top, h: r.height, fixed: true } : null;
+      }
+      const r = el.getBoundingClientRect(); // (across: transforms and all)
+      const top = el.offsetTop + (el.offsetParent ? el.offsetParent.getBoundingClientRect().top : 0) - part.shift; // (down: as laid out)
+      const h = el.offsetHeight;
+      if (h < 2 || r.width < 2) return null;
+      const box = { x0: r.left, x1: r.right, y0: top - part.pad[0], h: h + part.pad[0] + part.pad[1], fixed: part.fixed };
+      if (!part.fixed) {
+        const below = pads.filter((q) => q.right > box.x0 && q.left < box.x1 && q.top > box.y0 + box.h * 0.5).map((q) => q.top - 6);
+        if (below.length) box.floor = Math.min(...below);
+      }
+      return box;
+    });
+  }
+
   _unstack() {
     for (const part of this.stackParts) {
+      part.el?.classList.remove('no-room');
       if (!part.shift) continue;
       part.shift = 0;
       part.el.style.marginTop = '';
     }
+    this._unfitBanner();
+    this._unfitPolice();
+  }
+
+  /**
+   * The siren pill along the top, between the race info and the buttons
+   * (online, CHAT and MIC beside pause make that gap narrower). Too wide for
+   * the middle it moves into the gap; a little too wide for the gap it
+   * shrinks to fit (to POL_MIN_SCALE); with no room up there at all it goes
+   * under the points box on the right, as on a phone held upright (where the
+   * stylesheet already puts it).
+   */
+  _fitPolice() {
+    const p = this.polEl || (this.polEl = $('police'));
+    if (!p) return;
+    this._unfitPolice();
+    if (p.classList.contains('hidden') || matchMedia(POL_CORNER_QUERY).matches) return; // (upright phone: the corner already)
+    const W = innerWidth;
+    const w = p.offsetWidth;
+    const h = p.offsetHeight;
+    const y0 = p.offsetTop;
+    let left = 8;
+    let right = W - 8;
+    for (const el of this.polSides) {
+      if (!this._shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.bottom + 4 <= y0 || r.top >= y0 + h + 4) continue; // (not beside it)
+      if (r.left + r.right < W) left = Math.max(left, r.right + 10);
+      else right = Math.min(right, r.left - 10);
+    }
+    if (W / 2 - w / 2 >= left && W / 2 + w / 2 <= right) return; // (the middle, where it belongs)
+    const scale = Math.min(1, (right - left) / w);
+    if (scale >= POL_MIN_SCALE) {
+      p.style.left = `${Math.round((left + right) / 2)}px`;
+      if (scale < 1) p.style.setProperty('--pol-s', scale.toFixed(3));
+      return;
+    }
+    // no room along the top: under the points box (and its meter), on the
+    // right, no wider than that column (it mustn't push the middle down)
+    const col = ['ptsBox', 'minimap'].map((id) => document.getElementById(id)).filter((el) => el && this._shown(el)).map((el) => el.getBoundingClientRect());
+    const under = Math.max(0, ...col.map((r) => r.bottom));
+    const colW = Math.max(120, ...col.map((r) => r.width));
+    p.classList.add('pol-corner');
+    p.style.top = `${Math.round(under + 10)}px`;
+    if (w > colW) p.style.setProperty('--pol-s', Math.max(0.5, colW / w).toFixed(3));
+  }
+
+  _unfitPolice() {
+    const p = this.polEl;
+    if (!p || !(p.style.left || p.style.top || p.classList.contains('pol-corner') || p.style.getPropertyValue('--pol-s'))) return;
+    p.classList.remove('pol-corner');
+    p.style.left = p.style.top = '';
+    p.style.removeProperty('--pol-s');
+  }
+
+  /**
+   * Online, the chat feed under the race info stops short of what is on the
+   * right at its height (the minimap, the points, the siren pill in its
+   * corner): its lines wrap sooner rather than run underneath them.
+   */
+  _fitChat() {
+    const f = this.chatEl || (this.chatEl = $('chatFeed'));
+    if (!f) return;
+    if (f.style.maxWidth) f.style.maxWidth = '';
+    if (!this._shown(f) || !f.childElementCount) return;
+    for (let pass = 0; pass < 2; pass++) {
+      const fr = f.getBoundingClientRect();
+      let right = innerWidth - 12;
+      for (const el of this.chatSides) {
+        if (!this._shown(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.left <= fr.left || r.bottom + 6 <= fr.top || r.top >= fr.bottom + 6) continue;
+        right = Math.min(right, r.left - 10);
+      }
+      if (fr.right <= right) return;
+      f.style.maxWidth = `${Math.max(140, Math.floor(right - fr.left))}px`;
+    }
+  }
+
+  /**
+   * The big number in the middle (3, 2, 1, चलो!, BUSTED!…) where it stands once it
+   * has popped in, not mid-animation: { x0, x1, y0, h } as stackColumn has boxes.
+   * (Its translate(-50%, -50%) centres it on its offset position.)
+   */
+  _popBox(el, own = false) {
+    const w = el.offsetWidth;
+    const h = this._inkH(el);
+    if (h < 2 || w < 2) return null;
+    const at = el.offsetParent ? el.offsetParent.getBoundingClientRect() : { left: 0, top: 0 };
+    const cx = at.left + el.offsetLeft;
+    const cy = at.top + el.offsetTop;
+    const box = { x0: cx - w / 2, x1: cx + w / 2, y0: cy - h / 2, h, fixed: true, over: true };
+    const hold = !own && this._hold;
+    if (!hold) return box;
+    // (through the 3-2-1: this one and चलो!'s, where each is drawn)
+    const y1 = Math.max(box.y0 + box.h, hold.y1);
+    box.x0 = Math.min(box.x0, hold.x0);
+    box.x1 = Math.max(box.x1, hold.x1);
+    box.y0 = Math.min(box.y0, hold.y0);
+    box.h = y1 - box.y0;
+    return box;
+  }
+
+  /**
+   * Through the 3-2-1 the box taken is as big as चलो! will be (a copy measured
+   * off screen): a banner pushed under the number goes down once at 3, and
+   * back up once after चलो!, rather than a little further again at the end.
+   */
+  _holdSize(c) {
+    const ghost = c.cloneNode(false);
+    ghost.className = 'countdown go';
+    ghost.textContent = 'चलो!';
+    ghost.style.cssText = 'visibility:hidden;animation:none';
+    c.parentNode.append(ghost);
+    this._fitPop(ghost); // (as चलो! will be drawn, and where)
+    const b = this._popBox(ghost, true);
+    this._hold = b && { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y0 + b.h };
+    ghost.remove();
+  }
+
+  /**
+   * How tall a pop's letters are drawn, with their outline and shadow: less
+   * than its line box, whose leading is empty (a banner just above a 3 is
+   * clear of it). Latin capitals and digits stand ~0.8 of the font size,
+   * चलो! (matras above, the line through) its whole size.
+   */
+  _inkH(el) {
+    const fs = parseFloat(getComputedStyle(el).fontSize) || 0;
+    const line = el.offsetHeight;
+    return fs ? Math.min(line, fs * (el.classList.contains('go') ? 1 : 0.82) + 14) : line;
+  }
+
+  /**
+   * In a race a banner sits in the strip along the top, between the race info and
+   * the buttons, the minimap and the points (an upright screen puts it above the
+   * pedals instead: nothing to fit there). Too wide for the gap between them, it
+   * takes the gap's width (its words wrap) and its middle, rather than dropping
+   * down the middle of the screen onto the 3-2-1 and the speed (stackColumn).
+   */
+  _fitBanner() {
+    const n = this.notifyEl || (this.notifyEl = document.getElementById('notify'));
+    if (!n) return;
+    this._unfitBanner(); // (as wide as it likes again: the gap may have grown)
+    const pushed = this.stackParts.find((part) => part.el === n)?.shift || 0; // (where it sits on its own, not where the stack has it)
+    if (!this._shown(n) || n.offsetTop - pushed > innerHeight * 0.3) return;
+    const W = innerWidth;
+    const minW = 230;
+    for (let pass = 0; pass < 2; pass++) {
+      const w = n.offsetWidth;
+      const y0 = n.offsetTop - pushed;
+      const y1 = y0 + n.offsetHeight;
+      let left = 12;
+      let right = W - 12;
+      for (const el of this.sides) {
+        if (!this._shown(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.bottom + 6 <= y0 || r.top >= y1 + 6) continue; // (not beside it)
+        if (r.left + r.right < W) left = Math.max(left, r.right + 8);
+        else right = Math.min(right, r.left - 8);
+      }
+      const cx = parseFloat(n.style.left) || W / 2;
+      if (cx - w / 2 >= left && cx + w / 2 <= right) return; // (it fits where it is)
+      const room = right - left;
+      if (room < minW) return; // (no gap worth it: the stack drops it below what's in the way)
+      const fit = Math.min(w, room);
+      n.style.minWidth = '0';
+      n.style.maxWidth = `${Math.floor(fit)}px`;
+      const now = n.offsetWidth;
+      n.style.left = `${Math.round(Math.min(Math.max(W / 2, left + now / 2), right - now / 2))}px`;
+    }
+  }
+
+  _unfitBanner() {
+    const n = this.notifyEl;
+    if (!n || !(n.style.maxWidth || n.style.left)) return;
+    n.style.maxWidth = n.style.minWidth = n.style.left = '';
   }
 
   /** On screen at all (a banner or a call-out on its way in or out counts). */
   _shown(el) {
     if (el === this.el.toast) return this.callouts.cur || this.callouts.leaving;
+    if (el === this.el.countdown) return this._clock < this._popUntil && !!el.textContent;
     // (a banner on its way out still counts until it has faded: what's under it waits)
     if (el.id === 'notify') return el.classList.contains('show') || parseFloat(getComputedStyle(el).opacity) > 0.05;
     if (el.classList.contains('hidden')) return false;
@@ -152,6 +410,7 @@ export class HUD {
   /** Per frame (also in the countdown): call-outs come on as the line frees up. */
   _tickCallouts(dt) {
     this._clock += dt;
+    if (this._hold && this._clock >= this._popUntil) this._hold = null; // (चलो! has gone: the room kept for it too)
     this.callouts.update(this._clock, this._clock < this._popUntil);
     if ((this._stackT -= dt) <= 0) {
       this._stackT = 0.1;
@@ -186,6 +445,7 @@ export class HUD {
     this.el.toast.className = 'toast';
     this.callouts.reset();
     this._popUntil = 0;
+    this._hold = null;
     for (const el of this.root.querySelectorAll('.comic')) el.remove();
     this.el.wrong.classList.add('hidden');
     this.signalCue(null);
@@ -233,13 +493,119 @@ export class HUD {
     for (const [v, t] of this.tagEls) t.tag.classList.toggle('talk', !!v.pid && isTalking(v.pid));
   }
 
-  countdown(text, go = false, cls = '') {
+  /**
+   * A centre pop: 3, 2, 1, चलो!, WINNER!, BUSTED!… hold: the 3-2-1, whose box
+   * stays taken until the next one replaces it (else, for the moment between
+   * two digits, a banner pushed under the number would jump back up and down
+   * again with every digit).
+   */
+  countdown(text, go = false, cls = '', hold = false) {
     const c = this.el.countdown;
     c.textContent = text;
     c.className = 'countdown';
+    c.style.fontSize = c.style.marginTop = '';
     void c.offsetWidth; // restart animation
     c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
-    this._popUntil = this._clock + POP_TIME; // (call-outs wait for it: it covers the middle of the screen)
+    this._popUntil = this._clock + (hold ? Infinity : POP_TIME); // (call-outs wait for it: it covers the middle of the screen)
+    this._fitPop(c);
+    if (hold) this._holdSize(c);
+    else if (!go) this._hold = null; // (चलो! itself still has the room the 3-2-1 kept for it)
+    this.restack();
+  }
+
+  /**
+   * A big word in the middle (BUSTED!, ESCAPED!, WINNER!, चलो!) is drawn
+   * smaller where at full size it would cover the race info, the minimap,
+   * the points, the siren pill or the buttons (a narrow or short window).
+   */
+  _fitPop(c) {
+    if (!c.textContent || this.root.classList.contains('hidden')) return; // (#hud is fixed: no offsetParent to test)
+    c.style.fontSize = c.style.marginTop = '';
+    const base = parseFloat(getComputedStyle(c).fontSize);
+    // (and a banner showing must have somewhere to be: above the letters, where
+    // the stack has it without them, or under them, short of the buttons along
+    // the bottom. Upright, a banner anchored above the pedals: just not on it)
+    const banner = this._bannerRoom();
+    if (c === this.el.countdown) this._popFor = this._bannerKey(banner);
+    // (below: the banner may be sent down under the letters, if nothing fits with it left where it is)
+    // (hard: only the HUD's own parts and the screen's edges count, not the banner)
+    const hits = (below, hard = false) => {
+      const box = this._popBox(c, true);
+      if (!box) return false;
+      const y1 = box.y0 + box.h;
+      // (clear of it where it is, above the letters or below them; or, the second
+      // time round, room to send it down under them before the buttons)
+      const across = !hard && banner && banner.x1 > box.x0 && banner.x0 < box.x1;
+      const onIt = across && banner.y1 + (banner.fixed ? 0 : 6) > box.y0 && banner.y0 - (banner.fixed ? 0 : 6) < y1;
+      const onBanner = onIt && (banner.fixed || !below || y1 + 6 + banner.h > banner.floor);
+      return onBanner || box.x0 < 8 || box.x1 > innerWidth - 8 || y1 > innerHeight - 8 || this.popAvoid.some((el) => {
+        if (!this._shown(el)) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 2 && r.right > box.x0 && r.left < box.x1 && r.bottom > box.y0 && r.top < y1;
+      });
+    };
+    // smaller where it is first; then a little lower down the screen, from its
+    // full size again (a tall column on the right: the minimap, the points, the
+    // pill). The banner left where it is, if anything fits that way: a banner
+    // that jumps down as the count starts is what this is for
+    // (and the first that is at least off the HUD's own parts: a screen with no room for all of it)
+    let fallback = null;
+    for (const below of banner ? [false, true] : [false]) {
+      // (and a little higher up: over a banner that sits low on a narrow window)
+      for (const drop of [0, 0.08, 0.16, -0.08, -0.16]) {
+        c.style.marginTop = drop ? `${Math.round(innerHeight * drop)}px` : '';
+        for (let f = 1; f > FIT_MIN - 1e-6; f *= 0.88) {
+          c.style.fontSize = f < 1 ? `${Math.round(base * f)}px` : '';
+          if (!hits(below)) return;
+          if (!fallback && banner && !hits(below, true)) fallback = [c.style.marginTop, c.style.fontSize];
+          if (drop === 0 && f < 0.7) break; // (not tiny up there: try lower down first)
+        }
+      }
+    }
+    // (nowhere clear of everything: off the HUD at least, the banner under it;
+    // else as small as it goes, where it belongs)
+    [c.style.marginTop, c.style.fontSize] = fallback || ['', `${Math.round(base * FIT_MIN)}px`];
+  }
+
+  /**
+   * The banner a pop has to leave room for: where the stack puts it without
+   * the pop ({ x0, x1, y0, y1, h }), the lowest it may go (`floor`: the top
+   * of the buttons under it), and whether it is anchored (`fixed`). Null: none.
+   */
+  _bannerRoom() {
+    const n = this.notifyEl || (this.notifyEl = $('notify'));
+    const i = this.stackParts.findIndex((p) => p.el === n);
+    if (i < 0 || !this._shown(n)) return null;
+    const boxes = this._stackBoxes().map((b, k) => (this.stackParts[k].el === this.el.countdown ? null : b));
+    const b = boxes[i];
+    if (!b) return null;
+    const part = this.stackParts[i];
+    const y0 = b.y0 + (b.fixed ? 0 : stackColumn(boxes, { gap: 6, bottom: innerHeight - 8 })[i]) + part.pad[0];
+    const h = b.h - part.pad[0] - part.pad[1];
+    return { x0: b.x0, x1: b.x1, y0, y1: y0 + h, h, floor: Math.min(innerHeight - 8, b.floor ?? Infinity), fixed: !!b.fixed };
+  }
+
+  /** What a pop was fitted round: the banner's place and size ('' for none). */
+  _bannerKey(b) {
+    return b ? [b.x0, b.x1, b.y0, b.h, b.floor].map(Math.round).join() : '';
+  }
+
+  /** A pop showing whose banner has come, gone, or grown since it was fitted: fitted again. */
+  _refitPop() {
+    const c = this.el.countdown;
+    if (!this._shown(c) || this._bannerKey(this._bannerRoom()) === this._popFor) return;
+    this._fitPop(c);
+    if (this._popUntil === Infinity) this._holdSize(c);
+  }
+
+  /** A call-out too long for the screen is drawn smaller to fit it (it never wraps). */
+  _fitCallout(t) {
+    t.style.fontSize = '';
+    const room = innerWidth - 24;
+    const w = t.scrollWidth;
+    if (w <= room || w < 2) return;
+    const base = parseFloat(getComputedStyle(t).fontSize);
+    t.style.fontSize = `${Math.floor(base * Math.max(FIT_MIN, room / w))}px`;
   }
 
   /**
@@ -680,8 +1046,8 @@ export class HUD {
       ctx.fill();
       ctx.stroke();
     }
-    // police with their lights on: dots flashing red and blue
-    const units = this.police?.units;
+    // police with their lights on: dots flashing red and blue (online, friends' too)
+    const units = this.police?.onMap;
     if (units?.length) {
       const red = Math.floor(performance.now() / 260) % 2 === 0;
       units.forEach((u, i) => {

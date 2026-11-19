@@ -138,7 +138,7 @@ test('race restart, camera, nitro, rescue, finish rewards and cup continuation',
   await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.length + 1; });
   await expect(page.locator('#results')).toBeVisible();
   expect(await page.evaluate(() => window.__game.profile.points)).toBeGreaterThan(0);
-  await expect(page.locator('#againBtn')).toHaveText('NEXT RACE 2/3');
+  await expect(page.locator('#againBtn')).toHaveText(/^NEXT RACE 2\/3/); // (and, under it, the track it goes to)
   await capture(page, info, 'results');
   if (await page.locator('#upPopLater').isVisible()) await page.locator('#upPopLater').click();
   await page.locator('#menuBtn').click();

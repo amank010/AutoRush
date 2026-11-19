@@ -1,7 +1,9 @@
 import { PHRASES, EMOJI, chatText, colorFor } from '../net/chatlog.js';
 
 const $ = (id) => document.getElementById(id);
-const FEED_KEEP = 4; // lines in the race's chat feed
+const FEED_KEEP = 4; // lines in the race's chat feed…
+const FEED_KEEP_SMALL = 2; // …on a phone or a small window (the middle of the screen stays clear)
+const SMALL_QUERY = '(max-width: 899px), (max-height: 559px)';
 const FEED_TIME = 7000; // ms each line stays
 const PREVIEW_TIME = 3500; // ms the phone's CHAT pill shows a new message
 /** Wide enough for the chat to sit beside the room (must match styles.css). */
@@ -443,7 +445,8 @@ export class CommsUI {
   _feedLine(item) {
     const li = this._line(item, { feed: true });
     this.feed.append(li);
-    while (this.feed.children.length > FEED_KEEP) this.feed.firstElementChild.remove();
+    const keep = matchMedia(SMALL_QUERY).matches ? FEED_KEEP_SMALL : FEED_KEEP;
+    while (this.feed.children.length > keep) this.feed.firstElementChild.remove();
     setTimeout(() => {
       li.classList.add('out');
       setTimeout(() => {

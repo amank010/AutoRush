@@ -57,10 +57,30 @@ def test_it_shows_what_is_said_but_not_the_pin(client, monkeypatch):
         r = client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN})
     assert r.status_code == 200
     d = r.json()
-    assert d["rooms_open"] == 1 and d["players"] == 1
+    assert d["stats"] == {"rooms": 1, "players": 1, "online": 1, "racing": 0, "voice": 0, "turn": False}
     [room] = d["rooms"]
     assert [(m["name"], m["k"], m.get("x"), m.get("i")) for m in room["chat"]] == [("Aman", "t", "race me", None), ("Aman", "q", None, 0)]
     assert pin not in r.text and "testclient" not in r.text  # (no PIN, no address)
+
+
+def test_it_shows_hidden_words_to_the_operator_only(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", TOKEN)
+    with client.websocket_connect("/ws") as a:
+        a.send_json({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL})
+        pin = recv_until(a, "welcome")["room"]["pin"]
+        a.send_json({"t": "chat", "k": "t", "x": "fuck   this\u202e lap", "c": 1})
+        seen = recv_until(a, "chat")["x"]
+        a.send_json({"t": "chat", "k": "t", "x": "nice lap", "c": 2})
+        recv_until(a, "chat")
+        with client.websocket_connect("/ws") as b:
+            b.send_json({"t": "join", "pin": pin, "name": "Riya", "livery": "classic", "v": PROTOCOL})
+            late = recv_until(b, "welcome")
+            r = client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN})
+    assert seen == "**** this lap"
+    assert "**** this lap" in str(late) and "fuck" not in str(late)  # (a late joiner gets the room's chat as players saw it)
+    [first, second] = r.json()["rooms"][0]["chat"]
+    assert first["x"] == "**** this lap" and first["said"] == "fuck this lap"  # (tidied, words left in)
+    assert second["x"] == "nice lap" and "said" not in second
 
 
 def test_guessing_the_password_is_limited(client, monkeypatch):

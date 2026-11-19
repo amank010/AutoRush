@@ -110,6 +110,7 @@ export class NewsCard {
   _place() {
     this.root.style.top = '';
     this.root.style.width = '';
+    document.body.classList.remove('news-on-hint');
     if (innerWidth / innerHeight > 0.8) {
       // wider screens: top right, in the room the menu's column leaves (narrower if need be)
       let edge = 0;
@@ -134,7 +135,12 @@ export class NewsCard {
     const card = document.querySelector('#menu .auto-card');
     const wallet = document.querySelector('#menu .wallet-bar');
     const room = card?.getBoundingClientRect().top;
-    if (room && top + this.root.offsetHeight > room - 8 && wallet) top = wallet.getBoundingClientRect().bottom + 10;
+    if (room && top + this.root.offsetHeight > room - 8 && wallet) {
+      top = wallet.getBoundingClientRect().bottom + 10;
+      // (and the sound hint under the logo steps aside while it shows: a tap
+      // anywhere closes the card, and the hint comes back, as it says)
+      document.body.classList.add('news-on-hint');
+    }
     this.root.style.top = `${Math.round(top)}px`;
   }
 
@@ -149,6 +155,7 @@ export class NewsCard {
       save({ id: NEWS.id, seen: Math.max(1, seenOf(state)), closed: true });
     }
     this.root.classList.add('out');
+    document.body.classList.remove('news-on-hint');
     setTimeout(() => {
       if (!this.visible) this.root.classList.add('hidden');
     }, 220);

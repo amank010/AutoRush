@@ -349,17 +349,10 @@ function paintFront(ctx, L, rnd) {
     ctx.arc(X(s * 0.68) - 3, fy - 3, 3.5, 0, 7);
     ctx.fill();
   }
-  // lower air dam, the number plate, 112 on the corner
+  // lower air dam, 112 on the corner (the number plate goes on last: jeepPlates)
   ctx.fillStyle = '#121418';
   rrect(ctx, X(-0.4), Y(0.5), 0.8 * PM, 0.08 * PM, 3);
   ctx.fill();
-  ctx.fillStyle = '#efc832';
-  rrect(ctx, X(-0.29), Y(0.68), 0.58 * PM, 0.15 * PM, 3);
-  ctx.fill();
-  ctx.strokeStyle = '#1b1b1b';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  letters(ctx, 'DL 1C PC 112', X(0), Y(0.602), `800 22px ${LATIN}`, '#14130f');
   if (L.stripes === 'bands') {
     letters(ctx, '112', X(0.44), Y(0.54), `800 19px ${LATIN}`, RED);
     letters(ctx, 'DIAL', X(-0.44), Y(0.54), `800 15px ${LATIN}`, RED);
@@ -424,10 +417,6 @@ function paintRear(ctx, L, rnd) {
   rrect(ctx, X(0.82), Y(0.68), 0.6 * PM, 0.14 * PM, 3);
   ctx.fill();
   letters(ctx, 'POLICE', X(0.52), Y(0.61), `800 22px ${LATIN}`, BLUE);
-  ctx.fillStyle = '#efc832';
-  rrect(ctx, X(-0.18), Y(0.68), 0.62 * PM, 0.14 * PM, 3);
-  ctx.fill();
-  letters(ctx, 'DL 1C PC 112', X(-0.49), Y(0.61), `800 16px ${LATIN}`, '#14130f');
   dust(ctx, 440, Y(1.3), 440, Y(0.2) - Y(1.3), L.dust, rnd, 1);
   ctx.restore();
 }
@@ -646,8 +635,62 @@ function paintBar(ctx) {
   ctx.restore();
 }
 
-/** Paint one jeep livery. lite: half the pixels (a phone's small screen doesn't miss them). */
-export function jeepTexture(L, lite = false) {
+/**
+ * The registration plates, by the city the race is in: Delhi Police's DL
+ * series, Gurugram's Haryana HR 26. (A city change repaints just the plates:
+ * repaintJeepPlates, repaintBikePlate.)
+ */
+export const PLATES = {
+  delhi: { jeep: 'DL 1C PC 112', bike: 'DL 1S PC 112' },
+  gurugram: { jeep: 'HR 26 PC 112', bike: 'HR 26 PS 112' },
+};
+const platesOf = (city) => PLATES[city] || PLATES.gurugram;
+
+/** A plate: yellow (the jeeps') or white, its number squeezed to fit if need be. */
+function plate(ctx, x, y, w, h, text, font, { fill, ring = 0, bed = null }) {
+  if (bed) {
+    // (what it is screwed to, under it: a repaint leaves nothing of the old one round its edge)
+    ctx.fillStyle = bed;
+    ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+  }
+  ctx.fillStyle = fill;
+  rrect(ctx, x, y, w, h, 3);
+  ctx.fill();
+  if (ring) {
+    ctx.strokeStyle = '#1b1b1b';
+    ctx.lineWidth = ring;
+    ctx.stroke();
+  }
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#14130f';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 1, w - 10);
+}
+
+/** The jeep's plates, front and back: painted last, over the dust. */
+function jeepPlates(ctx, L, city) {
+  const text = platesOf(city).jeep;
+  const F = (x, y) => JEEP_MAP.front(x, y);
+  const [fx, fy] = F(-0.29, 0.68);
+  plate(ctx, fx, fy, 0.58 * PM, 0.15 * PM, text, `800 22px ${LATIN}`, { fill: '#efc832', ring: 2, bed: L.bumper });
+  // (the back view is mirrored: the plate's left edge is at x -0.18, its right at -0.8)
+  const [rx, ry] = JEEP_MAP.rear(-0.18, 0.68);
+  plate(ctx, rx, ry, 0.62 * PM, 0.14 * PM, text, `800 16px ${LATIN}`, { fill: '#efc832', bed: L.bumper });
+}
+
+/** A jeep livery's plates for another city, on the texture already painted. */
+export function repaintJeepPlates(texture, L, city) {
+  const c = texture.image;
+  const ctx = c.getContext('2d');
+  const S = c.width / AW;
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  jeepPlates(ctx, L, city);
+  texture.needsUpdate = true;
+}
+
+/** Paint one jeep livery. lite: half the pixels (a phone's small screen doesn't miss them). city: for the plates. */
+export function jeepTexture(L, lite = false, city = 'gurugram') {
   const S = lite ? 0.5 : 1;
   const c = makeCanvas(AW * S, AH * S);
   const ctx = c.getContext('2d');
@@ -666,6 +709,7 @@ export function jeepTexture(L, lite = false) {
   paintWheel(ctx, L, rnd);
   paintSpare(ctx, L, rnd);
   paintBar(ctx);
+  jeepPlates(ctx, L, city);
   return canvasTexture(c, { repeat: false, aniso: lite ? 4 : 8 });
 }
 
@@ -704,7 +748,32 @@ export const BIKE_SEAT = [0, 210, 400, 120]; // ribbed seat: x, y, w, h
 export const BIKE_WHITE = [720, 240];
 export const BIKE_PLATE = [420, 216, 240, 60];
 
-export function bikeTexture(lite = false) {
+/** The bike's plate (white, black ring) for the city. */
+function bikePlate(ctx, city) {
+  const [px, py, pw, ph] = BIKE_PLATE;
+  ctx.fillStyle = '#f2f1ea';
+  ctx.fillRect(px, py, pw, ph);
+  ctx.strokeStyle = '#1b1b1b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
+  ctx.font = `800 28px ${LATIN}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#14130f';
+  ctx.fillText(platesOf(city).bike, px + pw / 2, py + ph / 2 + 1, pw - 16);
+}
+
+/** The bike's plate for another city, on the texture already painted. */
+export function repaintBikePlate(texture, city) {
+  const c = texture.image;
+  const ctx = c.getContext('2d');
+  const S = c.width / BW;
+  ctx.setTransform(S, 0, 0, S, 0, 0);
+  bikePlate(ctx, city);
+  texture.needsUpdate = true;
+}
+
+export function bikeTexture(lite = false, city = 'gurugram') {
   const S = lite ? 0.5 : 1;
   const c = makeCanvas(BW * S, BH * S);
   const ctx = c.getContext('2d');
@@ -752,13 +821,7 @@ export function bikeTexture(lite = false) {
   // plain white, and the plate
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(BIKE_WHITE[0] - 16, BIKE_WHITE[1] - 16, 32, 32);
-  const [px, py, pw, ph] = BIKE_PLATE;
-  ctx.fillStyle = '#f2f1ea';
-  ctx.fillRect(px, py, pw, ph);
-  ctx.strokeStyle = '#1b1b1b';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
-  letters(ctx, 'DL 1S PC 112', px + pw / 2, py + ph / 2 + 1, `800 28px ${LATIN}`, '#14130f');
+  bikePlate(ctx, city);
   dust(ctx, 800, 0, 224, 320, '130, 110, 85', rnd, 0.5);
   return canvasTexture(c, { repeat: false, aniso: lite ? 4 : 8 });
 }

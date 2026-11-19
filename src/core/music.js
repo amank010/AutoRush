@@ -1,5 +1,5 @@
 /**
- * In-game soundtrack: three Creative Commons tracks (CC BY 3.0, credits in
+ * In-game soundtrack: four Creative Commons tracks (CC BY 3.0, credits in
  * public/music/CREDITS.txt), streamed from public/music/ and shuffled.
  *
  * The masters are mixed loud (about -10 LUFS), roughly 9 dB above the
@@ -11,6 +11,7 @@ export const SONGS = [
   { title: 'Cyberpunk', artist: 'Alex Productions', file: 'music/alex-productions-cyberpunk.m4a', gain: 0.286 },
   { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356 },
   { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374 },
+  { title: 'Racing Sport Gaming', artist: 'Alex Productions', file: 'music/alex-productions-racing-sport-gaming.m4a', gain: 0.305 },
 ];
 
 /** "Cyberpunk — Alex Productions" */

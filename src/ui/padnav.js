@@ -9,6 +9,7 @@
 
 /** Screens and pop-ups, topmost first, each with the button A defaults to. */
 const LAYERS = [
+  ['updateDialog', ['updateNow']], // ("new update incoming": in front of everything)
   ['cityUnlock', ['cityUnlockBuy', 'cityUnlockBack']],
   ['settings', ['setDone']],
   ['upPop', ['upPopGo']],

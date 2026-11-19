@@ -8,7 +8,7 @@ import { outlineGeometry, sharedMaterials, selfLight, LENS_FADE, seatedPeople } 
 import { DIM_RED, DIM_BLUE, skyUniform } from './policeLights.js';
 import {
   AW, AH, JEEP_MAP, JEEP_DISC, WHITE_PX, BAR_FACE, JEEP_WINDOWS, WIN_Y0, WIN_Y1, REAR_WIN, ARCH_Z, ARCH_Y, ARCH_R, LIVERIES, jeepTexture,
-  BW, BH, BIKE_MAP, BIKE_SEAT, BIKE_WHITE, BIKE_PLATE, bikeTexture, lensTexture,
+  BW, BH, BIKE_MAP, BIKE_SEAT, BIKE_WHITE, BIKE_PLATE, bikeTexture, lensTexture, PLATES, repaintJeepPlates, repaintBikePlate,
 } from './policeLivery.js';
 
 // The police: a boxy four-wheel-drive jeep with a roof light bar, and a big
@@ -747,8 +747,22 @@ function crewGeometry() {
 
 const textures = new Map();
 function liveryTexture(L, lite) {
-  if (!textures.has(L.id)) textures.set(L.id, jeepTexture(L, lite));
+  if (!textures.has(L.id)) textures.set(L.id, jeepTexture(L, lite, plateCity));
   return textures.get(L.id);
+}
+
+let plateCity = 'gurugram';
+/**
+ * Number plates for the city the race is in (Delhi's DL, Gurugram's HR): the
+ * jeeps' and bike's paint, painted already or not yet. Call before the units
+ * are drawn (Game.loadTrack: the textures go up again behind the loading screen).
+ */
+export function setPolicePlates(city) {
+  const c = PLATES[city] ? city : 'gurugram';
+  if (c === plateCity) return;
+  plateCity = c;
+  for (const [id, tex] of textures) repaintJeepPlates(tex, LIVERIES.find((L) => L.id === id), c);
+  if (bikePaintMap) repaintBikePlate(bikePaintMap, c);
 }
 
 /** A soft additive glow at each of these points (a lamp's halo). */
@@ -1041,7 +1055,7 @@ let bikePaintMap = null;
 export function buildPoliceBike(opts = {}) {
   const M = materials();
   const G = bikeGeometry();
-  bikePaintMap ||= bikeTexture(opts.lite);
+  bikePaintMap ||= bikeTexture(opts.lite, plateCity);
   const paint = withCityAO(paintMaterial(bikePaintMap));
   const root = new THREE.Group();
   root.name = 'police-bike';

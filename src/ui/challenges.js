@@ -67,7 +67,8 @@ export class GoalBar {
     const ready = balance >= g.cost;
     this.fill.style.width = `${(Math.min(1, balance / g.cost) * 100).toFixed(1)}%`;
     this.el.classList.toggle('ready', ready);
-    const unlock = g.kind === 'auto' || g.kind === 'city';
-    this.kicker.textContent = ready ? (unlock ? 'READY TO UNLOCK' : 'UPGRADE READY') : g.kind === 'city' ? 'NEXT CITY' : unlock ? 'NEXT AUTO' : 'NEXT UPGRADE';
+    const unlock = g.kind === 'auto' || g.kind === 'city' || g.kind === 'track';
+    const next = { city: 'NEXT CITY', track: 'NEXT TRACK', auto: 'NEXT AUTO' }[g.kind] || 'NEXT UPGRADE';
+    this.kicker.textContent = ready ? (unlock ? 'READY TO UNLOCK' : 'UPGRADE READY') : next;
   }
 }

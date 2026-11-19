@@ -337,6 +337,10 @@
             <button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button>
           </div>
         </div>
+        <!-- the city's tracks (ui/tracks.js): owned ones are picked, locked ones open the unlock box -->
+        <div class="opt home-tracks">
+          <div class="seg track-tabs" id="trackTabs" role="group" aria-label="Track"></div>
+        </div>
         <button class="race-line hidden" id="raceLine" aria-label="Race setup: laps, rivals, time and weather">
           <span id="raceLineText">RACE 1/3 · CYBER CITY</span><span class="race-city" id="raceCity">Gurugram ▾</span>
         </button>
@@ -426,11 +430,23 @@
             <button class="setup-close" id="cityUnlockClose" aria-label="Close city unlock">×</button>
           </div>
           <p class="city-unlock-description" id="cityUnlockDescription"></p>
-          <div class="city-price"><span>City unlock</span><span><svg class="coin"><use href="#i-coin" /></svg><b id="cityUnlockPrice">5,000</b></span></div>
+          <div class="city-price"><span id="cityUnlockKind">City unlock</span><span><svg class="coin"><use href="#i-coin" /></svg><b id="cityUnlockPrice">5,000</b></span></div>
           <div class="city-balance">Your balance <span><svg class="coin"><use href="#i-coin" /></svg><b id="cityUnlockBalance">0</b></span></div>
           <p class="city-unlock-note" id="cityUnlockNote" role="status"></p>
           <button class="big-btn small" id="cityUnlockBuy">UNLOCK CITY</button>
           <button class="btn sec-btn" id="cityUnlockBack" data-pad-back>Keep racing</button>
+        </div>
+      </dialog>
+
+      <!-- "New update incoming": before the game restarts into a new version (ui/update.js).
+           In a race it is a panel at the top that takes no keys; elsewhere modal. -->
+      <dialog class="city-dialog update-dialog" id="updateDialog" aria-labelledby="updateTitle" aria-describedby="updateText">
+        <div class="panel city-unlock-panel update-panel">
+          <h3 class="sheet-title" id="updateTitle">NEW UPDATE INCOMING!</h3>
+          <p class="city-unlock-description" id="updateText">A new version of Auto Rush is here. The game restarts with it.</p>
+          <div class="update-count" aria-live="polite"><small>RESTARTING IN</small><b id="updateCount">10</b><span>s</span></div>
+          <p class="update-note">Your points, autos and tracks are saved.</p>
+          <button class="big-btn small" id="updateNow">RESTART NOW</button>
         </div>
       </dialog>
 

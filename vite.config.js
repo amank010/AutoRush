@@ -29,13 +29,31 @@ function shortAddresses() {
   };
 }
 
+/**
+ * Which build this is: the commit Cloudflare builds (Workers Builds sets
+ * WORKERS_CI_COMMIT_SHA), else the time of the build. The game carries it
+ * (__BUILD_ID__) and so does version.json beside it: a game left open while a
+ * new version goes up sees the two differ and restarts into it (core/updates.js).
+ */
+const BUILD_ID = (process.env.WORKERS_CI_COMMIT_SHA || process.env.CF_PAGES_COMMIT_SHA || '').slice(0, 12) || Date.now().toString(36);
+
+function versionFile() {
+  return {
+    name: 'version-file',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) + '\n' });
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [shortAddresses()],
+  plugins: [shortAddresses(), versionFile()],
   // AUTORUSH_ADS=off (scripts/build-portal.mjs) compiles the AdSense helper
   // away entirely, so the CrazyGames / itch zip has no ad code in it at all —
   // not even unreachable strings a reviewer might grep for.
-  define: { __ADS__: JSON.stringify(process.env.AUTORUSH_ADS !== 'off') },
+  define: { __ADS__: JSON.stringify(process.env.AUTORUSH_ADS !== 'off'), __BUILD_ID__: JSON.stringify(BUILD_ID) },
   build: {
     // three.js alone is ~600 kB; one chunk is fine for a game
     chunkSizeWarningLimit: 1200,

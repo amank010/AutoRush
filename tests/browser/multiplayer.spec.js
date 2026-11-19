@@ -39,8 +39,8 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     const race = await page.evaluate(() => window.__game.net.id);
     expect(race).toBeTruthy();
     expect(race).toBe(await guest.evaluate(() => window.__game.net.id));
-    // no police online: an offence does nothing
-    expect(await page.evaluate(() => { const g = window.__game; g.police.redLight(); return { enabled: g.police.enabled, active: g.police.active }; })).toEqual({ enabled: false, active: false });
+    // the police are on online (this server passes them round the room)
+    expect(await page.evaluate(() => ({ online: window.__game.police.online, enabled: window.__game.police.enabled }))).toEqual({ online: true, enabled: true });
     await guest.keyboard.down('ArrowUp');
     await expect.poll(() => page.evaluate(() => window.__game.vehicles.find(v => v.remote)?.speed || 0)).toBeGreaterThan(3);
     await guest.keyboard.up('ArrowUp');
@@ -64,6 +64,92 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await expect(page.locator('#roomCount')).toHaveText('1/8');
     await page.locator('#lobbyBack').click();
     await expect(page.locator('#startBtn')).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await guestContext.close();
+  }
+});
+
+test('police online: a red light brings them, a friend sees them and gets a case for ramming one, and caught is back to the start', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const guestContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const guest = await guestContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`host: ${e.message}`));
+  guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
+  await guest.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  // racer `pid`'s police as this browser draws them
+  const theirs = (who, pid) => who.evaluate((id) => window.__game.police.drawn.filter((u) => u.ghost?.pid === id && !u.absent).map((u) => ({ seed: u.ghost.key.split(':')[1] | 0, x: u.pos.x, z: u.pos.z, siren: u.siren })), pid);
+  try {
+    await boot(page);
+    await boot(guest);
+    await page.locator('#mpBtn').click();
+    await page.locator('#mpName').fill('Host');
+    await page.locator('#mpCreate').click();
+    await expect(page.locator('#lobbyRoom')).toBeVisible();
+    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await guest.locator('#mpBtn').click();
+    await guest.locator('#mpName').fill('Guest');
+    await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
+    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await page.locator('#mpStart').click();
+    await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
+    const [host, me] = [await page.evaluate(() => window.__game.mp.me), await guest.evaluate(() => window.__game.mp.me)];
+    for (const who of [page, guest]) expect(await who.evaluate(() => [window.__game.police.online, window.__game.police.enabled])).toEqual([true, true]);
+    // both mid-lap, the guest a little behind; the host jumps a red light
+    await page.evaluate(() => window.__game.player.place(420, -2));
+    await guest.evaluate(() => window.__game.player.place(395, 2));
+    await page.evaluate(() => window.__game.police.redLight());
+    await expect.poll(() => page.evaluate(() => window.__game.police.units.length)).toBeGreaterThan(0);
+    // the guest sees them, lights on, where the host's browser has them
+    await expect.poll(async () => (await theirs(guest, host)).length, { timeout: 10_000 }).toBeGreaterThan(0);
+    const [real, drawn] = await Promise.all([page.evaluate(() => window.__game.police.units.map((u) => ({ seed: u.seed, x: u.pos.x, z: u.pos.z }))), theirs(guest, host)]);
+    const twin = real.find((u) => u.seed === drawn[0].seed);
+    expect(Math.hypot(twin.x - drawn[0].x, twin.z - drawn[0].z), 'the same unit, in the same place').toBeLessThan(6);
+    expect(drawn[0].siren).toBe(true);
+    expect(await guest.evaluate(() => [window.__game.police.active, window.__game.police.units.length]), 'not after the guest').toEqual([false, 0]);
+    // the guest rams one of them from behind, hard (a unit just out pulls away fast: a nudge isn't a ram), a case of their own
+    await guest.evaluate((id) => {
+      const g = window.__game;
+      const u = g.police.drawn.find((x) => x.ghost?.pid === id && x.siren && !x.absent);
+      const p = g.player;
+      p.place(u.proj.s - 4.4, u.proj.d);
+      const f = g.track.frameAt(u.proj.s - 4.4, {});
+      p.vx = f.tx * (Math.max(0, u.speed) + 18);
+      p.vz = f.tz * (Math.max(0, u.speed) + 18);
+    }, host);
+    await expect.poll(() => guest.evaluate(() => window.__game.police.active), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await theirs(page, me)).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    // (the guest races on meanwhile, and their police never lose them: the host's arrest mustn't touch their chase)
+    await guest.evaluate(() => {
+      const g = window.__game;
+      g.debugAutopilot('hard');
+      g.police.alert = 1e9;
+    });
+    // the host stops and is boxed in: caught
+    await page.evaluate(() => {
+      const p = window.__game.player;
+      p.vx = p.vz = 0;
+    });
+    await page.waitForFunction(() => window.__game.state === 'busted', null, { timeout: 60_000 });
+    // the guest's road is cleared of the host's police at once, and the guest is told why
+    await expect.poll(async () => (await theirs(guest, host)).length, { timeout: 1500 }).toBe(0);
+    expect(await guest.evaluate((id) => [...window.__game.police.ghosts.values()].filter((gh) => gh.pid === id).length, host)).toBe(0);
+    await expect.poll(() => guest.evaluate(() => document.getElementById('notify').textContent), { timeout: 15_000 }).toContain('HOST BUSTED!');
+    // … while the host watches the arrest, then is back on the start line, every lap to do
+    expect(await page.evaluate(() => window.__game.police.units.length), 'the host still sees the arrest').toBeGreaterThan(0);
+    await capture(page, info, 'online-busted');
+    await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 6_000 });
+    expect(await page.evaluate(() => {
+      const g = window.__game;
+      const p = g.player;
+      return { laps: p.lapsDone, line: Math.round(g.track.deltaS(p.proj.s, 0)), units: g.police.units.length, heat: g.police.heat, active: g.police.active };
+    })).toMatchObject({ laps: 0, units: 0, heat: 0, active: false });
+    const line = await page.evaluate(() => window.__game.track.deltaS(window.__game.player.proj.s, 0));
+    expect(line > 5 && line < 40, `on the grid, just behind the line (${line.toFixed(1)} m)`).toBe(true);
+    await expect.poll(() => guest.evaluate((id) => { const g = window.__game; return g.track.deltaS(g.net.byPid.get(id).proj.s, 0); }, host), { timeout: 5_000 }).toBeLessThan(40);
+    expect(await guest.evaluate(() => window.__game.police.active), 'the guest\'s own chase goes on').toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await guestContext.close();

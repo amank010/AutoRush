@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { PoliceUnit } from '../vehicles/PoliceUnit.js';
-import { PoliceDriver } from '../vehicles/PoliceDriver.js';
+import { PoliceDriver, BACK_FAR } from '../vehicles/PoliceDriver.js';
 import { setPoliceDetail, setPoliceSky } from '../vehicles/policeLights.js';
 import { PHYS } from '../vehicles/Vehicle.js';
 import { LAMP } from '../world/signals.js';
 import { SLAM_SPEED, SLAM_HEAD } from '../world/solids.js';
 import { wrapAngle } from '../track/Track.js';
+import { RemoteDriver } from '../net/RemoteDriver.js';
 
 /**
- * Police chases (single-player races only). Heat builds with what the
+ * Police chases (single player, and online: see ONLINE_UNITS). Heat builds with what the
  * player does: running a red light or flipping a rival brings the police
  * at once, smashing up the street and ramming rivals add up until they
  * come. Jeeps and bikes come up from behind (and, once the heat is up, pull
@@ -76,18 +77,67 @@ export const TACTICS = [
   { lead: 1, drift: 1, swipe: 1, nitro: 0.2, wheelie: 0.25, slide: 0.12 },
   { lead: 1.1, drift: 1, swipe: 1, nitro: 0.3, wheelie: 0.3, slide: 0.16 },
 ];
+/**
+ * Online races (multiplayer). There's no difficulty to go by: every racer's case
+ * can climb through all five heat levels, and the police get more aggressive
+ * level by level (onlinePolice). Fewer units on a low case, never more than two
+ * jeeps and two bikes on anyone (ONLINE_UNITS[level]), and no roadblocks: one
+ * would stop everybody, not just the racer it's for. Each racer's own browser
+ * runs the police after them, as it drives their auto, and sends the units to
+ * the others, who see them (lights, sirens, solid to drive into) and leave them
+ * be, unless they drive into one in a chase: that's a case of their own
+ * (Police._stream, onNet). Caught, a racer goes back to the start of the race.
+ */
+export const ONLINE_UNITS = [[], ['jeep'], ['jeep', 'bike'], ['jeep', 'bike', 'jeep'], ['jeep', 'bike', 'jeep'], ['jeep', 'bike', 'jeep', 'bike']];
+const ONLINE_MAX = { jeep: 2, bike: 2 }; // (of each, after any one racer: ONLINE_UNITS at its biggest)
+
+/**
+ * The police online at heat `level` (1..5): { cfg, squad } as POLICE and SQUAD
+ * have them. Level 1 is single player's Easy, level 5 its Hard, the levels
+ * between in even steps (3 is about Normal): faster, sharper, harder hits,
+ * longer to shake off. A unit goes round in front to block from level 3, flips
+ * an auto from level 4, waits in a side street ahead from level 4.
+ */
+export function onlinePolice(level) {
+  const lv = Math.min(5, Math.max(1, Math.round(level) || 1));
+  const k = (lv - 1) / 4;
+  const mix = (a, b) => {
+    const out = {};
+    for (const key of Object.keys(b)) out[key] = typeof b[key] === 'number' ? a[key] + (b[key] - a[key]) * k : b[key];
+    return out;
+  };
+  const cfg = { ...mix(POLICE.easy, POLICE.hard), units: ONLINE_UNITS[lv].length, heat: 5, heatUp: 30, roadblock: 0, heatMul: 1, fine: 0, order: ONLINE_UNITS[5], tuned: 0 };
+  const squad = { ...mix(SQUAD.easy, SQUAD.hard), cutFrom: lv >= 3 ? 3 : 99, cutLevel: 3, flanks: lv >= 3 ? 2 : 1, aheadLevel: 4, flipLevel: 4 };
+  return { cfg, squad };
+}
+
+// online: the units sent to the room (_stream), and everybody else's (onNet)
+const SEND_EVERY = 100; // ms: the units' poses, ~10 a second
+const UNIT_FIELDS = 11; // a unit: id, look (1: a bike, 2: a navy jeep), x, y, z, heading, vx, vz, yaw rate, steer, flags
+const SEND_MAX = 6; // units in one message (the server takes no more)
+export const UFLAG = { throttle: 1, brake: 2, nitro: 4, drift: 8, siren: 32, wheelie: 64, stoppie: 128, spin: 256 };
+const CAUGHT = 8; // (in a message's state, with the heat level: the racer has just been caught)
+const NEAR_IN = 320; // m: a racer this near the units (or the auto they're after) is sent them …
+const NEAR_OUT = 420; // … until they're this far off again
+const CLOSE = 160; // m: one further off than this gets every other message (they're small on that screen)
+const GHOST_STALE = 3000; // ms without word of a unit: it has gone
+const GHOST_SHOWN = 450; // m: everybody else's police further off than this aren't drawn (no model spent on them)
+
 /** Heat each offence adds; a whole level brings the police. */
 export const HEAT = {
-  redLight: 1, // (these two always start a chase)
+  redLight: 1, // (these three always start a chase)
   takedown: 1,
+  obstruct: 1, // online: driving into somebody else's police in their chase
   redLightAgain: 0.5, // (and in one, push it up)
   takedownAgain: 0.75,
+  obstructAgain: 0.5,
   ram: 0.25, // a hard shunt into a rival
   hitPolice: 0.35, // ramming a police unit
   spinPolice: 0.6, // … hard enough to spin it out
   smash: { signal: 0.6, hoarding: 0.5, lamp: 0.35, cart: 0.35, other: 0.15 },
 };
 export const BUST_TIME = 3; // s stopped with police on you: caught
+const CAUSE = { 'RED LIGHT JUMPED!': 'red_light', 'TAKEDOWN!': 'takedown', 'RAMMED THE POLICE!': 'obstruct' }; // (for the analytics)
 const STOPPED = 3; // m/s: as good as stopped
 const BOX_FROM = 7; // m/s: slower than this the units close in round the player (until 9 again)
 const HEAT_FADE = 0.035; // heat lost a second while nobody is chasing
@@ -99,10 +149,9 @@ const LEN = { jeep: 2.15, bike: 1.1 }; // half lengths
 const CONE_BITS = [new THREE.Color('#f0661c'), new THREE.Color('#f1eee6')];
 const HALF_AUTO = 1.45;
 const HOLD_MAX = 9; // s a rolling block may hold the player at a crawl: either it stops them or they get to run
-const BACK_INTO = 8; // m: a unit no further past its place round a boxed-in player than this backs into it
-const HEM_ROOM = 1.6;
+const HEM_ROOM = 1.6; // m: less room than this between the auto and a unit (or a wall) and that side is closed
 const HEM_CRAWL = 3; // m/s: the most a boxed-in auto can get up to
-const PLACING_REACH = 5; // m: a unit lining up or backing into its place counts as on the player this much further out // m: less room than this between the auto and a unit (or a wall) and that side is closed
+const PLACING_REACH = 8; // m: a unit lining up, backing into its place or standing in it (on a bend: further in a line) counts as on the player this much further out
 const TURN_SPEED = 4; // m/s back round the lap the other way …
 const TURN_AFTER = 0.6; // … for this long (s): the chase turns round with the player
 
@@ -133,14 +182,20 @@ export class Police {
     this.report = report;
     if (cones) game.scene.add(cones.mesh);
     // every unit is built up front (no hitch when one is needed), hidden until then
-    const kinds = game.lite ? ['jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike'] : ['jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike'];
+    // (online, ONLINE_MAX of each are kept for the player's own chase, the rest
+    // show everybody else's police nearest them: ghostRoom)
+    const kinds = game.lite ? ['jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike'] : ['jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike', 'bike'];
     this.pool = kinds.map((kind, i) => {
       const model = build(kind, i);
       game.scene.add(model.root);
       return new PoliceUnit({ track: game.track, model, seed: i });
     });
-    this.units = []; // in use
+    const count = (kind) => kinds.filter((k) => k === kind).length;
+    this.ghostRoom = { jeep: count('jeep') - ONLINE_MAX.jeep, bike: count('bike') - ONLINE_MAX.bike };
+    this.units = []; // in use (the player's own chase)
     this.drivers = new Map();
+    this.ghosts = new Map(); // online: everybody else's units, by `${pid}:${id}` (onNet)
+    this.ghostT = 0;
     this.rnd = Math.random;
     this._v = new THREE.Vector3();
     this._w = new THREE.Vector3();
@@ -156,10 +211,39 @@ export class Police {
 
   /** A new race (or back to the menu): no police, no heat. */
   reset() {
+    this._dropGhosts();
+    const g = this.game;
+    // online: only with a server that passes the units round the room (and then
+    // every racer's build has them: the server keeps older builds out)
+    this.online = !!g.net && !!g.mp?.supports?.('police');
+    this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off'; // (?police=off: testing)
+    this._fresh();
+    this.traffic = g.vehicles ? [...g.vehicles] : [];
+    g.audio?.stopSirens?.();
+  }
+
+  /**
+   * Online, after an arrest (Game._backToStart): the units after the player go and
+   * the case is closed, a clean sheet from the start line. Everybody else's police stay.
+   */
+  afterBust() {
+    this._fresh();
+    this.game.policeHud?.set(null);
+  }
+
+  /** No chase, no heat, none of the player's own units on the road. */
+  _fresh() {
     for (const u of [...this.units]) this._release(u);
     const g = this.game;
-    this.cfg = POLICE[g.settings?.difficulty] || POLICE.normal;
-    this.squad = SQUAD[g.settings?.difficulty] || SQUAD.normal;
+    if (this.online) ({ cfg: this.cfg, squad: this.squad } = onlinePolice(1));
+    else {
+      this.cfg = POLICE[g.settings?.difficulty] || POLICE.normal;
+      this.squad = SQUAD[g.settings?.difficulty] || SQUAD.normal;
+    }
+    this.sendAt = 0;
+    this.streaming = false; // (units sent lately: when they're gone the room is told)
+    this.toward = new Set(); // (the racers near enough to be sent them)
+    this.sent = new Map(); // (each unit's last heading sent: its turn rate)
     this.lastFlip = -99; // (when a unit last flipped the player)
     this.grace = 0; // s before an arrest may start counting (just back on its wheels)
     this.boxTold = false;
@@ -168,7 +252,6 @@ export class Police {
     this.turnTold = false;
     this.hemmed = false; // the player's auto is boxed in (Police._hemmed)
     this.slotT = 0;
-    this.enabled = !g.net && g.params?.get('police') !== 'off'; // online races have no police (?police=off: testing)
     this.heat = 0;
     this.level = 0;
     this.active = false;
@@ -193,8 +276,7 @@ export class Police {
     this.cooldown = new Map(); // offences that mustn't count twice in a moment
     this.lastSeen = { s: 0, d: 0 };
     this.cue = null; // the signal ahead the HUD warns about
-    this.traffic = g.vehicles ? [...g.vehicles] : [];
-    g.audio?.stopSirens?.();
+    if (g.vehicles) this._roster();
   }
 
   /** Every unit drawn for a moment (as Debris.precompile: their shaders compile behind the loading screen). */
@@ -212,9 +294,29 @@ export class Police {
     return out;
   }
 
-  /** Everything on the road: the race's autos and the police in use (for collisions, steering round). */
+  /**
+   * Everything on the road: the race's autos and the police in use, the player's
+   * own and (online) everybody else's drawn here (for collisions, steering round).
+   */
   _roster() {
     this.traffic = [...this.game.vehicles, ...this.units];
+    for (const gh of this.ghosts.values()) if (gh.u) this.traffic.push(gh.u);
+  }
+
+  /** The units on screen: the player's own, and (online) everybody else's near enough. */
+  get drawn() {
+    if (!this.ghosts.size) return this.units;
+    const out = [...this.units];
+    for (const gh of this.ghosts.values()) if (gh.u) out.push(gh.u);
+    return out;
+  }
+
+  /** For the minimap: every unit with its lights on, near or far (anything with `pos` and `siren`). */
+  get onMap() {
+    if (!this.ghosts.size) return this.units;
+    const out = [...this.units];
+    for (const gh of this.ghosts.values()) out.push(gh.u && !gh.u.absent ? gh.u : gh);
+    return out;
   }
 
   // ------------------------------------------------------------- offences
@@ -225,9 +327,20 @@ export class Police {
     this._offence(this.active ? HEAT.redLightAgain : HEAT.redLight, 'RED LIGHT JUMPED!', true);
   }
 
-  /** The player flipped a rival. */
+  /** The player flipped a rival (online: a friend). */
   takedown() {
     this._offence(this.active ? HEAT.takedownAgain : HEAT.takedown, 'TAKEDOWN!', true);
+  }
+
+  /**
+   * Online: the player drove into somebody else's police (u, one of their units).
+   * In the middle of a chase (its lights on) that's getting in the way of it: a
+   * case of the player's own, at once. One only pulling over is no more than
+   * bumping into one's own.
+   */
+  obstruct(u) {
+    if (u.siren) this._offence(this.active ? HEAT.obstructAgain : HEAT.obstruct, 'RAMMED THE POLICE!', true);
+    else this._offence(HEAT.hitPolice * this.cfg.heatMul);
   }
 
   /** The player knocked down a prop (world/solids.js breakable). */
@@ -267,6 +380,7 @@ export class Police {
     const lv = Math.min(this.cfg.heat, Math.floor(this.heat));
     if (lv <= this.level) return;
     this.level = lv;
+    this._tune();
     this.spawnT = Math.min(this.spawnT, 0.6);
     g.policeHud.levelUp(lv);
     g.audio.sirenBlip(0.7);
@@ -279,6 +393,7 @@ export class Police {
     // (on a tuned auto, one burst of nitro would leave a lone unit standing: backup from the start)
     this.heat = Math.max(this.heat, Math.round(1 + (paceOf(g.player) - 1) * this.cfg.tuned));
     this.level = Math.max(1, Math.min(this.cfg.heat, Math.floor(this.heat)));
+    this._tune();
     this.evade = 0;
     this.bust = 0;
     this.boxTold = false;
@@ -295,14 +410,23 @@ export class Police {
       u.mode = 'pursue';
       u.siren = true;
     }
-    this._report('police_chase', { cause: why === 'TAKEDOWN!' ? 'takedown' : why ? 'red_light' : 'heat' });
+    this._report('police_chase', { cause: CAUSE[why] || 'heat' });
     g.policeHud.start(this.level, why);
     g.audio.sirenBlip(1);
     g.haptics?.pulse(0.3, 0.5, 160);
   }
 
   _report(event, params) {
-    this.report?.(event, { level: this.level, difficulty: this.game.settings.difficulty, ...params });
+    this.report?.(event, { level: this.level, difficulty: this.online ? 'online' : this.game.settings.difficulty, ...params });
+  }
+
+  /** Online: the police as hard as this level of the case (onlinePolice). */
+  _tune() {
+    if (!this.online) return;
+    const { cfg, squad } = onlinePolice(this.level);
+    Object.assign(this.cfg, cfg); // (the drivers hold on to this one)
+    this.squad = squad;
+    for (const u of this.units) u.gripMul = cfg.corner * (u.kind === 'bike' ? 1.05 : 1);
   }
 
   // ------------------------------------------------------------- per frame
@@ -319,6 +443,12 @@ export class Police {
       if (!u) continue;
       const o = u === h.a ? h.b : h.a;
       if (o.police) continue;
+      // somebody else's police (online): nothing to do with this player, unless
+      // they drove into one (its own browser spins it out, or not)
+      if (u.ghost) {
+        if (o === p && !p.crash && h.imp >= 6 && struck(p, u) && !this._cooling(u.ghost.key, 1.5)) this.obstruct(u);
+        continue;
+      }
       if (o === p) this.drivers.get(u)?.touched(); // (it peels off, then comes again)
       if (!struck(o, u)) {
         if (o === p && !p.crash) this._shoved(u, h.imp);
@@ -478,6 +608,7 @@ export class Police {
     }
     this._effects(dt, p);
     this._hud(p);
+    if (this.online) this._stream();
   }
 
   /**
@@ -576,10 +707,15 @@ export class Police {
 
   _spawning(dt, p) {
     const lite = this.game.lite;
-    const want = Math.min(this.level, this.cfg.units, lite ? 3 : 5);
-    const chasers = this.units.filter((u) => u.mode !== 'leave' && u.mode !== 'block').length;
+    // (online: the level's squad, whatever the screen: see ONLINE_UNITS)
+    const want = this.online ? ONLINE_UNITS[this.level].length : Math.min(this.level, this.cfg.units, lite ? 3 : 5);
+    const list = this.units.filter((u) => u.mode !== 'leave' && u.mode !== 'block');
+    const chasers = list.length;
     if (chasers < want && (this.spawnT -= dt) <= 0) {
-      const kind = this.cfg.order[chasers] || 'jeep';
+      const kind = this.online ? this._nextKind(list) : this.cfg.order[chasers] || 'jeep';
+      // (online, at most two of a kind on the road for this player: one still
+      // pulling over from an earlier chase turns back rather than another coming)
+      if (this.online && this._turnBack(kind)) return;
       // once the heat is up, some pull out of a side street ahead to cut the player off
       const sq = this.squad;
       const u = (chasers >= 1 && this.dir > 0 && this.level >= sq.aheadLevel && this.rnd() < sq.ahead && this._spawnAhead(kind, p)) || this._spawnBehind(kind, p);
@@ -692,11 +828,16 @@ export class Police {
   /** dir: -1 facing back round the lap (after a player going that way). */
   _place(kind, s, d, speed, dir = 1) {
     const g = this.game;
-    const u = this.pool.find((x) => !x.inUse && x.kind === kind) || this.pool.find((x) => !x.inUse);
+    // (online only that kind, and never past two of them: the rest of the pool shows everybody else's)
+    const u = this.online
+      ? this.units.filter((x) => x.kind === kind).length < ONLINE_MAX[kind] && this.pool.find((x) => !x.inUse && x.kind === kind)
+      : this.pool.find((x) => !x.inUse && x.kind === kind) || this.pool.find((x) => !x.inUse);
     if (!u) return null;
     const tr = g.track;
     u.track = tr;
     u.reset();
+    u.remote = false;
+    u.ghost = null;
     u.tuneTo(g.player?.stats);
     u.place(s, d);
     if (dir < 0) this._turnRound(u);
@@ -720,8 +861,37 @@ export class Police {
     u.snapRender();
   }
 
+  /**
+   * Online: the next unit the level's squad is short of (ONLINE_UNITS: two
+   * jeeps and two bikes at most), given the units chasing now.
+   */
+  _nextKind(list) {
+    const out = { jeep: 0, bike: 0 };
+    for (const u of list) out[u.kind]++;
+    const need = { jeep: 0, bike: 0 };
+    for (const kind of ONLINE_UNITS[this.level]) if (++need[kind] > out[kind]) return kind;
+    return ONLINE_UNITS[this.level][0] || 'jeep';
+  }
+
+  /**
+   * Online, two of that kind already on the road for this player (one of them
+   * still pulling over from an earlier chase): it turns back into this one.
+   * Returns whether one did.
+   */
+  _turnBack(kind) {
+    if (this.units.filter((x) => x.kind === kind).length < ONLINE_MAX[kind]) return false;
+    const u = this.units.find((x) => x.kind === kind && x.mode === 'leave');
+    if (!u) return false;
+    u.mode = 'pursue';
+    u.siren = true;
+    u.parked = u.fixed = false;
+    this.spawnT = 1;
+    return true;
+  }
+
   _release(u) {
     this._liftSkid(u);
+    this.sent?.delete(u);
     u.inUse = false;
     u.siren = false;
     u.mode = 'idle';
@@ -846,7 +1016,8 @@ export class Police {
       if (o === p || o.absent || Math.abs(o.pos.y - p.pos.y) > 2) continue;
       if (o.police && (o.mode === 'leave' || o.spinT > 0)) continue;
       if (Math.abs(o.pos.x - p.pos.x) > 9 || Math.abs(o.pos.z - p.pos.z) > 9) continue;
-      near(o.pos.x, o.pos.z, o.police ? LEN[o.kind] : HALF_AUTO, o.halfW, o.heading - p.heading, !!o.police);
+      // (somebody else's police in the way are in the way, like a rival: not boxing them in)
+      near(o.pos.x, o.pos.z, o.police ? LEN[o.kind] : HALF_AUTO, o.halfW, o.heading - p.heading, !!o.police && !o.ghost);
     }
     // the street's walls, either side, a little way up and down
     if (tr.wallL) {
@@ -884,7 +1055,9 @@ export class Police {
         continue;
       }
       if (u.mode === 'leave' || u.mode === 'block') continue;
-      const mode = this.boxing && Math.abs(gap) < 35 ? 'box' : known ? 'pursue' : 'search';
+      // (behind them, from 35 m; one that pulled up beyond them, from as far as it will
+      // back up: otherwise it waits up the road for a player who has stopped, for ever)
+      const mode = this.boxing && gap < 35 && gap > -(BACK_FAR + 6) ? 'box' : known ? 'pursue' : 'search';
       if (mode === 'box' && u.mode !== 'box') regroup = true;
       u.mode = mode;
     }
@@ -900,10 +1073,10 @@ export class Police {
    * Places round a stopped player for the units closing in: in front (the place
    * that stops them), behind, and either side (not a side the wall already closes
    * off). Shared out so the box is as full as it can be (in front matters most,
-   * then behind), and then so the units have the least way to go: one a little
-   * past a place backs into it (slowly), one well past it can't, one over the median
-   * can't get there (it gets one once it's over), a jeep holds the front better than
-   * a bike. Whoever is left over queues behind.
+   * then behind), and then so the units have the least way to go: one past a place
+   * backs into it (slowly, the further the costlier; up to BACK_FAR), one over the
+   * median can't get there (it gets one once it's over), a jeep holds the front
+   * better than a bike. Whoever is left over queues on its own side of the player.
    */
   _slots(p) {
     const tr = this.game.track;
@@ -928,7 +1101,7 @@ export class Police {
     };
     const cost = (u, k, at) => {
       const ahead = dir * tr.deltaS(p.proj.s, u.proj.s); // (where it is from the player, along the road)
-      if (ahead > at.ds + BACK_INTO) return Infinity; // (well past it already)
+      if (ahead > at.ds + BACK_FAR) return Infinity; // (further past it than it will back up)
       if (lanes && lanes.isFar(u.proj.index, u.proj.d) !== pFar) return Infinity;
       let c = Math.abs(at.ds - ahead) + Math.abs(at.dd - (u.proj.d - pd)) * 1.5;
       if (ahead > at.ds + 1.5) c += 20 + (ahead - at.ds) * 2; // (backing into it is slow)
@@ -969,15 +1142,19 @@ export class Police {
       this.drivers.get(box[n]).slot = gain[j][n].at;
       placed.add(box[n]);
     });
-    // (the rest queue up behind)
-    let q = 0;
+    // (the rest queue up behind, or, one already in front of the player, in front:
+    // never at the far end of the box from where it is, a place it may not get to)
+    let back = 0;
+    let front = 0;
     for (const u of this.units) {
       if (u.mode !== 'box' || placed.has(u)) continue;
-      this.drivers.get(u).slot = { ds: -(LEN[u.kind] + HALF_AUTO + 0.5) * 2 - 1 - 5 * q++, dd: 0 };
+      const gap = (LEN[u.kind] + HALF_AUTO + 0.5) * 2 + 1;
+      const ahead = dir * tr.deltaS(p.proj.s, u.proj.s) > 2;
+      this.drivers.get(u).slot = ahead ? { ds: gap + 5 * front++, dd: 0 } : { ds: -gap - 5 * back++, dd: 0 };
     }
   }
 
-  /** Caught: hand over to the game (the race ends there). */
+  /** Caught: hand over to the game (the race ends there; online, it's back to the start). */
   _caught() {
     const g = this.game;
     this.caught = true;
@@ -986,7 +1163,221 @@ export class Police {
     for (const u of this.units) if (u.mode !== 'leave' && !u.parked) u.mode = 'box';
     this._slots(g.player);
     this._report('police_busted');
+    // online: the units vanish from everybody else's road at once (the arrest is
+    // this player's to watch), and they're told why the auto is off to the start
+    if (this.online) {
+      this._sendCops([]);
+      this.streaming = false;
+    }
     g.onBusted(Math.round(this.cfg.fine * Math.max(1, this.level)), this.level);
+  }
+
+  // ------------------------------------------------- online: the room's police
+  /**
+   * The units after this player, to the others: ~10 times a second while there
+   * are any, to the racers near enough to see them (NEAR_IN), and once more to
+   * everybody when they've all gone, so nobody is left looking at them.
+   */
+  _stream() {
+    const mp = this.game.mp;
+    if (!mp) return;
+    const now = mp.serverNow();
+    if (now < this.sendAt) return;
+    this.sendAt = Math.max((this.sendAt || now) + SEND_EVERY, now); // (on the beat, whatever the frame rate)
+    const list = this.caught ? [] : this.units;
+    if (!list.length) {
+      if (this.streaming) this._sendCops([]);
+      this.streaming = false;
+      return;
+    }
+    this.streaming = true;
+    this.beat = !this.beat;
+    const to = this._audience(list, !this.beat);
+    if (to.length) this._sendCops(list.slice(0, SEND_MAX), to);
+  }
+
+  /** [server time, state (heat level, + CAUGHT), each unit's numbers] (to: these racers, or everybody). */
+  _sendCops(list, to = null) {
+    const g = this.game;
+    const now = g.mp.serverNow();
+    const at = Math.round(now - (g.acc || 0) * 1000); // (the last physics step's poses)
+    const d = [at, this.level + (this.caught ? CAUGHT : 0)];
+    for (const u of list) d.push(...this._record(u, at));
+    g.mp.cops(d, to);
+  }
+
+  /** One unit, as UNIT_FIELDS says (and RemoteDriver wants it at the other end). */
+  _record(u, at) {
+    const r = (x, k) => Math.round(x * k) / k;
+    const last = this.sent.get(u);
+    const dts = last ? (at - last.t) / 1000 : 0;
+    const yaw = dts > 0.001 && dts < 1 ? wrapAngle(u.heading - last.h) / dts : 0;
+    this.sent.set(u, { t: at, h: u.heading });
+    const c = u.controls;
+    const flags =
+      (c.throttle > 0 ? UFLAG.throttle : 0) | (c.brake > 0 ? UFLAG.brake : 0) | (u.nitroActive ? UFLAG.nitro : 0) | (u.driftAmt > 0.5 ? UFLAG.drift : 0) |
+      (u.siren ? UFLAG.siren : 0) | (u.wantWheelie ? UFLAG.wheelie : 0) | (u.wantStoppie ? UFLAG.stoppie : 0) | (u.spinT > 0 ? UFLAG.spin : 0);
+    const look = (u.kind === 'bike' ? 1 : 0) + (u.kind === 'jeep' && u.seed % 2 ? 2 : 0); // (policeModel: an odd seed is a navy jeep)
+    return [u.seed, look, r(u.pos.x, 100), r(u.pos.y, 10), r(u.pos.z, 100), r(u.heading, 1000), r(u.vx, 10), r(u.vz, 10), r(yaw, 100), r(u.steerSmooth, 100), flags];
+  }
+
+  /** The racers near enough to the units (or to this player) to be sent them (closeOnly: just the CLOSE ones). */
+  _audience(list, closeOnly = false) {
+    const g = this.game;
+    const out = [];
+    const flat = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+    for (const [pid, v] of g.net.byPid) {
+      if (v === g.player) continue;
+      const r = (this.toward.has(pid) ? NEAR_OUT : NEAR_IN) ** 2;
+      const d2 = v.gone || v.absent ? Infinity : Math.min(flat(v.pos, g.player.pos), ...list.map((u) => flat(v.pos, u.pos)));
+      if (d2 < r) {
+        this.toward.add(pid);
+        if (!closeOnly || d2 < CLOSE * CLOSE) out.push(pid);
+      } else this.toward.delete(pid);
+    }
+    return out;
+  }
+
+  /**
+   * Somebody else's police (racer `pid`'s browser runs their chase): d as
+   * _sendCops makes it. Each unit is drawn as they have it (RemoteDriver, as a
+   * friend's auto is), a unit no longer listed has gone, and a racer just caught
+   * takes all theirs with them.
+   */
+  onNet(pid, d) {
+    const g = this.game;
+    if (!this.online || !g.net || !Array.isArray(d) || d.length < 2 || d.length > 2 + SEND_MAX * UNIT_FIELDS || (d.length - 2) % UNIT_FIELDS) return;
+    for (const x of d) if (typeof x !== 'number' || !Number.isFinite(x)) return;
+    const racer = g.net.byPid.get(pid);
+    if (!racer || racer === g.player) return;
+    const now = g.mp.serverNow();
+    const live = new Set();
+    for (let k = 2; k < d.length; k += UNIT_FIELDS) {
+      const key = `${pid}:${d[k] | 0}`;
+      if (live.has(key)) continue;
+      live.add(key);
+      let gh = this.ghosts.get(key);
+      if (!gh) {
+        const look = d[k + 1] | 0;
+        gh = { key, pid, kind: look & 1 ? 'bike' : 'jeep', navy: !!(look & 2), u: null, drv: null, pos: { x: 0, z: 0 }, siren: false, flags: 0, pose: null, heard: 0 };
+        this.ghosts.set(key, gh);
+      }
+      const [x, y, z, h, vx, vz, yaw, steer, flags] = d.slice(k + 2, k + UNIT_FIELDS);
+      // (as a friend's pose: RemoteDriver.POSE; forward speed from the velocity and the nose)
+      gh.pose = [d[0], x, y, z, h, vx, vz, vx * Math.sin(h) + vz * Math.cos(h), yaw, steer, 0, flags & 15, 0, 0];
+      gh.pos.x = x;
+      gh.pos.z = z;
+      gh.flags = flags | 0;
+      gh.siren = !!(gh.flags & UFLAG.siren);
+      gh.heard = now;
+      if (gh.drv) gh.drv.push(gh.pose, now);
+    }
+    for (const gh of [...this.ghosts.values()]) if (gh.pid === pid && !live.has(gh.key)) this._dropGhost(gh);
+    if (d[1] & CAUGHT && g.state !== 'results') {
+      g.notify?.({ icon: 'siren', cls: 'cop', title: `${(racer.name || 'A racer').toUpperCase()} BUSTED!`, text: 'Caught by the police — back to the start', duration: 2.6 });
+    }
+    this._ghostSlots();
+  }
+
+  /** Per frame, before the physics (dt: game time, now: the server clock): everybody else's units move. */
+  driveGhosts(dt, now) {
+    if (!this.ghosts.size) return;
+    for (const gh of [...this.ghosts.values()]) {
+      if (now - gh.heard > GHOST_STALE) {
+        this._dropGhost(gh);
+        continue;
+      }
+      if (!gh.drv) continue;
+      gh.drv.update(dt, now);
+      this._look(gh);
+    }
+    if ((this.ghostT -= dt) <= 0) {
+      this.ghostT = 0.5;
+      this._ghostSlots();
+    }
+  }
+
+  /** Lights and siren, a bike's wheelie or its fall, as its own browser has them. */
+  _look(gh) {
+    const u = gh.u;
+    const f = gh.flags;
+    u.siren = !!(f & UFLAG.siren);
+    u.spinT = f & UFLAG.spin ? 1 : 0;
+    u.wantWheelie = f & UFLAG.wheelie ? 1 : 0;
+    u.wantStoppie = f & UFLAG.stoppie ? 1 : 0;
+  }
+
+  /**
+   * Which of everybody else's units get a model (and a place in the
+   * collisions): the nearest to this player, as many as the pool has to spare
+   * after the player's own (ghostRoom), none beyond GHOST_SHOWN.
+   */
+  _ghostSlots() {
+    const p = this.game.player;
+    if (!p) return;
+    const room = { ...this.ghostRoom };
+    const want = new Set();
+    const far = (gh) => (gh.pos.x - p.pos.x) ** 2 + (gh.pos.z - p.pos.z) ** 2;
+    for (const gh of [...this.ghosts.values()].sort((a, b) => far(a) - far(b))) {
+      if (far(gh) > GHOST_SHOWN * GHOST_SHOWN || room[gh.kind] <= 0) continue;
+      room[gh.kind]--;
+      want.add(gh);
+    }
+    for (const gh of this.ghosts.values()) if (gh.u && !want.has(gh)) this._ghostOff(gh);
+    for (const gh of want) if (!gh.u) this._ghostOn(gh);
+  }
+
+  _ghostOn(gh) {
+    const g = this.game;
+    const free = this.pool.filter((x) => !x.inUse && x.kind === gh.kind);
+    const u = free.find((x) => x.kind === 'bike' || x.seed % 2 === (gh.navy ? 1 : 0)) || free[0];
+    if (!u) return;
+    u.track = g.track;
+    u.reset();
+    u.inUse = true;
+    u.ghost = gh;
+    u.remote = true; // (moved by the poses; in the collisions, it shoves and isn't shoved)
+    u.mode = 'ghost';
+    u.model.root.visible = true;
+    gh.u = u;
+    gh.drv = new RemoteDriver(u, g.track);
+    if (gh.pose) {
+      // (put where its pose has it straight away, not at the next frame: nothing finds it anywhere else first)
+      const now = g.mp.serverNow();
+      gh.drv.push(gh.pose, now);
+      gh.drv.update(0, now);
+    }
+    this._look(gh);
+    this._roster();
+  }
+
+  _ghostOff(gh) {
+    const u = gh.u;
+    if (!u) return;
+    this._liftSkid(u);
+    u.inUse = false;
+    u.ghost = null;
+    u.remote = false;
+    u.siren = false;
+    u.absent = false;
+    u.mode = 'idle';
+    u.model.root.visible = false;
+    gh.u = gh.drv = null;
+    this._roster();
+  }
+
+  _dropGhost(gh) {
+    this._ghostOff(gh);
+    this.ghosts.delete(gh.key);
+  }
+
+  /** Racer `pid`'s police (they've left the race), or everybody's. */
+  dropGhosts(pid = null) {
+    for (const gh of [...this.ghosts.values()]) if (pid === null || gh.pid === pid) this._dropGhost(gh);
+  }
+
+  _dropGhosts() {
+    this.dropGhosts();
   }
 
   /** Away: points for it, and the police give up. */
@@ -1119,7 +1510,8 @@ export class Police {
     const night = THREE.MathUtils.clamp((g.world.preset?.beam ?? 0) / 4.5, 0, 1);
     const sirens = [];
     if (g.world.hemi) setPoliceSky(g.world.hemi.color);
-    for (const u of this.units) {
+    for (const u of this.drawn) {
+      if (u.absent) continue; // (somebody else's gone quiet: hidden, see Game)
       u.syncModel(dt, this.t, night);
       setPoliceDetail(u.model, u.model.root.position.distanceTo(cam));
       if (u.siren) sirens.push(u);

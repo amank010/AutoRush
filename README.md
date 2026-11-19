@@ -212,7 +212,9 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   minimap): the galis of Mahipalpur village and a lane across the lawns by the
   Red Fort. Shorter, but tight. Rivals keep to the race road.
 - **Two cities**, picked with the switch over START (saved): **Gurugram** (three tracks)
-  and **Delhi** (four). Each race is the next track of that city's cup.
+  and **Delhi** (five). Under the switch, a **track row** shows every track of the
+  city: START races the one picked there (saved), and after each race it moves on
+  to the cup's next suggestion. Tracks are bought one by one (see *Track unlocks*).
 - **Three Gurugram tracks** on real Gurugram roads. Each is traced from OpenStreetMap
   and scaled down uniformly, so its shape matches the real map while a lap stays
   about 2.4 km; the side streets, parks, metro lines and stations around it are
@@ -237,7 +239,7 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
     the old round one), up Sansad Marg through Patel Chowk, and a hairpin at the
     police lines by the observatory (Samrat, Misra, Ram and Jai Prakash Yantras).
     Placards and banners are generic on purpose: no party, person or cause.
-    A Delhi cup always opens on this track.
+    It comes free with Delhi (the first Delhi track a player owns).
   - **Connaught Place**: round the Outer and Inner Circles between the white
     colonnaded blocks, past Palika Bazar and the flag in Central Park, up
     Chelmsford Road to New Delhi station, over the station flyover above the
@@ -423,6 +425,20 @@ the race server runs separately — see
 [server/README.md](server/README.md) for how it works and how to deploy it,
 then set `VITE_MP_URL=wss://<server>/ws` in the game's build environment.
 
+**Deploys while people play** (`src/core/updates.js`, `src/ui/update.js`): a
+new version never drops anyone without warning. Each build writes
+`version.json` (its build id, from `vite.config.js`; never cached, see
+`public/_headers`), and the game on autorush.autos checks it every 2 minutes
+and on coming back to the tab; one of its own lazily loaded files going
+missing counts too. A newer build gets the "NEW UPDATE INCOMING!" box with a
+10 s countdown and RESTART NOW, but never in a race: there a banner says it's
+ready and the countdown waits for the finish. A new race server (SIGTERM on
+the old one) tells every room first: races may finish, a race out of time
+gets a last 20 s countdown in the race banner, then the rooms close (socket
+code 4012) and the game restarts into the new version with an "UPDATED!"
+banner. Portals ship their own copy and are not checked. `?updates=1` makes a
+dev or test build check at once.
+
 ## Points and upgrades
 
 Points ("Rush points") are earned during a race and shown live under the minimap;
@@ -466,26 +482,42 @@ Future entries in `CITIES` are locked by default at 5,000 points; set a positive
 `unlockPrice` in `src/track/layouts/index.js` to configure a different price.
 Only Gurugram is free. Run the profile/economy regressions with `npm test`.
 
+**Track unlocks.** Each city's first track comes with it (Cyber City for
+everyone, Jantar Mantar with Delhi); the rest are bought with Rush points one by
+one, in the city's `TRACKS` order: NH-48 1,500, Mahipalpur 2,500; New Delhi
+Station 2,000, India Gate 2,500, Red Fort 3,000, Connaught Place 3,500
+(`TRACK_PRICES` in `src/track/layouts/index.js`). Only the next one in line is for
+sale; tapping a later one opens its box, which names the track to buy first and
+leads to it. Purchases are receipts in the profile (`trackPurchases`, save `v: 4`).
+A save from before this (v3 and older) that had bought a city keeps every track
+of that city, since its unlock promised them; Gurugram's were free, so older
+players buy NH-48 and Mahipalpur like everyone else and are told so once.
+In multiplayer the host can pick only tracks they own, and **Random** races one of
+the host's own (clients send their track ids; the server's `Player.tracks`,
+feature `tracks`); friends race the host's track whether they own it or not.
+`?track=` pins any track of an owned city only in dev and test builds.
+
 **Daily challenges.** Three a day (easy 200, medium 400, hard 750 points, plus
 500 for finishing all three), new at local midnight and the same for everyone
 on a given day, never repeating the day before's. They count finished races
 only, like the points, and pay into that race's rewards. A banner says when a
 race completes one. They are listed on the daily bonus, in a card on the home
 screen (a target chip opens them on phones) and under the standings after a
-race, next to a bar showing the points against the next auto or city to unlock (or,
-once every auto and city is owned, the next upgrade). The pool and goals are in
+race, next to a bar showing the points against the next auto, city or track to
+unlock (or, once everything is owned, the next upgrade). The pool and goals are in
 `src/progress/Challenges.js`.
 
 **The Gurugram Cup and the Delhi Cup.** Every single-player race is part of its
-city's cup: one race on each of the city's tracks (three in Gurugram, four in
-Delhi) in a shuffled order, against the same seven rivals. Picking the other city
-on the menu starts that city's cup. Each finish
-scores cup points (10 / 8 / 6 / 5 / 4 / 3 / 2 / 1). After the city's final race
-(third in Gurugram, fourth in Delhi), the final
-standing pays a bonus (1,500 / 1,000 / 700 / 400 / 300 / 200 / 150 / 100 for 3-lap
+city's cup: a race for each track the player owns there, never fewer than three
+(`cupLength`), against the same seven rivals. The player picks each race's track;
+after a race the track row moves on to an owned track this cup hasn't raced yet,
+going round from the last one (`suggestTrack`), so a new player's cup is three
+races of Cyber City. Picking the other city on the menu starts that city's cup.
+Each finish scores cup points (10 / 8 / 6 / 5 / 4 / 3 / 2 / 1). After the cup's
+final race, the final standing pays a bonus (1,500 / 1,000 / 700 / 400 / 300 / 200 / 150 / 100 for 3-lap
 races, scaled with laps like the finishing bonus, times the difficulty). The
-results screen adds a CUP column, and its main button becomes NEXT RACE 2/3 and
-then NEW CUP. Going back to the menu keeps the cup (START reads RACE 2/3), and a
+results screen adds a CUP column, and its main button becomes NEXT RACE 2/3 (with
+the track it goes to under it) and then NEW CUP. Going back to the menu keeps the cup (START reads RACE 2/3), and a
 race that isn't finished doesn't count. The cup is not saved across visits. It
 lives in `src/race/Cup.js`.
 
@@ -637,7 +669,7 @@ Trimmed, looped and levelled for the game.
 
 ## Music credits
 
-All three songs are licensed under
+All four songs are licensed under
 [Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 and re-encoded to 96 kbps AAC, otherwise unchanged. The game credits the
 current song in its "now playing" banner and on the pause screen; the full
@@ -646,3 +678,4 @@ list ships with every build as `music/CREDITS.txt`.
 - "Cyberpunk" by [Alex Productions](https://www.youtube.com/channel/UCx0_M61F81Nfb-BRXE-SeVA). Music powered by [BreakingCopyright](https://youtu.be/cqvwXeU6rCA)
 - "Sound Architect" by [Glitch](https://soundcloud.com/glitch). Music powered by [BreakingCopyright](https://youtu.be/BlOa7tVJE0I)
 - "Neon Underworld" by [Punch Deck](https://www.youtube.com/channel/UC3M9CX5HWSw25k5QL3FkDEA). Music powered by [BreakingCopyright](https://youtu.be/kbx2guA73N8)
+- "[Racing Sport Gaming](https://youtu.be/YtIAOvjcQ_U)" by [Alex-Productions](https://www.youtube.com/@alexproductionsnocopyright). Music promoted by [onsound.eu](http://onsound.eu/)

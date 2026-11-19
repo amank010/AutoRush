@@ -69,6 +69,63 @@ test('in a race, banners, points, call-outs and the siren pill never land on eac
   expect([...seen], 'nothing on top of anything else').toEqual([]);
 });
 
+test('at the start the race\'s banner never covers the 3-2-1, whatever the window', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'layout at many sizes, in one browser');
+  test.setTimeout(240_000);
+  // (857x907: a desktop window split in half, where the banner used to drop onto the count)
+  for (const [width, height] of [[857, 907], [1440, 900], [1024, 768], [760, 900], [844, 390], [390, 844], [568, 320]]) {
+    const touch = width < 600 || height < 500;
+    const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    const page = await ctx.newPage();
+    await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+    try {
+      await boot(page, 'nodaily=1&weather=clear&police=off');
+      // (Jantar Mantar - Sansad Marg: its two-line title and long tagline, the banner in the report)
+      await page.evaluate(() => {
+        const g = window.__game;
+        g.profile.cityPurchases.delhi = { price: 1, at: 1 };
+        g.profile.cities.add('delhi');
+        g.settings.city = 'delhi';
+        g.params.set('track', 'sansad');
+        g.startRace();
+      });
+      await page.waitForFunction(() => window.__game.state === 'countdown' && window.__game.track.layout.id === 'sansad' && document.getElementById('notify').classList.contains('show'), null, { timeout: 60_000 });
+      // (the online banner's longer text: "— vs 1 friend")
+      await page.evaluate(() => {
+        document.getElementById('notifyText').textContent += ' — vs 1 friend';
+        window.__game.hud.restack();
+      });
+      const worst = { area: 0, at: '' };
+      for (let i = 0; i < 40; i++) {
+        const r = await page.evaluate(() => {
+          const n = document.getElementById('notify');
+          const c = document.getElementById('countdown');
+          if (!n.classList.contains('show') || !c.textContent || !c.classList.contains('pop')) return null;
+          // (while it can be seen: it pops in from bigger, and see-through)
+          if (parseFloat(getComputedStyle(c).opacity) < 0.5) return null;
+          const nb = n.getBoundingClientRect();
+          const fs = parseFloat(getComputedStyle(c).fontSize);
+          // (the number's ink where it settles, centred on its place by translate(-50%, -50%): its box less the line's headroom)
+          const at = c.offsetParent.getBoundingClientRect();
+          const cx = at.left + c.offsetLeft;
+          const cy = at.top + c.offsetTop;
+          const ink = { l: cx - c.offsetWidth * 0.35, r: cx + c.offsetWidth * 0.35, t: cy - fs * 0.38, b: cy + fs * 0.38 };
+          const w = Math.min(nb.right, ink.r) - Math.max(nb.left, ink.l);
+          const h = Math.min(nb.bottom, ink.b) - Math.max(nb.top, ink.t);
+          return { area: w > 0 && h > 0 ? Math.round(w * h) : 0, at: c.textContent };
+        });
+        if (r && r.area > worst.area) Object.assign(worst, r);
+        if (await page.evaluate(() => window.__game.state === 'race')) break;
+        await page.waitForTimeout(90);
+      }
+      await capture(page, info, `start-${width}x${height}`);
+      expect(worst.area, `${width}x${height}: the banner on the "${worst.at}"`).toBe(0);
+    } finally {
+      await ctx.close();
+    }
+  }
+});
+
 test('call-outs that come together are shown one after another, quickly', async ({ page }) => {
   await boot(page, 'nodaily=1&weather=clear');
   await page.locator('#startBtn').click();

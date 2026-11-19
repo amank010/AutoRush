@@ -113,7 +113,10 @@ export class Crashes {
       const init = CrashBody.launch(victim, striker, closing, mulberry32(seed));
       this._start(victim, init, { striker, closing });
       g.mp.crash(pid, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
-      if (striker === g.player) g.rewards?.takedown();
+      if (striker === g.player) {
+        g.rewards?.takedown();
+        g.police?.takedown(); // (a friend flipped: the police come for you, as for a rival)
+      }
       return;
     }
     const init = CrashBody.launch(victim, striker, closing, Math.random);
@@ -154,13 +157,19 @@ export class Crashes {
   /**
    * A police unit rammed `victim` (the player's auto) from behind, flat out,
    * closing at `closing` m/s: over it goes, the way a rammed rival does, and
-   * the camera watches it go from behind and above. Single-player only (there
-   * are no police online). Returns whether it flipped.
+   * the camera watches it go from behind and above. Online the room sees the
+   * same flip, sent as the racer's own wreck (feature 'wreck'; with an older
+   * server it doesn't flip). Returns whether it flipped.
    */
   flipBy(victim, striker, closing) {
     const g = this.game;
-    if (g.net || g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine) return false;
-    this._start(victim, CrashBody.launch(victim, striker, closing, Math.random), { striker, closing });
+    if (g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine) return false;
+    if (g.net) {
+      if (victim !== g.player || !g.mp.supports('wreck')) return false;
+      const init = CrashBody.launch(victim, striker, closing, mulberry32((Math.random() * 0x7fffffff) | 0));
+      this._start(victim, init, { striker, closing });
+      g.mp.crash(g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
+    } else this._start(victim, CrashBody.launch(victim, striker, closing, Math.random), { striker, closing });
     if (victim === g.player) {
       this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
       g.hud.toast('FLIPPED BY THE POLICE!', 'cop');

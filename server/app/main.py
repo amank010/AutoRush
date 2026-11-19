@@ -33,6 +33,8 @@ import json
 import math
 import os
 import secrets
+import signal
+import threading
 from collections import deque
 from fnmatch import fnmatchcase
 from contextlib import asynccontextmanager, suppress
@@ -52,6 +54,11 @@ BURST = 120.0
 FLOOD_DROPS = 600  # dropped messages before the connection is closed
 TICK_S = 0.25
 IDLE_TIMEOUT_S = 20.0  # clients ping every 2 s; silence means a frozen or vanished page
+# a deploy: the host starts the new version, then sends this one SIGTERM and
+# waits its shutdown delay before killing it (Render: 30 s unless the service's
+# Shutdown Delay / render.yaml maxShutdownDelaySeconds says more, up to 300).
+# This long, a little under that delay, everyone is told and races may finish
+SHUTDOWN_GRACE_S = float(os.environ.get("SHUTDOWN_GRACE_S", "25"))
 
 lobby = Lobby()
 ice = IceServers()
@@ -146,9 +153,49 @@ async def _ticker() -> None:
             print("tick failed:", repr(err))
 
 
+def _watch_shutdown(loop: asyncio.AbstractEventLoop) -> None:
+    """The first SIGTERM (a deploy replacing this server) doesn't shut it at once:
+    uvicorn would close every socket right away, and racers would just drop out.
+    Everyone is told first and races may finish (_drain); then uvicorn's own
+    handler takes over. A second SIGTERM, or Ctrl+C, stops it at once."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    uvicorns = signal.getsignal(signal.SIGTERM)
+    if not callable(uvicorns):
+        return  # (not under uvicorn's signal handling: nothing to hand back to)
+    started = False
+
+    def on_term(sig, frame):
+        nonlocal started
+        if started:
+            uvicorns(sig, frame)
+            return
+        started = True
+        loop.call_soon_threadsafe(lambda: loop.create_task(_drain(lambda: uvicorns(sig, frame))))
+
+    signal.signal(signal.SIGTERM, on_term)
+
+
+async def _drain(done) -> None:
+    """Tell every room a new version is starting, close each one once its race is
+    over (Room.drain), and all of them by SHUTDOWN_GRACE_S; then `done` (uvicorn
+    shuts down). With nobody in a room it is over at once."""
+    now = now_ms()
+    by = now + SHUTDOWN_GRACE_S * 1000
+    print(f"updating: telling {len(lobby.rooms)} room(s), {SHUTDOWN_GRACE_S:.0f} s at most", flush=True)
+    lobby.drain(now, by)
+    while lobby.rooms and now_ms() < by:
+        await asyncio.sleep(TICK_S)
+        lobby.tick(now_ms())
+    lobby.close_all_for_update()
+    await asyncio.sleep(0.6)  # (each socket's writer sends the last word and the close)
+    done()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     task = asyncio.create_task(_ticker())
+    _watch_shutdown(asyncio.get_running_loop())
     yield
     task.cancel()
     with suppress(asyncio.CancelledError):
@@ -205,8 +252,10 @@ async def admin_chat(request: Request):
     if not secrets.compare_digest(given.encode(), token.encode()):
         _admin_fails.setdefault(ip, deque()).append(now)
         return Response(status_code=401, headers=_PRIVATE)
-    st = lobby.stats()
-    return JSONResponse({"rooms": lobby.recent_chat(now), "rooms_open": st["rooms"], "players": st["players"]}, headers=_PRIVATE)
+    # (everything /health shows, plus how many of the seats have someone connected right now)
+    online = sum(1 for room in lobby.rooms.values() for p in room.players.values() if p.online)
+    stats = {**lobby.stats(), "online": online, "turn": ice.turn}
+    return JSONResponse({"rooms": lobby.recent_chat(now), "stats": stats}, headers=_PRIVATE)
 
 
 # (the quick-chat phrases and emoji, by number, as src/net/chatlog.js has them: keep in step)
@@ -224,13 +273,17 @@ ADMIN_PAGE = """<!doctype html>
   .room h2 { font-size: 14px; margin: 0 0 6px; color: var(--dim); font-weight: 600; }
   .msg { display: grid; grid-template-columns: 52px 110px 1fr; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
   .msg:first-of-type { border-top: 0; } .ago { color: var(--dim); font-size: 12px; } .name { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .text { overflow-wrap: anywhere; } .quick { color: var(--dim); font-style: italic; } [hidden] { display: none !important; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 14px 0 4px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; } .stat span { color: var(--dim); font-size: 12px; }
+  .text { overflow-wrap: anywhere; } .hid { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; background: #4a2230; color: #ff9db0; font-size: 11px; vertical-align: 1px; } .quick { color: var(--dim); font-style: italic; } [hidden] { display: none !important; }
   @media (max-width: 480px) { .msg { grid-template-columns: 44px 1fr; } .msg .text { grid-column: 1 / -1; } }
 </style></head>
 <body><main>
-  <h1>Chat in the rooms right now</h1>
-  <p class="dim">The last 30 messages each open room keeps in memory. Nothing here is saved; it's gone when the room empties. Updates every 4 seconds.</p>
+  <h1>Multiplayer right now</h1>
+  <p class="dim">Live counts, and the last 30 messages each open room keeps in memory. Nothing here is saved; it's gone when the room empties. Updates every 4 seconds.</p>
   <form id="f"><input id="pw" type="password" placeholder="ADMIN_TOKEN" autocomplete="current-password"><button>Show</button></form>
+  <div id="stats" class="stats" hidden></div>
   <p id="status" class="dim"></p>
   <div id="rooms"></div>
 </main>
@@ -252,7 +305,23 @@ async function load() {
   const d = await r.json();
   $('f').hidden = true;
   const n = (k, one) => k + ' ' + one + (k === 1 ? '' : 's');
-  $('status').textContent = n(d.rooms_open, 'room') + ' open, ' + n(d.players, 'player') + ' (' + d.rooms.length + ' with chat) · ' + new Date().toLocaleTimeString();
+  const s = d.stats;
+  const tiles = [
+    [s.rooms, 'rooms open'],
+    [s.players, 'players', s.online === s.players ? 'all connected' : s.online + ' connected, ' + (s.players - s.online) + ' seat' + (s.players - s.online === 1 ? '' : 's') + ' held'],
+    [s.racing, 'rooms racing', 'the rest are in the lobby'],
+    [s.voice, 'in voice chat'],
+    [s.turn ? 'on' : 'off', 'TURN relay', 'voice fallback for strict networks'],
+  ];
+  $('stats').replaceChildren(...tiles.map(([v, label, sub]) => {
+    const t = el('div', 'stat');
+    t.append(el('b', null, String(v)), el('span', null, label));
+    if (sub) t.title = sub;
+    if (label === 'players' && s.online !== s.players) t.append(el('div', 'dim', sub));
+    return t;
+  }));
+  $('stats').hidden = false;
+  $('status').textContent = n(d.rooms.length, 'room') + ' with chat · updated ' + new Date().toLocaleTimeString();
   const box = $('rooms');
   box.replaceChildren();
   for (const room of d.rooms) {
@@ -261,7 +330,11 @@ async function load() {
     for (const m of room.chat.slice().reverse()) {
       const row = el('div', 'msg');
       row.append(el('span', 'ago', ago(m.ago)), el('span', 'name', m.name));
-      if (m.k === 't') row.append(el('span', 'text', m.x));
+      if (m.k === 't') {
+        const t = el('span', 'text', m.said || m.x);
+        if (m.said) { const tag = el('span', 'hid', 'players saw: ' + m.x); t.append(tag); }
+        row.append(t);
+      }
       else row.append(el('span', 'text quick', m.k === 'e' ? (EMOJI[m.i] || 'emoji #' + m.i) : (PHRASES[m.i] || 'quick #' + m.i)));
       c.append(row);
     }

@@ -6,8 +6,9 @@
  * the room, the grid, the moment the lights go green and the results. The
  * other half of the protocol is server/app/rooms.py.
  *
- * Events (mp.on(name, fn)): status, room, prepare, go, state, horn, finish,
- * results, left, kicked, lost, error; and for chat and voice: welcome
+ * Events (mp.on(name, fn)): status, room, prepare, go, state, horn, crash,
+ * cops (a friend's police units), finish, results, left, kicked, lost,
+ * error; and for chat and voice: welcome
  * (with the room's recent chat), chat, chatno (one of ours refused), rtc
  * (a friend's voice setup message), ice (STUN/TURN servers for voice).
  */
@@ -16,8 +17,9 @@ export const PROTOCOL = 1;
 /** What this build can race beyond the original game (the server keeps old builds out of Delhi). */
 // what this build can race: Delhi, and the roads as rebuilt in October 2026
 // (roads2: wider roads, underpasses, jumps; roads3: footpaths you can
-// drive up onto, solid scenery); the server keeps older builds apart
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc'];
+// drive up onto, solid scenery), the real CP (cpc), police chases online
+// (police); the server keeps older builds apart
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;
@@ -25,6 +27,8 @@ const PING_EVERY = 2000;
 const DEAD_AFTER = 7000; // no pong for this long: the connection is gone
 const RESUME_FOR = 110000; // the server keeps a dropped seat for 2 minutes
 const SEAT_KEY = 'autorush.mpSeat';
+/** The server's close code for "closed for a new version": reload, don't try to get back in (server/app/rooms.py). */
+export const UPDATE_CLOSE = 4012;
 
 /** WebSocket URL of the race server, or null when this build has none. */
 export function serverUrl() {
@@ -64,6 +68,9 @@ export class Multiplayer {
     this.pending = null;
     this.features = new Set(); // what this server can do beyond the basics (from its welcome)
     this.voiceState = { on: false, mic: false }; // ours, as last told to the server (and again on reconnecting)
+    // the track ids this player owns (Game sets it from the profile): a host's
+    // Random race is one of them
+    this.ownedTracks = () => [];
     // Leaving the page (a reload, a link, closing the tab) must drop the
     // socket: otherwise a page frozen in the back/forward cache keeps it
     // open and looks online. The server keeps the seat, so a reload or
@@ -112,18 +119,18 @@ export class Multiplayer {
   // ------------------------------------------------------------ requests
   async create(name, livery) {
     await this._open();
-    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS });
+    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
   }
 
   async join(pin, name, livery) {
     await this._open();
-    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS });
+    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
   }
 
   /** Take back a seat kept from before a page reload (see savedSeat). */
   async resume(seat) {
     await this._open();
-    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL, caps: CAPS, ...this._voiceResume() });
+    return this._request({ t: 'resume', pin: seat.pin, pid: seat.pid, token: seat.token, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), ...this._voiceResume() });
   }
 
   /** (a reloaded page is out of voice; one back from a dropped connection may still be in it) */
@@ -154,6 +161,15 @@ export class Multiplayer {
 
   setSettings(patch) {
     this._send({ t: 'settings', ...patch });
+  }
+
+  /**
+   * The tracks this player owns changed (one bought): the server picks a
+   * Random track from the host's own. Sent while in a room; joining and
+   * resuming send them anyway.
+   */
+  setTracks() {
+    if (this.room && this.supports('tracks')) this._send({ t: 'owned', tracks: this.ownedTracks() });
   }
 
   start() {
@@ -200,6 +216,18 @@ export class Multiplayer {
   /** We flipped `pid`'s auto: d = [server time, …CrashBody.pack, closing speed]. */
   crash(pid, d) {
     if (this.supports('crash')) this._send({ t: 'crash', p: pid, d });
+  }
+
+  /**
+   * The police after us, for the others to see (race/Police.js: [server time,
+   * state, …each unit]); `to`: just these racers (the ones near enough), or
+   * null for everyone. Dropped when the connection is congested, as poses are,
+   * unless it says the chase is over (no units in it).
+   */
+  cops(d, to = null) {
+    if (!this.supports('police')) return;
+    if (d.length > 2 && this.ws?.bufferedAmount > 32768) return;
+    this._send(to ? { t: 'cops', d, to } : { t: 'cops', d });
   }
 
   finish(race, time, best) {
@@ -294,6 +322,14 @@ export class Multiplayer {
     this._shut();
     this.pending?.reject(new MpError('unreachable'));
     this.pending = null;
+    // a new version of the server is taking over: the room has gone with the
+    // old one; the game says so and restarts (ui/update.js), no reconnecting
+    if (code === UPDATE_CLOSE) {
+      this._setStatus('offline');
+      this._dropRoom();
+      this._emit('update', { now: true });
+      return;
+    }
     // 4000: this seat was taken over by a newer connection; 4001: kicked
     if (this.room && code !== 4000 && code !== 4001) this._reconnect();
     else {
@@ -314,7 +350,7 @@ export class Multiplayer {
     while (this.room && performance.now() < until) {
       try {
         await this._open();
-        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS, ...this._voiceResume() });
+        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), ...this._voiceResume() });
         this.reconnecting = false;
         return;
       } catch (err) {
@@ -429,6 +465,9 @@ export class Multiplayer {
       case 'crash':
         this._emit('crash', m.p, m.by, m.d);
         break;
+      case 'cops':
+        this._emit('cops', m.p, m.d);
+        break;
       case 'fin':
         this._emit('finish', m);
         break;
@@ -441,6 +480,10 @@ export class Multiplayer {
       case 'kicked':
         this._dropRoom();
         this._emit('kicked');
+        break;
+      case 'update':
+        // (the server is being replaced by a new version: { in } s, { race } after it, { now })
+        this._emit('update', m);
         break;
     }
   }

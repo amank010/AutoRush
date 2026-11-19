@@ -8,6 +8,22 @@ const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
 /** A name to start from, so nobody has to type one before playing. */
 const FUN_NAMES = ['Auto Raja', 'Turbo Tiwari', 'Rapid Rani', 'Nitro Nair', 'Dhoom Dhillon', 'Jugaad Jha', 'Bullet Bansal', 'Speedy Sethi', 'Tez Tara', 'Pom Pom Pinky'];
 const WAKE_HINT_AFTER = 2500; // ms: a sleeping free-tier server takes a while
+/**
+ * A city or track button of the room's settings: its name, then a lock shown
+ * while the host doesn't own it. (A real element: on touch screens a button's
+ * ::after is its bigger tap area, so a lock drawn there floats over the row.)
+ */
+function optionButton(value, name) {
+  const button = document.createElement('button');
+  button.dataset.v = value;
+  button.dataset.name = name;
+  const lock = document.createElement('i');
+  lock.className = 'lock-mark';
+  lock.setAttribute('aria-hidden', 'true');
+  lock.textContent = '🔒';
+  button.append(name, lock);
+  return button;
+}
 export const MAX_NAME = 20; // CrazyGames usernames are up to 20 characters
 
 /**
@@ -22,7 +38,9 @@ export class LobbyUI {
   /**
    * opts: store (save function), audio, livery() -> current livery id,
    * onCycleAuto(dir), onBack(), link(pin) -> share URL, onJoined(resumed);
-   * voice (VoiceChat: who is in voice, talking or muted here), onMute(pid).
+   * voice (VoiceChat: who is in voice, talking or muted here), onMute(pid);
+   * ownsCity(id) / onLockedCity(id), ownsTrack(id) / onLockedTrack(id): a
+   * host picks only cities and tracks they own (friends race them anyway).
    */
   constructor(mp, opts) {
     this.mp = mp;
@@ -30,12 +48,7 @@ export class LobbyUI {
     this.root = $('lobby');
     this.name = $('mpName');
     this.pin = $('mpPin');
-    document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => {
-      const button = document.createElement('button');
-      button.dataset.v = city.id;
-      button.textContent = city.name;
-      return button;
-    }));
+    document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => optionButton(city.id, city.name)));
     this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
     this._bind();
     window.addEventListener('resize', () => this.fitHead());
@@ -129,9 +142,22 @@ export class LobbyUI {
     $('mpPrevAuto').addEventListener('click', () => this.o.onCycleAuto(-1));
     $('mpNextAuto').addEventListener('click', () => this.o.onCycleAuto(1));
     $('mpStart').addEventListener('click', () => {
-      const city = this.mp.room?.settings.city || 'gurugram';
+      const st = this.mp.room?.settings || {};
+      const city = st.city || 'gurugram';
       if (this.o.ownsCity && !this.o.ownsCity(city)) return this.o.onLockedCity(city);
+      if (this._trackLocked(st.track)) return this.o.onLockedTrack(st.track);
       this.o.audio.click();
+      // a server from before tracks were bought picks Random from all of the
+      // city's: pick one of the host's own here instead
+      if ((st.track || 'random') === 'random' && !this.mp.supports('tracks') && this.o.ownsTrack) {
+        const offered = this._offered(city);
+        const mine = offered.filter((id) => this.o.ownsTrack(id));
+        if (mine.length && mine.length < offered.length) {
+          const pick = mine[Math.floor(Math.random() * mine.length)];
+          this.mp.room.settings.track = pick;
+          this.mp.setSettings({ track: pick });
+        }
+      }
       this.mp.start();
     });
     $('roomOpts').addEventListener('click', (e) => {
@@ -141,6 +167,7 @@ export class LobbyUI {
       const key = seg.dataset.mp;
       const value = key === 'laps' ? +b.dataset.v : b.dataset.v;
       if (key === 'city' && this.o.ownsCity && !this.o.ownsCity(value)) return this.o.onLockedCity(value);
+      if (key === 'track' && this._trackLocked(value)) return this.o.onLockedTrack(value, b);
       const st = this.mp.room.settings;
       st[key] = value; // show it now; the server echoes it to everyone
       // (another city: the server goes back to a random track of it)
@@ -163,6 +190,16 @@ export class LobbyUI {
       if (!pin) return;
       navigator.share({ title: 'Auto Rush', text: `Race me in Auto Rush! Room PIN ${pin}`, url: this.o.link(pin) }).catch(() => {});
     });
+  }
+
+  /** A track (not Random) this player doesn't own: they can't host it. */
+  _trackLocked(id) {
+    return !!id && id !== 'random' && !!this.o.ownsTrack && !this.o.ownsTrack(id);
+  }
+
+  /** The tracks of a city this server can race (a track newer than the server waits: layout.needs). */
+  _offered(city) {
+    return TRACKS.filter((t) => t.city === city && (!t.needs || this.mp.supports(t.needs))).map((t) => t.id);
   }
 
   // ------------------------------------------------------------ entering
@@ -387,9 +424,9 @@ export class LobbyUI {
     const seg = $('mpTrackSeg');
     if (seg.dataset.city !== city) {
       seg.dataset.city = city;
-      const btn = (v, text) => `<button data-v="${v}">${text}</button>`;
       // (a track newer than the server is offered once the server lists it: layout.needs)
-      seg.innerHTML = btn('random', 'Random') + TRACKS.filter((t) => t.city === city && (!t.needs || mp.supports(t.needs))).map((t) => btn(t.id, t.tag || t.short)).join('');
+      const tracks = this._offered(city).map((id) => TRACKS.find((t) => t.id === id));
+      seg.replaceChildren(optionButton('random', 'Random'), ...tracks.map((t) => optionButton(t.id, t.tag || t.short)));
     }
     const canEdit = host && room.phase === 'lobby';
     for (const seg of $('roomOpts').querySelectorAll('.seg')) {
@@ -401,7 +438,13 @@ export class LobbyUI {
           const locked = this.o.ownsCity && !this.o.ownsCity(b.dataset.v);
           b.classList.toggle('city-locked', !!locked);
           b.title = locked ? 'Unlock this city to host races here' : '';
-          b.setAttribute('aria-label', `${b.textContent.trim()}${locked ? ', locked for hosting' : ''}`);
+          b.setAttribute('aria-label', `${b.dataset.name || b.textContent.trim()}${locked ? ', locked for hosting' : ''}`);
+        } else if (seg.dataset.mp === 'track') {
+          // (as with cities: the host races only tracks they own; friends race them anyway)
+          const locked = this._trackLocked(b.dataset.v);
+          b.classList.toggle('track-locked', locked);
+          b.title = locked ? 'Unlock this track to host races on it' : b.dataset.v === 'random' ? (host ? 'A random track of the ones you own' : 'A random track of the host’s') : '';
+          b.setAttribute('aria-label', `${b.dataset.name || b.textContent.trim()}${locked ? ', locked for hosting' : ''}`);
         }
       }
     }
@@ -417,10 +460,14 @@ export class LobbyUI {
     } else if (host) {
       start.classList.remove('hidden');
       const cityLocked = this.o.ownsCity && !this.o.ownsCity(city);
-      start.disabled = !cityLocked && online < 2;
+      const trackLocked = !cityLocked && this._trackLocked(room.settings.track);
+      start.disabled = !cityLocked && !trackLocked && online < 2;
       start.innerHTML = online < 2 ? 'WAITING FOR FRIENDS…' : 'START RACE <span class="hi">चलो!</span>';
       if (cityLocked) start.textContent = `UNLOCK ${CITIES.find((item) => item.id === city)?.name.toUpperCase() || city.toUpperCase()}`;
-      msg = cityLocked ? 'Unlock this city to host here, or choose Gurugram' : online < 2 ? 'Share the PIN — friends join on their own phone or computer' : `${online} racers ready — start when everyone’s in`;
+      else if (trackLocked) start.textContent = `UNLOCK ${(TRACKS.find((t) => t.id === room.settings.track)?.short || room.settings.track).toUpperCase()}`;
+      msg = cityLocked ? 'Unlock this city to host here, or choose Gurugram'
+        : trackLocked ? 'Unlock this track to host it, or pick one of yours'
+        : online < 2 ? 'Share the PIN — friends join on their own phone or computer' : `${online} racers ready — start when everyone’s in`;
     } else {
       start.classList.add('hidden');
       msg = `Waiting for ${mp.player(room.host)?.name || 'the host'} to start the race…`;

@@ -55,13 +55,22 @@ test('both city cups finish, pay once and start a fresh cup', async ({ page }, i
   test.skip(info.project.name !== 'chromium', 'full cup transition integration');
   await boot(page);
   await page.evaluate(() => { const g = window.__game; g.params.delete('track'); g.settings.laps = 1; });
-  for (const [city, races] of [['gurugram', 3], ['delhi', 5]]) { // (Delhi: Sansad, NDLS, Kartavya, Red Fort, CP)
+  // a cup is a race for each track owned in its city, at least three: a new
+  // player's Gurugram Cup is three races of Cyber City; Delhi with every
+  // track bought is five, one on each (Sansad, NDLS, Kartavya, Red Fort, CP)
+  for (const [city, races, distinct] of [['gurugram', 3, 1], ['delhi', 5, 5]]) {
     if (city === 'delhi') {
       await page.locator('#menuBtn').click();
       await page.evaluate(() => { const g = window.__game; g.profile.add(5000); g._refreshWallet(); });
-      await page.locator('#menu [data-v="delhi"]').click();
+      await page.locator('#menu [data-opt="city"] [data-v="delhi"]').click();
       await page.locator('#cityUnlockBuy').click();
       await expect(page.locator('#loading')).toBeHidden();
+      await page.evaluate(() => {
+        const g = window.__game;
+        g.profile.add(11000);
+        for (const id of ['cp', 'kartavya', 'redfort', 'cpc']) g.profile.unlockTrack(id);
+        g._showCity();
+      });
     }
     await page.locator('#startBtn').click();
     const tracks = new Set();
@@ -74,8 +83,8 @@ test('both city cups finish, pay once and start a fresh cup', async ({ page }, i
       if (await page.locator('#upPopLater').isVisible()) await page.locator('#upPopLater').click();
       if (race < races) await page.locator('#againBtn').click();
     }
-    expect(tracks.size).toBe(races);
-    await expect(page.locator('#againBtn')).toHaveText('NEW CUP');
+    expect(tracks.size).toBe(distinct);
+    await expect(page.locator('#againBtn')).toHaveText(/^NEW CUP/);
     await expect(page.locator('#rwList')).toContainText(/cup/i);
     expect(await page.evaluate(() => window.__game.cup.over)).toBe(true);
     const balance = await page.evaluate(() => window.__game.profile.points);

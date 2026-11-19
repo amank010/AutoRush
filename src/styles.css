@@ -7209,7 +7209,69 @@ body:has(:is(#settings, #daily, #chalPop, #loading):not(.hidden)) .notify { disp
 .city-tabs .city-ready { color: var(--yellow); }
 .home-city .city-tabs.many { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; }
 .home-city .city-tabs.many button { min-height: 34px; }
-#roomOpts .city-locked::after { content: ' 🔒'; font-size: 0.7em; }
+/* "New update incoming" (ui/update.js): the unlock box's look, a big countdown
+   (in a race the countdown is the race banner; this box comes after it) */
+.update-panel {
+  text-align: center;
+  align-items: stretch;
+}
+.update-panel .sheet-title {
+  text-align: center;
+}
+.update-panel .city-unlock-description {
+  text-wrap: balance;
+}
+.update-count {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 2px 4px;
+  color: var(--yellow);
+  font-family: var(--display);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 4px 4px 0 var(--pink);
+}
+.update-count small {
+  flex-basis: 100%;
+  font: 600 14px/1 var(--hud);
+  letter-spacing: 0.12em;
+  color: var(--cream);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+  opacity: 0.85;
+}
+.update-count b {
+  font-weight: 400;
+  font-size: 72px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.update-count span {
+  font-size: 32px;
+}
+.update-dialog.restarting :is(.update-count, #updateNow) {
+  display: none;
+}
+.update-note {
+  margin: 0;
+  font: 500 15px/1.2 var(--hud);
+  opacity: 0.8;
+}
+@media (max-height: 520px) {
+  .update-count b {
+    font-size: 52px;
+  }
+}
+/* a race notice with nowhere to go on a small screen waits out of sight (hud.js _giveWay) */
+.no-room {
+  opacity: 0 !important;
+  transition: opacity 0.12s !important;
+}
+/* the room's settings: a lock after a city or track the host doesn't own (ui/lobby.js) */
+#roomOpts .lock-mark { display: none; margin-left: 0.25em; font-style: normal; font-size: 0.7em; }
+#roomOpts :is(.city-locked, .track-locked) .lock-mark { display: inline; }
 .city-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: transparent; color: var(--cream); }
 .city-dialog:not([open]) { display: none; }
 .city-dialog[open] { display: flex; align-items: center; justify-content: center; }
@@ -7233,6 +7295,38 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
 }
 .city-unlock-panel .sheet-title { min-width: 0; overflow-wrap: anywhere; }
 .home-city .city-tabs button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The track row under the city switch: every track of the city, bought one
+   by one. Quieter than the city switch (only START is bright): the picked
+   track is outlined, not filled. One line, each name as wide as it needs
+   (Delhi's five need ~380 px, ~310 at the compact size); a column too narrow
+   for that (a 320 px phone) wraps it. */
+.home-tracks { display: block; margin: 0; }
+.home-tracks .track-tabs { display: flex; flex-wrap: wrap; border-width: 2px; border-radius: 10px; }
+.home-tracks .track-tabs button { position: relative; flex: 1 1 auto; min-width: min-content; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 6px 7px 3px; font: 600 16px/1 var(--hud); letter-spacing: 0.04em; white-space: nowrap; }
+.home-tracks .track-tabs button + button { box-shadow: inset 1px 0 0 rgba(255, 244, 232, 0.14); }
+.home-tracks .track-tabs.many button { letter-spacing: 0.02em; }
+.home-tracks .track-tabs button.on { background: rgba(255, 79, 139, 0.28); color: #fff; box-shadow: inset 0 0 0 2px var(--pink); text-shadow: 0 2px 0 rgba(0, 0, 0, 0.3); border-radius: 8px; }
+.home-tracks .track-tabs .tr-lock { width: 12px; height: 12px; flex: none; margin-top: -2px; }
+.home-tracks .track-tabs .track-locked { color: rgba(255, 244, 232, 0.6); }
+.home-tracks .track-tabs .track-next { color: var(--cream); }
+.home-tracks .track-tabs .tr-price { display: inline-flex; align-items: center; gap: 2px; color: var(--yellow); font-size: 0.92em; }
+.home-tracks .track-tabs .tr-price svg { width: 13px; height: 13px; margin: -2px 0 0; }
+.home-tracks .track-tabs .track-ready { color: var(--yellow); }
+.home-tracks .track-tabs button:hover:not(.on) { background: rgba(255, 244, 232, 0.08); }
+.home-tracks .track-tabs .hidden { display: none; }
+/* (the city switch and its tracks are one group: closer together than the other rows) */
+#menu.home .home-city + .home-tracks { margin-top: -4px; }
+@media (max-width: 600px), (max-height: 520px) {
+  /* compact: Delhi's five names on one line in a ~330 px column; the chip
+     with a price needs no lock as well */
+  .home-tracks .track-tabs button { min-height: 28px; font-size: 14px; letter-spacing: 0; padding: 5px 3px 3px; gap: 2px; }
+  .home-tracks .track-tabs .track-next .tr-lock { display: none; }
+  .home-tracks .track-tabs .tr-price { gap: 1px; }
+}
+/* results: where NEXT RACE goes */
+#againBtn .again-track { display: block; margin: 3px 0 -2px; font: 600 15px/1.05 var(--hud); letter-spacing: 0.12em; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35); -webkit-text-stroke: 0; opacity: 0.95; text-transform: uppercase; }
+#againBtn .again-track:empty { display: none; }
 
 /* Overlay positions are independent of visibility, so controls never shift. */
 #menu.home { --home-note-slot: 90px; --home-sound-slot: 44px; }
@@ -7268,6 +7362,13 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
 
 @media (max-height: 640px) and (max-aspect-ratio: 4/5) {
   .home-sidebar { padding-top: calc(54px + env(safe-area-inset-top)); }
+}
+/* short portrait phones: the track row took the room the stats had, so they
+   go in one row as on a phone held sideways */
+@media (max-height: 700px) and (max-aspect-ratio: 4/5) {
+  #menu.home .stats { grid-template-columns: repeat(3, auto minmax(0, 1fr)); gap: 0 6px; margin-top: 4px; font-size: 11px; letter-spacing: 0.04em; }
+  #menu.home .stat-bar { height: 6px; }
+  #menu.home .card-foot { margin-top: 6px; }
 }
 @media (max-width: 340px) {
   #menu.home > .wallet-bar { gap: 4px; }
@@ -7305,7 +7406,9 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
   position: absolute;
   top: 12px;
   left: 50%;
-  transform: translateX(-50%);
+  /* (--pol-s: narrower than the gap along the top, hud.js shrinks it a little) */
+  transform: translateX(-50%) scale(var(--pol-s, 1));
+  transform-origin: 50% 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -7322,9 +7425,25 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
   animation: polBump 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
 @keyframes polBump {
-  0% { transform: translateX(-50%) scale(0.6); }
-  60% { transform: translateX(-50%) scale(1.08); }
-  100% { transform: translateX(-50%) scale(1); }
+  0% { transform: translateX(-50%) scale(calc(0.6 * var(--pol-s, 1))); }
+  60% { transform: translateX(-50%) scale(calc(1.08 * var(--pol-s, 1))); }
+  100% { transform: translateX(-50%) scale(var(--pol-s, 1)); }
+}
+/* no room along the top (a narrow window online: hud.js _fitPolice): under
+   the points box on the right, as on a phone held upright */
+.police.pol-corner {
+  left: auto;
+  right: max(12px, env(safe-area-inset-right));
+  transform: scale(var(--pol-s, 1));
+  transform-origin: 100% 0;
+}
+.police.pol-corner.bump {
+  animation-name: polBumpCorner;
+}
+@keyframes polBumpCorner {
+  0% { transform: scale(calc(0.6 * var(--pol-s, 1))); }
+  60% { transform: scale(calc(1.08 * var(--pol-s, 1))); }
+  100% { transform: scale(var(--pol-s, 1)); }
 }
 .pol-bar {
   display: flex;
@@ -8681,6 +8800,10 @@ body.chat-docked #lobby {
   color: var(--cream);
   overflow: hidden;
   animation: newsIn 0.34s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+/* a short upright phone: the card sits over the logo, where the sound hint is (ui/news.js) */
+body.news-on-hint #soundHint {
+  visibility: hidden;
 }
 .news.out {
   animation: newsOut 0.2s ease-in forwards;

@@ -1,5 +1,5 @@
 import { LIVERIES } from '../vehicles/liveries.js';
-import { CITIES, cityUnlockPrice } from '../track/layouts/index.js';
+import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice } from '../track/layouts/index.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -14,7 +14,12 @@ export const DAILY = [100, 150, 200, 300, 400, 500, 1000];
 export const STREAK_WINS = 3;
 
 const SAVE_KEY = 'profile';
+// 4: tracks are bought one by one (trackPurchases); a save older than that
+// that had bought a city keeps every track of it
+const SAVE_V = 4;
 const byId = new Map(LIVERIES.map((lv) => [lv.id, lv]));
+const trackById = new Map(TRACKS.map((t) => [t.id, t]));
+const receiptsIn = (raw) => raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 const counter = (value) => {
   const n = Math.floor(Number(value));
   return Number.isSafeInteger(n) && n >= 0 ? n : 0;
@@ -52,22 +57,37 @@ export class Profile {
     this.cupWins = counter(d.cupWins);
     // Only an explicit paid purchase grants a city. Older builds wrote the
     // `cities` array from race history, so that array is not proof of payment.
-    const receipts = d.cityPurchases && typeof d.cityPurchases === 'object' && !Array.isArray(d.cityPurchases) ? d.cityPurchases : {};
-    this.cityPurchases = Object.fromEntries(Object.entries(receipts).filter(([, receipt]) =>
+    this.cityPurchases = Object.fromEntries(Object.entries(receiptsIn(d.cityPurchases)).filter(([, receipt]) =>
       receipt && Number.isSafeInteger(receipt.price) && receipt.price > 0 && Number.isSafeInteger(receipt.at) && receipt.at > 0
     ));
     this.cities = new Set(['gurugram', ...Object.keys(this.cityPurchases)]);
-    if (d.v !== 3 || !d.cityPurchases) this.save();
+    // Tracks: a city's first comes with it, the others are bought one by one
+    // (price 0: kept from a city bought before tracks were sold one by one)
+    this.trackPurchases = Object.fromEntries(Object.entries(receiptsIn(d.trackPurchases)).filter(([id, receipt]) =>
+      trackById.has(id) && receipt && Number.isSafeInteger(receipt.price) && receipt.price >= 0 && Number.isSafeInteger(receipt.at) && receipt.at > 0
+    ));
+    const old = !(Number.isSafeInteger(d.v) && d.v >= SAVE_V);
+    if (old) {
+      // a city bought before this came with every one of its tracks (its unlock box said so)
+      const at = Date.now();
+      for (const city of Object.keys(this.cityPurchases)) {
+        for (const id of cityLadder(city)) this.trackPurchases[id] ||= { price: 0, at, via: 'city' };
+      }
+    }
+    // (someone who raced before this: told once why tracks they raced are locked now)
+    this.olderSave = old && this.races > 0;
+    if (old || !d.cityPurchases || !d.trackPurchases) this.save();
   }
 
   save() {
     this.store(SAVE_KEY, {
-      v: 3,
+      v: SAVE_V,
       points: this.points,
       earned: this.earned,
       owned: [...this.owned],
       cities: ['gurugram', ...Object.keys(this.cityPurchases).filter((id) => id !== 'gurugram')],
       cityPurchases: structuredClone(this.cityPurchases),
+      trackPurchases: structuredClone(this.trackPurchases),
       levels: this.levels,
       winStreak: this.winStreak,
       bestStreak: this.bestStreak,
@@ -132,6 +152,59 @@ export class Profile {
     return true;
   }
 
+  // ------------------------------------------------------------- tracks
+  /** A track can be raced (and hosted online): its city is owned, and it is the city's free first track or was bought. */
+  ownsTrack(id) {
+    const track = trackById.get(id);
+    return !!track && this.ownsCity(track.city) && (cityLadder(track.city)[0] === id || Object.hasOwn(this.trackPurchases, id));
+  }
+
+  trackCost(id) {
+    return trackPrice(id);
+  }
+
+  /** The tracks of a city the player owns, in buying order. */
+  ownedTracks(city) {
+    return cityLadder(city).filter((id) => this.ownsTrack(id));
+  }
+
+  /** Every track the player owns, any city (what they can host online). */
+  allOwnedTracks() {
+    return TRACKS.filter((t) => this.ownsTrack(t.id)).map((t) => t.id);
+  }
+
+  /** The one track of a city that can be bought now (the first not owned), or null. */
+  nextTrack(city) {
+    if (!this.ownsCity(city)) return null;
+    return cityLadder(city).find((id) => !this.ownsTrack(id)) || null;
+  }
+
+  /** The track a locked one waits for (bought one by one), or null if it can be bought now. */
+  trackBlocker(id) {
+    const track = trackById.get(id);
+    if (!track || this.ownsTrack(id)) return null;
+    const next = this.nextTrack(track.city);
+    return next && next !== id ? next : null;
+  }
+
+  unlockTrack(id) {
+    const track = trackById.get(id);
+    const cost = trackPrice(id);
+    if (!track || cost == null || this.ownsTrack(id) || this.nextTrack(track.city) !== id) return false;
+    if (!Number.isSafeInteger(this.points) || this.points < cost) return false;
+    this.points -= cost;
+    this.trackPurchases[id] = { price: cost, at: Date.now() };
+    this.save();
+    return true;
+  }
+
+  /** The next track of a city if the player can afford it now: { id, name, price } or null. */
+  affordableTrack(city) {
+    const id = this.nextTrack(city);
+    const price = id && trackPrice(id);
+    return id && price <= this.points ? { id, name: trackById.get(id).short, price } : null;
+  }
+
   level(id, key) {
     return this.levels[id]?.[key] || 0;
   }
@@ -181,13 +254,14 @@ export class Profile {
   }
 
   /**
-   * The cheapest locked auto or city, then the cheapest remaining upgrade.
-   * { kind: 'auto' | 'city' | 'upgrade', name, cost, id?, key? }
+   * The cheapest locked auto, city or next track, then the cheapest remaining upgrade.
+   * { kind: 'auto' | 'city' | 'track' | 'upgrade', name, cost, id?, key? }
    */
   nextGoal(id) {
     const unlocks = [
       ...LIVERIES.filter((lv) => !this.owns(lv.id)).map((lv) => ({ kind: 'auto', name: lv.name, cost: lv.price, id: lv.id })),
       ...CITIES.filter((city) => !this.ownsCity(city.id)).map((city) => ({ kind: 'city', name: city.name, cost: cityUnlockPrice(city), id: city.id })),
+      ...CITIES.map((city) => this.nextTrack(city.id)).filter(Boolean).map((t) => ({ kind: 'track', name: trackById.get(t).short, cost: trackPrice(t), id: t })),
     ].sort((a, b) => a.cost - b.cost);
     if (unlocks.length) return unlocks[0];
     let best = null;

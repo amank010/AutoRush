@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Track } from './track/Track.js';
-import { TRACKS, CITIES, trackIndex, cityTracks, cityOf } from './track/layouts/index.js';
+import { TRACKS, CITIES, trackIndex, cityTracks, cityOf, cityLadder } from './track/layouts/index.js';
 
 // lap records belong to one version of a track's layout: the real-map
 // layouts (rev 2) start new tables rather than compare with the old ones
@@ -17,7 +17,7 @@ import { loadPeople } from './people/People.js';
 import { loadProps } from './world/propModels.js';
 import { METALS } from './world/solids.js';
 import { surfaceAt, SURF } from './world/corridor.js';
-import { buildPoliceJeep, buildPoliceBike, buildPoliceCones } from './vehicles/policeModel.js';
+import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
 import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData, rivalHits } from './vehicles/AIDriver.js';
@@ -25,7 +25,7 @@ import { NitroPickups } from './race/Pickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Police } from './race/Police.js';
 import { Wreckage } from './fx/Wreckage.js';
-import { Cup } from './race/Cup.js';
+import { Cup, cupLength, suggestTrack } from './race/Cup.js';
 import { Input } from './core/input.js';
 import { normalizeSettings, renderRatio } from './core/settingsData.js';
 import { Haptics } from './core/haptics.js';
@@ -42,6 +42,9 @@ import { LobbyUI } from './ui/lobby.js';
 import { SettingsUI } from './ui/settings.js';
 import { RaceSetupUI } from './ui/race-setup.js';
 import { CityUnlockUI } from './ui/cities.js';
+import { TrackRowUI, trackLabel } from './ui/tracks.js';
+import { UpdateUI } from './ui/update.js';
+import { watchVersion } from './core/updates.js';
 import { PadNav } from './ui/padnav.js';
 import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { ChatLog } from './net/chatlog.js';
@@ -68,6 +71,7 @@ const ICONS = {
   friends: '<svg viewBox="0 0 24 24"><circle class="fill" cx="9" cy="8" r="3.2"/><path class="fill" d="M3 19.5c.4-3.4 2.8-5.4 6-5.4s5.6 2 6 5.4z"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M18 14.4c1.8.7 2.8 2.4 3 5"/></svg>',
   pad: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4z"/></svg>',
   target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="12" r="4.4"/><circle class="fill" cx="12" cy="12" r="1.6"/></svg>',
+  update: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20.5 3.5v5h-5"/></svg>',
   siren: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 17v-5a5 5 0 0 1 10 0v5z"/><path d="M4 20.5h16M12 3v1.6M4.6 6.2l1.2 1.2M19.4 6.2l-1.2 1.2"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
@@ -94,6 +98,7 @@ function readableColor(lv) {
 const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
 const POSE_EVERY = 0.05; // s: online, each browser streams its auto's pose 20 times a second
 const POSE_EVERY_IDLE = 0.25; // … and 4 times a second while parked on the grid
+const BUST_VIEW_NET = 3; // s: online, the arrest on screen before the auto is back on the start line (no skipping it)
 
 const $ = (id) => document.getElementById(id);
 /** The room an invite points at ("roomName" too: the CrazyGames QA tool's example uses it). */
@@ -101,6 +106,9 @@ const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').tr
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
 const RACING = new Set(['countdown', 'race', 'finished', 'busted']); // (a race on screen)
+// test and dev builds: ?track= races any track of an owned city (in a real
+// build only an owned one: tracks are bought one by one)
+const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
 const NOTE_QUICK = 2.3; // s: in a race, a banner with others queued behind it gives way after this
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
 
@@ -266,8 +274,11 @@ export class Game {
     const asked = forced ? TRACKS[trackIndex(forced)].city : this.params.get('city') || saved.city;
     const requestedCity = cityOf(asked).id;
     const city = this.profile.ownsCity(requestedCity) ? requestedCity : 'gurugram';
+    // the track picked last (START races it), if it is still the player's;
+    // else the city's first, which comes with it
     const last = TRACKS[trackIndex(saved.track)];
-    this.trackIdx = forced && TRACKS[trackIndex(forced)].city === city ? trackIndex(forced) : saved.track && last.city === city ? trackIndex(saved.track) : cityTracks(city)[0];
+    const pinned = forced && TRACKS[trackIndex(forced)].city === city && (DEBUG || this.profile.ownsTrack(TRACKS[trackIndex(forced)].id));
+    this.trackIdx = pinned ? trackIndex(forced) : saved.track && last.city === city && this.profile.ownsTrack(last.id) ? trackIndex(saved.track) : cityTracks(city)[0];
     this.track = new Track(TRACKS[this.trackIdx]);
     await this.world.buildTrack(this.track, progress(0.32, 0.94));
     for (const v of this.fleet) v.track = this.track;
@@ -281,6 +292,7 @@ export class Game {
       // an auto browsed in the garage but never unlocked can't be raced
       livery: this.profile.owns(LIVERIES[savedLivery].id) ? savedLivery : 0,
       city,
+      track: TRACKS[this.trackIdx].id, // (picked on the home screen's track row: the next race's)
       laps: saved.laps ?? 3,
       difficulty: saved.difficulty ?? 'normal',
       time: saved.time,
@@ -314,6 +326,7 @@ export class Game {
     this.pickups = new NitroPickups(this.scene, this.track, this.world.mats.tex.glow);
     // chases: heat, the jeeps and bikes, roadblocks, getting caught
     const mats = this.world.mats;
+    setPolicePlates(TRACKS[this.trackIdx].city); // (Gurugram's are HR, Delhi's DL)
     this.police = new Police(this, {
       build: (kind, seed) => (kind === 'jeep' ? buildPoliceJeep : buildPoliceBike)({ glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed }),
       cones: buildPoliceCones(),
@@ -404,7 +417,20 @@ export class Game {
   }
 
   _bootNotes() {
+    UpdateUI.welcomeBack((note) => this.notify(note));
+    this.stopVersionWatch ||= watchVersion(() => this.updates.site(), { force: this.params.get('updates') === '1' });
     this._maybeNews();
+    // a player from before tracks were sold one by one: once, why some are locked now
+    if (this.profile.olderSave && !this.params.get('nodaily')) {
+      this.profile.olderSave = false;
+      const can = this.profile.affordableTrack(this.settings.city) || CITIES.map((c) => this.profile.affordableTrack(c.id)).find(Boolean);
+      this.notify({
+        icon: 'unlock',
+        title: 'TRACKS UNLOCK ONE BY ONE',
+        text: can ? `Your points can buy ${can.name} now — tap it on the track row` : 'Tap a locked track to see its price — your points buy it',
+        duration: 5,
+      });
+    }
     // a greeting, once a visit (tests that ask for no pop-ups get none of it)
     if (this.festival === 'diwali' && !this.greeted && !this.params.get('nodaily')) {
       this.greeted = true;
@@ -438,7 +464,22 @@ export class Game {
   // ------------------------------------------------------------------ UI
   _bindUI() {
     const s = this.settings;
-    this.cityUnlockUI = new CityUnlockUI({ profile: this.profile, audio: this.audio, onUnlock: (id) => this._cityUnlocked(id) });
+    this.cityUnlockUI = new CityUnlockUI({
+      profile: this.profile,
+      audio: this.audio,
+      onUnlock: (id) => this._cityUnlocked(id),
+      onTrackUnlock: (id) => this._trackUnlocked(id),
+    });
+    // the city's tracks under the city switch: pick one, or see what a locked one costs
+    this.trackRow = new TrackRowUI({
+      profile: this.profile,
+      root: $('trackTabs'),
+      onPick: (id) => this.selectTrack(id),
+      onLocked: (id, button) => {
+        this.audio.init();
+        this.cityUnlockUI.openTrack(id, button);
+      },
+    });
     const refreshSeg = () => {
       document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
         const key = seg.dataset.opt;
@@ -473,6 +514,18 @@ export class Game {
     refreshSeg();
     this._refreshSeg = refreshSeg;
     this.raceSetupUI = new RaceSetupUI({ audio: this.audio, onClose: () => this._raceLine() });
+    // a new version going up while this game is open: say so, then restart into it
+    this.updates = new UpdateUI({
+      racing: () => RACING.has(this.state),
+      notify: (note) => {
+        this.clearNotes(); // (in front of whatever else was queued)
+        this.notify(note);
+      },
+      hold: (note) => this.holdNote(note),
+      holdText: (text) => this.holdNoteText(text),
+      release: () => this.releaseNote(),
+      leaveRoom: () => this.mp?.inRoom && this.mp.leave(),
+    });
     this._showCity();
     // settings: the gear on the home screen, and the pause menu
     this.settingsUI = new SettingsUI({
@@ -516,9 +569,13 @@ export class Game {
       this.audio.click();
       $('upPop').classList.add('hidden');
     });
-    $('upPopGo').addEventListener('click', () => {
-      const unlock = $('upPopGo').dataset.unlock;
-      if (unlock) {
+    $('upPopGo').addEventListener('click', async () => {
+      const { unlock, track } = $('upPopGo').dataset;
+      if (track) {
+        // the home screen, with the track's unlock box open over it
+        await this.enterMenu();
+        this.cityUnlockUI.openTrack(track, this.trackRow.buttons.get(track));
+      } else if (unlock) {
         this.settings.livery = LIVERIES.findIndex((lv) => lv.id === unlock);
         this.enterMenu();
       } else this.openGarage();
@@ -540,7 +597,9 @@ export class Game {
     });
     // after the finish line (or the arrest) a tap (or Enter) jumps straight to the leaderboard
     window.addEventListener('pointerdown', (e) => {
-      if ((this.state === 'finished' || (this.state === 'busted' && this.bustT > 1)) && !e.target.closest('button')) this._showResults();
+      if (e.target.closest('button')) return;
+      if (this.state === 'finished') this._showResults();
+      else if (this.state === 'busted' && this.bustT > 1 && !this.net) this._showResults(); // (online the arrest always plays out: see _backToStart)
     });
   }
 
@@ -553,47 +612,74 @@ export class Game {
   }
 
   _saveSettings() {
-    // weather is not remembered: it is rolled fresh on every visit
+    // weather is not remembered: it is rolled fresh on every visit (the track
+    // kept is the one picked for the next race, not wherever an online race was)
     const { weather, ...keep } = this.settings;
-    store('settings', { ...keep, track: TRACKS[this.trackIdx].id });
+    store('settings', keep);
   }
 
   // --------------------------------------------------------------- tracks
   /**
-   * Which track the next race uses: the cup's next one. A cup runs every
-   * track of the chosen city once in a shuffled order, never starting where
-   * the last race was. ?track=<id> pins one (testing).
+   * Which track the next race uses: the one picked on the home screen's
+   * track row (after each race the row moves on to the track the cup
+   * suggests next). ?track=<id> pins one (testing).
    */
   pickTrack() {
     const forced = this.params.get('track');
-    const cup = this._cup();
     const idx = trackIndex(forced);
-    return forced && this.profile.ownsCity(TRACKS[idx].city) && TRACKS[idx].city === this.settings.city ? idx : cup.nextTrack;
+    const t = TRACKS[idx];
+    if (forced && t.city === this.settings.city && this.profile.ownsCity(t.city) && (DEBUG || this.profile.ownsTrack(t.id))) return idx;
+    return trackIndex(this._selectedTrack());
+  }
+
+  /** The track picked for the next single-player race: the player's pick if it is theirs and in this city, else the suggestion. */
+  _selectedTrack() {
+    const id = this.settings.track;
+    const t = TRACKS.find((t) => t.id === id);
+    if (t && t.city === this.settings.city && this.profile.ownsTrack(id)) return id;
+    return this._suggestTrack();
+  }
+
+  /**
+   * The track to offer next: one of the player's tracks in this city that
+   * the cup going on hasn't raced yet, after the one raced last (Cup.js).
+   * No side effects: a cup that has just ended stays on the results screen.
+   */
+  _suggestTrack() {
+    const city = this.settings.city;
+    const owned = this.profile.ownedTracks(city);
+    const cup = this.cup && !this.cup.over && this.cup.city === city ? this.cup : null;
+    const lastRace = TRACKS[this.lastRaceTrack];
+    const after = cup?.raced.at(-1) ?? (lastRace?.city === city ? lastRace.id : null);
+    return suggestTrack(owned, cup ? cup.raced : [], after) || cityLadder(city)[0];
+  }
+
+  /** Home screen: an owned track tapped on the track row is the next race's. */
+  selectTrack(id) {
+    if (this.state !== 'menu' || !this.profile.ownsTrack(id) || TRACKS[trackIndex(id)].city !== this.settings.city) return;
+    this.audio.init();
+    this.audio.click();
+    if (this.settings.track === id) return;
+    this.settings.track = id;
+    this._saveSettings();
+    this.trackRow.render(this.settings.city, id);
+    this._raceLine();
   }
 
   /**
    * The cup the next single-player race belongs to (a new one once the last
-   * is over, or when the player picks another city).
+   * is over, or when the player picks another city): a race for each track
+   * the player owns in the city, at least three.
    */
   _cup() {
     const city = cityOf(this.settings.city);
     if (!this.cup || this.cup.over || this.cup.city !== city.id) {
-      const shuffle = (a) => {
-        for (let i = a.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [a[i], a[j]] = [a[j], a[i]];
-        }
-        return a;
-      };
-      const tracks = shuffle(cityTracks(city.id));
-      const opener = trackIndex(city.opener);
-      if (city.opener && !this.opened?.has(city.id)) {
-        // a city's first cup of the visit opens on its signature track
-        tracks.splice(tracks.indexOf(opener), 1);
-        tracks.unshift(opener);
-        (this.opened ||= new Set()).add(city.id);
-      } else if (tracks[0] === this.lastRaceTrack && tracks.length > 1) [tracks[0], tracks[1]] = [tracks[1], tracks[0]];
-      this.cup = new Cup(tracks, shuffle([...CPU_NAMES]).slice(0, LIVERIES.length - 1), city.id);
+      const names = [...CPU_NAMES];
+      for (let i = names.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [names[i], names[j]] = [names[j], names[i]];
+      }
+      this.cup = new Cup(cupLength(this.profile.ownedTracks(city.id).length), names.slice(0, LIVERIES.length - 1), city.id);
     }
     return this.cup;
   }
@@ -622,6 +708,7 @@ export class Game {
     }
     this.pickups.setTrack(this.track);
     this.hud.setTrack(this.track);
+    setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
     this._saveSettings();
     loadText.textContent = 'Warming up the engine…';
     await this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera)));
@@ -643,11 +730,12 @@ export class Game {
     this.cityBusy = true;
     this.audio.click();
     this.settings.city = city.id;
+    this.settings.track = this._selectedTrack(); // (that city's: its first, or the one after the last raced there)
     this._saveSettings();
     this._showCity();
     this.clearNotes();
     try {
-      await this.loadTrack(this._cup().nextTrack);
+      await this.loadTrack(trackIndex(this.settings.track));
     } finally {
       this.cityBusy = false;
     }
@@ -658,6 +746,7 @@ export class Game {
   _cityUnlocked(id) {
     this._refreshWallet(true);
     this.cityUnlockUI.refresh(this.settings.city);
+    this.mp?.setTracks(); // (its first track comes with it: one more to host)
     if (this.state === 'lobby' && this.mp?.isHost && this.mp.room?.phase === 'lobby') {
       this.mp.room.settings.city = id;
       this.mp.room.settings.track = 'random';
@@ -666,11 +755,33 @@ export class Game {
     } else if (this.state === 'menu') this.setCity(id);
   }
 
-  /** The city switch, the logo's grand prix name. */
+  /**
+   * A track bought (home screen, lobby, or the pop-up after a race): it is
+   * picked for the next race, and in the lobby the host's room races it.
+   */
+  _trackUnlocked(id) {
+    const t = TRACKS[trackIndex(id)];
+    this._refreshWallet(true);
+    this.mp?.setTracks();
+    if (this.state === 'lobby' && this.mp?.isHost && this.mp.room?.phase === 'lobby' && this.mp.room.settings.city === t.city) {
+      this.mp.room.settings.track = id;
+      this.mp.setSettings({ track: id });
+      this.lobby.render();
+    } else if (t.city === this.settings.city) {
+      this.settings.track = id;
+      this._saveSettings();
+      this._showCity();
+    }
+    this.clearNotes(); // the player's own news goes first
+    this.notify({ icon: 'unlock', title: 'TRACK UNLOCKED!', text: `${t.short} is yours — race it, or host it for friends`, duration: 3.2 });
+  }
+
+  /** The city switch, its track row, the logo's grand prix name. */
   _showCity() {
     const city = cityOf(this.settings.city);
     this._refreshSeg?.();
     this.cityUnlockUI?.refresh(city.id);
+    this.trackRow?.render(city.id, this._selectedTrack());
     const sub = document.querySelector('#menu .logo-sub');
     if (sub) sub.textContent = city.grandPrix;
     this._raceLine();
@@ -687,10 +798,10 @@ export class Game {
   _raceLine() {
     const s = this.settings;
     const city = cityOf(s.city);
-    const cup = this.cup;
-    const track = TRACKS[this.trackIdx];
-    const n = cup && !cup.over && cup.city === city.id ? cup.race + 1 : 1;
-    const len = cityTracks(city.id).length;
+    const cup = this.cup && !this.cup.over && this.cup.city === city.id ? this.cup : null;
+    const track = TRACKS[trackIndex(this._selectedTrack())];
+    const n = cup ? cup.race + 1 : 1;
+    const len = cup ? cup.length : cupLength(this.profile.ownedTracks(city.id).length);
     if (!$('raceLineText')) return;
     $('raceLineText').textContent = `RACE ${n}/${len} · ${(track?.short || '').toUpperCase()}`;
     $('raceCity').textContent = `${city.name} ▾`;
@@ -733,15 +844,46 @@ export class Game {
   /** Queue a small game notification banner (weather, now playing…). */
   notify(note) {
     this.notes.push({ duration: 3.2, ...note });
-    if (!this.noteTimer) this._nextNote();
+    if (!this.noteTimer && !this.noteHeld) this._nextNote();
   }
 
-  /** Drop queued banners (stale menu notices must not delay race news). */
+  /** Drop queued banners (stale menu notices must not delay race news). A held one stays up. */
   clearNotes() {
     this.notes.length = 0;
+    if (this.noteHeld) return;
     clearTimeout(this.noteTimer);
     this.noteTimer = 0;
     $('notify').classList.remove('show');
+    this.hud?.restack();
+  }
+
+  /**
+   * A banner that stays up until released (an update's countdown in a race,
+   * ui/update.js): whatever comes meanwhile waits behind it.
+   */
+  holdNote(note) {
+    this.clearNotes();
+    this.noteHeld = true;
+    this._showNote({ ...note, cls: `${note.cls || ''} held` }); // (hud.js: no call-out hides it)
+  }
+
+  holdNoteText(text) {
+    if (this.noteHeld) $('notifyText').textContent = text;
+  }
+
+  releaseNote() {
+    if (!this.noteHeld) return;
+    this.noteHeld = false;
+    $('notify').classList.remove('show');
+    this.hud?.restack();
+    if (this.notes.length) this.noteTimer = setTimeout(() => this._nextNote(), 350);
+  }
+
+  _showNote(n) {
+    $('notifyIcon').innerHTML = ICONS[n.icon] || '';
+    $('notifyTitle').textContent = n.title;
+    $('notifyText').textContent = n.text;
+    $('notify').className = 'notify show ' + (n.cls || '');
     this.hud?.restack();
   }
 
@@ -753,11 +895,7 @@ export class Game {
       this.noteTimer = 0;
       return;
     }
-    $('notifyIcon').innerHTML = ICONS[n.icon] || '';
-    $('notifyTitle').textContent = n.title;
-    $('notifyText').textContent = n.text;
-    el.className = 'notify show ' + (n.cls || '');
-    this.hud.restack();
+    this._showNote(n);
     // in a race, with more waiting behind it, each gives way sooner: one after another, quickly
     const racing = RACING.has(this.state);
     const hold = racing && this.notes.length ? Math.min(n.duration, NOTE_QUICK) : n.duration;
@@ -784,7 +922,8 @@ export class Game {
       'Tip: hug the inside of the CP circles — it’s shorter',
       'Tip: lift over the New Delhi station flyover crest',
       'Tip: Kartavya Path is the longest straight in Delhi — save your nitro',
-      'Four races, four tracks: win the Delhi Cup for a big bonus',
+      'Win the Delhi Cup for a big bonus — pick the track for every race',
+      'Tip: tap a locked track to see its price — tracks unlock one by one',
       'Tip: run a red light and the police come after you — lose them for a bonus, or get caught and fined',
       'Tip: press H to honk — every auto driver does',
       'Tip: hold DRIFT (Shift) round the India Gate hexagon — long drifts pay points',
@@ -796,7 +935,8 @@ export class Game {
       'Tip: lift off before the IFFCO Chowk hairpin — autos tip over!',
       'Tip: burn nitro on the long NH-48 straights',
       'Tip: press H to honk — every auto driver does',
-      'Three races, three tracks: win the Gurugram Cup for a big bonus',
+      'Win the Gurugram Cup for a big bonus — pick the track for every race',
+      'Tip: tap a locked track to see its price — tracks unlock one by one',
       'Tip: run a red light and the police come after you — lose them for a bonus, or get caught and fined',
       'Tip: brake before the NH-48 U-turn flyovers, they are tight',
       'Tip: hold DRIFT (Shift) and steer to slide round corners — long drifts pay points',
@@ -851,6 +991,7 @@ export class Game {
   _refreshWallet(bump = false) {
     const pr = this.profile;
     this.cityUnlockUI?.refresh(this.settings.city);
+    this.trackRow?.refresh(); // (the next track glows once it is affordable)
     $('walletPts').textContent = fmtPts(pr.points);
     $('walletStreak').textContent = `${pr.winStreak % STREAK_WINS}/${STREAK_WINS}`;
     const today = dayNumber();
@@ -908,8 +1049,10 @@ export class Game {
     this.cityUnlockUI?.close();
     if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
     if (!this.profile.ownsCity(this.settings.city)) this.settings.city = 'gurugram';
-    if (TRACKS[this.trackIdx].city !== this.settings.city) await this.loadTrack(cityTracks(this.settings.city)[0]);
+    // (back from an online race in the other city: the showroom is on the track picked for the next race)
+    if (TRACKS[this.trackIdx].city !== this.settings.city) await this.loadTrack(trackIndex(this._selectedTrack()));
     this._toShowroom('menu');
+    this.updates?.raceOver(); // (left a race with a new version waiting for it: its countdown now)
     // an online race may have raced at night or in the rain
     this._applyLook(this.settings.time, this.settings.weather === 'rain');
     this._showLivery();
@@ -1005,6 +1148,8 @@ export class Game {
     }
     // every race is on a random track (restart keeps the current one)
     const idx = this.state === 'menu' || this.state === 'results' || this.state === 'garage' ? this.pickTrack() : this.trackIdx;
+    // (the pick is what was raced: RETRY after an arrest races it again, and the home row shows it)
+    if (this.profile.ownsTrack(TRACKS[idx].id)) this.settings.track = TRACKS[idx].id;
     ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
     await this.loadTrack(idx);
@@ -1055,9 +1200,8 @@ export class Game {
     for (const v of this._allAutos()) v.model.lens.value = v === this.player ? 0 : 1; // (ours never dissolves)
     order.forEach((v, k) => {
       v.reset();
-      const row = Math.floor(k / 2);
-      const side = k % 2 ? 1 : -1;
-      v.place(this.track.length - 8 - row * 7.5 - (k % 2) * 2.5, side * 2.7);
+      const at = this._gridSpot(k);
+      v.place(at.s, at.d);
       v.frozen = true;
       v.syncModel(0.016);
     });
@@ -1165,6 +1309,8 @@ export class Game {
   }
 
   onAction(a) {
+    // "new update incoming" in front: only its own button (Enter on it restarts)
+    if (this.updates?.blocking) return;
     if (this.cityUnlockUI?.isOpen) {
       if (a === 'pause') this.cityUnlockUI.close();
       return;
@@ -1232,7 +1378,7 @@ export class Game {
     } else if (a === 'enter' && this.state === 'results') {
       if (this.net) this.enterLobby();
       else this.startRace();
-    } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1))) {
+    } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1 && !this.net))) {
       this._showResults();
     }
   }
@@ -1521,7 +1667,7 @@ export class Game {
       const n = Math.ceil(race.countdown - 0.9);
       if (n !== this.lastCount && n >= 1 && n <= 3) {
         this.lastCount = n;
-        this.hud.countdown(String(n));
+        this.hud.countdown(String(n), false, '', true); // (each digit keeps its place until the next: nothing jumps)
         this.audio.beep(false);
         this.haptics.pulse(0, 0.25, 60);
         if (n === 1) race.perfectWindow = true;
@@ -1584,6 +1730,7 @@ export class Game {
     if (this.net) {
       const now = this.mp.serverNow();
       for (const d of this.net.drivers.values()) d.update(dt, now);
+      this.police.driveGhosts(dt, now); // (friends' police, as their browsers have them)
     }
 
     // ---- physics (fixed step; online, friends' autos are moved by their own browsers)
@@ -1856,9 +2003,9 @@ export class Game {
       v.model.root.visible = !v.absent && gap > 0.2;
       setLensInk(v.model, gap < 2.6);
     }
-    for (const u of this.police.units) {
+    for (const u of this.police.drawn) {
       const gap = u.gapTo(c);
-      u.model.root.visible = gap > 0.2;
+      u.model.root.visible = !u.absent && gap > 0.2;
       setLensInk(u.model, gap < 2.6);
     }
 
@@ -1902,6 +2049,8 @@ export class Game {
       });
 
     // ---- world + HUD
+    // (online the signals keep to the race's clock, the server's: every racer sees the same light)
+    if (this.net && this.state !== 'countdown' && this.world.signals) this.world.signals.clock = race.time - dt;
     this.world.update(dt, this.camera, p.renderPos);
     if (this.state !== 'results') {
       this.hud.update(realDt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings });
@@ -1924,7 +2073,11 @@ export class Game {
       // a moment to see the WINNER / 4TH! pop, then the leaderboard
       if (this.finishTimer > 1.5) this._showResults();
     }
-    if (this.state === 'busted' && (this.bustT += realDt) > 2.8) this._showResults();
+    // caught: a moment to see it, then the results (online: back to the start line, racing on)
+    if (this.state === 'busted' && (this.bustT += realDt) > (this.net ? BUST_VIEW_NET : 2.8)) {
+      if (this.net) this._backToStart();
+      else this._showResults();
+    }
     // online, the leaderboard fills in as friends cross the line
     if (this.net && this.state === 'results' && (this.net.tableT = (this.net.tableT || 0) + dt) > 0.5) {
       this.net.tableT = 0;
@@ -1942,6 +2095,7 @@ export class Game {
     const solids = this.world.solids;
     if (!solids) return;
     for (const v of this.vehicles) if ((v.remote && !v.absent) || v.crash) solids.touch(v, v.speedAbs);
+    for (const u of this.police.drawn) if (u.ghost && !u.absent) solids.touch(u, u.speedAbs); // (and friends' police)
     const p = this.player;
     const feel = this.state === 'race' && !this.netMenu;
     for (const ev of solids.drain()) {
@@ -2074,22 +2228,25 @@ export class Game {
    * Caught by the police (race/Police.js): the race ends right there. The
    * auto stops boxed in, BUSTED! pops while the camera rises over the
    * scene, and the results put the player last with a fine (points, by
-   * the heat level; taken off the wallet on the results screen).
+   * the heat level; taken off the wallet on the results screen). Online the
+   * race goes on without them meanwhile: after the same few seconds of the
+   * arrest they're back on the start line, every lap to race again
+   * (_backToStart), and nobody is fined.
    */
   onBusted(fine, level) {
-    if (this.state !== 'race' || this.net) return;
+    if (this.state !== 'race') return;
     this.state = 'busted';
     this.bustT = 0;
     this.finishOrbit = 0;
     this.autopilot = null;
-    this.race.busted = { fine, level, taken: 0 };
+    this.race.busted = { fine: this.net ? 0 : fine, level, taken: 0 };
     this.bustView = null; // (picked on the first frame: see _bustView)
     this.hud.root.classList.add('over'); // (no speed or pedals over the arrest)
     this.policeHud.busted();
     this.policeHud.set(null);
     this.hud.signalCue(null);
     this.audio.busted();
-    this.audio.stopMusic();
+    if (!this.net) this.audio.stopMusic(); // (online the race goes on)
     this.haptics.pulse(1, 0.8, 500);
     this.chase.addShake(0.5);
     const pp = this.post.params;
@@ -2121,6 +2278,55 @@ export class Game {
       if (ok(a) && ok(a + 0.3) && ok(a - 0.3)) return { a, r, h };
     }
     return { a: p.heading + Math.PI, r: 4, h: 14 }; // (hemmed in: from high above)
+  }
+
+  /**
+   * Online, the arrest seen: back on the start line (a free place on the grid,
+   * the player's own if nobody is on it), with every lap of the race to do
+   * again. The police after them have gone (everybody else's road was cleared
+   * of them at the arrest: Police._caught); the race clock runs on, and the
+   * others see the auto jump back to the line.
+   */
+  _backToStart() {
+    const p = this.player;
+    const race = this.race;
+    this.police.afterBust();
+    if (p.crash) p.endCrash();
+    const at = this._startSpot();
+    p.place(at.s, at.d);
+    p.lapsDone = 0;
+    p.lapStart = race.time;
+    p.lapTimes = [];
+    p.nitroActive = false;
+    p.wrongWay = 0;
+    for (const key of p.skidKeys || []) this.skids.lift(key);
+    p.skidding = false;
+    race.busted = null;
+    this.bustView = null;
+    this.state = 'race';
+    this.hud.root.classList.remove('over');
+    this.chase.snap(p);
+    this.net.nextSend = 0; // (the others see it back on the line at once)
+    this.notify({ icon: 'siren', cls: 'cop', title: 'BACK TO THE START', text: 'Caught by the police — every lap to race again', duration: 3.2 });
+  }
+
+  /** Online: a place on the grid for an auto sent back to the start, its own if nobody is on it. */
+  _startSpot() {
+    const grid = this.net?.grid || [];
+    const mine = Math.max(0, grid.indexOf(this.mp?.me));
+    const others = this.police.traffic.filter((v) => v !== this.player && !v.absent);
+    const at = new THREE.Vector3();
+    for (const k of [mine, ...Array.from({ length: 8 }, (_, i) => i).filter((i) => i !== mine)]) {
+      const spot = this._gridSpot(k);
+      this.track.pointAt(spot.s, spot.d, at);
+      if (!others.some((v) => v.pos.distanceToSquared(at) < 7 * 7)) return spot;
+    }
+    return this._gridSpot(mine);
+  }
+
+  /** The k-th place on the grid, front to back (two abreast, just behind the start line). */
+  _gridSpot(k) {
+    return { s: this.track.length - 8 - Math.floor(k / 2) * 7.5 - (k % 2) * 2.5, d: (k % 2 ? 1 : -1) * 2.7 };
   }
 
   _saveBests() {
@@ -2169,6 +2375,7 @@ export class Game {
       this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : 'Your friends were quicker — rematch!';
       this._renderNetResults();
       this._showRewards(pos);
+      this.updates.raceOver();
       return;
     }
     // the cup: this race's points, and after the last race the final standings.
@@ -2176,7 +2383,12 @@ export class Game {
     const cup = this._cup();
     const cupName = `${cityOf(cup.city).name} Cup`;
     const nameOf = (v) => (v === this.player ? 'You' : v.name);
-    if (!busted) cup.record(rows.map((r) => nameOf(r.v)), this.laps);
+    if (!busted) {
+      cup.record(rows.map((r) => nameOf(r.v)), this.laps, TRACKS[this.trackIdx].id);
+      // the track row moves on to the next track the cup suggests (the player can pick another)
+      this.settings.track = this._suggestTrack();
+      this._saveSettings();
+    }
     const final = !busted && cup.over;
     const cupPos = cup.position('You');
     if (final) {
@@ -2189,7 +2401,13 @@ export class Game {
     } else {
       $('resultSub').textContent = `${cupName}, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
     }
-    $('againBtn').textContent = busted ? `RETRY RACE ${cup.race + 1}/${cup.length}` : final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
+    // (and where it goes: the same track again, or the next one picked)
+    const again = $('againBtn');
+    again.textContent = busted ? `RETRY RACE ${cup.race + 1}/${cup.length}` : final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
+    const where = document.createElement('small');
+    where.className = 'again-track';
+    where.textContent = trackLabel(TRACKS[this.pickTrack()].id);
+    again.append(where);
     // race order, or after the last race the cup's
     const order = cup.standings().map((st) => st.name);
     const list = final ? [...rows].sort((a, b) => order.indexOf(nameOf(a.v)) - order.indexOf(nameOf(b.v))) : rows;
@@ -2208,6 +2426,7 @@ export class Game {
         )
         .join('');
     this._showRewards(pos, final ? { position: cupPos, points: cup.bonus(cupPos) } : null);
+    this.updates.raceOver(); // (a new version waiting for this race to end: its countdown now)
   }
 
   // ------------------------------------------------------------- rewards
@@ -2290,20 +2509,23 @@ export class Game {
     requestAnimationFrame(step);
   }
 
-  /** After a race: pop up the upgrades (or the new auto) the player can now afford. */
+  /** After a race: pop up the upgrades (or the next track, or the new auto) the player can now afford. */
   _offerUpgrade() {
     const pr = this.profile;
     const lv = this.player.livery;
     const ups = pr.affordableUpgrades(lv.id);
     const unlock = this.net ? null : pr.affordableUnlock(); // unlocking happens in the main menu
-    if (!ups.length && !unlock) return;
+    const track = this.net ? null : pr.affordableTrack(this.settings.city); // (the next one of this city)
+    if (!ups.length && !unlock && !track) return;
     const go = $('upPopGo');
     const stats = $('upPopStats');
+    delete go.dataset.unlock;
+    delete go.dataset.track;
     if (ups.length) {
       $('upPopTitle').textContent = 'UPGRADE READY!';
-      $('upPopText').textContent = `Your ${lv.name} can get faster` + (unlock ? ` — and ${unlock.name} is ready to unlock` : '');
+      const also = track || unlock;
+      $('upPopText').textContent = `Your ${lv.name} can get faster` + (also ? ` — and ${also.name} is ready to unlock` : '');
       go.textContent = 'UPGRADE NOW';
-      delete go.dataset.unlock;
       stats.hidden = false;
       stats.innerHTML = STATS.map(({ key, label, part }, i) => {
         const n = pr.level(lv.id, key);
@@ -2312,6 +2534,12 @@ export class Game {
         const price = cost == null ? 'MAXED' : `<svg class="coin"><use href="#i-coin"/></svg>${fmtPts(cost)}`;
         return `<div class="ups${ok ? ' ok' : ''}" style="--i:${i}"><div class="ups-icon"><svg><use href="#${ICON[key]}"/></svg></div><b>${label}</b><small>${part}</small><span>LV ${n}${cost == null ? '' : ' → ' + (n + 1)}</span><span>${price}</span></div>`;
       }).join('');
+    } else if (track) {
+      $('upPopTitle').textContent = 'NEW TRACK!';
+      $('upPopText').textContent = `You have enough points to unlock ${track.name} (${fmtPts(track.price)})`;
+      go.textContent = 'SEE IT';
+      go.dataset.track = track.id;
+      stats.hidden = true;
     } else {
       $('upPopTitle').textContent = 'NEW AUTO!';
       $('upPopText').textContent = `You have enough points to unlock ${unlock.name} (${fmtPts(unlock.price)})`;
@@ -2714,6 +2942,7 @@ export class Game {
    */
   _initMultiplayer(url) {
     const mp = (this.mp = new Multiplayer(url));
+    mp.ownedTracks = () => this.profile.allOwnedTracks(); // (a host's Random race is on one of them)
     $('mpBtn').classList.remove('hidden');
     // the "new update" card (chat and voice chat): only where there is multiplayer to try
     this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname) });
@@ -2729,6 +2958,8 @@ export class Game {
       onJoined: (resumed) => this._onJoined(resumed),
       ownsCity: (id) => this.profile.ownsCity(id),
       onLockedCity: (id) => this.cityUnlockUI.open(id),
+      ownsTrack: (id) => this.profile.ownsTrack(id),
+      onLockedTrack: (id, button) => this.cityUnlockUI.openTrack(id, button),
       voice: this.voice,
       onMute: (pid) => this._muteFriend(pid),
     });
@@ -2768,11 +2999,13 @@ export class Game {
         if (v && !v.absent && this.state !== 'results') this._rivalHorn(v);
       })
       .on('crash', (pid, by, d) => this.crashes.onNet(pid, by, d))
+      .on('cops', (pid, d) => this.police.onNet(pid, d))
       .on('finish', (m) => this._onNetFinish(m))
       .on('results', (m) => this._onNetResults(m))
       .on('left', (pid, reason) => this._onNetLeft(pid, reason))
       .on('kicked', () => this._netExit('The host removed you from the room', true))
-      .on('lost', () => this._netExit('Lost the connection to the room — join again with the PIN'))
+      .on('update', (m) => this.updates.server(m))
+      .on('lost', () => (this.updates.serverUpdating ? this.updates.server({ now: true }) : this._netExit('Lost the connection to the room — join again with the PIN')))
       .on('error', (err) => this.lobby.flash(err.message))
       .on('welcome', (m) => this.comms.onWelcome(m))
       .on('chat', (m) => this.comms.onChat(m))
@@ -2818,6 +3051,7 @@ export class Game {
     const room = this.mp.room;
     if (room) this._applyLook(room.settings.time, room.settings.weather === 'rain');
     this.lobby.show(true);
+    this.updates?.raceOver();
   }
 
   /**
@@ -3000,6 +3234,7 @@ export class Game {
     }
     for (const v of this._allAutos()) v.model.root.visible = taken.has(v);
     this.vehicles = m.grid.map((pid) => net.byPid.get(pid)).filter(Boolean);
+    net.grid = m.grid; // (the start line's places: see _backToStart)
     this.ai = new Map();
     this.autopilot = null;
     p.remote = false;
@@ -3114,6 +3349,7 @@ export class Game {
     const net = this.net;
     const v = net?.byPid.get(pid);
     if (!v || v === this.player || v.gone) return;
+    this.police.dropGhosts(pid); // (whatever police they had go with them)
     if (!v.finished) {
       v.gone = true;
       v.absent = true;

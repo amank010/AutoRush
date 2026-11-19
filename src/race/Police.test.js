@@ -413,7 +413,7 @@ test('the analytics hear of a chase, a getaway and an arrest, with the heat and 
   assert.equal(heard[3][0], 'police_busted');
 });
 
-test('online races have no police', () => {
+test('an online race whose server says nothing of passing police round has none', () => {
   const { police } = fakeGame({ net: { id: 'p1' } });
   police.redLight();
   police.takedown();
@@ -916,4 +916,93 @@ test('turning round and driving back the wrong way is no way out: the chase turn
   assert.deepEqual(escaped, [], 'no getaway');
   assert.equal(police.active, true);
   assert.ok(closest < POLICE.normal.sight, `and they're on their tail (${closest.toFixed(0)} m)`);
+});
+
+test('a unit that pulled up well beyond a stopped player backs down the road into the box: never a stand-off', () => {
+  for (const ahead of [13.5, 30, 50]) {
+    const sim = fakeGame({ difficulty: 'easy' });
+    const { police, p, track, busted } = sim;
+    police.redLight();
+    police.spawnT = 1e9; // (just this one)
+    const u = police._place('jeep', p.proj.s + ahead, 0.5, 0);
+    let reversed = 0;
+    chase(sim, 20, () => {}, () => {
+      reversed = Math.min(reversed, u.speed);
+    });
+    assert.equal(busted.length, 1, `caught, with the only unit ${ahead} m up the road`);
+    assert.ok(reversed < -3, `it backed down the road (${reversed.toFixed(1)} m/s)`);
+    assert.ok(track.deltaS(p.proj.s, u.proj.s) > 0, 'into the place in front');
+  }
+});
+
+test('a unit spun round, facing the stopped player (or away from them), still comes into the box', () => {
+  for (const ahead of [9, 16, -12, -30]) {
+    const sim = fakeGame({ difficulty: 'easy' });
+    const { police, p, busted } = sim;
+    police.redLight();
+    police.spawnT = 1e9;
+    police._turnRound(police._place('jeep', p.proj.s + ahead, 1.5, 0));
+    chase(sim, 20);
+    assert.equal(busted.length, 1, `spun round ${ahead} m from them`);
+  }
+});
+
+test('in its place in front on a tight bend, a unit is on the player, a little further off in a straight line or not', () => {
+  // (New Delhi Station's 23 m bend, the auto stopped against the inside; the place is
+  // 4.1 m on along the road, more than Easy's 5.5 m away in a line once it's stopped in it)
+  const sim = fakeGame({ difficulty: 'easy', track: new Track(TRACKS.find((t) => t.id === 'cp')) });
+  const { police, p, busted } = sim;
+  p.place(600, -4.5);
+  police.cam();
+  police.redLight();
+  police.spawnT = 1e9;
+  // (before the fix it went round, lined up, stood in its place 5.9 m off and stayed there)
+  police._place('jeep', 570, -3, 0);
+  chase(sim, 20);
+  assert.equal(busted.length, 1);
+});
+
+// ------------------------------------------- an auto stopped in the unit's way
+test('a unit gets past an auto stopped in its way that nothing can shove (a friend\'s, online): nose to tail, two side by side on the grid, by a wall, alongside; every track', () => {
+  // [m behind it, m beside it, m/s, yaw, a second auto beside the first, the auto by the wall]
+  const ways = { stopped: [5.5, 0, 0, 0], nose: [3.4, 0, 0, 0], beside: [0.3, 2.05, 0, 0], grid: [6, 0, 0, 0, true], wall: [4, 0, 0, -0.35, false, true] };
+  const stuck = [];
+  for (const layout of TRACKS) {
+    const track = new Track(layout);
+    for (const [way, [back, beside, v0, yaw, pair, atWall]] of Object.entries(ways)) {
+      for (const k of [0, 1]) {
+        for (const off of [-1.5, 1.5]) {
+          const s0 = track.length * (k + 0.37) / 2;
+          const { game, p, police } = fakeGame({ track });
+          p.place(s0 + 40, 0);
+          const wall = track.wallL ? Math.min(track.wallL[track.indexAt(s0)], track.wallR[track.indexAt(s0)]) : track.halfWidth;
+          const d = atWall ? Math.sign(off) * (wall - 1.1) : off;
+          const parkAt = (sd) => {
+            const v = new Vehicle({ track, livery: LIVERIES[1], model: {} });
+            v.syncModel = () => {};
+            v.place(s0, sd);
+            v.remote = true; // (a friend's auto: only their browser moves it)
+            game.vehicles.push(v);
+            return v;
+          };
+          const f = parkAt(d);
+          if (pair) parkAt(d > 0 ? d - 2.5 : d + 2.5);
+          police.redLight();
+          police.cfg = { ...police.cfg, units: 0 };
+          police.formT = 1e9;
+          const u = unitAt(police, 'jeep', s0 - back, Math.max(-wall + 1.1, Math.min(wall - 1.1, d + (d > 0 ? -beside : beside))), v0);
+          if (yaw) u.heading += Math.sign(d) * yaw;
+          police.drivers.get(u).role = 'ram';
+          police.traffic = [...game.vehicles, ...police.units];
+          let past = false;
+          chase({ game, police, p }, 10, pilot(p, track, 1), () => {
+            past = track.deltaS(f.proj.s, u.proj.s) > 8;
+            return !past && police.units.includes(u);
+          });
+          if (!past) stuck.push(`${layout.id} ${way} at ${s0.toFixed(0)} m, ${d.toFixed(1)} across: ${track.deltaS(f.proj.s, u.proj.s).toFixed(1)} m past it`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(stuck, []);
 });

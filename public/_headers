@@ -2,3 +2,7 @@
 # every file in /assets/ a content hash, so browsers may keep it forever.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+# which build is live: a game left open checks it now and then (core/updates.js),
+# so it must never come from a cache
+/version.json
+  Cache-Control: no-store

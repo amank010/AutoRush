@@ -124,3 +124,34 @@ test('stacking: the siren pill stays put and the banner comes in under it; nothi
   const low = stackColumn([{ x0: 0, x1: 100, y0: 0, h: 380, fixed: true }, { x0: 0, x1: 100, y0: 300, h: 60 }], { bottom: 400 });
   assert.equal(300 + low[1] + 60, 400, 'held at the bottom edge');
 });
+
+test('stacking: a banner that reaches down onto the big number in the middle goes below it, whatever is lower', () => {
+  // (a short phone on its side: the banner at the top, the 2 popping in just under it)
+  const pop = { x0: 230, x1: 340, y0: 53, h: 139, fixed: true, over: true };
+  const banner = { x0: 156, x1: 424, y0: 6, h: 90 };
+  const [, shift] = stackColumn([pop, banner], { gap: 6, bottom: 312 });
+  assert.equal(shift, 53 + 139 + 6 - 6, 'just below the number');
+  // (anything else fixed that merely starts lower down still doesn't push it: it's the one in the way)
+  const [, still] = stackColumn([{ ...pop, over: false }, banner], { gap: 6, bottom: 312 });
+  assert.equal(still, 0);
+  // (and clear of it, nothing moves)
+  assert.deepEqual(stackColumn([pop, { ...banner, h: 40 }], { gap: 6 }), [0, 0]);
+});
+
+test('stacking: a wide call-out that may not go onto the buttons takes its place first, and the banner goes under it', () => {
+  // (a short window: the pill, a banner, and a call-out as wide as the screen,
+  // whose floor is the top of the corner buttons; the banner isn't over them)
+  const pill = { x0: 220, x1: 500, y0: 12, h: 70, fixed: true };
+  const banner = { x0: 185, x1: 515, y0: 96, h: 80 };
+  const callout = { x0: 90, x1: 610, y0: 112, h: 70, floor: 230 };
+  const s = stackColumn([pill, banner, callout], { gap: 6, bottom: 552 });
+  const b = [96 + s[1], 96 + s[1] + 80];
+  const c = [112 + s[2], 112 + s[2] + 70];
+  assert.ok(c[1] <= 230, 'the call-out stays off the buttons');
+  assert.ok(b[1] <= c[0] || c[1] <= b[0], 'and off the banner');
+  assert.ok(b[0] >= 82, 'and the banner off the pill');
+  // (with room for both in the usual order, nothing changes: the banner keeps its place)
+  const easy = stackColumn([pill, banner, { ...callout, floor: 444 }], { gap: 6, bottom: 552 });
+  assert.equal(easy[1], 0);
+  assert.equal(112 + easy[2], 96 + 80 + 6);
+});

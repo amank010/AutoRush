@@ -62,7 +62,7 @@ test('old race records and a saved city never grant a paid city', () => {
   const { profile, data } = saved({ profile: { points: 1224, earned: 20000, races: 5 }, settings: { city: 'delhi' }, [`bestLap.${id}`]: 93.2 });
   assert.equal(profile.ownsCity('delhi'), false);
   assert.equal(profile.points, 1224);
-  assert.equal(data.profile.v, 3);
+  assert.equal(data.profile.v, 4);
 });
 
 test('repairing an old automatic grant preserves points, autos, upgrades and records', () => {
@@ -127,12 +127,19 @@ test('future cities default to locked and support their own configured price', (
   } finally { CITIES.pop(); }
 });
 
-test('city unlocks appear as a progress goal and disappear after purchase', () => {
+test('city and track unlocks appear as progress goals, cheapest first, and disappear after purchase', () => {
   const levels = { classic: { topSpeed: MAX_LEVEL, accel: MAX_LEVEL, handling: MAX_LEVEL } };
-  const { profile } = saved({ profile: { points: 5000, owned: LIVERIES.map((lv) => lv.id), levels, cities: ['gurugram'] } });
-  assert.deepEqual(profile.nextGoal('classic'), { kind: 'city', name: 'Delhi', cost: 5000, id: 'delhi' });
-  assert.equal(profile.unlockCity('delhi'), true);
-  assert.equal(profile.nextGoal('classic'), null);
+  const { profile } = saved({ profile: { v: 4, points: 30000, owned: LIVERIES.map((lv) => lv.id), levels, cities: ['gurugram'] } });
+  const goals = [];
+  for (let goal = profile.nextGoal('classic'); goal; goal = profile.nextGoal('classic')) {
+    goals.push(`${goal.kind}:${goal.id}:${goal.cost}`);
+    assert.equal(goal.kind === 'city' ? profile.unlockCity(goal.id) : profile.unlockTrack(goal.id), true, goal.id);
+  }
+  assert.deepEqual(goals, [
+    'track:nh48:1500', 'track:mahipalpur:2500', 'city:delhi:5000',
+    'track:cp:2000', 'track:kartavya:2500', 'track:redfort:3000', 'track:cpc:3500',
+  ]);
+  assert.equal(profile.points, 30000 - 20000);
 });
 
 test('malformed balances cannot accidentally unlock a city', () => {
@@ -141,4 +148,136 @@ test('malformed balances cannot accidentally unlock a city', () => {
     assert.equal(profile.points, 0);
     assert.equal(profile.unlockCity('delhi'), false);
   }
+});
+
+// ---------------------------------------------------- tracks, one by one
+
+const GURUGRAM = ['cyber', 'nh48', 'mahipalpur'];
+const DELHI = ['sansad', 'cp', 'kartavya', 'redfort', 'cpc'];
+
+test('a new player owns one Gurugram track; the next is for sale and the one after waits for it', () => {
+  const { profile } = saved();
+  assert.deepEqual(profile.ownedTracks('gurugram'), ['cyber']);
+  assert.deepEqual(profile.allOwnedTracks(), ['cyber']);
+  assert.equal(profile.ownsTrack('cyber'), true);
+  assert.equal(profile.nextTrack('gurugram'), 'nh48');
+  assert.equal(profile.trackCost('nh48'), 1500);
+  assert.equal(profile.trackCost('mahipalpur'), 2500);
+  assert.equal(profile.trackBlocker('nh48'), null);
+  assert.equal(profile.trackBlocker('mahipalpur'), 'nh48');
+  assert.equal(profile.nextTrack('delhi'), null); // (Delhi itself is locked)
+  for (const id of DELHI) assert.equal(profile.ownsTrack(id), false);
+});
+
+test('tracks are bought one by one: never out of order, never twice, never without the points', () => {
+  const { profile, store, data } = saved();
+  profile.add(1499);
+  assert.equal(profile.unlockTrack('nh48'), false);
+  assert.equal(profile.points, 1499);
+  profile.add(10000);
+  assert.equal(profile.unlockTrack('mahipalpur'), false); // NH-48 first
+  assert.equal(profile.points, 11499);
+  assert.equal(profile.unlockTrack('nh48'), true);
+  assert.equal(profile.points, 9999);
+  assert.equal(profile.unlockTrack('nh48'), false);
+  assert.equal(profile.unlockTrack('cyber'), false);
+  assert.equal(profile.unlockTrack('atlantis'), false);
+  assert.equal(profile.points, 9999);
+  assert.deepEqual(data.profile.trackPurchases.nh48.price, 1500);
+  assert.equal(typeof data.profile.trackPurchases.nh48.at, 'number');
+  assert.equal(profile.unlockTrack('mahipalpur'), true);
+  assert.equal(profile.points, 7499);
+  assert.equal(profile.nextTrack('gurugram'), null);
+  const reloaded = new Profile(store);
+  assert.deepEqual(reloaded.ownedTracks('gurugram'), GURUGRAM);
+  assert.equal(reloaded.points, 7499);
+});
+
+test('unlocking Delhi gives only its first track; the rest are bought in order', () => {
+  const { profile } = saved();
+  profile.add(5000 + 2000);
+  assert.equal(profile.unlockTrack('cp'), false); // (Delhi first)
+  assert.equal(profile.unlockCity('delhi'), true);
+  assert.deepEqual(profile.ownedTracks('delhi'), ['sansad']);
+  assert.equal(profile.nextTrack('delhi'), 'cp');
+  assert.equal(profile.unlockTrack('kartavya'), false);
+  assert.equal(profile.unlockTrack('cp'), true);
+  assert.equal(profile.points, 0);
+  assert.deepEqual(profile.ownedTracks('delhi'), ['sansad', 'cp']);
+  assert.deepEqual(profile.allOwnedTracks(), ['cyber', 'sansad', 'cp']);
+});
+
+test('a player who bought Delhi before tracks were sold one by one keeps every Delhi track', () => {
+  const at = Date.UTC(2026, 9, 20);
+  const { profile, store, data } = saved({ profile: { v: 3, points: 800, cities: ['gurugram', 'delhi'], cityPurchases: { delhi: { price: 5000, at } }, races: 40 } });
+  assert.deepEqual(profile.ownedTracks('delhi'), DELHI);
+  // (Gurugram's were free, so nothing was promised: those are bought like everyone else's)
+  assert.deepEqual(profile.ownedTracks('gurugram'), ['cyber']);
+  assert.equal(profile.points, 800);
+  assert.equal(data.profile.v, 4);
+  for (const id of DELHI.slice(1)) assert.equal(data.profile.trackPurchases[id].price, 0);
+  assert.deepEqual(new Profile(store).ownedTracks('delhi'), DELHI);
+  assert.equal(data.profile.cityPurchases.delhi.at, at);
+});
+
+test('an old save without Delhi gets no tracks for free, and Delhi bought after the update gives one', () => {
+  const { profile } = saved({ profile: { v: 3, points: 6000, cities: ['gurugram'], cityPurchases: {} } });
+  assert.deepEqual(profile.allOwnedTracks(), ['cyber']);
+  assert.equal(profile.unlockCity('delhi'), true);
+  assert.deepEqual(profile.ownedTracks('delhi'), ['sansad']);
+  // a save from this version that bought Delhi: reloading never hands out the rest
+  const { profile: later } = saved({ profile: { v: 4, points: 0, cities: ['gurugram', 'delhi'], cityPurchases: { delhi: { price: 5000, at: 99 } }, trackPurchases: {} } });
+  assert.deepEqual(later.ownedTracks('delhi'), ['sansad']);
+});
+
+test('malformed or forged track receipts never grant a track', () => {
+  for (const trackPurchases of [[], 'nh48', 7, null, { nh48: true }, { nh48: { price: -1, at: 5 } }, { nh48: { price: 1500 } }, { nh48: { price: 'x', at: 5 } }, { atlantis: { price: 1, at: 5 } }]) {
+    const { profile } = saved({ profile: { v: 4, points: 100, trackPurchases } });
+    assert.deepEqual(profile.allOwnedTracks(), ['cyber'], JSON.stringify(trackPurchases));
+  }
+  // a receipt for a track of a city the player doesn't own: no track either
+  const { profile } = saved({ profile: { v: 4, trackPurchases: { cp: { price: 2000, at: 5 } } } });
+  assert.equal(profile.ownsTrack('cp'), false);
+  assert.equal(profile.ownsTrack('sansad'), false);
+});
+
+test('a bought track stays bought when its price changes later', async () => {
+  const { TRACK_PRICES } = await import('../track/layouts/index.js');
+  const { profile, store } = saved();
+  profile.add(1500);
+  assert.equal(profile.unlockTrack('nh48'), true);
+  const old = TRACK_PRICES.nh48;
+  TRACK_PRICES.nh48 = 9000;
+  try {
+    const reloaded = new Profile(store);
+    assert.equal(reloaded.ownsTrack('nh48'), true);
+    assert.equal(reloaded.nextTrack('gurugram'), 'mahipalpur');
+  } finally { TRACK_PRICES.nh48 = old; }
+});
+
+test('the next track is offered once it is affordable', () => {
+  const { profile } = saved();
+  assert.equal(profile.affordableTrack('gurugram'), null);
+  profile.add(1500);
+  assert.deepEqual(profile.affordableTrack('gurugram'), { id: 'nh48', name: 'NH-48', price: 1500 });
+  assert.equal(profile.affordableTrack('delhi'), null);
+  profile.unlockTrack('nh48');
+  assert.equal(profile.affordableTrack('gurugram'), null);
+});
+
+test('every city has a free first track and every other track has a price', () => {
+  for (const city of CITIES) {
+    const ids = TRACKS.filter((t) => t.city === city.id).map((t) => t.id);
+    const { profile } = saved();
+    assert.equal(profile.trackCost(ids[0]), 0, city.id);
+    for (const id of ids.slice(1)) assert.ok(profile.trackCost(id) > 0, id);
+  }
+});
+
+test('a player who raced before this update is flagged once, to be told why tracks are locked', () => {
+  const { profile, store } = saved({ profile: { v: 3, points: 3000, races: 12, cities: ['gurugram'] } });
+  assert.equal(profile.olderSave, true);
+  assert.equal(new Profile(store).olderSave, false); // (saved as the new version)
+  assert.equal(saved({ profile: { v: 3, races: 0 } }).profile.olderSave, false);
+  assert.equal(saved().profile.olderSave, false);
 });

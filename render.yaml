@@ -10,11 +10,20 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --ws-max-size 4096 --no-server-header
     healthCheckPath: /health
+    # A deploy starts the new version, moves new connections to it, then sends the
+    # old one SIGTERM and kills it this many seconds later. The old one spends
+    # that time telling every room an update is coming and letting races finish
+    # (server/README.md, "Updating while people play"): give it Render's maximum.
+    maxShutdownDelaySeconds: 300
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.0
       - key: ALLOWED_ORIGINS # optional, e.g. https://autorush.autos
         sync: false
+      # how long a deploy lets races run on before closing the rooms: a little
+      # under maxShutdownDelaySeconds, so the rooms close before the kill
+      - key: SHUTDOWN_GRACE_S
+        value: "290"
       # optional: a Cloudflare Realtime TURN key, so voice chat also works on
       # networks with no direct path between players (server/README.md)
       - key: TURN_KEY_ID

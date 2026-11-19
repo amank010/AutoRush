@@ -156,3 +156,34 @@ test('a game already crawling gets the crash alone, without the slow-motion scen
   assert.equal(crashes.timeScale, 1);
   assert.equal(crashes.cineUsed, false, 'the scene is kept for a takedown when it runs smoothly');
 });
+
+test('online, flipping a friend brings the police after you, as flipping a rival does', () => {
+  const { game, v, crashes, sent } = fakeGame({ features: ['crash', 'wreck', 'police'] });
+  const friend = new Vehicle({ track: game.track, livery: LIVERIES[1], model: {}, isPlayer: true });
+  friend.syncModel = () => {};
+  friend.place(306, 0);
+  game.net.byPid.set('p2', friend);
+  game.vehicles.push(friend);
+  const told = [];
+  game.police = { takedown: () => told.push('takedown') };
+  game.rewards.takedown = () => told.push('reward');
+  crashes.takedown(friend, v, 12);
+  assert.ok(friend.crash, 'over it goes');
+  assert.equal(sent[0][0], 'p2', 'the whole room plays it');
+  assert.deepEqual(told, ['reward', 'takedown']);
+});
+
+test('online, a police unit flipping the player goes out to the room as their own wreck; an older server, no flip', () => {
+  const jeep = (v) => ({ heading: v.heading, pos: v.pos.clone(), vx: v.vx, vz: v.vz });
+  const ok = fakeGame({ features: ['crash', 'wreck', 'police'] });
+  assert.equal(ok.crashes.flipBy(ok.v, jeep(ok.v), 13), true);
+  assert.ok(ok.v.crash);
+  assert.equal(ok.sent.length, 1);
+  assert.equal(ok.sent[0][0], 'p1', 'the victim is the sender: every browser replays it');
+  assert.ok(CrashBody.unpack(ok.sent[0][1].slice(1, 14)));
+  assert.ok(ok.crashes.crashCam, 'and the player watches it go over');
+  const old = fakeGame({ features: ['crash'] });
+  assert.equal(old.crashes.flipBy(old.v, jeep(old.v), 13), false);
+  assert.equal(old.v.crash, null);
+  assert.equal(old.sent.length, 0);
+});

@@ -15,6 +15,7 @@ phone never holds up anybody else's updates.
 from __future__ import annotations
 
 import json
+import math
 import random
 import secrets
 import time
@@ -37,11 +38,18 @@ CITIES = {
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
 CITY_CAP = {"gurugram": None, "delhi": "delhi"}
-# builds that changed the tracks themselves: roads2 (road widths,
-# underpasses, jumps), roads3 (footpaths an auto can drive up onto, solid
-# scenery). One with a change and one without would race different roads,
-# so they can't share a race (builds from before a change never send it)
-BUILD_CAPS = ("roads2", "roads3")
+# builds that changed what a race is: roads2 (road widths, underpasses,
+# jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
+# one with a change and one without would race different roads; police
+# (police chases online): one would have the police after them and the
+# other wouldn't, nor see them. So they can't share a race (builds from
+# before a change never send it). Each with what the racer still on the
+# old build is told.
+BUILD_CAPS = {
+    "roads2": "the roads have changed",
+    "roads3": "the roads have changed",
+    "police": "police chases are online now",
+}
 # tracks added after the builds already out there: only a room whose every
 # racer's build lists the track's cap races it (cpc: Connaught Place at 1:1)
 TRACK_CAP = {"cpc": "cpc"}
@@ -66,10 +74,19 @@ STATE_FIELDS = 16  # numbers in one pose update
 STATE_LIMIT = 1e6  # no pose field but the time stamp (d[0]) is ever this big
 CRASH_FIELDS = 15  # a takedown: [time, the flipped auto's starting state (13), closing speed]
 CRASH_EVERY_MS = 400  # one racer can't flip autos faster than this
+# police: every racer's own browser runs the police chasing them (as it drives
+# their auto) and streams the units to the room, `cops`: [time, state, then
+# COPS_UNIT numbers for each unit]
+COPS_HEAD = 2
+COPS_UNIT = 11
+COPS_MAX = 6  # units in one message (nobody has more than four after them)
+COPS_EVERY_MS = 60  # one racer's units, at most this often (they're sent ~10 a second)
+COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) this often
 # beyond the original protocol; clients only use what is listed ("wreck": a
 # racer's own auto going over after hitting something solid, sent as a crash
-# whose victim is the sender)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice")
+# whose victim is the sender; "tracks": a host's Random race is on one of the
+# tracks they own, see Player.tracks)
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks")
 # chat: typed messages (cleaned and filtered here, see chatfilter.py) and quick
 # chat (a preset phrase or emoji, sent as an id: clients show the ones they know)
 CHAT_KEEP = 30  # recent messages a room keeps for anyone joining or coming back
@@ -81,6 +98,13 @@ CHAT_IDS = 64  # quick-chat ids are 0..63
 # players who both are; it never carries a byte of sound.
 VOICE_BURST = 8.0  # joining voice / unmuting, at once…
 VOICE_REFILL_MS = 500.0  # …then once each this often (leaving and muting always go through)
+# a new version of this server is starting (a deploy: the host stops this one,
+# main.py _drain): everyone is told first. A room between races closes after
+# this long to read it; a race on runs to its finish first if it can, else this
+# long before the end everyone in it gets a last warning
+UPDATE_NOTICE_MS = 15_000
+UPDATE_LAST_MS = 20_000
+UPDATE_CLOSE = 4012  # the socket's close code: "updated, reload" (not "dropped, reconnect")
 
 
 def now_ms() -> float:
@@ -101,6 +125,13 @@ def clean_name(raw: Any) -> str:
 
 def clean_livery(raw: Any) -> str:
     return raw if raw in LIVERIES else LIVERIES[0]
+
+
+def clean_tracks(raw: Any) -> frozenset[str] | None:
+    """The tracks a player owns (bought in their game), or None from a build that doesn't say (it owns them all)."""
+    if not isinstance(raw, list):
+        return None
+    return frozenset(t for t in raw[: len(TRACKS) * 2] if isinstance(t, str) and t in TRACKS)
 
 
 def clean_caps(raw: Any) -> frozenset[str]:
@@ -145,11 +176,14 @@ class GameError(Exception):
 
 
 class Player:
-    def __init__(self, pid: str, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset()):
+    def __init__(self, pid: str, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None):
         self.pid = pid
         self.name = name
         self.livery = livery
         self.caps = caps  # what this player's build of the game can race (see CITY_CAP)
+        # the tracks they own in their game (None: a build from before tracks
+        # were bought, which has them all); as host, Random picks from these
+        self.tracks = tracks
         self.token = secrets.token_urlsafe(18)
         self.conn = conn
         self.online = True
@@ -170,6 +204,8 @@ class Player:
         self.best_lap: float | None = None
         self.progress = 0.0
         self.last_crash = -1e12
+        self.last_cops = -1e12
+        self.last_cops_note = -1e12
 
     def send(self, text: str) -> None:
         if self.conn is not None and self.online:
@@ -200,17 +236,23 @@ class Room:
         self.last_results: dict | None = None
         self.next_pid = 1
         self.track_bag: list[str] = []
+        self.bag_pool: frozenset[str] = frozenset()  # the tracks the bag was filled from
         self.last_track = ""
         self.touched = now
         self.owner_ip = ""  # the address that opened it (see Lobby.MAX_ROOMS_PER_IP)
         self.chat: deque[dict] = deque(maxlen=CHAT_KEEP)
         self.chat_at: deque[float] = deque(maxlen=CHAT_KEEP)  # when each of those was said (now_ms)
+        # (and each typed one as it was typed, before the filter: for /admin only, never sent to players)
+        self.chat_said: deque[str | None] = deque(maxlen=CHAT_KEEP)
         self.chat_seq = 0
         self.serial = 0  # a number for the operator's chat view (Lobby.recent_chat), not the PIN
         # voice: TURN credentials for this room's players, when the server has a
         # TURN key (see ice.py): (good until, servers), and a fetch in flight
         self.ice_cache: tuple[float, list] | None = None
         self.ice_task: Any = None
+        # this server being replaced (drain): until when it can stay, when this room closes
+        self.update_by: float | None = None
+        self.close_at: float | None = None
 
     # ------------------------------------------------------------ messaging
     def snapshot(self) -> dict:
@@ -235,7 +277,7 @@ class Room:
         self.broadcast({"t": "room", "room": self.snapshot()})
 
     # -------------------------------------------------------------- members
-    def add(self, name: str, livery: str, conn: Conn, now: float, caps: frozenset[str] = frozenset()) -> Player:
+    def add(self, name: str, livery: str, conn: Conn, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None) -> Player:
         if len(self.players) >= MAX_PLAYERS:
             raise GameError("full", f"Room {self.pin} is full ({MAX_PLAYERS}/{MAX_PLAYERS})")
         taken = {p.name.lower() for p in self.players.values()}
@@ -246,7 +288,7 @@ class Room:
             n += 1
         pid = f"p{self.next_pid}"
         self.next_pid += 1
-        player = Player(pid, name, livery, conn, now, caps)
+        player = Player(pid, name, livery, conn, now, caps, tracks)
         # (the first colour nobody in the room has: everyone in it reads differently in the chat)
         taken_colors = {p.color for p in self.players.values()}
         player.color = next(c for c in range(MAX_PLAYERS) if c not in taken_colors)
@@ -310,11 +352,17 @@ class Room:
                 self.broadcast({"t": "horn", "p": player.pid}, exclude=player, racers_only=True)
         elif t == "crash":
             self._relay_crash(player, msg.get("p"), msg.get("d"), now)
+        elif t == "cops":
+            self._relay_cops(player, msg.get("d"), msg.get("to"), now)
         elif t == "livery":
             player.livery = clean_livery(msg.get("livery"))
             self.broadcast_room()
         elif t == "settings":
             self._set_settings(player, msg)
+        elif t == "owned":
+            # (a track bought in the room: what this player could pick from as host)
+            if isinstance(msg.get("tracks"), list):
+                player.tracks = clean_tracks(msg["tracks"])
         elif t == "start":
             self._start(player, now)
         elif t == "loaded":
@@ -382,12 +430,12 @@ class Room:
 
     @staticmethod
     def _check_build(players: list[Player]) -> None:
-        """Everyone races the same roads: no mixing builds from before and after a track change."""
-        for cap in BUILD_CAPS:
+        """Everyone races the same race: no mixing builds from before and after a change (BUILD_CAPS)."""
+        for cap, why in BUILD_CAPS.items():
             stale = [p.name for p in players if cap not in p.caps]
             if stale and len(stale) < len(players):
                 who = stale[0] if len(stale) == 1 else f"{len(stale)} racers"
-                raise GameError("update", f"{who} must refresh the game: the roads have changed")
+                raise GameError("update", f"{who} must refresh the game: {why}")
 
     @staticmethod
     def _can_race(track: str, players: list[Player]) -> bool:
@@ -404,27 +452,41 @@ class Room:
         raise GameError("update", f"{who} must refresh the game to race {TRACK_NAMES.get(track, track)}")
 
     # ----------------------------------------------------------------- race
+    def _random_pool(self, racers: list[Player]) -> list[str]:
+        """What a Random race can be on: the city's tracks that every racer's build has and the host owns."""
+        city = CITIES[self.settings["city"]]
+        host = self.players.get(self.host)
+        owned = host.tracks if host is not None else None
+        pool = [t for t in city if self._can_race(t, racers) and (owned is None or t in owned)]
+        if not pool and owned is not None:
+            # (a host with none of the city's: its first track, which comes with the city)
+            pool = [t for t in city[:1] if self._can_race(t, racers)]
+        return pool
+
     def _pick_track(self, racers: list[Player] | None = None) -> str:
         choice = self.settings["track"]
         if choice != "random":
             return choice
         racers = racers if racers is not None else [p for p in self.players.values() if p.online]
-        # (a shuffled bag of the city's tracks: every one before any repeats,
-        # leaving out the ones some racer's build doesn't have)
-        for _ in range(2):
-            while self.track_bag:
-                track = self.track_bag.pop(0)
-                if self._can_race(track, racers):
-                    return track
-            bag = [t for t in CITIES[self.settings["city"]] if self._can_race(t, racers)]
+        pool = self._random_pool(racers)
+        if not pool:
+            return CITIES[self.settings["city"]][0]
+        # (a shuffled bag of the pool: every one before any repeats; a fresh bag
+        # once the pool changes: another city, host or build, a track bought)
+        if frozenset(pool) != self.bag_pool:
+            self.track_bag, self.bag_pool = [], frozenset(pool)
+        if not self.track_bag:
+            bag = list(pool)
             random.shuffle(bag)
-            if bag and bag[0] == self.last_track and len(bag) > 1:
+            if len(bag) > 1 and bag[0] == self.last_track:
                 bag[0], bag[1] = bag[1], bag[0]
             self.track_bag = bag
-        return CITIES[self.settings["city"]][0]
+        return self.track_bag.pop(0)
 
     def _start(self, player: Player, now: float) -> None:
         self._require_host(player)
+        if self.update_by is not None:
+            raise GameError("updating", "A new version is on its way: this room closes in a moment")
         if self.phase != "lobby":
             raise GameError("busy", "A race is already on")
         racers = [p for p in self.players.values() if p.online]
@@ -506,8 +568,10 @@ class Room:
         cid = c if type(c) is int and 0 <= c < 1_000_000_000 else None
         kind = msg.get("k")
         out: dict = {"t": "chat", "n": 0, "p": player.pid, "name": player.name, "lv": player.livery, "co": player.color, "k": kind}
+        said = None
         if kind == "t":
-            text = chatfilter.clean(msg.get("x"))
+            said = chatfilter.tidy(msg.get("x"))
+            text = chatfilter.mask(said) if said else ""
             if not text:
                 player.send(dumps({"t": "chatno", "c": cid, "why": "empty"}))
                 return
@@ -528,6 +592,7 @@ class Room:
             out["c"] = cid
         self.chat.append(out)
         self.chat_at.append(now)
+        self.chat_said.append(said)
         self.broadcast(out)
 
     def _voice(self, player: Player, msg: dict, now: float) -> None:
@@ -572,6 +637,40 @@ class Room:
             return
         player.last_crash = now
         self.broadcast({"t": "crash", "p": victim.pid, "by": player.pid, "d": d}, exclude=player, racers_only=True)
+
+    def _relay_cops(self, player: Player, d: Any, to: Any, now: float) -> None:
+        """
+        The police after this racer (their browser runs the chase, as it drives
+        their auto), for the others to see: to the racers listed in `to` (the
+        ones near enough to), or to every racer. One with no units in it (the
+        chase is over, or they were caught: `state` says which) goes to every
+        racer, so nobody is left looking at police that have gone.
+        """
+        if not player.in_race or self.phase != "racing":
+            return
+        if not isinstance(d, list) or len(d) < COPS_HEAD or len(d) > COPS_HEAD + COPS_MAX * COPS_UNIT:
+            return
+        if (len(d) - COPS_HEAD) % COPS_UNIT:
+            return
+        if not all(type(x) in (int, float) for x in d) or any(abs(x) > STATE_LIMIT for x in d[1:]):
+            return
+        units = len(d) > COPS_HEAD
+        if units:
+            if now - player.last_cops < COPS_EVERY_MS:
+                return
+            player.last_cops = now
+        else:
+            if now - player.last_cops_note < COPS_NOTE_MS:
+                return
+            player.last_cops_note = now
+        targets = None
+        if units and isinstance(to, list):
+            targets = {pid for pid in to[:MAX_PLAYERS] if isinstance(pid, str)}
+        text = dumps({"t": "cops", "p": player.pid, "d": d})
+        for p in self.players.values():
+            if p is player or not p.in_race or (targets is not None and p.pid not in targets):
+                continue
+            p.send(text)
 
     def _finish(self, player: Player, msg: dict, now: float) -> None:
         race = self.race
@@ -710,7 +809,50 @@ class Room:
             self._go(now)
         elif self.phase == "racing":
             self._check_race_over(now)
+        if self.update_by is not None:
+            self._drain_tick(now)
         return bool(self.players)
+
+    # --------------------------------------------------------------- update
+    def drain(self, now: float, by: float) -> None:
+        """This server is being replaced by a new version, and has to be gone by
+        `by`: everyone in the room is told now. Between races the room closes
+        after a moment to read it; a race on runs to its finish first."""
+        self.update_by = by
+        if self.phase == "lobby":
+            self._closing(now)
+        else:
+            self.close_at = None
+            self.broadcast({"t": "update", "race": True, "in": self._secs(by - now)})
+
+    @staticmethod
+    def _secs(ms: float) -> int:
+        return max(1, math.ceil(ms / 1000))
+
+    def _closing(self, now: float, at: float | None = None) -> None:
+        self.close_at = min(self.update_by, at if at is not None else now + UPDATE_NOTICE_MS)
+        self.broadcast({"t": "update", "in": self._secs(self.close_at - now)})
+
+    def _drain_tick(self, now: float) -> None:
+        if self.close_at is None:
+            if self.phase == "lobby":
+                self._closing(now)  # (the race is over: its results, then the countdown)
+            elif now >= self.update_by - UPDATE_LAST_MS:
+                self._closing(now, self.update_by)  # (no time to finish it: a last warning)
+        if self.close_at is not None and now >= self.close_at:
+            self.close_for_update()
+
+    def close_for_update(self) -> None:
+        """Closed for the new version: a last word, then each socket shut with
+        UPDATE_CLOSE (the game reloads on it, rather than trying to get back in)."""
+        last = dumps({"t": "update", "now": True})
+        for p in list(self.players.values()):
+            p.send(last)
+            if p.conn is not None:
+                p.conn.close(UPDATE_CLOSE)
+        self.players.clear()
+        self.race = None
+        self.phase = "lobby"
 
 
 class Lobby:
@@ -727,6 +869,7 @@ class Lobby:
         self.rooms: dict[str, Room] = {}
         self.fails: dict[str, deque] = {}
         self.creates: dict[str, deque] = {}
+        self.update_by: float | None = None  # being replaced by a new version: gone by then (drain)
         self.serials = 0
 
     def _new_pin(self) -> str:
@@ -762,7 +905,24 @@ class Lobby:
         if len(q) >= self.MAX_CREATES or open_here >= self.MAX_ROOMS_PER_IP:
             raise GameError("slow_down", "Too many new rooms from your network — wait a minute and try again")
 
+    def drain(self, now: float, by: float) -> None:
+        """A new version of the server is starting (main.py _drain): every room hears
+        so, and closes once its race is over (or by `by`); nobody new comes in."""
+        self.update_by = by
+        for room in self.rooms.values():
+            room.drain(now, by)
+
+    def close_all_for_update(self) -> None:
+        for room in self.rooms.values():
+            room.close_for_update()
+        self.rooms.clear()
+
+    def _check_open(self) -> None:
+        if self.update_by is not None:
+            raise GameError("updating", "The race server is updating — reload the game in a moment")
+
     def create(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
+        self._check_open()
         self._check_version(msg)
         self._limit_creates(ip, now)
         if len(self.rooms) >= MAX_ROOMS:
@@ -773,11 +933,12 @@ class Lobby:
         room.serial = self.serials
         self.creates[ip].append(now)
         self.rooms[room.pin] = room
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")))
         room.welcome(player)
         return room, player
 
     def join(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
+        self._check_open()
         self._check_version(msg)
         self._throttle(ip, now)
         pin = msg.get("pin")
@@ -785,7 +946,7 @@ class Lobby:
         if room is None:
             self._failed(ip, now)
             raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")))
         room.welcome(player)
         room.broadcast_room()
         return room, player
@@ -801,6 +962,8 @@ class Lobby:
             raise GameError("gone", "Your seat in that room has gone")
         if "caps" in msg:  # a refreshed page can resume with a newer build
             player.caps = clean_caps(msg.get("caps"))
+        if "tracks" in msg:  # (and has maybe bought a track since)
+            player.tracks = clean_tracks(msg.get("tracks"))
         # a page reloaded into its seat is out of voice until it joins again;
         # one back from a dropped connection says whether it still is
         player.voice = msg.get("voice") is True
@@ -822,7 +985,8 @@ class Lobby:
     def recent_chat(self, now: float) -> list[dict]:
         """What is being said right now, for the operator (main.py, /admin): the
         messages each open room already keeps in memory (CHAT_KEEP, for late
-        joiners), nothing more. A room is shown by its number, never its PIN
+        joiners), nothing more; a typed one also as it was typed (`said`) when
+        the filter hid words in it. A room is shown by its number, never its PIN
         (the view can't be used to walk into a private room), and nobody's
         address is in it. Rooms with the latest messages first."""
         out = []
@@ -830,10 +994,12 @@ class Lobby:
             if not room.chat:
                 continue
             msgs = []
-            for m, at in zip(room.chat, room.chat_at):
+            for m, at, said in zip(room.chat, room.chat_at, room.chat_said):
                 item = {"ago": round((now - at) / 1000.0), "name": m.get("name", ""), "k": m.get("k")}
                 if m.get("k") == "t":
                     item["x"] = m.get("x", "")
+                    if said and said != item["x"]:
+                        item["said"] = said
                 else:
                     item["i"] = m.get("i")
                 msgs.append(item)

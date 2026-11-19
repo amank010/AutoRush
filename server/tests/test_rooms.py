@@ -448,6 +448,90 @@ def test_a_finished_or_retired_racer_cannot_flip_anyone():
     assert conns[1].last("crash") is None
 
 
+# ------------------------------------------------------------------ police
+# one unit: id, look, x, y, z, heading, vx, vz, yaw rate, steer, flags
+JEEP = [0, 0, 120.5, 0.3, -40.25, 1.571, 22.5, 0.4, 0.12, -0.2, 33]
+BIKE = [7, 1, 118.0, 0.3, -43.5, 1.6, 23.1, 0.2, 0.0, 0.1, 97]
+
+
+def cops_msg(at, *units, state=1, to=None):
+    """A racer's police: [time, state], then each unit's numbers."""
+    d = [at, state]
+    for u in units:
+        d += u
+    msg = {"t": "cops", "d": d}
+    if to is not None:
+        msg["to"] = to
+    return msg
+
+
+def test_welcome_lists_online_police():
+    lobby, room, players, conns = make_room(2)
+    assert "police" in conns[0].last("welcome")["features"]
+
+
+def test_police_units_go_to_the_racers_near_them_or_to_everyone():
+    lobby, room, players, conns = make_room(4)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    room.handle(players[0], cops_msg(t, JEEP, BIKE, to=[players[2].pid]), t)
+    assert conns[2].last("cops") == {"t": "cops", "p": players[0].pid, "d": cops_msg(t, JEEP, BIKE)["d"]}
+    assert conns[1].last("cops") is None and conns[3].last("cops") is None
+    assert conns[0].last("cops") is None, "never back to the sender"
+    room.handle(players[0], cops_msg(t + 100, JEEP), t + 100)  # (no list: everyone)
+    assert [len(c.of("cops")) for c in conns] == [0, 1, 2, 1]
+    # (a list can't reach outside the race, or name the sender)
+    room.handle(players[0], cops_msg(t + 200, JEEP, to=[players[0].pid, "p99", 5]), t + 200)
+    assert [len(c.of("cops")) for c in conns] == [0, 1, 2, 1]
+
+
+def test_a_chase_ending_reaches_everyone_whoever_was_near():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    room.handle(players[1], cops_msg(t, JEEP, to=[players[2].pid]), t)
+    # caught (state 8 + level 3): no units, and every racer hears of it at once
+    room.handle(players[1], cops_msg(t + 10, state=11, to=[players[2].pid]), t + 10)
+    for i in (0, 2):
+        assert conns[i].last("cops") == {"t": "cops", "p": players[1].pid, "d": [t + 10, 11]}
+
+
+def test_police_need_a_race_and_sane_numbers():
+    lobby, room, players, conns = make_room(2)
+    room.handle(players[0], cops_msg(10, JEEP), 10)  # still in the lobby
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    for i, bad in enumerate([
+        {"t": "cops", "d": [t]},  # no state
+        {"t": "cops", "d": [t, 1] + JEEP[:-1]},  # a unit short of a number
+        cops_msg(t, *([JEEP] * 7)),  # more units than anyone has
+        cops_msg(t, [JEEP[0], "x"] + JEEP[2:]),  # not numbers
+        cops_msg(t, [JEEP[0], True] + JEEP[2:]),  # booleans aren't numbers
+        cops_msg(t, [JEEP[0], 0, 1e20] + JEEP[3:]),  # absurd
+        {"t": "cops", "d": "nope"},
+    ]):
+        room.handle(players[0], bad, t + i * 1000)
+    assert conns[1].last("cops") is None
+    room.handle(players[0], {"t": "retire"}, t + 9000)
+    room.handle(players[0], cops_msg(t + 10_000, JEEP), t + 10_000)
+    assert conns[1].last("cops") is None, "out of the race, no police to show"
+
+
+def test_police_are_rate_limited_per_racer_but_never_lose_the_chase_ending():
+    lobby, room, players, conns = make_room(2)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    room.handle(players[0], cops_msg(t, JEEP), t)
+    room.handle(players[0], cops_msg(t + 20, JEEP), t + 20)  # too soon
+    assert len(conns[1].of("cops")) == 1
+    room.handle(players[0], cops_msg(t + 100, JEEP), t + 100)
+    assert len(conns[1].of("cops")) == 2
+    room.handle(players[0], cops_msg(t + 110, state=9), t + 110)  # (caught, straight after)
+    assert conns[1].last("cops")["d"] == [t + 110, 9]
+    room.handle(players[0], cops_msg(t + 120, state=0), t + 120)  # (and no spamming those)
+    assert len(conns[1].of("cops")) == 3
+
+
 # ------------------------------------------------------------------ cities
 def make_city_room(caps_per_player):
     """A room whose players' builds can race what caps_per_player lists."""
@@ -540,6 +624,17 @@ def test_builds_without_the_solid_footpaths_cannot_race_with_ones_that_have_them
     assert e.value.code == "update" and "P1" in e.value.msg and room.phase == "lobby"
 
 
+def test_builds_without_online_police_cannot_race_with_ones_that_have_them():
+    lobby, room, players, conns = make_city_room([["delhi", "roads2", "roads3", "cpc", "police"], ["delhi", "roads2", "roads3", "cpc"]])
+    assert players[0].caps == frozenset({"delhi", "roads2", "roads3", "cpc", "police"})
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and "police" in e.value.msg and room.phase == "lobby"
+    lobby, room, players, conns = make_city_room([["delhi", "roads2", "roads3", "cpc", "police"]] * 2)
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.phase == "loading"
+
+
 def test_new_builds_together_race():
     lobby, room, players, conns = make_city_room([["delhi", "roads2", "roads3"], ["delhi", "roads2", "roads3"]])
     assert players[1].caps == frozenset({"delhi", "roads2", "roads3"})
@@ -605,3 +700,110 @@ def test_morning_is_a_time_of_day():
     lobby, room, players, conns = make_room(2)
     room.handle(players[0], {"t": "settings", "time": "morning"}, 0)
     assert room.settings["time"] == "morning"
+
+
+# ---- tracks bought one by one: a host's Random race is on a track they own
+
+ALL = ["delhi", "roads2", "roads3", "cpc", "police"]
+
+
+def make_track_room(tracks_per_player):
+    """A room of new builds; each player says which tracks they own (None: an older build that doesn't say)."""
+    lobby = Lobby()
+    conns = [FakeConn() for _ in tracks_per_player]
+    players = []
+    room = None
+    for i, tracks in enumerate(tracks_per_player):
+        msg = {"t": "join" if i else "create", "name": f"P{i}", "livery": "classic", "v": PROTOCOL, "caps": ALL}
+        if tracks is not None:
+            msg["tracks"] = tracks
+        if i:
+            msg["pin"] = room.pin
+            players.append(lobby.join(msg, conns[i], "1.2.3.4", 0)[1])
+        else:
+            room, host = lobby.create(msg, conns[0], "9.9.9.9", 0)
+            players.append(host)
+    return lobby, room, players, conns
+
+
+def random_races(room, host, n, t0=0):
+    seen = []
+    for i in range(n):
+        now = t0 + i * 1e7
+        room.handle(host, {"t": "start"}, now)
+        seen.append(room.race["track"])
+        room.tick(now + LOAD_TIMEOUT_MS + 1)  # nobody loads: start anyway
+        room.tick(now + 5e6)  # and time the race out
+        assert room.phase == "lobby"
+    return seen
+
+
+def test_the_server_says_random_uses_the_hosts_tracks():
+    lobby, room, players, conns = make_track_room([["cyber"], ["cyber"]])
+    assert "tracks" in conns[0].last("welcome")["features"]
+
+
+def test_random_races_only_tracks_the_host_owns():
+    # (the friend owning more makes no difference: the host's are the ones on offer)
+    lobby, room, players, conns = make_track_room([["cyber", "nh48"], ["cyber", "nh48", "mahipalpur"]])
+    seen = random_races(room, players[0], 10)
+    assert set(seen) == {"cyber", "nh48"}
+    assert all(a != b for a, b in zip(seen, seen[1:]))
+
+
+def test_a_host_with_one_track_always_races_it():
+    lobby, room, players, conns = make_track_room([["cyber"], None])
+    assert random_races(room, players[0], 4) == ["cyber"] * 4
+
+
+def test_a_track_bought_in_the_room_joins_the_random_races():
+    lobby, room, players, conns = make_track_room([["cyber"], ["cyber"]])
+    assert random_races(room, players[0], 2) == ["cyber", "cyber"]
+    room.handle(players[0], {"t": "owned", "tracks": ["cyber", "nh48"]}, 0)
+    seen = random_races(room, players[0], 6, t0=1e9)
+    assert set(seen) == {"cyber", "nh48"}
+    assert all(a != b for a, b in zip(seen, seen[1:]))
+
+
+def test_the_new_hosts_tracks_count_once_the_host_leaves():
+    lobby, room, players, conns = make_track_room([["cyber", "nh48", "mahipalpur"], ["cyber"], ["cyber", "nh48"]])
+    room.remove(players[0], 0, reason="left")
+    assert room.host == players[1].pid
+    assert random_races(room, players[1], 4) == ["cyber"] * 4
+
+
+def test_delhi_random_races_only_the_hosts_delhi_tracks():
+    lobby, room, players, conns = make_track_room([["cyber", "sansad", "cp"], ["cyber"]])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    assert set(random_races(room, players[0], 6)) == {"sansad", "cp"}
+
+
+def test_a_host_owning_none_of_the_city_races_its_first_track():
+    # (the game never lets this happen: Delhi's first track comes with Delhi)
+    lobby, room, players, conns = make_track_room([["cyber"], ["cyber"]])
+    room.handle(players[0], {"t": "settings", "city": "delhi"}, 0)
+    assert random_races(room, players[0], 3) == ["sansad"] * 3
+
+
+def test_a_track_picked_by_name_is_raced_whoever_owns_it():
+    # (the host's game only offers the ones they own; friends race them whether they own them or not)
+    lobby, room, players, conns = make_track_room([["cyber", "nh48", "mahipalpur"], ["cyber"]])
+    room.handle(players[0], {"t": "settings", "track": "mahipalpur"}, 0)
+    room.handle(players[0], {"t": "start"}, 0)
+    assert room.race["track"] == "mahipalpur"
+
+
+def test_owned_tracks_are_cleaned_and_resume_can_update_them():
+    from app.rooms import clean_tracks
+
+    assert clean_tracks("cyber") is None
+    assert clean_tracks(None) is None
+    assert clean_tracks(["cyber", "x" * 5000, 7, "atlantis", "nh48"]) == frozenset({"cyber", "nh48"})
+    assert clean_tracks([]) == frozenset()
+    lobby, room, players, conns = make_track_room([["cyber", "bogus"], None])
+    assert players[0].tracks == frozenset({"cyber"}) and players[1].tracks is None
+    room.handle(players[0], {"t": "owned", "tracks": "nope"}, 0)  # not a list: ignored
+    assert players[0].tracks == frozenset({"cyber"})
+    room.disconnect(players[0], 0)
+    lobby.resume({"t": "resume", "pin": room.pin, "pid": players[0].pid, "token": players[0].token, "v": PROTOCOL, "tracks": ["cyber", "nh48"]}, FakeConn(), "9.9.9.9", 1)
+    assert players[0].tracks == frozenset({"cyber", "nh48"})

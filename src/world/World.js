@@ -23,6 +23,7 @@ import { findJunctions, buildJunctions } from './junctions.js';
 import { buildDiwali, registerDiwaliSigns } from './diwali.js';
 import { buildShortcuts } from './shortcuts.js';
 import { loadGeo } from '../track/geoData.js';
+import { staleFile } from '../core/updates.js';
 import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
@@ -79,7 +80,14 @@ export class World {
     this.disposeTrack();
     setCross(track.halfWidth); // (this road's width, for everything built beside it)
     // the real map round the track (streets, metro, parks), fetched on demand
-    if (track.geo === undefined) track.geo = await loadGeo(track.layout).catch((e) => (console.warn('map data', e), null));
+    if (track.geo === undefined) {
+      track.geo = await loadGeo(track.layout).catch((e) => {
+        console.warn('map data', e);
+        // (this version's file for the track is gone: a new version is up, core/updates.js)
+        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
+        return null;
+      });
+    }
     this.track = track;
     this.trackGrid = null;
     this.occ = new Occupancy();

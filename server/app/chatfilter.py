@@ -151,9 +151,17 @@ def mask(text: str) -> str:
 
 
 def clean(raw: object) -> str:
-    """A typed message as it may be shown: printable, single-spaced, no
-    direction overrides or zalgo stacks, at most MAX_CHARS characters, with
-    the worst words hidden. Empty if nothing is left."""
+    """A typed message as it may be shown: tidy() with the worst words hidden.
+    Empty if nothing is left."""
+    text = tidy(raw)
+    return mask(text) if text else ""
+
+
+def tidy(raw: object) -> str:
+    """A typed message made safe to put on a page, words untouched: printable,
+    single-spaced, no direction overrides or zalgo stacks, at most MAX_CHARS
+    characters. Empty if nothing is left. (Players only ever see clean();
+    this is what the operator's /admin view shows.)"""
     if not isinstance(raw, str):
         return ""
     text = unicodedata.normalize("NFC", raw[: MAX_CHARS * 4])
@@ -177,5 +185,4 @@ def clean(raw: object) -> str:
         else:
             marks = 0
         out.append(ch)
-    text = " ".join("".join(out).split())[:MAX_CHARS].strip()
-    return mask(text) if text else ""
+    return " ".join("".join(out).split())[:MAX_CHARS].strip()
