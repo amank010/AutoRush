@@ -955,7 +955,8 @@ export function buildBuildings(world) {
   // Malls, hotels and hospitals go up where the real ones stand (with
   // made-up names), facing the race road when it is close. Before the rows,
   // so the rows flow round them.
-  if (track.geo && world.trackGrid) {
+  // (a city built wholly from the map, Mumbai's, has its own: cityFill.places false)
+  if (track.geo && world.trackGrid && track.layout.cityFill?.places !== false) {
     const bbx = track.layout.cityBounds;
     const SIZE = { mall: [64, 46], hotel: [28, 22], hospital: [44, 26] };
     // the real hotels the map has, by where they stand (real metres): their own looks

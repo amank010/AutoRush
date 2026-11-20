@@ -287,6 +287,7 @@ class Skyline {
     const rnd = mulberry32(seed);
     ctx.clearRect(0, 0, W, H);
     if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
+    if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     let x = 0;
     while (x < W) {
       const w = 20 + rnd() * 70;
@@ -384,8 +385,101 @@ class Skyline {
     const win = p.stars > 0 ? 'rgba(255,214,150,0.95)' : p.windowGlow < 0.4 ? 'rgba(70,92,120,0.45)' : 'rgba(255,220,170,0.55)';
     this.paint(this.layers[0], p.skylineFar, win);
     this.paint(this.layers[1], p.skylineColor, win);
-    this.layers[0].tex.repeat.set(3, 1);
-    this.layers[1].tex.repeat.set(2, 1);
+    // (Mumbai's is painted once round, each direction what's really there)
+    const once = this.style === 'mumbai';
+    this.layers[0].tex.repeat.set(once ? 1 : 3, 1);
+    this.layers[1].tex.repeat.set(once ? 1 : 2, 1);
+  }
+
+  /**
+   * Mumbai from Marine Drive, by the compass (the canvas runs once round,
+   * from south through east): Cuffe Parade's towers to the south, Colaba low
+   * beyond it, the old city east, Girgaum and its towers north-east, Malabar
+   * Hill across the bay to the north-west with towers all over it, then the
+   * open Arabian Sea from the west round to the south-west: nothing but sea
+   * and sky (the near towers of Nariman Point are built for real).
+   */
+  paintMumbai(layer, color, windowCol) {
+    const { canvas, seed, key } = layer;
+    const far = key === 'skylineFar';
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 300);
+    const deg = (x) => (x / W) * 360;
+    // Malabar Hill's ridge above the water, by bearing (deg from south through east)
+    const hill = (a) => {
+      if (a < 166 || a > 256) return 0;
+      const up = Math.min(1, (a - 166) / 16);
+      const down = Math.min(1, (256 - a) / 44);
+      const t = Math.min(up, down);
+      return (far ? 34 : 24) * t * t * (3 - 2 * t);
+    };
+    // the ridge itself, green-grey under the towers
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x <= W; x += 8) ctx.lineTo(x, H - hill(deg(x)));
+    ctx.lineTo(W, H);
+    ctx.fill();
+    let x = 0;
+    while (x < W) {
+      const a = deg(x);
+      const sector = a < 22 ? 'cuffe' : a < 66 ? 'colaba' : a < 140 ? 'city' : a < 166 ? 'girgaum' : a < 256 ? 'malabar' : a < 342 ? 'sea' : 'nariman';
+      if (sector === 'sea' || sector === 'nariman') {
+        x += 10;
+        continue;
+      }
+      const base = hill(a);
+      let w;
+      let h;
+      if (sector === 'cuffe') {
+        w = 14 + rnd() * 20;
+        h = rnd() < 0.55 ? 60 + rnd() * 60 : 24 + rnd() * 30;
+      } else if (sector === 'colaba') {
+        w = 18 + rnd() * 30;
+        h = 8 + rnd() * 20;
+      } else if (sector === 'city') {
+        w = 16 + rnd() * 34;
+        h = rnd() < 0.12 ? 55 + rnd() * 45 : 12 + rnd() * 30;
+      } else if (sector === 'girgaum') {
+        w = 12 + rnd() * 18;
+        h = rnd() < 0.5 ? 70 + rnd() * 80 : 20 + rnd() * 30;
+      } else {
+        // the hill: slender towers on it, thinning out towards its point
+        w = 10 + rnd() * 16;
+        h = (rnd() < 0.6 ? 40 + rnd() * 75 : 10 + rnd() * 20) * Math.min(1, base / 16 + 0.35);
+      }
+      h *= far ? 0.92 : 0.78;
+      ctx.fillStyle = color;
+      ctx.fillRect(x, H - base - h, w, h + base);
+      // a crown on some of the tall ones
+      if (h > 60 && rnd() < 0.35) ctx.fillRect(x + w * 0.3, H - base - h - 8, w * 0.4, 8);
+      ctx.fillStyle = windowCol;
+      for (let wy = H - base - h + 5; wy < H - base - 3; wy += 6) {
+        for (let wx = x + 3; wx < x + w - 3; wx += 5) if (rnd() < 0.18) ctx.fillRect(wx, wy, 2, 2.5);
+      }
+      x += w + (rnd() < 0.3 ? rnd() * 18 : 1);
+    }
+    // haze at the city's foot, not over the open sea (its horizon stays clean)
+    const g = ctx.createLinearGradient(0, H * 0.72, 0, H);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, color);
+    ctx.fillStyle = g;
+    const x0 = (256 / 360) * W;
+    const x1 = (342 / 360) * W;
+    const fade = (8 / 360) * W;
+    ctx.fillRect(0, H * 0.72, x0 - fade, H * 0.28);
+    ctx.fillRect(x1 + fade, H * 0.72, W - x1 - fade, H * 0.28);
+    // (its ends: faded out sideways, no hard edge on the sea's horizon)
+    for (const [a, b] of [[x0 - fade, x0], [x1 + fade, x1]]) {
+      for (let k = 0; k < 16; k++) {
+        ctx.globalAlpha = 1 - (k + 0.5) / 16;
+        ctx.fillRect(a + ((b - a) * k) / 16, H * 0.72, (b - a) / 16 + (a < b ? 1 : -1), H * 0.28);
+      }
+    }
+    ctx.globalAlpha = 1;
+    layer.tex.needsUpdate = true;
   }
 
   update(camera) {

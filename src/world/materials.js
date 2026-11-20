@@ -11,6 +11,8 @@ import {
   colonialFacade,
   sandstoneFacade,
   brickFacade,
+  decoFacade,
+  gothicFacade,
   slabTexture,
   glowTexture,
   blobTexture,
@@ -78,6 +80,7 @@ export const WORLD_FX = {
   uPaintMul: { value: 1 }, // scales every material's brush paint (daylight realism: less)
   uBrush: { value: null },
   uWet: { value: 0 },
+  uSea: { value: 0 }, // 1 where the city has a sea (world/mumbai.js): PostFX mirrors it
   uSkyRefl: { value: new THREE.Color('#f7a879') },
   uSkyTex: { value: null }, // the painted dome (world/sky.js), for what reflects it
   uSunDirW: { value: new THREE.Vector3(0, 1, 0) },
@@ -146,6 +149,10 @@ const RELIEF = {
   shop: { cols: 2, rows: 3, x0: 0.12, x1: 0.44, x2: 0.58, x3: 0.9, y0: 0.32, y1: 0.78, depth: 0.28, rooms: 1, reveal: '#b9ad9c', frame: '#d6cfc2', minRow: 1, tint: 0 },
   colonial: { cols: 4, rows: 3, x0: 0.28, x1: 0.72, y0: 0.2, y1: 0.8, depth: 0.42, rooms: 0, reveal: '#d9d4c6', frame: '#efece4', tint: 0 },
   sandstone: { cols: 4, rows: 4, x0: 0.24, x1: 0.76, y0: 0.22, y1: 0.84, depth: 0.45, rooms: 0, reveal: '#c9a97c', frame: '#7a5a3a', tint: 0 },
+  // Marine Drive's Art Deco: wide steel-framed windows set well back
+  deco: { cols: 4, rows: 3, x0: 0.1, x1: 0.9, y0: 0.16, y1: 0.82, depth: 0.5, rooms: 1, reveal: '#d9d0bf', frame: '#2c3035', tint: 0 },
+  // Bombay Gothic: the paired lancets under their arch, deep in the stone
+  gothic: { cols: 4, rows: 3, x0: 0.2, x1: 0.8, y0: 0.06, y1: 0.66, depth: 0.42, rooms: 0, reveal: '#8f8470', frame: '#4f453a', tint: 0 },
 };
 
 const RELIEF_PARS = /* glsl */ `
@@ -523,6 +530,8 @@ export function createMaterials({ lite = false } = {}) {
   const colonial = colonialFacade();
   const sandstone = sandstoneFacade();
   const brick = brickFacade();
+  const deco = decoFacade();
+  const gothic = gothicFacade();
 
   const toon = (params, fx) => paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, ...params }), fx);
   const ROAD = { paint: 0.45, grime: 0, road: true };
@@ -548,6 +557,10 @@ export function createMaterials({ lite = false } = {}) {
     colonial: toon({ map: colonial.map, emissiveMap: colonial.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 0.9, relief: relief('colonial') }),
     sandstone: toon({ map: sandstone.map, emissiveMap: sandstone.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 0.8, relief: relief('sandstone') }),
     brick: toon({ map: brick.map, emissiveMap: brick.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.7, grime: 1 }),
+    // Marine Drive's Art Deco row: kept painted, a little salt-stained
+    deco: toon({ map: deco.map, emissiveMap: deco.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.55, grime: 0.5, relief: relief('deco') }),
+    // Mumbai's Fort: Gothic stone, its monsoon streaks
+    gothic: toon({ map: gothic.map, emissiveMap: gothic.emissiveMap, emissive: 0xffffff, vertexColors: true }, { paint: 0.6, grime: 0.8, relief: relief('gothic') }),
     // the glass of a converted tower: dark, tinted, mirroring the sky
     heroGlass: glassSky(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true })),
     // self-lit: lamp bulbs, neon tubes (colour > 1 feeds the bloom)
@@ -587,7 +600,7 @@ export function createMaterials({ lite = false } = {}) {
       polygonOffsetUnits: -2,
     }),
   };
-  m.facades = [m.glass, m.concrete, m.shop, m.colonial, m.sandstone, m.brick];
+  m.facades = [m.glass, m.concrete, m.shop, m.colonial, m.sandstone, m.brick, m.deco, m.gothic];
   // pavement stone per track (World.buildTrack swaps the paver material's map)
   tex.pavers = { interlock: tex.paver, sandstone: slabTexture('sandstone'), granite: slabTexture('granite') };
   return m;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight } from './materials.js';
-import { roadTexture } from './textures.js';
+import { roadTexture, curbTexture } from './textures.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
 import { PRESETS, RAIN } from './palette.js';
@@ -13,6 +13,7 @@ import { buildTemples } from './temples.js';
 import { buildBuildings } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildDelhi } from './delhi.js';
+import { buildMumbai, landFor } from './mumbai.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
@@ -90,8 +91,11 @@ export class World {
     }
     this.track = track;
     this.trackGrid = null;
-    this.occ = new Occupancy();
-    this.clear = new Clearance(); // what is built overhead, for tall props
+    WORLD_FX.uSea.value = 0; // (world/mumbai.js sets it for its sea)
+    // (a long lap, Marine Drive's, takes a bigger grid than the usual 1.4 km square)
+    const gb = track.layout.gridBounds;
+    this.occ = gb ? new Occupancy(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Occupancy();
+    this.clear = gb ? new Clearance(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Clearance(); // what is built overhead, for tall props
     this.animated = [];
     this.treeRequests = [];
     this.diyas = [];
@@ -115,20 +119,28 @@ export class World {
     this.mats.ground.color.setRGB(...(env.ground || [1, 1, 1]));
     // lane markings for this road's width (a wide road gets another lane)
     const roadW = track.halfWidth * 2;
+    const laneN = track.layout.lanes || 0; // (a road with its own lane count: Marine Drive's three)
+    const roadKey = laneN ? `${roadW}/${laneN}` : roadW;
     this.roadTex ||= new Map([[14, this.mats.road.map]]);
-    if (!this.roadTex.has(roadW)) {
-      const t = roadTexture({ lanes: true, seed: 1, width: roadW });
+    if (!this.roadTex.has(roadKey)) {
+      const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN });
       const t0 = this.mats.road.map;
       t.anisotropy = t0.anisotropy;
       t.colorSpace = t0.colorSpace;
-      this.roadTex.set(roadW, t);
+      this.roadTex.set(roadKey, t);
     }
-    if (this.mats.road.map !== this.roadTex.get(roadW)) {
-      this.mats.road.map = this.roadTex.get(roadW);
+    if (this.mats.road.map !== this.roadTex.get(roadKey)) {
+      this.mats.road.map = this.roadTex.get(roadKey);
       this.mats.road.needsUpdate = true;
     }
+    // the kerbs' paint: yellow and black, or (Mumbai) black and white
+    const kerbTex = env.kerb === 'bw' ? (this.mats.tex.curbBW ||= curbTexture(true)) : this.mats.tex.curb;
+    if (this.mats.curb.map !== kerbTex) {
+      this.mats.curb.map = kerbTex;
+      this.mats.curb.needsUpdate = true;
+    }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
-    const city = track.layout.city === 'delhi' ? 'delhi' : 'gurugram';
+    const city = track.layout.city === 'delhi' || track.layout.city === 'mumbai' ? track.layout.city : 'gurugram';
     this.sky.setSkyline(city);
     if (city !== this.signCity) this._buildSigns(city);
     this.flags = new FlagSet(); // every builder hangs its flags here; one mesh at the end
@@ -160,6 +172,8 @@ export class World {
       ['Raising the landmarks', () => (solids().material('concrete'), add(buildLandmarks(this)))],
       // Delhi's monuments, the protest at Jantar Mantar, the metro entrances
       ...(L.delhi ? [['Visiting the monuments', () => (solids().material('stone'), add(buildDelhi(this)))]] : []),
+      // Marine Drive: the sea, its wall, the median, the Art Deco row and Nariman Point
+      ...(L.mumbai ? [['Walking the sea face', () => (solids().material('concrete'), add(buildMumbai(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
       ['Mapping the side streets', () => {
         solids().material('concrete');
@@ -351,6 +365,12 @@ export class World {
    * cut out of it.
    */
   _groundFor(track) {
+    // a coast (Marine Drive): the land as the map has it, the sea cut out of it
+    const land = track.geo?.sea ? landFor(track, this.mats) : null;
+    if (land) {
+      this.ground.visible = false;
+      return land;
+    }
     const holes = [];
     const T = track.halfWidth + 0.65; // (the cutting's walls, see roadMesh)
     const fr = {};

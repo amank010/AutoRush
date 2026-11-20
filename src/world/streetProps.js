@@ -60,6 +60,8 @@ export function buildStreetProps(world) {
     track.project(x, z, -1, proj0);
     surfaceAt(track, proj0.index, proj0.d);
     if (SURF.kind === 'road' || SURF.kind === 'kerb') return false;
+    // (nobody stands on a median the lap runs both sides of)
+    if (proj0.d > 0 && track.twin?.[proj0.index] && proj0.d < track.twinD[proj0.index]) return false;
     const wall = openWall(track, proj0.index, proj0.d < 0 ? -1 : 1);
     return !(wall > HW + 1 && Math.abs(proj0.d) < wall + 2);
   };
@@ -93,7 +95,7 @@ export function buildStreetProps(world) {
       if (track.elevated[i] || track.sunk?.[i]) return false;
       if (Math.abs(ds) <= along + (corner ? 0.5 : 4) && track.mouth?.[i] & (side < 0 ? 1 : 2)) return false;
       if (Math.abs(ds) <= along + (corner ? 0.5 : 6) && ((side < 0 ? track.openL : track.openR)?.[i] || 0) > HW + 0.1) return false;
-      if (side > 0 && track.divided[i]) return false;
+      if (side > 0 && (track.divided[i] || track.twin?.[i])) return false; // (the median: the far carriageway, or the lap's other leg)
     }
     track.frameAt(s, fr);
     const x = fr.x + fr.rx * side * d;
@@ -141,6 +143,9 @@ export function buildStreetProps(world) {
     }
   };
   const faceRoad = (f, side) => Math.atan2(-side * f.rx, -side * f.rz);
+  // a sea front (env.street 'seaface', Marine Drive): no market carts, stalls,
+  // dug-up footpaths or made-up bus shelters; its own life is world/mumbai.js's
+  const seaface = track.layout.env?.street === 'seaface';
 
   // ---------------------------------------------------------- dustbins
   // twin bins on a steel frame, green for wet waste and blue for dry
@@ -171,7 +176,7 @@ export function buildStreetProps(world) {
   const brolly = new THREE.ConeGeometry(0.95, 0.38, 8);
   const sideways = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   const HEAPS = [['#ff9a1f', '#ffb347'], ['#d62828', '#b71c1c'], ['#ffd23f', '#f2c14e'], ['#7cb342', '#558b2f']];
-  for (let s = 60 + rnd() * 80; s < track.length - 30; ) {
+  for (let s = 60 + rnd() * 80; !seaface && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar';
     const side = rnd() < 0.5 ? -1 : 1;
@@ -227,7 +232,7 @@ export function buildStreetProps(world) {
   // eating from little plates round it
   const cartGeo = propModels()?.geo.cart_body_0;
   const CART = new THREE.Color(1, 1, 1);
-  for (let s = 140 + rnd() * 120; cartGeo && s < track.length - 30; ) {
+  for (let s = 140 + rnd() * 120; cartGeo && !seaface && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi';
     const side = rnd() < 0.5 ? -1 : 1;
@@ -279,7 +284,7 @@ export function buildStreetProps(world) {
   const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.2);
   const sdice = mulberry32(3301 + track.N); // (dice of their own: what's built after them stays where it was)
   const stallAt = kerb + 2.35;
-  for (let s = 70 + sdice() * 90; s < track.length - 30; ) {
+  for (let s = 70 + sdice() * 90; !seaface && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi' || zone === 'paharganj' || zone === 'cpInner';
     const side = sdice() < 0.5 ? -1 : 1;
@@ -379,7 +384,7 @@ export function buildStreetProps(world) {
   const BUS_D = 2.3;
   const BUS_H = 3.2;
   const stops = [];
-  for (let s = 80; s < track.length - 60; s += 9) {
+  for (let s = 80; !seaface && s < track.length - 60; s += 9) {
     if (stops.length >= 2 || stops.some((t) => Math.abs(track.deltaS(t, s)) < track.length / 3)) continue;
     let straight = true;
     for (let ds = -10; ds <= 10; ds += 2) if (Math.abs(track.curv[track.indexAt(s + ds)]) > 1 / 300) straight = false;
@@ -546,7 +551,7 @@ export function buildStreetProps(world) {
   const barrierB = new THREE.BoxGeometry(0.34, 0.36, 1.55);
   const cone = new THREE.ConeGeometry(0.16, 0.55, 10);
   let works = 0;
-  for (let s = track.length * (0.2 + rnd() * 0.15); s < track.length - 40 && works < 2; s += 23) {
+  for (let s = track.length * (0.2 + rnd() * 0.15); !seaface && s < track.length - 40 && works < 2; s += 23) {
     const side = rnd() < 0.5 ? -1 : 1;
     if (!room(s, side, kerb + 1.4, 1.5, 7.5)) continue;
     works++;

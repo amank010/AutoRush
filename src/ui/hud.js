@@ -862,6 +862,12 @@ export class HUD {
       if (close) ctx.closePath();
     };
     if (geo) {
+      // the sea (a coast track): open water up to the coastline
+      for (const r of geo.sea || []) {
+        poly(r, true);
+        ctx.fillStyle = '#a9d3f0';
+        ctx.fill();
+      }
       // parks, golf courses, water
       const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2' };
       for (const g of geo.green) {

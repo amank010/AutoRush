@@ -295,6 +295,7 @@ const compositeFrag = /* glsl */ `
   uniform vec3 flashColor;
   uniform vec2 focus;
   uniform float wet;
+  uniform float sea; // a sea in the city (Marine Drive): what writes alpha 0 is open water, a mirror rain or shine
   uniform float lightning;
   uniform mat4 proj;
   uniform mat4 invProj;
@@ -328,7 +329,7 @@ const compositeFrag = /* glsl */ `
    * stands (not straight down the screen), then stretch the glow toward the
    * viewer the way lights streak on real wet asphalt.
    */
-  vec3 wetReflection(vec2 uv, float d0, float mask) {
+  vec3 wetReflection(vec2 uv, float d0, float mask, float seaPix) {
     vec3 P = viewPos(uv, d0);
     vec3 Pw = (camWorld * vec4(P, 1.0)).xyz;
     // rain-rippled water film: wobble the mirror normal, anchored in the world
@@ -407,7 +408,7 @@ const compositeFrag = /* glsl */ `
       wsum += w;
     }
     glow /= wsum;
-    vec3 refl = mirror * F * (sky ? 0.3 : 0.7) + glow * (0.35 + 1.4 * F);
+    vec3 refl = mirror * F * (sky ? 0.3 * (1.0 - seaPix) : 0.7) + glow * (0.35 + 1.4 * F);
     return refl * edge * mask;
   }
 
@@ -515,8 +516,9 @@ const compositeFrag = /* glsl */ `
 
     // ---- wet road: mirror reflections traced through the depth buffer. Wet
     // ground writes (1 - wetness) to alpha; everything else writes 1.
-    float wetMask = (1.0 - texture2D(tScene, uv).a) * wet;
-    if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask);
+    float sceneA = texture2D(tScene, uv).a;
+    float wetMask = max((1.0 - sceneA) * wet, step(sceneA, 0.004) * sea);
+    if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask, step(sceneA, 0.004) * sea);
 
     // ---- bloom + the sun's shafts + exposure + tone map
     col += texture2D(tBloom, uv).rgb * bloomStrength;
@@ -739,6 +741,7 @@ export class PostFX {
       flash: 0,
       flashColor: new THREE.Color(1, 1, 1),
       wet: 0,
+      sea: 0,
       lightning: 0,
       focus: new THREE.Vector2(0.5, 0.55),
       // the camera: where it's focused (m), how far the world has gone soft, the air, the sun
@@ -781,6 +784,7 @@ export class PostFX {
         flashColor: { value: new THREE.Color(1, 1, 1) },
         focus: { value: new THREE.Vector2(0.5, 0.55) },
         wet: { value: 0 },
+        sea: { value: 0 },
         lightning: { value: 0 },
         proj: { value: new THREE.Matrix4() },
         invProj: { value: new THREE.Matrix4() },
@@ -1107,6 +1111,7 @@ export class PostFX {
     cu.flash.value = p.flash;
     cu.flashColor.value.copy(p.flashColor);
     cu.wet.value = p.wet;
+    cu.sea.value = p.sea;
     cu.lightning.value = p.lightning;
     cu.proj.value.copy(camera.projectionMatrix);
     cu.invProj.value.copy(camera.projectionMatrixInverse);

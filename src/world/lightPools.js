@@ -43,15 +43,18 @@ export class LightPools {
    * (lx, lz): lamp head; hint: a track sample near it; beyond(x, z): height
    * of whatever lies past the footpaths (null for plain ground).
    */
-  onTrack(track, lx, lz, hint, r = 5.5, beyond = null) {
+  onTrack(track, lx, lz, hint, r = 5.5, beyond = null, step = 1) {
     const fr = this.fr;
     const proj = track.project(lx, lz, hint, this.proj);
     const sL = proj.s;
     const dL = proj.d;
     // lateral breakpoints: 1 m steps plus both sides of every surface edge
     const ds = new Set();
-    for (let d = dL - r; d <= dL + r + 1e-6; d += 1) ds.add(+d.toFixed(4));
+    for (let d = dL - r; d <= dL + r + 1e-6; d += step) ds.add(+d.toFixed(4));
     const edges = [-CROSS.walkEnd, -(CROSS.HW + CROSS.CURB), -CROSS.HW, CROSS.HW, CROSS.HW + CROSS.CURB, CROSS.walkEnd, CROSS.oppStart - CROSS.CURB, CROSS.oppStart, CROSS.oppEnd, CROSS.oppEnd + CROSS.CURB, CROSS.farWalkEnd];
+    // (the lap's own other leg beside it: its median and carriageway's edges)
+    const tw = track.twin?.[track.indexAt(sL)] ? track.twinD[track.indexAt(sL)] : 0;
+    if (tw) edges.push(tw - CROSS.HW - CROSS.CURB, tw - CROSS.HW, tw + CROSS.HW, tw + CROSS.HW + CROSS.CURB);
     for (const e of edges) {
       if (e < dL - r || e > dL + r) continue;
       ds.add(+(e - EPS).toFixed(4));
@@ -59,7 +62,7 @@ export class LightPools {
     }
     const cols = [...ds].sort((a, b) => a - b);
     const rows = [];
-    for (let s = sL - r; s <= sL + r + 1e-6; s += 1) rows.push(s);
+    for (let s = sL - r; s <= sL + r + 1e-6; s += step) rows.push(s);
 
     const verts = [];
     for (const s of rows) {
@@ -124,7 +127,15 @@ function surfaceY(track, i, d, x, z, beyond) {
   if (track.elevated[i]) return a <= CROSS.HW ? y : null; // deck only
   if (a <= CROSS.HW) return y;
   if (track.sunk?.[i]) return a < CROSS.HW + 0.65 ? null : a <= CROSS.walkEnd ? CURB_TOP : -0.07; // an underpass: the footpaths are up at ground level
-  if (d > 0 && track.divided[i]) {
+  if (d > 0 && track.twin?.[i]) {
+    // the median the lap's two legs share, and the other leg's carriageway and footpath
+    const D = track.twinD[i];
+    if (d <= CROSS.HW + CROSS.CURB) return y + CURB_TOP;
+    if (d < D - CROSS.HW - CROSS.CURB) return y + CURB_TOP + 0.04;
+    if (d < D - CROSS.HW) return y + CURB_TOP;
+    if (d <= D + CROSS.HW) return y;
+    if (d <= D + CROSS.HW + CROSS.CURB + CROSS.WALK) return y + CURB_TOP;
+  } else if (d > 0 && track.divided[i]) {
     if (d <= CROSS.HW + CROSS.CURB) return y + CURB_TOP;
     if (d < CROSS.oppStart - CROSS.CURB) return y + CURB_TOP + 0.04; // median
     if (d < CROSS.oppStart) return y + CURB_TOP;

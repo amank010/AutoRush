@@ -675,7 +675,7 @@ function startBanner(title) {
  * shared ones, plus Gurugram's or Delhi's own.
  */
 export function registerSigns(atlas, city = 'gurugram') {
-  const gurugram = city !== 'delhi';
+  const gurugram = city === 'gurugram';
   for (const b of BRANDS) atlas.add('brand_' + b.key, 1024, 176, neonText(b.text, b));
   for (const m of MALLS) atlas.add(m.key, 1024, 176, neonText(m.text, { color: m.color, weight: 900 }));
   SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
@@ -712,8 +712,9 @@ export function registerSigns(atlas, city = 'gurugram') {
     atlas.add('banner_uturn', 1536, 200, neonText('SIRHAUL U-TURN FLYOVER', { color: '#7ff3ff', weight: 900 }));
     atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
     atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
-  } else registerDelhiSigns(atlas);
-  registerBillboards(atlas, gurugram);
+  } else if (city === 'mumbai') registerMumbaiSigns(atlas);
+  else registerDelhiSigns(atlas);
+  registerBillboards(atlas, gurugram, city);
 }
 
 function registerGurugramStations(atlas) {
@@ -729,7 +730,8 @@ function registerGurugramStations(atlas) {
 }
 
 /** Billboards (fictional ads), every city. */
-function registerBillboards(atlas, gurugram) {
+function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'delhi') {
+  const mumbai = city === 'mumbai';
   // Billboards (fictional ads)
   atlas.add('bb_chai', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
@@ -767,7 +769,7 @@ function registerBillboards(atlas, gurugram) {
     ctx.font = `400 ${h * 0.22}px "Bangers", Impact, sans-serif`;
     ctx.fillText('from ₹4.99 Cr*', w * 0.06, h * 0.52);
     ctx.font = `600 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'Golf Course Extension' : 'Greater Kailash'}  •  Possession 2031`, w * 0.06, h * 0.7);
+    ctx.fillText(`${gurugram ? 'Golf Course Extension' : mumbai ? 'Worli Sea Face' : 'Greater Kailash'}  •  Possession 2031`, w * 0.06, h * 0.7);
     ctx.fillStyle = '#9fb3d9';
     ctx.font = `500 ${h * 0.06}px ${SANS}`;
     ctx.fillText('*Terms, conditions & traffic apply', w * 0.06, h * 0.86);
@@ -811,7 +813,7 @@ function registerBillboards(atlas, gurugram) {
     ctx.fillText('BOLLYWOOD NIGHTS', w / 2, h * 0.45);
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${h * 0.11}px ${SANS}`;
-    ctx.fillText(`LIVE @ ${gurugram ? 'CYBER' : 'CP'} ADDA  •  EVERY FRIDAY`, w / 2, h * 0.7);
+    ctx.fillText(`LIVE @ ${gurugram ? 'CYBER' : mumbai ? 'BANDRA' : 'CP'} ADDA  •  EVERY FRIDAY`, w / 2, h * 0.7);
   }));
   atlas.add('bb_autorush', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -830,7 +832,7 @@ function registerBillboards(atlas, gurugram) {
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'GURUGRAM' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';
@@ -843,9 +845,9 @@ function registerBillboards(atlas, gurugram) {
     ctx.fillStyle = '#1b1233';
     ctx.textAlign = 'center';
     ctx.font = `800 ${h * 0.26}px ${HINDI}`;
-    ctx.fillText(gurugram ? 'नमस्ते गुरुग्राम' : 'नमस्ते दिल्ली', w * 0.54, h * 0.48);
+    ctx.fillText(gurugram ? 'नमस्ते गुरुग्राम' : mumbai ? 'नमस्कार मुंबई' : 'नमस्ते दिल्ली', w * 0.54, h * 0.48);
     ctx.font = `700 ${h * 0.1}px ${SANS}`;
-    ctx.fillText(gurugram ? 'The Millennium City welcomes you' : 'The heart of India welcomes you', w * 0.54, h * 0.74);
+    ctx.fillText(gurugram ? 'The Millennium City welcomes you' : mumbai ? 'The city of dreams welcomes you' : 'The heart of India welcomes you', w * 0.54, h * 0.74);
   }));
 }
 
@@ -1086,3 +1088,114 @@ function registerDelhiSigns(atlas) {
   });
   atlas.add('temple_jain', 768, 176, boardText(['श्री दिगंबर जैन लाल मंदिर', { text: 'SHRI DIGAMBAR JAIN LAL MANDIR', scale: 0.55 }], { bg: '#b71c1c', fg: '#fff8e1', border: '#ffd54f' }));
 }
+
+
+// ---------------------------------------------------------------------------
+// Mumbai
+// ---------------------------------------------------------------------------
+
+/**
+ * The houses along Marine Drive whose names the map has (OpenStreetMap):
+ * their names are on their fronts in Deco letters, so the game puts them
+ * there too (world/mumbai.js decoBuilding). Residents' buildings, not brands.
+ */
+export const MARINE_NAMES = [
+  'Soona Mahal', 'Keval Mahal', 'Zaver Mahal', 'Krishna Mahal', 'Kapur Mahal', 'Sonawala Building', 'Hem Prabha',
+  'Seksaria', 'Matruchhaya', 'Giri Kunj', 'Bharatiya Bhavan', 'Al-Sabah Court', 'Al-Jabreya Court, colaba', 'Bharat Mahal',
+  'Shri Niketan', 'Gobind Mahal', 'Parijat', 'Shanti Niketan', 'Meghdoot', 'Shiv Sadan', 'Chateau Marine', 'Norman Firdaus',
+  'Jyoti Sadan', 'Podar House', 'Sunder Mahal', 'Riviera', 'Shalimar', 'Oceana', 'St. James Court', 'Framroz Court',
+  'Ganga Vihar', 'Shanti Kuteer', 'Rakhi Mahal', 'Shyam Sadan', 'Pushp Kunj', 'Jay Mahal', 'Nagin Mahal', 'Manek Mahal',
+  'Parekh Mahal', 'Sagar', 'Charleville', 'Churchgate Mansion', 'Raj Mahal', 'Tushar',
+];
+const marineKey = (name) => 'mdn_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+/** A building's name in Art Deco letters: tall, thin, spaced, a shadow under them, no board. */
+function decoName(text) {
+  return (ctx, w, h) => {
+    const t = text.replace(/,.*$/, '').toUpperCase();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fam = '"Teko", "Arial Narrow", sans-serif';
+    const s = fitFont(ctx, t, w * 0.92, h * 0.9, 600, fam);
+    ctx.font = `600 ${s}px ${fam}`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(s * 0.08)}px`;
+    ctx.fillStyle = 'rgba(40,34,30,0.35)';
+    ctx.fillText(t, w / 2 + 3, h / 2 + 4);
+    ctx.fillStyle = '#5a4630';
+    ctx.fillText(t, w / 2, h / 2 + 1);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  };
+}
+
+/**
+ * A Mumbai street's name board: BMC blue, white letters, Marathi above
+ * English, a thin white rule round it.
+ */
+function bmcBoard(mr, en) {
+  return boardText([{ text: mr, scale: 0.66 }, { text: en, scale: 0.6, weight: 800 }], { bg: '#1f4fa6', fg: '#ffffff', border: '#ffffff', radius: 8 });
+}
+
+/** A lit banner on a lamp's bracket (invented sponsors and the city's own messages). */
+function poleBanner(top, bottom, bg, fg = '#ffffff') {
+  return (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, bg);
+    g.addColorStop(1, shade(bg, -0.18));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(0, 0, w * 0.08, h);
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const isMr = (t) => /[ऀ-ॿ]/.test(t);
+    const s1 = fitFont(ctx, top, w * 0.84, h * 0.3, 800, isMr(top) ? HINDI : SANS);
+    ctx.font = `800 ${s1}px ${isMr(top) ? HINDI : SANS}`;
+    ctx.fillText(top, w / 2, h * 0.36);
+    const s2 = fitFont(ctx, bottom, w * 0.84, h * 0.18, 700, isMr(bottom) ? HINDI : SANS);
+    ctx.font = `700 ${s2}px ${isMr(bottom) ? HINDI : SANS}`;
+    ctx.fillText(bottom, w / 2, h * 0.7);
+  };
+}
+
+/** Mumbai's own signs (the Marine Drive track). */
+function registerMumbaiSigns(atlas) {
+  atlas.add('banner_start_mumbai', 1536, 200, startBanner('MUMBAI GRAND PRIX'));
+  // street names, BMC blue, Marathi and English
+  atlas.add('mb_netaji', 640, 200, bmcBoard('नेताजी सुभाषचंद्र बोस मार्ग', 'NETAJI SUBHASH CHANDRA BOSE MARG'));
+  atlas.add('mb_dorabji', 640, 200, bmcBoard('सर दोराबजी टाटा मार्ग', 'SIR DORABJI TATA ROAD'));
+  atlas.add('mb_marinedrive', 640, 200, bmcBoard('मरीन ड्राइव्ह', 'MARINE DRIVE'));
+  // (the rest of the lap's roads: CSMT, Fort, Marine Lines, Churchgate)
+  atlas.add('mb_hazarimal', 640, 200, bmcBoard('हजारीमल सोमाणी मार्ग', 'HAZARIMAL SOMANI MARG'));
+  atlas.add('mb_mahapalika', 640, 200, bmcBoard('महापालिका मार्ग', 'MAHAPALIKA MARG'));
+  atlas.add('mb_jsmarg', 640, 200, bmcBoard('जगन्नाथ शंकरशेट मार्ग', 'JAGANNATH SHANKARSHETH MARG'));
+  atlas.add('mb_groad', 640, 200, bmcBoard('जी रोड', 'G ROAD'));
+  atlas.add('mb_vnroad', 640, 200, bmcBoard('वीर नरिमन मार्ग', 'VEER NARIMAN ROAD'));
+  atlas.add('mb_mkroad', 640, 200, bmcBoard('महर्षी कर्वे मार्ग', 'MAHARSHI KARVE ROAD'));
+  atlas.add('mb_madamecama', 640, 200, bmcBoard('मादाम कामा मार्ग', 'MADAME CAMA ROAD'));
+  // the junction island's board at Kilachand Chowk (the drive, 12:16): black, gold letters
+  atlas.add('mb_kilachand', 512, 300, (ctx, w, h) => {
+    ctx.fillStyle = '#121212';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#c9a44c';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = '#d8b45a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, 'KILACHAND', w * 0.84, h * 0.28, 800, SERIF);
+    ctx.font = `800 ${s1}px ${SERIF}`;
+    ctx.fillText('KILACHAND', w / 2, h * 0.36);
+    ctx.fillText('CHOWK', w / 2, h * 0.68);
+  });
+  atlas.add('bus_stop_mumbai', 512, 200, boardText([{ text: 'बस थांबा', scale: 0.66 }, { text: 'BUS STOP', scale: 0.62, weight: 800 }], { bg: '#c62828', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+  // the lamp posts' banners
+  atlas.add('mb_ban_0', 256, 512, poleBanner('मरीन ड्राइव्ह', 'MARINE DRIVE', '#1d5fbf'));
+  atlas.add('mb_ban_1', 256, 512, poleBanner('AUTO RUSH', 'MUMBAI GRAND PRIX', '#d81b72'));
+  atlas.add('mb_ban_2', 256, 512, poleBanner('स्वच्छ मुंबई', 'CLEAN MUMBAI', '#2e7d32'));
+  atlas.add('mb_ban_3', 256, 512, poleBanner('SAAGAR 5G', 'FASTER THAN THE TIDE', '#6a1b9a'));
+  for (const name of MARINE_NAMES) atlas.add(marineKey(name), 768, 128, decoName(name));
+  for (const s of MUMBAI_SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
+}
+
+const MUMBAI_SLOGANS = [{ key: 'mb_slow', text: 'SLOW DOWN  •  सावकाश चला' }];

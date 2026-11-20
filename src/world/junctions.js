@@ -53,7 +53,7 @@ export function findJunctions(track) {
     const i = m.i;
     const side = m.d < 0 ? -1 : 1;
     if (Math.abs(m.d) > band(w) + 4 || !level(i)) return;
-    if (side > 0 && (divided[i] || track.exD?.[i])) return; // (across the opposite carriageway, or the expressway)
+    if (side > 0 && (divided[i] || track.exD?.[i] || track.twin?.[i])) return; // (across the opposite carriageway, the expressway, the lap's other leg)
     let ux = out[0] - inn[0];
     let uz = out[1] - inn[1];
     const ul = Math.hypot(ux, uz) || 1;
@@ -128,7 +128,7 @@ export function findJunctions(track) {
     let ok = j.span < 26 || j.open;
     for (let ds = -j.span; ok && ds <= j.span; ds += 1) {
       const i = track.indexAt(j.s + ds);
-      if (!level(i) || (j.side > 0 && (divided[i] || track.exD?.[i]))) ok = false;
+      if (!level(i) || (j.side > 0 && (divided[i] || track.exD?.[i] || track.twin?.[i]))) ok = false;
     }
     if (!ok) continue;
     track.junctions.push(j);

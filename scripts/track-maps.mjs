@@ -25,6 +25,7 @@ const SLUGS = {
   kartavya: 'kartavya-path',
   redfort: 'red-fort',
   cpc: 'connaught-place', // the real-size CP circles
+  marine: 'marine-drive',
 };
 
 const W = 760; // drawn width in px; the height follows the lap's shape

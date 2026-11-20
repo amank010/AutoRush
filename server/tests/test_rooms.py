@@ -575,8 +575,19 @@ def test_a_track_must_belong_to_the_room_city():
     assert room.settings["track"] == "sansad"
     room.handle(players[0], {"t": "settings", "city": "gurugram"}, 0)  # a Delhi track can't stay picked
     assert room.settings == {**room.settings, "city": "gurugram", "track": "random"}
-    room.handle(players[0], {"t": "settings", "city": "mumbai"}, 0)
+    room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)  # (no such city)
     assert room.settings["city"] == "gurugram"
+
+
+def test_mumbai_needs_every_racer_on_a_build_that_has_it():
+    lobby, room, players, conns = make_city_room([["delhi", "mumbai"], ["delhi"]])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "settings", "city": "mumbai"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and "Mumbai" in e.value.msg
+    assert room.settings["city"] == "gurugram"
+    lobby, room, players, conns = make_city_room([["delhi", "mumbai"], ["mumbai"]])
+    room.handle(players[0], {"t": "settings", "city": "mumbai", "track": "marine"}, 0)
+    assert room.settings["city"] == "mumbai" and room.settings["track"] == "marine"
 
 
 def test_an_old_build_in_the_room_keeps_it_out_of_delhi():

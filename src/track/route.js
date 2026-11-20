@@ -2,17 +2,31 @@
 //
 // Real coordinates are metres east (+x) and south (+z) of 28.47° N, 77.07° E
 // (near IFFCO Chowk), the same frame as the OpenStreetMap extracts in
-// src/track/geo/ (see scripts/geo/). A track maps them into game space with a
+// src/track/geo/ (see scripts/geo/); Mumbai's are of 18.94° N, 72.82° E
+// (GEO_FRAMES). A track maps them into game space with a
 // uniform scale about an origin, so its shape matches the real map while a
 // lap stays a few kilometres long.
 
 export const GEO_LAT0 = 28.47;
 export const GEO_LON0 = 77.07;
-const KX = 111320 * Math.cos((GEO_LAT0 * Math.PI) / 180); // metres per degree of longitude
 const KZ = 110574; // metres per degree of latitude
 
-/** Real metres for a latitude / longitude (used by the map extract script). */
-export const lonLatToReal = (lon, lat) => [(lon - GEO_LON0) * KX, -(lat - GEO_LAT0) * KZ];
+/**
+ * The real-metre frames: Gurugram and Delhi share one (about 30 km apart,
+ * the same latitude near enough); Mumbai, 1,100 km south, has its own,
+ * centred on Marine Drive (a degree of longitude is 7.6% longer there:
+ * one frame for both would stretch Mumbai east to west).
+ */
+export const GEO_FRAMES = {
+  north: { lat0: GEO_LAT0, lon0: GEO_LON0 },
+  mumbai: { lat0: 18.94, lon0: 72.82 }, // (between Churchgate and the Marine Drive sea face)
+};
+
+/** Real metres for a latitude / longitude in a frame (used by the map extract script). */
+export const lonLatToReal = (lon, lat, frame = GEO_FRAMES.north) => [
+  (lon - frame.lon0) * 111320 * Math.cos((frame.lat0 * Math.PI) / 180),
+  -(lat - frame.lat0) * KZ,
+];
 
 /** { origin: [x, z] real metres, scale } -> functions between real and game space. */
 export function geoFrame({ origin, scale }) {

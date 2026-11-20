@@ -92,6 +92,22 @@ export async function loadGeo(layout) {
       seats: (raw.seats || []).map((r) => decode(r, 0, f)),
       stages: (raw.stages || []).map((r) => decode(r, 0, f)),
       paths: (raw.paths || []).map((r) => decode(r, 0, f)),
+      // a sea front's promenades (lines), the bus stops on the map
+      walks: (raw.walks || []).map((w) => ({ name: w[0] >= 0 ? raw.names[w[0]] : null, pts: decode(w, 1, f) })),
+      // stadiums' stands and stations' halls (a track that builds them): { kind, levels, name, pts }
+      venues: (raw.venues || []).map((v) => ({ kind: v[0] === 1 ? 'station' : 'stadium', levels: v[1], name: v[2] >= 0 ? raw.names[v[2]] : null, pts: decode(v, 3, f) })),
+      busStops: (raw.busStops || []).map(([n, x, z]) => {
+        const [gx, gz] = g(x, z);
+        return { name: n >= 0 ? raw.names[n] : null, x: gx, z: gz };
+      }),
+    }),
+    // the sea (a coast track, Marine Drive): rings of open water as far as the
+    // area's map goes, beaches (rings) and piers / breakwaters (lines)
+    ...(raw.sea && {
+      sea: raw.sea.map((r) => decode(r, 0, f)),
+      beaches: (raw.beaches || []).map((r) => decode(r, 0, f)),
+      piers: (raw.piers || []).map((p) => ({ breakwater: p[0] === 1, pts: decode(p, 1, f) })),
+      seaBox: [...g(raw.seaBox[0], raw.seaBox[1]), ...g(raw.seaBox[2], raw.seaBox[3])],
     }),
   };
 }

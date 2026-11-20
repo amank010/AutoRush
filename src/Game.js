@@ -1504,6 +1504,7 @@ export class Game {
     this.haptics.update();
     this._autoDetail();
     this.post.params.wet = WORLD_FX.uWet.value;
+    this.post.params.sea = WORLD_FX.uSea.value;
     this.post.params.lightning = this.world.lightning;
     this._cameraWork();
     this.post.render(this.scene, this.camera, dt);

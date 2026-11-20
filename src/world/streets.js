@@ -97,7 +97,8 @@ export function buildStreets(world) {
   const inCity = (x, z) => x > bb.minX - reach && x < bb.maxX + reach && z > bb.minZ - reach && z < bb.maxZ + reach;
   // at a strong reduction the lanes would be a few metres apart: leave them out
   const maxCls = scale >= 0.7 ? 4 : scale >= 0.3 ? 3 : 2;
-  const cb = new ChunkedBuilder(160);
+  // (a big map of streets, Mumbai's: bigger chunks, fewer draws; other cities as they were)
+  const cb = new ChunkedBuilder(track.layout.streetChunk || 160);
   const rnd = mulberry32(911);
   world.treeRequests = world.treeRequests || [];
 

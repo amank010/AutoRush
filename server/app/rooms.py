@@ -34,10 +34,11 @@ MAX_ROOMS = 4000
 CITIES = {
     "gurugram": ("cyber", "nh48", "mahipalpur"),
     "delhi": ("sansad", "cp", "kartavya", "redfort", "cpc"),
+    "mumbai": ("marine",),
 }
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
-CITY_CAP = {"gurugram": None, "delhi": "delhi"}
+CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai"}
 # builds that changed what a race is: roads2 (road widths, underpasses,
 # jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
 # one with a change and one without would race different roads; police
@@ -85,8 +86,9 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # beyond the original protocol; clients only use what is listed ("wreck": a
 # racer's own auto going over after hitting something solid, sent as a crash
 # whose victim is the sender; "tracks": a host's Random race is on one of the
-# tracks they own, see Player.tracks)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks")
+# tracks they own, see Player.tracks; "mumbai": this server has the city, so
+# the game offers it)
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai")
 # chat: typed messages (cleaned and filtered here, see chatfilter.py) and quick
 # chat (a preset phrase or emoji, sent as an id: clients show the ones they know)
 CHAT_KEEP = 30  # recent messages a room keeps for anyone joining or coming back

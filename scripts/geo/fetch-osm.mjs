@@ -8,18 +8,11 @@
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AREAS } from './areas.mjs';
 
 const CACHE = join(dirname(fileURLToPath(import.meta.url)), 'cache');
 // (overpass-api.de is often overloaded: 502/504; kumi.systems serves the same data)
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-
-// south, west, north, east
-export const AREAS = {
-  gurugram: [28.42, 76.99, 28.52, 77.13], // Cyber City, MG Road, IFFCO Chowk, NH-48 to the Delhi border
-  mahipalpur: [28.525, 77.1, 28.56, 77.15], // Mahipalpur, Rangpuri, Aerocity
-  delhi: [28.596, 77.185, 28.665, 77.255], // Connaught Place, Jantar Mantar, Parliament, India Gate, New Delhi station, Red Fort
-  cp: [28.624, 77.208, 28.641, 77.229], // just Connaught Place, in detail (the 1:1 track, cpc)
-};
 
 const LAYERS = {
   major: 'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link)$"];',
@@ -35,9 +28,12 @@ const LAYERS = {
   // building's outline (with its floors, where mapped), the petrol pumps, the
   // metro's street entrances, trees, compound walls, fences and hedges, and
   // what is in the parks (the flagpole, an amphitheatre's seats and stage, paths)
-  detail: '(way["building"];relation["building"];nwr["amenity"="fuel"];node["railway"="subway_entrance"];node["natural"="tree"];way["barrier"~"^(wall|fence|hedge|retaining_wall)$"];node["man_made"="flagpole"];way["leisure"="bleachers"];way["amenity"="stage"];way["highway"="footway"];);',
+  detail: '(way["building"];relation["building"];nwr["amenity"="fuel"];node["railway"="subway_entrance"];node["natural"="tree"];way["barrier"~"^(wall|fence|hedge|retaining_wall)$"];node["man_made"="flagpole"];way["leisure"="bleachers"];way["amenity"="stage"];way["highway"~"^(footway|pedestrian)$"];node["highway"="bus_stop"];);',
+  // the sea's edge (land on a coastline's left, water on its right), beaches,
+  // breakwaters and piers
+  coast: '(way["natural"~"^(coastline|beach)$"];way["man_made"~"^(breakwater|groyne|pier)$"];);',
 };
-const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'] };
+const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'] };
 // (detail is `out geom;`, not `out geom tags;`: without the body a relation
 // comes with no members, and a building mapped as a multipolygon, such as
 // Statesman House, would have no outline)
@@ -47,11 +43,13 @@ async function fetchLayer(area, layer) {
   const bbox = AREAS[area].join(',');
   const query = `[out:json][timeout:180][bbox:${bbox}];${LAYERS[layer]}${OUT[layer] || 'out geom;'}`;
   for (let attempt = 1; attempt <= 8; attempt++) {
+    // (a server can also hang without answering at all: give up on it after 4 minutes)
     const res = await fetch(ENDPOINTS[(attempt - 1) % ENDPOINTS.length], {
       method: 'POST',
+      signal: AbortSignal.timeout(240000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'AutoRushTrackBuilder/1.0' },
       body: 'data=' + encodeURIComponent(query),
-    });
+    }).catch((e) => ({ ok: false, status: e.name, text: async () => '' }));
     const text = await res.text();
     if (res.ok && text.trimStart().startsWith('{')) return text;
     console.warn(`  ${area}-${layer}: HTTP ${res.status}, retrying (${attempt}/8)`);

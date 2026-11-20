@@ -86,9 +86,9 @@ function strokes(ctx, w, h, rnd, colors, count, len, width, angle = 0, jitter = 
 // ---------------------------------------------------------------------------
 export const ROAD_TEX_LENGTH = 18; // metres of road per texture repeat
 /** Lanes painted on a carriageway this wide (3 on a standard 14 m road, 4 on a wide one). */
-export const laneCount = (width) => Math.max(2, Math.round(width / 4.4));
+export const laneCount = (width, lanes = 0) => lanes || Math.max(2, Math.round(width / 4.4));
 
-export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14 } = {}) {
+export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0 } = {}) {
   const W = 512;
   const H = 1024;
   const c = makeCanvas(W, H);
@@ -96,7 +96,7 @@ export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14 }
   const rnd = mulberry32(seed);
   const pxPerM = W / width;
   const half = width / 2;
-  const nLanes = laneCount(width);
+  const nLanes = laneCount(width, count);
   const laneW = width / nLanes;
 
   ctx.fillStyle = worn ? '#4a4852' : '#3d4052';
@@ -216,11 +216,11 @@ export function checkerTexture() {
 }
 
 /** Black & yellow painted kerb blocks: v repeats every 2 m. */
-export function curbTexture() {
+export function curbTexture(bw = false) {
   const c = makeCanvas(64, 128);
   const ctx = c.getContext('2d');
   const rnd = mulberry32(7);
-  ctx.fillStyle = '#f2c230';
+  ctx.fillStyle = bw ? '#f1efe8' : '#f2c230';
   ctx.fillRect(0, 0, 64, 64);
   ctx.fillStyle = '#1c1c22';
   ctx.fillRect(0, 64, 64, 64);
@@ -284,17 +284,33 @@ export function groundTexture() {
   return canvasTexture(c);
 }
 
+/** A city's open ground (South Mumbai): compacted earth, concrete and stains, no grass. */
+export function cityGroundTexture() {
+  const S = 512;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(23);
+  ctx.fillStyle = '#9a948a';
+  ctx.fillRect(0, 0, S, S);
+  blotches(ctx, S, S, rnd, ['rgba(120,112,100,ALPHA)', 'rgba(170,164,152,ALPHA)', 'rgba(110,98,84,ALPHA)', 'rgba(140,138,132,ALPHA)'], 140, 20, 120, 0.4);
+  strokes(ctx, S, S, rnd, ['rgba(80,74,66,0.22)', 'rgba(200,194,180,0.2)'], 900, 10, 2, 0, 3.1);
+  speckle(ctx, S, S, rnd, ['rgba(60,56,50,0.35)', 'rgba(215,210,198,0.3)'], 3500, 1, 3);
+  return canvasTexture(c);
+}
+
 // ---------------------------------------------------------------------------
 // Facades. Each has a colour map (tinted by vertex colour) and an emissive
 // map of lit windows. `cols` x `rows` windows per tile.
 // ---------------------------------------------------------------------------
 export const FACADE_TILE = {
+  deco: [12, 10.2], // 4 bays x 3 floors of 3 m x 3.4 m (Marine Drive's Art Deco row)
   glass: [12, 14.4], // 4 cols x 4 floors of 3 m x 3.6 m
   concrete: [12, 12.8], // 4 cols x 4 floors of 3 m x 3.2 m
   shop: [8, 9.6], // 2 shop units x 3 floors
   colonial: [12, 12], // 4 bays x 3 floors of 4 m (CP, Lutyens' Delhi)
   sandstone: [12, 12.8], // 4 bays x 4 floors of 3.2 m (the ministries)
   brick: [9, 9.6], // 3 bays x 3 floors (Old Delhi, urban villages)
+  gothic: [12, 13.5], // 4 bays x 3 floors of 4.5 m (Mumbai's Fort: CSMT, the BMC, Churchgate)
 };
 
 export function glassFacade(seed = 5) {
@@ -1006,4 +1022,240 @@ export function brushTexture() {
     }
   }
   return canvasTexture(c, { repeat: true, srgb: false, aniso: 4 });
+}
+
+
+/**
+ * Marine Drive's Art Deco front: plastered walls, and in every bay a wide
+ * opening of steel-framed glass (horizontal glazing bars, the Deco way),
+ * deep behind the balconies the builder hangs in front of it. Lit windows
+ * in the emissive map, warm.
+ */
+export function decoFacade(seed = 61) {
+  const S = 512;
+  const col = makeCanvas(S, S);
+  const emi = makeCanvas(S, S);
+  const c = col.getContext('2d');
+  const e = emi.getContext('2d');
+  const rnd = mulberry32(seed);
+  const cols = 4;
+  const rows = 3;
+  const cw = S / cols;
+  const rh = S / rows;
+  c.fillStyle = '#f2ece0';
+  c.fillRect(0, 0, S, S);
+  blotches(c, S, S, rnd, ['rgba(165,150,128,ALPHA)', 'rgba(255,255,255,ALPHA)'], 70, 10, 70, 0.22);
+  // the monsoon's streaks down the plaster
+  strokes(c, S, S, rnd, ['rgba(110,100,90,0.16)'], 170, 34, 3, Math.PI / 2, 0.05);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  for (let r = 0; r < rows; r++) {
+    for (let k = 0; k < cols; k++) {
+      const x = k * cw;
+      const y = r * rh;
+      const wx = x + cw * 0.1;
+      const wy = y + rh * 0.16;
+      const ww = cw * 0.8;
+      const wh = rh * 0.66;
+      // the glass: dark, a sky-blue sheen at its top
+      const wg = c.createLinearGradient(wx, wy, wx, wy + wh);
+      wg.addColorStop(0, '#5f7488');
+      wg.addColorStop(1, '#262c34');
+      c.fillStyle = wg;
+      c.fillRect(wx, wy, ww, wh);
+      // steel frames: the outline, mullions, the Deco horizontal bars
+      c.fillStyle = '#2c3035';
+      c.fillRect(wx, wy, ww, 4);
+      c.fillRect(wx, wy + wh - 4, ww, 4);
+      for (let m = 0; m <= 4; m++) c.fillRect(wx + (ww - 3) * (m / 4), wy, 3, wh);
+      for (let h = 1; h < 4; h++) c.fillRect(wx, wy + (wh * h) / 4, ww, 2);
+      // curtains half drawn in some
+      if (rnd() < 0.4) {
+        const side = rnd() < 0.5 ? 0 : 1;
+        c.fillStyle = ['rgba(220,200,160,0.85)', 'rgba(190,120,100,0.8)', 'rgba(160,180,170,0.8)'][Math.floor(rnd() * 3)];
+        c.fillRect(wx + 3 + side * ww * 0.6, wy + 4, ww * 0.37, wh - 8);
+      }
+      // the slab's line under the next floor
+      c.fillStyle = 'rgba(150,138,120,0.5)';
+      c.fillRect(x, y + rh - 5, cw, 5);
+      if (rnd() < 0.5) {
+        const b = 0.55 + rnd() * 0.45;
+        e.fillStyle = `rgba(255,${200 + ((rnd() * 40) | 0)},${130 + ((rnd() * 50) | 0)},${b})`;
+        e.fillRect(wx + 4, wy + 4, ww - 8, wh - 8);
+        e.fillStyle = 'rgba(0,0,0,0.6)';
+        for (let m = 0; m <= 4; m++) e.fillRect(wx + (ww - 3) * (m / 4), wy, 3, wh);
+        if (rnd() < 0.5) e.fillRect(wx + 3, wy + 3, ww * 0.45, wh - 6);
+      }
+    }
+  }
+  return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+/**
+ * Bombay Gothic (CSMT, the BMC, Churchgate, the Fort): buff Kurla stone in
+ * courses with bands of blue-grey basalt at the sills and the arches'
+ * springing, paired lancet windows under pointed arches of alternating pale
+ * and red stones, a colonnette between, deep reveals, a hood over each arch.
+ * 4 bays x 3 floors of 4.5 m.
+ */
+export function gothicFacade(seed = 73) {
+  const S = 512;
+  const col = makeCanvas(S, S);
+  const emi = makeCanvas(S, S);
+  const c = col.getContext('2d');
+  const e = emi.getContext('2d');
+  const rnd = mulberry32(seed);
+  const bays = 4;
+  const floors = 3;
+  const bw = S / bays;
+  const fh = S / floors;
+  c.fillStyle = '#e3d1a4';
+  c.fillRect(0, 0, S, S);
+  // coursed stone, each block a shade off
+  for (let yy = 0; yy < S; yy += 14) {
+    for (let xx = (yy / 14) % 2 ? -20 : 0; xx < S; xx += 40) {
+      const k = 0.9 + rnd() * 0.15;
+      c.fillStyle = `rgb(${227 * k | 0},${209 * k | 0},${164 * k | 0})`;
+      c.fillRect(xx + 1, yy + 1, 38, 12);
+    }
+  }
+  blotches(c, S, S, rnd, ['rgba(120,100,70,ALPHA)', 'rgba(255,248,230,ALPHA)'], 60, 10, 70, 0.18);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, S, S);
+  const BASALT = '#76807f';
+  for (let f = 0; f < floors; f++) {
+    const y = f * fh;
+    // the basalt bands: the sill course (and its shadow), a thin one at the arches' springing
+    c.fillStyle = BASALT;
+    c.fillRect(0, y + fh - 16, S, 11);
+    c.fillStyle = 'rgba(40,40,40,0.35)';
+    c.fillRect(0, y + fh - 5, S, 5);
+    c.fillStyle = 'rgba(118,128,127,0.85)';
+    c.fillRect(0, y + fh * 0.36, S, 5);
+    for (let b = 0; b < bays; b++) {
+      const x = b * bw;
+      const cx = x + bw / 2;
+      const ww = bw * 0.3; // each lancet
+      const gap = bw * 0.08; // the colonnette between them
+      const top = y + fh * 0.14; // the arch's crown
+      const spring = y + fh * 0.36; // where the arch springs
+      const sill = y + fh - 17;
+      // the hood over the pair: a pointed arch of alternating pale and red voussoirs
+      const R = ww + gap / 2 + 10;
+      const arch = (r) => {
+        c.beginPath();
+        c.moveTo(cx - r, sill);
+        c.lineTo(cx - r, spring);
+        c.quadraticCurveTo(cx - r, top - 12 + (R - r), cx, top - 14 + (R - r) * 0.6);
+        c.quadraticCurveTo(cx + r, top - 12 + (R - r), cx + r, spring);
+        c.lineTo(cx + r, sill);
+        c.closePath();
+      };
+      const segs = 9;
+      for (let k = 0; k < segs; k++) {
+        c.save();
+        arch(R);
+        c.clip();
+        c.fillStyle = k % 2 ? '#b0553f' : '#efe2c0';
+        const a0 = Math.PI + (k / segs) * Math.PI;
+        const a1 = Math.PI + ((k + 1) / segs) * Math.PI;
+        c.beginPath();
+        c.moveTo(cx, spring + 30);
+        c.arc(cx, spring + 30, R * 3, a0, a1);
+        c.closePath();
+        c.fill();
+        c.restore();
+      }
+      // the opening: deep reveal, then the two lancets' glass
+      c.fillStyle = '#4f453a';
+      arch(R - 7);
+      c.fill();
+      for (const side of [-1, 1]) {
+        const lx = side < 0 ? cx - gap / 2 - ww : cx + gap / 2;
+        const g = c.createLinearGradient(0, top, 0, sill);
+        g.addColorStop(0, '#262b33');
+        g.addColorStop(1, '#38404b');
+        c.fillStyle = g;
+        c.beginPath();
+        c.moveTo(lx, sill - 2);
+        c.lineTo(lx, spring + 4);
+        c.quadraticCurveTo(lx, top + 6, lx + ww / 2, top + 2);
+        c.quadraticCurveTo(lx + ww, top + 6, lx + ww, spring + 4);
+        c.lineTo(lx + ww, sill - 2);
+        c.closePath();
+        c.fill();
+        // glazing bars
+        c.strokeStyle = 'rgba(200,190,160,0.35)';
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.moveTo(lx + ww / 2, top + 6);
+        c.lineTo(lx + ww / 2, sill - 2);
+        c.moveTo(lx, (spring + sill) / 2);
+        c.lineTo(lx + ww, (spring + sill) / 2);
+        c.stroke();
+        litWindow(e, rnd, lx + 2, spring + 6, ww - 4, sill - spring - 9, 0.32);
+      }
+      // the colonnette, and a little quatrefoil over it
+      c.fillStyle = '#9aa3a0';
+      c.fillRect(cx - gap / 2 + 2, spring - 6, gap - 4, sill - spring + 4);
+      c.fillStyle = '#e8dbb8';
+      c.beginPath();
+      c.arc(cx, top + 4, 5, 0, Math.PI * 2);
+      c.fill();
+      // pilaster strips between bays
+      c.fillStyle = 'rgba(255,248,228,0.45)';
+      c.fillRect(x, y, 5, fh - 16);
+      c.fillStyle = 'rgba(90,80,60,0.25)';
+      c.fillRect(x + 5, y, 2, fh - 16);
+    }
+  }
+  return { map: canvasTexture(col), emissiveMap: canvasTexture(emi) };
+}
+
+/**
+ * The sea's surface: a tiling normal map of crossing swells and chop (sines
+ * on whole periods across the tile, so it repeats without a seam), as RGB
+ * normals. Linear data, not a colour.
+ */
+export function waveNormals(size = 256, seed = 71) {
+  const rnd = mulberry32(seed);
+  const waves = [];
+  for (let k = 0; k < 22; k++) {
+    // whole numbers of periods across the tile: it tiles
+    const fx = Math.round((rnd() - 0.5) * (k < 6 ? 6 : 22));
+    const fy = Math.round((rnd() - 0.5) * (k < 6 ? 6 : 22)) || 1;
+    const amp = 1 / Math.pow(Math.hypot(fx, fy), 1.25);
+    waves.push([fx, fy, amp, rnd() * Math.PI * 2]);
+  }
+  const H = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let h = 0;
+      for (const [fx, fy, a, ph] of waves) {
+        const t = ((fx * x + fy * y) / size) * Math.PI * 2 + ph;
+        // (sharper crests than troughs: the chop)
+        h += a * (Math.sin(t) + 0.25 * Math.sin(2 * t + 0.6));
+      }
+      H[y * size + x] = h;
+    }
+  }
+  const c = makeCanvas(size, size);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const at = (x, y) => H[((y + size) % size) * size + ((x + size) % size)];
+  const k = 2.2; // steepness
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * k;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * k;
+      const l = Math.hypot(dx, dy, 1);
+      const o = (y * size + x) * 4;
+      img.data[o] = Math.round(((-dx / l) * 0.5 + 0.5) * 255);
+      img.data[o + 1] = Math.round(((-dy / l) * 0.5 + 0.5) * 255);
+      img.data[o + 2] = Math.round(((1 / l) * 0.5 + 0.5) * 255);
+      img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvasTexture(c, { srgb: false, aniso: 4 });
 }

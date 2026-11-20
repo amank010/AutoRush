@@ -8836,8 +8836,11 @@ body.news-on-hint #soundHint {
   box-shadow: 0 3px 0 var(--ink);
   background: var(--grad);
 }
-/* (ni-: not .chat, the chat panel's own class) */
-.news-ico.ni-mic {
+/* (ni-: not .chat, the chat panel's own class; ni-2 the second icon, overlapping the first) */
+.news-ico.ni-sea {
+  background: linear-gradient(90deg, #2bb5e8, #1f6fd6);
+}
+.news-ico.ni-2 {
   margin: 16px 0 0 -14px;
   background: linear-gradient(90deg, #39e07c, #1fae8c);
 }
@@ -8895,16 +8898,41 @@ body.news-on-hint #soundHint {
   border-top: 1px dashed rgba(255, 244, 232, 0.16);
   text-align: center;
 }
-/* (the Support link, with the menu's blinking dot: a quiet footnote, never the
-   point of the card) */
+/* (the Support link, with the menu's blinking dot: a footnote, never the point
+   of the card, but easy to read) */
 .news-support {
   position: relative;
   margin-right: 7px;
   color: var(--cream);
-  opacity: 0.6;
+  opacity: 0.85;
   font: 600 14px/1 var(--hud);
   letter-spacing: 0.08em;
   text-decoration: none;
+}
+/* (its dot a little bigger and brighter than the menu's, blinking as it pulses) */
+.news-support .support-dot {
+  width: 7px;
+  height: 7px;
+  animation: newsDot 1.4s ease-out infinite;
+}
+@keyframes newsDot {
+  0% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(255, 79, 139, 0.9);
+  }
+  35% {
+    opacity: 0.45;
+  }
+  70%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 8px rgba(255, 79, 139, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .news-support .support-dot {
+    animation: none;
+  }
 }
 .news-support:hover,
 .news-support:focus-visible {
@@ -9005,7 +9033,7 @@ body.touch .news-x::after {
     height: 36px;
     border-width: 2.5px;
   }
-  .news-ico.ni-mic {
+  .news-ico.ni-2 {
     margin: 13px 0 0 -11px;
   }
   .news-ico svg {

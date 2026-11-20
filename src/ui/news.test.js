@@ -8,7 +8,8 @@ test('the update card comes a few times, never after the player closed it, and s
   assert.equal(newsDue({ id: NEWS.id, seen: 1 }, day), true);
   assert.equal(newsDue({ id: NEWS.id, seen: NEWS.shows }, day), false); // (seen enough)
   assert.equal(newsDue({ id: NEWS.id, seen: 1, closed: true }, day), false); // (closed with ×)
-  assert.equal(newsDue(null, '2026-12-16'), false); // (past its date: nothing to take down)
+  const after = new Date(Date.parse(NEWS.until) + 86400e3).toISOString().slice(0, 10);
+  assert.equal(newsDue(null, after), false); // (past its date: nothing to take down)
   assert.equal(newsDue(null, NEWS.until), true);
   // a later announcement shows again, whatever happened to this one
   assert.equal(newsDue({ id: NEWS.id, seen: 9, closed: true }, day, { id: 'next', until: '2027-01-01', shows: 3 }), true);

@@ -54,9 +54,14 @@ function walled(track, i) {
 }
 
 /** A median runs from sample i to the next (as roadMesh draws it). */
-function median(track, i) {
+function dividedHere(track, i) {
   const v = track.divided;
   return !!v && !!v[i] && !!v[i + 1 === track.N ? 0 : i + 1];
+}
+
+/** …and an auto can get over it to the other carriageway (not a closed one: Marine Drive's fence, a divider). */
+function median(track, i) {
+  return dividedHere(track, i) && !track.closedMedian?.[i];
 }
 
 /** An opening in the median runs from sample i to the next (as roadMesh draws it). */
@@ -117,7 +122,27 @@ export function surfaceAt(track, i, d) {
     SURF.kind = 'walk';
     return CURB_H;
   }
-  if (d > 0 && median(track, i)) {
+  if (d > 0 && track.twin?.[i]) {
+    // the lap's other leg beside it (Track.twin): over the shared median onto
+    // the other carriageway, and its footpath past that
+    const D = track.twinD[i];
+    if (a < D - HW - CURB) {
+      SURF.kind = 'grass';
+      return MEDIAN_H;
+    }
+    if (a < D - HW) {
+      SURF.kind = 'kerb';
+      return (CURB_H * (D - HW - a)) / CURB;
+    }
+    if (a <= D + HW) return 0;
+    if (a < D + HW + CURB) {
+      SURF.kind = 'kerb';
+      return (CURB_H * (a - D - HW)) / CURB;
+    }
+    SURF.kind = 'walk';
+    return CURB_H;
+  }
+  if (d > 0 && dividedHere(track, i)) {
     const far = HW + CURB + MEDIAN;
     if (a < far) {
       SURF.kind = 'grass';

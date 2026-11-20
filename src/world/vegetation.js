@@ -512,6 +512,12 @@ export function buildVegetation(world) {
     // Connaught Place at 1:1 (the drive): big old neem, jamun and peepal along the Outer Circle
     cpcOuter: [['peepal', 0.4], ['round', 1]],
     cpcRadial: [['round', 0.8], ['peepal', 1]],
+    // Marine Drive: Indian almond and the odd coconut palm on the promenade; rain
+    // trees, gulmohar and palms in front of the Art Deco row; Nariman Point's big old trees
+    mdSea: [['round', 0.78], ['palm', 1]],
+    mdNarimanSea: [['round', 0.6], ['peepal', 0.8], ['palm', 1]],
+    mdDeco: [['peepal', 0.3], ['round', 0.72], ['palm', 1]],
+    mdNariman: [['peepal', 0.5], ['round', 0.9], ['palm', 1]],
   };
   const pickTree = (mix) => {
     const t = rnd();
@@ -521,6 +527,13 @@ export function buildVegetation(world) {
   const metroS0 = metro ? track.cpS[metro.from[0]] + metro.from[1] : 0;
   const metroS1 = metro ? track.cpS[metro.to[0]] + metro.to[1] : 0;
   const bounds = track.layout.cityBounds;
+  const twinLap = !!track.layout.twin;
+  const lapNear = {};
+  const onLap = (x, z) => {
+    world.trackGrid ||= new TrackGrid(track);
+    const hit = world.trackGrid.nearest(x, z, lapNear);
+    return !!hit && hit.dist < track.halfWidth + 1.2;
+  };
 
   for (let s = 0; s < track.length; s += 1) {
     const i = track.indexAt(s);
@@ -533,10 +546,13 @@ export function buildVegetation(world) {
     const k = Math.round(s);
     // footpath trees (between lamp posts)
     // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
-    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000 }[zone] || 16;
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000, mdSea: 34, mdNarimanSea: 21, mdDeco: 19, mdNariman: 15, mdTurn: 100000, mdSB: 19, mdNB: 100000, vnRoad: 18, oval: 21, madameCama: 19 }[zone] || 16;
     // (none beside an underpass's cutting where its wall tops have a railing or a hedge, not trees)
     if (k % spacing === 8 && !track.underpasses?.some((u) => u.tops && track.inRange(s, u.s0 - 6, u.s1 + 6))) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
+      // (a lap doubling back on itself: a footpath tree round one of its hairpins
+      // can land on the road coming out of it; other tracks keep their old trees)
+      if (twinLap && (onLap(x, z) || onLap(...P(CROSS.walkEnd - 1.0)))) continue;
       const kind =
         zone === 'golf' || zone === 'cyber' || zone === 'aerocity' || zone === 'expressway'
           ? rnd() < 0.5 ? 'ashoka' : 'round'
@@ -544,17 +560,20 @@ export function buildVegetation(world) {
           : DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round';
       if (free(x, z)) add(kind, x, z, zone === 'bazaar' ? 1.1 : 1);
       if (track.divided[i]) {
+        // (not Marine Drive's sea side: its promenade is open to the sea)
         const [x2, z2] = P(CROSS.farWalkEnd - 1.0);
-        if (free(x2, z2)) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
+        if (free(x2, z2) && !track.medianFence?.[i]) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
       } else if (track.exD?.[i]) {
         // (beside the expressway: no solid row of trunks in the way of crossing to it; its verge has its own trees)
+      } else if (track.twin?.[i]) {
+        // (the lap's other leg is over there, across the median: its own footpath has its trees)
       } else if ((zone !== 'bazaar' && zone !== 'oldDelhi' && zone !== 'paharganj') || k % 68 === 42) {
         const [x2, z2] = P(CROSS.walkEnd - 1.0);
         if (free(x2, z2)) add(DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round', x2, z2, 1.05);
       }
     }
-    // median planting
-    if (track.divided[i]) {
+    // median planting (not where the median has a fence: Marine Drive's)
+    if (track.divided[i] && !track.medianFence?.[i]) {
       if (k % 3 === 0) {
         const [x, z] = P(CROSS.medianCentre + (rnd() - 0.5) * 1.2);
         // (an opening in it, and the way back across at its end, are kept clear)

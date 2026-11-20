@@ -19,7 +19,7 @@ export const PROTOCOL = 1;
 // (roads2: wider roads, underpasses, jumps; roads3: footpaths you can
 // drive up onto, solid scenery), the real CP (cpc), police chases online
 // (police); the server keeps older builds apart
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police'];
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;

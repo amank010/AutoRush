@@ -418,6 +418,8 @@ export class LobbyUI {
     // a server from before Delhi has no city setting: Gurugram's tracks only
     const cities = mp.supports('cities');
     $('mpCityOpt').classList.toggle('hidden', !cities);
+    // (a city newer than the server is offered once the server lists it: data-needs)
+    for (const b of $('mpCityOpt').querySelectorAll('button[data-needs]')) b.classList.toggle('hidden', !mp.supports(b.dataset.needs));
     // (morning came with the same server update as the cities)
     document.querySelector('#roomOpts .mp-morning').classList.toggle('hidden', !cities);
     const city = (cities && room.settings.city) || 'gurugram';

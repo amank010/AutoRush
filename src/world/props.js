@@ -13,6 +13,8 @@ const IRON = C('#1e2024'); // Delhi's heritage lamp posts: black cast iron, gilt
 const GILT = C('#b8913a');
 const CURB_TOP = 0.22;
 /** A street lamp as a breakable (Solids.begin): steel, it takes a real hit to fold one. */
+// the banners on Marine Drive's lamp posts (signs.js registerMumbaiSigns)
+const MARINE_BANNERS = ['mb_ban_0', 'mb_ban_1', 'mb_ban_2', 'mb_ban_3'];
 const LAMP_SPEC = (x, y, z, ry) => ({ kind: 'lamp', mat: 'pole', strength: 6.5, mass: 0.3, x, y, z, ry, lamp: true, colors: [METAL, C('#9a9a9a')] });
 
 /** Soft additive point sprites for every light source (one draw call). */
@@ -32,6 +34,31 @@ export function makeGlowPoints(positions, colors, size, texture) {
   });
   const p = new THREE.Points(g, m);
   p.frustumCulled = false;
+  return p;
+}
+
+/**
+ * The same lamps seen from far off, across a bay: a few pixels each whatever
+ * the distance, past the fog, fading in from 250 m (nearer, the ordinary
+ * glows have them). By night Marine Drive's whole curve reads as a string of
+ * lights, the Queen's Necklace. The preset sets their strength (World).
+ */
+function farGlowPoints(positions, color, texture) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const m = new THREE.PointsMaterial({ size: 7, map: texture, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: false, fog: false });
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vFar;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvFar = smoothstep(250.0, 650.0, -mvPosition.z);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFar;')
+      .replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\ndiffuseColor.a *= vFar;');
+  };
+  m.customProgramCacheKey = () => 'farGlow';
+  const p = new THREE.Points(g, m);
+  p.frustumCulled = false;
+  p.name = 'necklace';
   return p;
 }
 
@@ -227,7 +254,9 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------------- street lamps
   let lampHint = 0; // track sample the current lamp belongs to (for its pool)
   const clear = world.clear;
-  const heritage = world.env?.lamps === 'heritage';
+  let heritage = world.env?.lamps === 'heritage';
+  // (or in the zones the layout names: Mumbai's Fort has the black posts, the rest of the lap ordinary poles)
+  const heritageZones = new Set(world.env?.heritageZones || []);
   const lamp = (px, pz, baseY, armDir, armLen, h, ry, knock = true) => {
     const ax = px + armDir[0] * armLen * 0.5;
     const az = pz + armDir[1] * armLen * 0.5;
@@ -290,8 +319,69 @@ export function buildPropsPhase2(world) {
     addPool(lx, lz, lampHint);
   }
 
+  // Marine Drive's lights (env.lamps 'marine'): down the middle of its
+  // median, a tall pole every 34 m with a forked head, one lamp over each
+  // carriageway, and a lit banner on a bracket half way up. None on the
+  // footpaths. By night, the Queen's Necklace. Where the poles stand (along
+  // the lap and on past it): world/mumbai.js, world.seaFront.poles.
+  const marine = world.env?.lamps === 'marine';
+  const necklace = []; // (the lamps' heads, for the far glow: the Queen's Necklace)
+  // (and no ordinary street lamps along Marine Drive itself)
+  const marineZones = new Set(['mdNB', 'mdSB', 'mdTurn']);
+  if (marine) {
+    const POLE_H = 11.2;
+    for (const f of world.seaFront?.poles || []) {
+      const i = f.s >= 0 ? track.indexAt(f.s) : -1;
+      const s = f.u;
+      lampHint = Math.max(0, i);
+      fr.x = f.x;
+      fr.z = f.z;
+      fr.rx = f.rx;
+      fr.rz = f.rz;
+      fr.heading = f.heading;
+      const mid = CROSS.medianCentre;
+      const mx = fr.x + fr.rx * mid;
+      const mz = fr.z + fr.rz * mid;
+      const base = 0.26;
+      if (clear.blocked(mx, mz, base, base + POLE_H, 0.4)) continue;
+      const ry = fr.heading;
+      breakable({ ...LAMP_SPEC(mx, base, mz, Math.atan2(fr.rx, fr.rz)), strength: 8.5, mass: 0.4 }, () => {
+        const b = cb.get(mx, mz, 'plain');
+        // the pole: a fat base, the shaft tapering, a collar under the fork
+        b.box(mx, base + 0.45, mz, 0.42, 0.9, 0.42, ry, METAL);
+        b.box(mx, base + 0.9 + (POLE_H - 1.6) / 2, mz, 0.24, POLE_H - 1.6, 0.24, ry, METAL);
+        b.box(mx, base + POLE_H - 0.7, mz, 0.3, 0.16, 0.3, ry, METAL);
+        for (const sd of [-1, 1]) {
+          // the fork: an arm rising out over the carriageway, the lamp at its end
+          const ax = mx + fr.rx * sd * 0.9;
+          const az = mz + fr.rz * sd * 0.9;
+          cb.get(ax, az, 'plain').box(ax, base + POLE_H - 0.35, az, 0.12, 0.12, 2.0, Math.atan2(fr.rx, fr.rz), METAL);
+          const hx = mx + fr.rx * sd * 1.85;
+          const hz = mz + fr.rz * sd * 1.85;
+          cb.get(hx, hz, 'lamp').box(hx, base + POLE_H - 0.18, hz, 0.42, 0.14, 0.95, Math.atan2(fr.rx, fr.rz), WHITE);
+          addGlow(hx, base + POLE_H - 0.34, hz);
+          necklace.push(hx, base + POLE_H - 0.34, hz);
+          // (a coarser grid than the other tracks' pools: two to every pole, a long lap of them; on the lap only)
+          if (i >= 0) lightPools.onTrack(track, hx + fr.rx * sd * 1.6, hz + fr.rz * sd * 1.6, i, 9, world.highwayY, 2);
+        }
+      });
+      // a banner on its bracket, facing up the road (the lap goes both ways past it)
+      const banKey = MARINE_BANNERS[Math.floor(s / 34) % MARINE_BANNERS.length];
+      const ban = atlas.items.has(banKey) ? atlas.get(banKey) : null;
+      if (ban) {
+        for (const f of [0, Math.PI]) {
+          const ox = mx + Math.sin(ry + f) * 0.2;
+          const oz = mz + Math.cos(ry + f) * 0.2;
+          addSignQuad(cb.get(ox, oz, 'signBoard'), ban, ox, base + 6.4, oz, 0.85, 0.85 / ban.aspect, ry + f);
+        }
+        cb.get(mx, mz, 'plain').box(mx, base + 6.4 + 0.85 / ban.aspect / 2 + 0.05, mz, 0.06, 0.06, 0.95, ry, METAL);
+      }
+    }
+  }
   for (let s = 4; s < track.length; s += heritage ? 26 : 32) {
     const i = track.indexAt(s);
+    if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
+    if (marine && marineZones.has(track.zones[track.zoneIndex[i]].kind)) continue; // (Marine Drive's own, above)
     lampHint = i;
     track.frameAt(s, fr);
     const y = track.y[i];
@@ -395,7 +485,7 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------ start / finish gantry
   {
     track.frameAt(1.5, fr);
-    const posts = [-(CROSS.walkEnd - 1.2), CROSS.medianCentre];
+    const posts = [-(CROSS.walkEnd - 1.2), track.twin?.[track.indexAt(1.5)] ? track.twinD[track.indexAt(1.5)] / 2 : CROSS.medianCentre];
     for (const d of posts) {
       const x = fr.x + fr.rx * d;
       const z = fr.z + fr.rz * d;
@@ -431,7 +521,7 @@ export function buildPropsPhase2(world) {
     const y = track.y[i];
     const elev = track.elevated[i];
     const dL = elev ? -(CROSS.HW + 0.4) : -(CROSS.walkEnd - 1.2);
-    const dR = elev ? CROSS.HW + 0.4 : track.divided[i] ? CROSS.medianCentre : CROSS.walkEnd - 1.2;
+    const dR = elev ? CROSS.HW + 0.4 : track.divided[i] ? CROSS.medianCentre : track.twin?.[i] ? track.twinD[i] / 2 : CROSS.walkEnd - 1.2;
     const base = y + (elev ? 1.0 : 0.22);
     for (const d of [dL, dR]) {
       const x = fr.x + fr.rx * d;
@@ -565,6 +655,7 @@ export function buildPropsPhase2(world) {
   group.add(poolMesh);
   const glows = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);
   group.add(glows);
+  if (necklace.length) group.add(farGlowPoints(necklace, lampCol, mats.tex.glow));
   solids?.setGlows(glows);
   if (fairyPos.length) group.add(makeGlowPoints(fairyPos, fairyCol, 0.55, mats.tex.glow));
   if (world.diyas?.length) {

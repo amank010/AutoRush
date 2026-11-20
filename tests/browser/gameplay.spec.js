@@ -8,17 +8,18 @@ test('every track completes a full simulated race in the actual game scene', asy
   await page.evaluate(() => {
     const g = window.__game;
     g.renderer.setAnimationLoop(null);
-    g.profile.add(5000);
+    g.profile.add(11000);
     g.profile.unlockCity('delhi');
+    g.profile.unlockCity('mumbai');
     g.params.set('police', 'off'); // (the autopilot running a red could get itself arrested: see police.spec.js)
   });
   const reports = [];
-  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc'];
+  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine'];
   for (const [index, id] of tracks.entries()) {
     await page.evaluate(async ({ index, id }) => {
       const g = window.__game;
       g.params.set('track', id);
-      g.settings.city = index < 3 ? 'gurugram' : 'delhi';
+      g.settings.city = index < 3 ? 'gurugram' : id === 'marine' ? 'mumbai' : 'delhi';
       g.settings.laps = 1;
       g.settings.difficulty = 'normal';
       g.settings.time = ['morning', 'sunset', 'night'][index % 3];

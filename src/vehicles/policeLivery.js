@@ -637,11 +637,12 @@ function paintBar(ctx) {
 
 /**
  * The registration plates, by the city the race is in: Delhi Police's DL
- * series, Gurugram's Haryana HR 26. (A city change repaints just the plates:
+ * series, Gurugram's Haryana HR 26, Mumbai Police's MH 01. (A city change repaints just the plates:
  * repaintJeepPlates, repaintBikePlate.)
  */
 export const PLATES = {
   delhi: { jeep: 'DL 1C PC 112', bike: 'DL 1S PC 112' },
+  mumbai: { jeep: 'MH 01 PC 100', bike: 'MH 01 PS 100' },
   gurugram: { jeep: 'HR 26 PC 112', bike: 'HR 26 PS 112' },
 };
 const platesOf = (city) => PLATES[city] || PLATES.gurugram;

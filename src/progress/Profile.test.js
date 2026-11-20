@@ -137,9 +137,9 @@ test('city and track unlocks appear as progress goals, cheapest first, and disap
   }
   assert.deepEqual(goals, [
     'track:nh48:1500', 'track:mahipalpur:2500', 'city:delhi:5000',
-    'track:cp:2000', 'track:kartavya:2500', 'track:redfort:3000', 'track:cpc:3500',
+    'track:cp:2000', 'track:kartavya:2500', 'track:redfort:3000', 'track:cpc:3500', 'city:mumbai:6000',
   ]);
-  assert.equal(profile.points, 30000 - 20000);
+  assert.equal(profile.points, 30000 - 26000);
 });
 
 test('malformed balances cannot accidentally unlock a city', () => {

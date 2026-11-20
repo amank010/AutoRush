@@ -72,14 +72,25 @@ export function buildRoad(track, mats, occ) {
   // ---- per-sample flags ---------------------------------------------------
   const divided = (track.divided = new Uint8Array(N));
   const elev = (track.elevated = new Uint8Array(N));
+  // (closed: the other carriageway is there to see, behind a median nobody
+  // crosses, Marine Drive's fence or a city road's divider; medianFence: the
+  // fence's stretch, nothing planted on it)
+  const closed = (track.closedMedian = new Uint8Array(N));
+  const fenced = (track.medianFence = new Uint8Array(N));
   for (const r of layout.dividedRoads) {
     const s0 = track.cpS[r.from[0]] + r.from[1];
     const s1 = track.cpS[r.to[0]] + r.to[1];
-    for (let i = 0; i < N; i++) if (track.inRange(i * ds, s0, s1)) divided[i] = 1;
+    for (let i = 0; i < N; i++) {
+      if (!track.inRange(i * ds, s0, s1)) continue;
+      divided[i] = 1;
+      if (r.closed) closed[i] = 1;
+      if (r.median === 'fence') fenced[i] = 1;
+    }
   }
   for (let i = 0; i < N; i++) elev[i] = track.y[i] > 0.25 ? 1 : 0;
   const sunk = track.sunk || new Uint8Array(N);
   const roofed = track.roofed || new Uint8Array(N);
+  const twin = track.twin || new Uint8Array(N);
   // A divided road never continues onto a ramp (or down into an underpass).
   for (let i = 0; i < N; i++) if (elev[i] || sunk[i]) divided[i] = 0;
   markOpenings(track);
@@ -292,27 +303,43 @@ export function buildRoad(track, mats, occ) {
       // a street opening on a side: the asphalt runs on into it (no kerb, no footpath)
       const out = Math.max(reach[i], reach[next]) + 0.5;
       const mL = mouth[i] & mouth[next] & 1;
-      const mR = mouth[i] & mouth[next] & 2 && !(divided[i] && divided[next]);
+      const mR = mouth[i] & mouth[next] & 2 && !(divided[i] && divided[next]) && !(twin[i] && twin[next]);
       for (const [bit, side] of [[1, -1], [2, 1]]) {
-        if (!(mouth[i] & bit) === !(mouth[next] & bit) || (side > 0 && divided[i])) continue;
+        if (!(mouth[i] & bit) === !(mouth[next] & bit) || (side > 0 && (divided[i] || twin[i]))) continue;
         const k = mouth[next] & bit ? next : i; // the footpath stops / starts again here
         for (const f of [true, false]) {
           if (side < 0) cap('plain', k, -CROSS.walkEnd, -HW, -0.1, CURB_H, f, COL.walkEdge);
           else cap('plain', k, HW, CROSS.walkEnd, -0.1, CURB_H, f, COL.walkEdge);
         }
       }
+      // (a lap that doubles back on itself, Marine Drive: round its hairpins the
+      // inside footpath stops short of the bend's centre, or it would lie across
+      // the road coming out of the turn)
+      const inner = (side) => {
+        if (!layout.twin) return CROSS.walkEnd;
+        const k = Math.max(Math.abs(track.curv[i]), Math.abs(track.curv[next]));
+        const turnsThatWay = side < 0 ? track.curv[i] > 0 : track.curv[i] < 0;
+        return turnsThatWay && k > 0 ? Math.min(CROSS.walkEnd, 1 / k - 0.3) : CROSS.walkEnd;
+      };
+      const walkL = inner(-1);
+      const walkR = inner(1);
       if (mL) flat('roadOld', i, -out, -HW, 0.004, 'street', white);
       else {
         // ---- left kerb + footpath
         wall('curb', i, -HW, 0, CURB_H, true, white);
         flat('curb', i, -HW - CURB, -HW, CURB_H, 'curb', white);
-        flat('paver', i, -HW - CURB - WALK, -HW - CURB, CURB_H, 'paver', white);
-        wall('plain', i, -HW - CURB - WALK, -0.12, CURB_H, false, COL.walkEdge, 'unit');
+        if (walkL > HW + CURB + 0.2) {
+          flat('paver', i, -walkL, -HW - CURB, CURB_H, 'paver', white);
+          wall('plain', i, -walkL, -0.12, CURB_H, false, COL.walkEdge, 'unit');
+        }
       }
 
       // ---- right side
       // (an opening in the median: asphalt right across, its nose at either end)
       const open = !mR && divided[i] && divided[next] && cut[i] && cut[next];
+      // the lap's own other leg beside us (Track.twin): the one median between
+      // them, built by one of the two (the other only has its kerb)
+      const twinHere = !mR && twin[i] && twin[next];
       if (mR) flat('roadOld', i, HW, out, 0.004, 'street', white);
       else if (open) {
         flat('roadOld', i, HW, CROSS.oppStart, 0.004, 'street', white);
@@ -327,6 +354,11 @@ export function buildRoad(track, mats, occ) {
       }
       if (mR || open) {
         // (opened above)
+      } else if (twinHere) {
+        if (twin[i] === 1 && twin[next] === 1) {
+          const far = Math.min(track.twinD[i], track.twinD[next]) - HW - CURB;
+          flat('grass', i, HW + CURB, far, CURB_H + 0.04, 'grass', white);
+        }
       } else if (divided[i] && divided[next]) {
         const m0 = HW + CURB;
         const m1 = m0 + MEDIAN;
@@ -338,9 +370,9 @@ export function buildRoad(track, mats, occ) {
         flat('curb', i, CROSS.oppEnd, CROSS.oppEnd + CURB, CURB_H, 'curb', white);
         flat('paver', i, CROSS.oppEnd + CURB, CROSS.farWalkEnd, CURB_H, 'paver', white);
         wall('plain', i, CROSS.farWalkEnd, -0.12, CURB_H, true, COL.walkEdge, 'unit');
-      } else {
-        flat('paver', i, HW + CURB, CROSS.walkEnd, CURB_H, 'paver', white);
-        wall('plain', i, CROSS.walkEnd, -0.12, CURB_H, true, COL.walkEdge, 'unit');
+      } else if (walkR > HW + CURB + 0.2) {
+        flat('paver', i, HW + CURB, walkR, CURB_H, 'paver', white);
+        wall('plain', i, walkR, -0.12, CURB_H, true, COL.walkEdge, 'unit');
       }
       // the median's noses, where an opening starts and ends
       {
@@ -348,6 +380,14 @@ export function buildRoad(track, mats, occ) {
         const openNext = divided[next] && divided[after] && cut[next] && cut[after];
         if (!!open !== !!openNext && divided[i] && divided[after]) {
           for (const f of [true, false]) cap('plain', next, HW, CROSS.oppStart, 0, CURB_H + 0.04, f, COL.medianEdge);
+        }
+      }
+      // the shared median's noses, where the two legs part (a U-turn's ends)
+      if (!twin[i] !== !twin[next]) {
+        const k = twin[next] ? next : i;
+        if (twin[k] === 1) {
+          const far = track.twinD[k] - HW - CURB;
+          for (const f of [true, false]) cap('plain', k, HW, far, 0, CURB_H + 0.04, f, COL.medianEdge);
         }
       }
       // caps where the divided section starts / ends (both facings; cheap)
@@ -415,7 +455,7 @@ export function buildRoad(track, mats, occ) {
   // ---- road studs (cat's eyes) between the lane dashes, amber along the
   // median edge: dull by day, they shine back at the headlights by night
   {
-    const lanes = laneCount(HW * 2);
+    const lanes = laneCount(HW * 2, layout.lanes);
     const laneW = (HW * 2) / lanes;
     const half = texLen / 2; // (the dashes repeat every half texture)
     const studW = C('#f4f1e6');
@@ -476,6 +516,7 @@ export function buildRoad(track, mats, occ) {
       const band = CROSS.walkEnd + 1;
       if (elev[i]) occ.markTrackBand(track, s, s + ds, -(HW + 3), HW + 3, 2);
       else if (divided[i]) occ.markTrackBand(track, s, s + ds, -band, CROSS.farWalkEnd + 1.5, 1);
+      else if (twin[i]) occ.markTrackBand(track, s, s + ds, -band, track.twinD[i], 1);
       else occ.markTrackBand(track, s, s + ds, -band, band, 1);
       // a street's mouth: kept clear of lamps, trees and everything else
       if (mouth[i] & 1) occ.markTrackBand(track, s, s + ds, -(reach[i] - 1.5), -(HW + 0.3), 3);

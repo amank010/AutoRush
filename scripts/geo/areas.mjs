@@ -1,0 +1,13 @@
+// The map areas fetch-osm.mjs downloads and build-geo.mjs reads (each in
+// its own real-metre frame, see src/track/route.js GEO_FRAMES).
+
+// south, west, north, east
+export const AREAS = {
+  gurugram: [28.42, 76.99, 28.52, 77.13], // Cyber City, MG Road, IFFCO Chowk, NH-48 to the Delhi border
+  mahipalpur: [28.525, 77.1, 28.56, 77.15], // Mahipalpur, Rangpuri, Aerocity
+  delhi: [28.596, 77.185, 28.665, 77.255], // Connaught Place, Jantar Mantar, Parliament, India Gate, New Delhi station, Red Fort
+  cp: [28.624, 77.208, 28.641, 77.229], // just Connaught Place, in detail (the 1:1 track, cpc)
+  // South Mumbai: Marine Drive, Nariman Point, Churchgate, and across Back Bay
+  // to Girgaum Chowpatty and Malabar Hill (the skyline over the water)
+  mumbai: [18.912, 72.79, 18.962, 72.84],
+};

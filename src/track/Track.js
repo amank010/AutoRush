@@ -192,6 +192,17 @@ export class Track {
     // is off to the driver's right, per sample (0: not beside it). See corridor.js
     this.exD = expresswayOffsets(this, layout.highway);
 
+    // a lap that comes back the other way along its own road (Marine Drive:
+    // up one carriageway, back down the other, one median between them):
+    // where the lap's other leg runs beside this sample, on the driver's
+    // right. twin[i]: 0 none, 1 this side builds the shared median, 2 the
+    // other side does (exactly one of each pair); twinD[i]: how far to the
+    // right the other leg's centre line is; twinJ[i]: its sample
+    const tw = twinLegs(this, layout.twin);
+    this.twin = tw.twin;
+    this.twinD = tw.twinD;
+    this.twinJ = tw.twinJ;
+
     // shortcuts: real lanes off the race road (see Shortcut.js); at each of
     // their openings the road's edge on that side moves out to the back of
     // the footpath, tapering in at the ends (openL / openR: how far out)
@@ -356,6 +367,57 @@ export class Track {
 }
 
 const _frame = {};
+
+/**
+ * The lap's other leg beside each sample (layout.twin: { sep, minGap }): the
+ * nearest sample at least minGap metres away along the lap (so not the
+ * stretch an auto is on), on the driver's right, heading the other way,
+ * whose centre line is within 1.25 sep. Plain arithmetic on the layout:
+ * every browser gets the same.
+ */
+function twinLegs(track, cfg) {
+  const N = track.N;
+  const twin = new Uint8Array(N);
+  const twinD = new Float32Array(N);
+  const twinJ = new Int32Array(N).fill(-1);
+  if (!cfg) return { twin, twinD, twinJ };
+  const reach = cfg.sep * 1.25; // (round a U-turn's nose the nearest one is off at an angle: not a median's width)
+  const minGap = Math.round((cfg.minGap ?? 40) / track.ds);
+  // a coarse grid of the samples (cells of reach)
+  const cell = reach;
+  const grid = new Map();
+  for (let i = 0; i < N; i++) {
+    const k = Math.floor(track.x[i] / cell) + ',' + Math.floor(track.z[i] / cell);
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  }
+  for (let i = 0; i < N; i++) {
+    const gx = Math.floor(track.x[i] / cell);
+    const gz = Math.floor(track.z[i] / cell);
+    let best = -1;
+    let bd = reach * reach;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (const j of grid.get(gx + dx + ',' + (gz + dz)) || []) {
+          const along = Math.abs(i - j);
+          if (Math.min(along, N - along) < minGap) continue;
+          const ex = track.x[j] - track.x[i];
+          const ez = track.z[j] - track.z[i];
+          const d2 = ex * ex + ez * ez;
+          // on the right (right = (-tz, tx)), and running the other way
+          if (d2 >= bd || ex * -track.tz[i] + ez * track.tx[i] <= 0 || track.tx[i] * track.tx[j] + track.tz[i] * track.tz[j] > -0.8) continue;
+          bd = d2;
+          best = j;
+        }
+      }
+    }
+    if (best < 0) continue;
+    twinJ[i] = best;
+    twinD[i] = Math.sqrt(bd);
+    twin[i] = i < best ? 1 : 2;
+  }
+  return { twin, twinD, twinJ };
+}
 
 /**
  * For each sample of the race road, how far to the driver's right the centre

@@ -4,7 +4,9 @@ const raceOn = (page, track) => page.evaluate(async (track) => {
   const g = window.__game;
   g.profile.cityPurchases.delhi = { price: 1, at: 1 };
   g.profile.cities.add('delhi');
-  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : 'delhi';
+  g.profile.cityPurchases.mumbai = { price: 1, at: 1 };
+  g.profile.cities.add('mumbai');
+  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : track === 'marine' ? 'mumbai' : 'delhi';
   g.params.set('track', track);
   g.startRace();
   for (let i = 0; i < 2400 && g.state !== 'race' && g.state !== 'countdown'; i++) await new Promise((r) => setTimeout(r, 50));
@@ -341,7 +343,7 @@ test.describe('people', () => {
 
   test('nobody and nothing stands on the road, on any track', async ({ page }) => {
     test.setTimeout(300_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const on = await page.evaluate(() => {
@@ -485,7 +487,7 @@ test.describe('people', () => {
     // (a player judges by what they see: a kerb, a footpath or a strip of grass in the way is no way at all,
     // even where an auto could bump over it)
     test.setTimeout(420_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const r = await page.evaluate(() => {
