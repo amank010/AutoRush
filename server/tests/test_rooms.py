@@ -590,6 +590,16 @@ def test_mumbai_needs_every_racer_on_a_build_that_has_it():
     assert room.settings["city"] == "mumbai" and room.settings["track"] == "marine"
 
 
+def test_a_city_with_one_track_has_no_random():
+    lobby, room, players, conns = make_city_room([["mumbai"], ["mumbai"]])
+    room.handle(players[0], {"t": "settings", "city": "mumbai"}, 0)  # (from Gurugram's Random)
+    assert room.settings["track"] == "marine"
+    room.handle(players[0], {"t": "settings", "track": "random"}, 0)
+    assert room.settings["track"] == "marine"
+    room.handle(players[0], {"t": "settings", "city": "gurugram"}, 0)  # (a city of three: Random again)
+    assert room.settings["track"] == "random"
+
+
 def test_an_old_build_in_the_room_keeps_it_out_of_delhi():
     lobby, room, players, conns = make_city_room([["delhi"], None])
     with pytest.raises(GameError) as e:

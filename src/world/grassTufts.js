@@ -55,6 +55,8 @@ function bladeTexture() {
  */
 export function buildGrassTufts(world) {
   if (world.lite) return null;
+  // (a city with no bare ground by its roads: South Mumbai's is paved, built on or a garden)
+  if (world.track.layout.env?.tufts === false) return null;
   const { track, occ } = world;
   const rnd = mulberry32(4242);
   const cb = new ChunkedBuilder(140);

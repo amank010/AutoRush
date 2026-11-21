@@ -535,8 +535,14 @@ export function buildStreetProps(world) {
       const P = (c, d) => [c.x + c.rx * d, c.y + 0.02, c.z + c.rz * d];
       cb.get(c0.x, c0.z, 'plain').quad(P(c0, d0), P(c0, d1), P(c1, d1), P(c1, d0), undefined, PAINT, [0, 1, 0]);
     };
-    paint(line - 0.25, line + 0.25, -HW + 0.3, HW - 0.3);
-    for (let d = -HW + 0.9; d < HW - 0.6; d += 1.1) paint(line + 0.9, line + 3.6, d, d + 0.55);
+    // (not across a bend as tight as a U-turn's: it would fan out across it)
+    const h0 = track.frameAt(line - 0.5, {});
+    const h1 = track.frameAt(line + 4, {});
+    const bend = Math.abs(Math.atan2(h0.tx * h1.tz - h0.tz * h1.tx, h0.tx * h1.tx + h0.tz * h1.tz)) / 4.5;
+    if (bend < 0.1) {
+      paint(line - 0.25, line + 0.25, -HW + 0.3, HW - 0.3);
+      for (let d = -HW + 0.9; d < HW - 0.6; d += 1.1) paint(line + 0.9, line + 3.6, d, d + 0.55);
+    }
     lights.push({
       x: lx, y: FOOT + 3.0, z: lz, ry, phase: rnd() * CYCLE_T,
       s: track.wrapS(line), lead: track.deltaS(0, line), side, arm: { x: ax, y: FOOT + ARM_Y, z: az },

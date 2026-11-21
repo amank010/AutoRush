@@ -402,6 +402,9 @@ class Room:
             self.track_bag = []
         if msg.get("track") in (*CITIES[s["city"]], "random"):
             s["track"] = msg["track"]
+        # (a city with one track has no Random: it races that track)
+        if s["track"] == "random" and len(CITIES[s["city"]]) == 1:
+            s["track"] = CITIES[s["city"]][0]
         if type(msg.get("laps")) is int and msg["laps"] in LAPS:
             s["laps"] = msg["laps"]
         if msg.get("time") in TIMES:

@@ -35,6 +35,10 @@ const SPINE = [[-146.2, 1588.2], [-136.7, 1576.6], [-127.2, 1565.0], [-117.7, 15
 // along the spine (m from the tip): where the real junctions cross it (OSM)
 const AT = { vinay: 187, airIndia: 552, dinshaw: 802, kilachand: 1037, dRoad: 1421 };
 const START = 690; // the start line, on the sea side between Madame Cama Road and Dinshaw Wachha Road
+// the median's kerbs, painted in black and white blocks: knee high where the
+// fence stands on them (Dinshaw Wachha Road to G Road), lower before it (the
+// drives' close-ups, 4:16 and 11:28)
+const KERB = { low: 0.32, high: 0.42 };
 
 // (real metres)
 const curve = new THREE.CatmullRomCurve3(SPINE.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal');
@@ -83,7 +87,7 @@ for (let u = START + STEP; u < LEN - 6; u += STEP) {
   add(sea(u), nm ? { mark: nm } : null);
   prev = u;
 }
-add(sea(LEN - 2), { mark: 'nGRoad' });
+add(sea(LEN - 2), { mark: 'nGRoad', r: 2 });
 // round through the median at G Road (a right-hand U-turn about the spine's end)
 {
   const a = spine(LEN);
@@ -94,7 +98,7 @@ add(sea(LEN - 2), { mark: 'nGRoad' });
     add(p, { r: 2, mark: k === 0 ? 'uN0' : k === K / 2 ? 'gRoad' : k === K ? 'uN1' : undefined });
   }
 }
-add(land(LEN - 2), { mark: 'sGRoad' });
+add(land(LEN - 2), { mark: 'sGRoad', r: 2 });
 // south down the inland carriageway, the Art Deco row on the left
 prev = LEN - 2;
 for (let u = LEN - 2 - STEP; u > AT.kilachand + 40; u -= STEP) {
@@ -108,10 +112,21 @@ const VN = [[750.1, 758.4], [784.7, 767.5], [835.2, 777.0]];
 const kc = cross(land(AT.kilachand + 20), dir(land(AT.kilachand + 20), land(AT.kilachand - 20)), VN[0], dir([393.9, 706.1], VN[0]));
 add(kc, { r: 15, mark: 'kilachand' });
 for (const p of VN) add(p);
-// Churchgate: right down Maharshi Karve Road along the Oval Maidan
+// Churchgate: right at the junction itself (its statue's island on the
+// right) and down Maharshi Karve Road, the map's southbound carriageway:
+// it leaves the junction where Veer Nariman Road's westbound side meets it,
+// jinks east round the island where the two carriageways part, and runs
+// along the Oval Maidan's railing (Street View's drive down it, 2021 and
+// 2026, within 2 m of this line)
+const CG = [854.0, 780.5];
+const MK_IN = [[861.5, 805.0], [866.5, 842.0], [873.5, 866.0], [877.5, 884.0], [877.6, 900.0]];
 const MK = [[869.0, 1147.0], [862.0, 1272.0], [857.0, 1379.0]];
-const cg = cross(VN[2], dir(VN[1], VN[2]), MK[0], dir(MK[0], MK[1]));
-add(cg, { r: 12, mark: 'churchgate' });
+add(CG, { r: 9, mark: 'churchgate' });
+add(MK_IN[0], { r: 10 });
+add(MK_IN[1], { r: 18 });
+add(MK_IN[2], { r: 14 });
+add(MK_IN[3], { r: 14 });
+add(MK_IN[4]);
 add(MK[0], { mark: 'oval' });
 add(MK[1]);
 add(MK[2]);
@@ -133,6 +148,7 @@ export const MARINE_SPINE = {
   sep: SEP,
   at_: AT,
   start: START,
+  kerb: KERB,
   at(u) {
     const a = spine(u);
     const [x, z] = frame.toGame(a.x, a.z);
@@ -155,10 +171,12 @@ export const MARINE = {
   // (online, once the server has Mumbai: see ui/lobby.js)
   needs: 'mumbai',
   // Marine Drive's two legs share one median (see above): Track.twin finds the other leg
-  twin: { sep: SEP, minGap: 40 },
+  twin: { sep: SEP, minGap: 40, kerbH: KERB.high, turn: 'mdTurn' },
   // (a long lap of long straights: the cans about 8 to the kilometre)
   nitroEvery: 125,
-  env: { paver: 'granite', ground: [0.93, 0.95, 0.9], lamps: 'marine', kerb: 'bw', street: 'seaface', foliage: [0.9, 1.0, 0.86], treeScale: 1.15, parkTrees: 'none', gapTrees: 0, hoardings: { zone: 'none', side: 0 } },
+  // (Veer Nariman Road's lamps: black iron standards, two lanterns each; no
+  // yellow line along Marine Drive's median kerb, only the kerb's paint)
+  env: { paver: 'granite', ground: [0.93, 0.95, 0.9], lamps: 'marine', heritageZones: ['vnRoad', 'madameCama'], kerb: 'bw', street: 'seaface', foliage: [0.9, 1.0, 0.86], treeScale: 1.15, parkTrees: 'none', gapTrees: 0, hoardings: { zone: 'none', side: 0 }, medianLine: 'none', tufts: false },
   geo,
   points,
   marks: m,
@@ -179,9 +197,21 @@ export const MARINE = {
   // where the lap has only one of Marine Drive's carriageways (Kilachand Chowk
   // to the Air India Building), the other beside it across the closed median
   // with its fence; Veer Nariman Road's other carriageway across its divider
+  // with its fence (shrubs before Dinshaw Wachha Road) on kerbs higher than a
+  // footpath's; Veer Nariman Road's other carriageway across its walled median
+  // (a planter as high as a bonnet, painted in black and white, its hedge on top)
   dividedRoads: [
-    { from: [m.airIndia, 30], to: [m.nKilachand, -34], closed: true, median: 'fence' },
-    { from: [m.kilachand, 30], to: [m.churchgate, -24], closed: true },
+    { from: [m.airIndia, 30], to: [m.nDinshaw, -10], closed: true, median: 'fence', kerbH: KERB.low },
+    { from: [m.nDinshaw, -10], to: [m.nKilachand, -34], closed: true, median: 'fence', kerbH: KERB.high },
+    { from: [m.kilachand, 30], to: [m.churchgate, -24], closed: true, median: 'wall' },
+    // Maharshi Karve Road's northbound carriageway across its median (black
+    // and white kerbs, a low hedge), parted at the island below Churchgate
+    // and open at Dinshaw Wachha Road's crossing; Madame Cama Road's (grass,
+    // flowering shrubs, clipped cones), open at Hutatma Rajguru Chowk (Street View)
+    { from: [m.churchgate, 85], to: [m.oval, -14], closed: true, kerbH: 0.42 },
+    { from: [m.oval, 12], to: [m.madameCama, -22], closed: true, kerbH: 0.42 },
+    { from: [m.madameCama, 22], to: [m.madameCama, 100], closed: true, kerbH: 0.45, median: 'cones' },
+    { from: [m.madameCama, 136], to: [m.airIndia, -30], closed: true, kerbH: 0.45, median: 'cones' },
   ],
   metro: null,
   stations: [],
@@ -198,6 +228,21 @@ export const MARINE = {
       { key: 'mb_vnroad', at: [m.kilachand, 40] },
       { key: 'mb_mkroad', at: [m.churchgate, 34] },
       { key: 'mb_madamecama', at: [m.madameCama, 34] },
+      { key: 'mb_rajguru', at: [m.madameCama, 104] },
+    ],
+    // the BEST shelters Street View passes (the map has none along Marine
+    // Drive): on the promenade before Dinshaw Wachha Road, on the Art Deco
+    // row's footpath (Marine Drive, Wankhede Stadium, Government Law
+    // College), by the Oval and at Mantralaya
+    busStops: [
+      // (the promenade's sun shelter: a flat oval canopy, benches facing the sea)
+      { at: [m.start, -36], style: 'canopy' },
+      { at: [m.sGRoad, 151], key: 'mb_stop_marinedrive' },
+      { at: [m.sGRoad, 423], key: 'mb_stop_wankhede' },
+      { at: [m.sGRoad, 776], key: 'mb_stop_lawcollege' },
+      // (an older shelter by the Oval's railing: its name isn't in the pictures)
+      { at: [m.oval, -237], style: 'old' },
+      { at: [m.airIndia, -309], key: 'mb_stop_mantralaya' },
     ],
     // where the Victorian Gothic stands (real metres: x0, z0, x1, z1): the
     // Oval Maidan's east side, the High Court, the University and the

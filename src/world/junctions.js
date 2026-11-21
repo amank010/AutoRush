@@ -124,11 +124,20 @@ export function findJunctions(track) {
   }
   merged.push(...lanes);
   // keep an opening only where the whole of it is a plain stretch of road
+  // (not on a bend as tight as a U-turn's: a street there meets the turn's
+  // middle, Marine Drive's at G Road, not its kerb)
+  const tight = (i) => {
+    const a = track.indexAt((i - 1) * track.ds);
+    const b = track.indexAt((i + 1) * track.ds);
+    const turn = Math.abs(Math.atan2(track.tx[a] * track.tz[b] - track.tz[a] * track.tx[b], track.tx[a] * track.tx[b] + track.tz[a] * track.tz[b]));
+    return turn / (2 * track.ds) > 0.1;
+  };
   for (const j of merged) {
     let ok = j.span < 26 || j.open;
     for (let ds = -j.span; ok && ds <= j.span; ds += 1) {
       const i = track.indexAt(j.s + ds);
       if (!level(i) || (j.side > 0 && (divided[i] || track.exD?.[i] || track.twin?.[i]))) ok = false;
+      if (!j.open && tight(i)) ok = false;
     }
     if (!ok) continue;
     track.junctions.push(j);

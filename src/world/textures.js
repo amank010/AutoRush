@@ -88,7 +88,7 @@ export const ROAD_TEX_LENGTH = 18; // metres of road per texture repeat
 /** Lanes painted on a carriageway this wide (3 on a standard 14 m road, 4 on a wide one). */
 export const laneCount = (width, lanes = 0) => lanes || Math.max(2, Math.round(width / 4.4));
 
-export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0 } = {}) {
+export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0, medianLine = true } = {}) {
   const W = 512;
   const H = 1024;
   const c = makeCanvas(W, H);
@@ -188,7 +188,7 @@ export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, 
   // India drives on the left: white shoulder line on the left, yellow line
   // along the median on the right.
   paint(0.35 * pxPerM, 0, edge, H, edgeCol);
-  paint((width - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
+  if (medianLine) paint((width - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
   if (lanes) {
     const dashLen = 3 * pxPerMV;
     const period = 9 * pxPerMV;

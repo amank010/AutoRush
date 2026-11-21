@@ -41,6 +41,7 @@ export class HeadlightPool {
     g.setAttribute('color', this.col);
     g.setIndex(idx);
     this.mat = poolMaterial.clone();
+    this.mat.visible = true; // (the street lamps' pools are hidden by day: this one has its own switch)
     this.mat.map = beamTexture();
     this.mat.side = THREE.DoubleSide;
     this.mesh = new THREE.Mesh(g, this.mat);

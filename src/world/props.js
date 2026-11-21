@@ -219,8 +219,10 @@ export function buildPropsPhase2(world) {
   const fr = {};
   const glowPos = [];
   const glowCol = [];
-  const pools = new GeoBuilder();
-  pools.key = 'pool'; // (a knocked-down lamp's pool just goes out: see Wreckage)
+  // (in chunks, so the pools off the screen aren't drawn: Marine Drive's lap
+  // has a pair under every one of its median's lamps; a knocked-down lamp's
+  // pool just goes out, its builder's key 'pool': see Wreckage)
+  const pools = new ChunkedBuilder(240);
   const lampCol = C('#ffd28a');
   const solids = world.solids;
   const addGlow = (x, y, z, c = lampCol) => {
@@ -486,29 +488,40 @@ export function buildPropsPhase2(world) {
   {
     track.frameAt(1.5, fr);
     const posts = [-(CROSS.walkEnd - 1.2), track.twin?.[track.indexAt(1.5)] ? track.twinD[track.indexAt(1.5)] / 2 : CROSS.medianCentre];
+    const POST = 1.0;
+    const item = atlas.get(world.festival === 'diwali' ? 'banner_diwali' : track.layout.startBanner || 'banner_start');
+    // the banner between the posts' inner faces, as tall as its picture makes
+    // it; the beam behind it a frame's width bigger all round, held between
+    // the posts (nothing overhangs them); the posts up to the beam's top
+    const inner = posts[1] - posts[0] - POST;
+    const bannerW = inner - 0.3;
+    const bannerH = bannerW / item.aspect;
+    const BEAM_Y = 7.8;
+    const beamH = bannerH + 0.3;
+    const postTop = BEAM_Y + beamH / 2 + 0.25;
     for (const d of posts) {
       const x = fr.x + fr.rx * d;
       const z = fr.z + fr.rz * d;
-      cb.get(x, z, 'plain').box(x, 4.2, z, 1.0, 8.4, 1.0, fr.heading, C('#f4f1ea'));
+      cb.get(x, z, 'plain').box(x, postTop / 2, z, POST, postTop, POST, fr.heading, C('#f4f1ea'));
       cb.get(x, z, 'plain').box(x, 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
     }
     const mid = (posts[0] + posts[1]) / 2;
-    const width = posts[1] - posts[0] + 1.6;
     const x = fr.x + fr.rx * mid;
     const z = fr.z + fr.rz * mid;
-    cb.get(x, z, 'plain').box(x, 7.8, z, width, 1.8, 0.9, fr.heading, C('#1b1233'));
-    const item = atlas.get(world.festival === 'diwali' ? 'banner_diwali' : track.layout.startBanner || 'banner_start');
+    cb.get(x, z, 'plain').box(x, BEAM_Y, z, inner, beamH, 0.9, fr.heading, C('#1b1233'));
     for (const f of [-1, 1]) {
       const ox = x + fr.tx * f * 0.47;
       const oz = z + fr.tz * f * 0.47;
-      addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, 7.8, oz, width - 0.4, (width - 0.4) / item.aspect, fr.heading + (f < 0 ? Math.PI : 0));
+      addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, BEAM_Y, oz, bannerW, bannerH, fr.heading + (f < 0 ? Math.PI : 0));
     }
+    // the lamps along the beam's underside
+    const lampY = BEAM_Y - beamH / 2 - 0.2;
     for (let k = 0; k < 12; k++) {
-      const d = posts[0] + ((k + 0.5) / 12) * (posts[1] - posts[0]);
+      const d = posts[0] + POST / 2 + ((k + 0.5) / 12) * inner;
       const bx = fr.x + fr.rx * d - fr.tx * 0.5;
       const bz = fr.z + fr.rz * d - fr.tz * 0.5;
-      cb.get(bx, bz, 'lamp').box(bx, 6.75, bz, 0.25, 0.25, 0.25, 0, WHITE);
-      addGlow(bx, 6.75, bz, C('#ffeecc'));
+      cb.get(bx, bz, 'lamp').box(bx, lampY, bz, 0.25, 0.25, 0.25, 0, WHITE);
+      addGlow(bx, lampY, bz, C('#ffeecc'));
     }
   }
 
@@ -649,10 +662,14 @@ export function buildPropsPhase2(world) {
     signToon: world.signMats.toon,
   }, new Set(['plain']));
   group.add(wires);
-  const poolMesh = pools.toMesh(mats.lightPool, { receiveShadow: false });
-  pools.release();
-  poolMesh.renderOrder = -1; // first of the see-through things: it multiplies what is behind it
-  group.add(poolMesh);
+  for (const b of pools.chunks.values()) {
+    const poolMesh = b.toMesh(mats.lightPool, { receiveShadow: false, name: 'pool' });
+    b.release();
+    if (!poolMesh) continue;
+    poolMesh.renderOrder = -1; // first of the see-through things: it multiplies what is behind it
+    group.add(poolMesh);
+  }
+  pools.chunks.clear();
   const glows = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);
   group.add(glows);
   if (necklace.length) group.add(farGlowPoints(necklace, lampCol, mats.tex.glow));

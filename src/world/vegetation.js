@@ -3,7 +3,7 @@ import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometr
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_SOFT, INSTANCED_DEPTH, paintWorld } from './materials.js';
 import { mulberry32 } from './textures.js';
-import { CROSS } from '../track/roadMesh.js';
+import { CROSS, MEDIAN_WALL_H } from '../track/roadMesh.js';
 import { TrackGrid } from './streets.js';
 
 const C = (h) => new THREE.Color(h);
@@ -172,6 +172,117 @@ function peepalTree(lo = false) {
         [-1.6, 8.6, 1.0, 2.1],
       ],
       { top: '#7fb548', bottom: '#24521f', seed: 11, detail: lo ? 0 : 1 }
+    ),
+    mat(0, 0, 0)
+  );
+  return b.toGeometry();
+}
+
+/**
+ * Indian almond (Terminalia catappa), the tree of Marine Drive's promenade:
+ * a short trunk, then the branches in whorls that stand out flat, tier over
+ * tier, each tier's leaves a broad flat shelf, so the crown is a wide
+ * pagoda of layers with daylight between them, widest at the bottom.
+ */
+function almondTree(lo = false) {
+  const b = new GeoBuilder();
+  const bark = '#5e5046';
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0.06, 1.4, 0.02), new THREE.Vector3(0, 5.2, 0)], 0.27, 0.11, lo ? 5 : 7, bark, bark), mat(0, 0, 0));
+  // the whorls, one over another up the crown: [height, reach, branches, leaf clusters' radius]
+  const tiers = [
+    [2.8, 3.9, 8, 1.3],
+    [3.9, 3.3, 7, 1.35],
+    [5.0, 2.5, 6, 1.25],
+    [5.9, 1.5, 4, 1.15],
+  ];
+  tiers.forEach(([y, len, n, r], t) => {
+    const blobs = [];
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + t * 0.45;
+      const dx = Math.cos(a);
+      const dz = Math.sin(a);
+      // the branch: out nearly flat, its tip lifting
+      if (t < 3 && (!lo || t === 0)) {
+        const s0 = new THREE.Vector3(0, y - 0.2, 0);
+        const s1 = new THREE.Vector3(dx * len * 0.5, y - 0.05, dz * len * 0.5);
+        const s2 = new THREE.Vector3(dx * len * 0.85, y + 0.2, dz * len * 0.85);
+        b.addGeometry(tube(lo ? [s0, s2] : [s0, s1, s2], 0.1 - t * 0.02, 0.035, 3, bark, bark), mat(0, 0, 0));
+      }
+      // its leaves: a shelf of clusters out along it, the rim ragged
+      blobs.push([dx * len * 0.82, (k % 2) * 0.15, dz * len * 0.82, r * 1.12]);
+    }
+    const col = { top: t >= 2 ? '#80af4c' : '#6a9a40', bottom: '#244a1f', seed: 21 + t * 5, bend: 0.55, amount: 0.24 };
+    // (each tier a little flattened: the layers show at the crown's edge;
+    // the shelf's middle one big round cluster about the trunk; seen from
+    // under it, close by the kerb, its clusters have to be round)
+    b.addGeometry(canopy(blobs, { ...col, detail: lo ? 0 : 1 }), mat(0, y + 0.35, 0, 1, 0.72, 1));
+    b.addGeometry(canopy([[0, 0.2, 0, Math.max(r * 1.6, len * 0.62)]], { ...col, detail: lo ? 0 : 1 }), mat(0, y + 0.35, 0, 1, 0.72, 1));
+  });
+  return b.toGeometry();
+}
+
+/**
+ * Rain tree (Samanea saman) and its like (gulmohar, peltophorum): the big
+ * old street trees of South Mumbai. A stout trunk that splits low into
+ * spreading limbs, and a vast umbrella of a crown, wider than it is tall,
+ * arching over the footpath and out over the road.
+ */
+function rainTree(lo = false) {
+  const b = new GeoBuilder();
+  const bark = '#5f4b3b';
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0.05, 1.4, 0.03), new THREE.Vector3(0, 2.7, 0)], 0.5, 0.34, lo ? 5 : 7, bark, bark), mat(0, 0, 0));
+  // its limbs: up and out from the fork right into the crown, each under a
+  // cluster of the rim (the rings' clusters stand every 40 and 60 degrees),
+  // and a fork off each one's elbow up into the middle: wood holds up every
+  // cluster of leaves, none of them hangs in the air
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    const reach = 3.9 + (k % 2) * 0.25;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const p0 = new THREE.Vector3(dx * 0.12, 2.3, dz * 0.12);
+    const p1 = new THREE.Vector3(dx * reach * 0.42, 3.75, dz * reach * 0.42);
+    const p2 = new THREE.Vector3(dx * reach, 5.8, dz * reach);
+    b.addGeometry(tube(lo ? [p0, p2] : [p0, p1, p2], 0.27, 0.09, lo ? 3 : 5, bark, bark), mat(0, 0, 0));
+    if (!lo) {
+      const a2 = a + 0.62;
+      const q = new THREE.Vector3(Math.cos(a2) * reach * 0.6, 6.0, Math.sin(a2) * reach * 0.6);
+      b.addGeometry(tube([p1, q], 0.15, 0.06, 4, bark, bark), mat(0, 0, 0));
+    }
+  }
+  const blobs = [];
+  const ring = lo ? 6 : 9;
+  for (let k = 0; k < ring; k++) {
+    const a = (k / ring) * Math.PI * 2;
+    const R = 4.6 + (k % 3) * 0.5;
+    blobs.push([Math.cos(a) * R, -0.3 + (k % 2) * 0.35, Math.sin(a) * R, 2.3 + (k % 2) * 0.3]);
+  }
+  if (!lo) for (let k = 0; k < 4; k++) blobs.push([Math.cos(k * 1.6) * 2.4, 1.3, Math.sin(k * 1.6) * 2.4, 2.2]);
+  // (deep enough to hide the limbs under it: they show only from below; the
+  // rim's clusters coarse, the big middle one smooth)
+  const col = { top: '#84b54d', bottom: '#28541f', seed: 57 };
+  b.addGeometry(canopy(blobs, { ...col, detail: lo ? 0 : 1 }), mat(0, 6.3, 0, 1, 0.78, 1));
+  b.addGeometry(canopy([[0, 0.6, 0, 3.4]], { ...col, detail: lo ? 0 : 1 }), mat(0, 6.3, 0, 1, 0.78, 1));
+  return b.toGeometry();
+}
+
+/**
+ * A clipped cone (thuja, clipped into a spire) as Madame Cama Road plants
+ * them down its median among the shrubs: dense, dark, about 2.5 m tall.
+ */
+function coneShrub(lo = false) {
+  const b = new GeoBuilder();
+  b.addGeometry(tube([new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0, 0.5, 0)], 0.07, 0.06, 4, '#4a3a2c', '#4a3a2c'), mat(0, 0, 0));
+  b.addGeometry(
+    canopy(
+      [
+        [0, 0.78, 0, 0.7],
+        [0, 1.32, 0, 0.58],
+        [0, 1.8, 0, 0.44],
+        [0, 2.2, 0, 0.3],
+        [0, 2.5, 0, 0.16],
+      ],
+      { top: '#5d8a3c', bottom: '#1d401c', seed: 71, detail: lo ? 0 : 1, column: true, amount: 0.1 }
     ),
     mat(0, 0, 0)
   );
@@ -405,6 +516,15 @@ class Grove {
     this.spheres = [];
     geo.computeBoundingSphere();
     const local = geo.boundingSphere;
+    // the crown's solid core (local): the camera inside it (an auto followed
+    // along a footpath under a low tree) sees no leaves over the lens; passing
+    // under a high crown, or beside a wide one, the tree stays
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const H = bb.max.y;
+    const coreR = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.28;
+    this.core = new Float32Array(n * 4); // x, z, r² per tree
+    this.coreY = new Float32Array(n * 2); // the core's bottom and top
     this.meshes = [geo, geoLo, geoLo].map((g, i) => {
       const im = new THREE.InstancedMesh(g, material, n);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -418,10 +538,20 @@ class Grove {
       group.add(im);
       return im;
     });
+    const e = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const q = new THREE.Quaternion();
     items.forEach(({ matrix, color }, k) => {
       matrix.toArray(this.matrices, k * 16);
       color.toArray(this.colors, k * 3);
       this.spheres.push(local.clone().applyMatrix4(matrix));
+      matrix.decompose(e, q, sc);
+      const r = coreR * sc.x;
+      this.core[k * 4] = e.x;
+      this.core[k * 4 + 1] = e.z;
+      this.core[k * 4 + 2] = r * r;
+      this.coreY[k * 2] = e.y + H * 0.55 * sc.y;
+      this.coreY[k * 2 + 1] = e.y + H * 0.92 * sc.y;
     });
     this.castShadow = castShadow;
   }
@@ -443,8 +573,12 @@ class Grove {
       const s = this.spheres[k];
       const c = s.center;
       const d = c.distanceTo(cam) - s.radius;
-      // the camera inside a tree (following an auto along the footpath): no leaves over the lens
-      if (d < -0.4) continue;
+      // the camera inside a tree's crown (following an auto along the footpath): no leaves over the lens
+      if (d < 0) {
+        const dx = cam.x - this.core[k * 4];
+        const dz = cam.z - this.core[k * 4 + 1];
+        if (dx * dx + dz * dz < this.core[k * 4 + 2] && cam.y > this.coreY[k * 2] && cam.y < this.coreY[k * 2 + 1]) continue;
+      }
       const depth = (c.x - cam.x) * fwd.x + (c.y - cam.y) * fwd.y + (c.z - cam.z) * fwd.z - s.radius;
       _s.center.copy(c);
       _s.radius = s.radius + MARGIN * Math.max(0, d) + 1;
@@ -489,7 +623,7 @@ const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view off
 export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
-  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [] };
+  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
   const fr = {};
@@ -512,12 +646,15 @@ export function buildVegetation(world) {
     // Connaught Place at 1:1 (the drive): big old neem, jamun and peepal along the Outer Circle
     cpcOuter: [['peepal', 0.4], ['round', 1]],
     cpcRadial: [['round', 0.8], ['peepal', 1]],
-    // Marine Drive: Indian almond and the odd coconut palm on the promenade; rain
-    // trees, gulmohar and palms in front of the Art Deco row; Nariman Point's big old trees
-    mdSea: [['round', 0.78], ['palm', 1]],
-    mdNarimanSea: [['round', 0.6], ['peepal', 0.8], ['palm', 1]],
-    mdDeco: [['peepal', 0.3], ['round', 0.72], ['palm', 1]],
-    mdNariman: [['peepal', 0.5], ['round', 0.9], ['palm', 1]],
+  };
+  // South Mumbai's streets off Marine Drive (Marine Drive's own trees, where
+  // the drives pass each: world/mumbai.js): rain trees, gulmohar and the odd
+  // palm both sides of Veer Nariman Road (the drive, 2:12-2:40), none in its
+  // walled median
+  const MUMBAI_TREES = {
+    vnRoad: [['rain', 0.6], ['round', 0.92], ['palm', 1]],
+    oval: [['rain', 0.5], ['round', 1]],
+    madameCama: [['rain', 0.35], ['round', 0.75], ['palm', 1]],
   };
   const pickTree = (mix) => {
     const t = rnd();
@@ -546,7 +683,7 @@ export function buildVegetation(world) {
     const k = Math.round(s);
     // footpath trees (between lamp posts)
     // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
-    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000, mdSea: 34, mdNarimanSea: 21, mdDeco: 19, mdNariman: 15, mdTurn: 100000, mdSB: 19, mdNB: 100000, vnRoad: 18, oval: 21, madameCama: 19 }[zone] || 16;
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000, mdTurn: 100000, mdSB: 100000, mdNB: 100000, vnRoad: 15, oval: 19, madameCama: 17 }[zone] || 16;
     // (none beside an underpass's cutting where its wall tops have a railing or a hedge, not trees)
     if (k % spacing === 8 && !track.underpasses?.some((u) => u.tops && track.inRange(s, u.s0 - 6, u.s1 + 6))) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
@@ -557,31 +694,40 @@ export function buildVegetation(world) {
         zone === 'golf' || zone === 'cyber' || zone === 'aerocity' || zone === 'expressway'
           ? rnd() < 0.5 ? 'ashoka' : 'round'
           : zone === 'greenbelt' ? (rnd() < 0.25 ? 'peepal' : 'round')
-          : DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round';
-      if (free(x, z)) add(kind, x, z, zone === 'bazaar' ? 1.1 : 1);
+          : DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone])
+          : MUMBAI_TREES[zone] ? pickTree(MUMBAI_TREES[zone]) : 'round';
+      // (the Oval Maidan's side: its palms stand inside its railing, world/mumbai.js)
+      if (free(x, z) && zone !== 'oval') add(kind, x, z, zone === 'bazaar' ? 1.1 : 1);
       if (track.divided[i]) {
         // (not Marine Drive's sea side: its promenade is open to the sea)
         const [x2, z2] = P(CROSS.farWalkEnd - 1.0);
-        if (free(x2, z2) && !track.medianFence?.[i]) add(rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
+        if (free(x2, z2) && !track.medianFence?.[i]) add(MUMBAI_TREES[zone] ? pickTree(MUMBAI_TREES[zone]) : rnd() < 0.5 ? 'ashoka' : 'round', x2, z2);
       } else if (track.exD?.[i]) {
         // (beside the expressway: no solid row of trunks in the way of crossing to it; its verge has its own trees)
       } else if (track.twin?.[i]) {
         // (the lap's other leg is over there, across the median: its own footpath has its trees)
       } else if ((zone !== 'bazaar' && zone !== 'oldDelhi' && zone !== 'paharganj') || k % 68 === 42) {
         const [x2, z2] = P(CROSS.walkEnd - 1.0);
-        if (free(x2, z2)) add(DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : 'round', x2, z2, 1.05);
+        if (free(x2, z2)) add(DELHI_TREES[zone] ? pickTree(DELHI_TREES[zone]) : MUMBAI_TREES[zone] ? pickTree(MUMBAI_TREES[zone]) : 'round', x2, z2, 1.05);
       }
     }
     // median planting (not where the median has a fence: Marine Drive's)
     if (track.divided[i] && !track.medianFence?.[i]) {
-      if (k % 3 === 0) {
-        const [x, z] = P(CROSS.medianCentre + (rnd() - 0.5) * 1.2);
+      // (a walled median, Veer Nariman Road's: a hedge close along its top)
+      const walled = track.medianWall?.[i];
+      if (k % (walled ? 2 : 3) === 0) {
+        const [x, z] = P(CROSS.medianCentre + (rnd() - 0.5) * (walled ? 0.6 : 1.2));
         // (an opening in it, and the way back across at its end, are kept clear)
-        if (occ.get(x, z) < 2 && !track.medianClear?.[i]) add('bush', x, z, 0.9);
+        if (occ.get(x, z) < 2 && !track.medianClear?.[i]) add('bush', x, z, walled ? 1.05 : 0.9, walled ? MEDIAN_WALL_H - 0.15 : 0);
+      }
+      // (Madame Cama Road's: a clipped cone every 15 m or so among the shrubs)
+      if (track.medianCones?.[i] && k % 15 === 7 && !track.medianClear?.[i]) {
+        const [x, z] = P(CROSS.medianCentre);
+        if (occ.get(x, z) < 2) add('cone', x, z, 0.95 / grow, track.medianKerbH?.[i] ?? 0);
       }
       const underMetro = !!metro && track.inRange(s, metroS0 - 10, metroS1 + 10);
       // (a tree every so often, with room between to cross a two-way road's median)
-      if (!underMetro && k % 44 === 11 && !track.medianClear?.[i]) {
+      if (!underMetro && k % 44 === 11 && !track.medianClear?.[i] && !MUMBAI_TREES[zone]) {
         const [x, z] = P(CROSS.medianCentre);
         add(zone === 'cyber' || zone === 'aerocity' ? 'palm' : 'ashoka', x, z, 1.1);
       }
@@ -590,9 +736,12 @@ export function buildVegetation(world) {
 
   // requested specimen trees (peepal next to temples)
   for (const r of world.treeRequests || []) {
-    add(r.type, r.x, r.z, 1, r.y || 0);
+    add(r.type, r.x, r.z, r.s || 1, r.y || 0);
+    const it = lists[r.type][lists[r.type].length - 1];
     // a tree asked for inside a plot on purpose (a bungalow's lawn) may stand there
-    if (r.lawn) lists[r.type][lists[r.type].length - 1].lawn = true;
+    if (r.lawn) it.lawn = true;
+    // (the way along its street, to make room for a lamp post or a building's wall)
+    if (r.tx !== undefined) [it.tx, it.tz] = [r.tx, r.tz];
   }
 
   // parks & gaps between buildings (env.gapTrees: how many; CP's open ground is lawns and paving, not woods)
@@ -610,8 +759,9 @@ export function buildVegetation(world) {
     }
   }
 
-  const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry() };
-  const geosLo = { round: roundTree(true), peepal: peepalTree(true), ashoka: ashokaTree(true), palm: palmTree(true), bush: bushGeometry(true) };
+  const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry(), almond: almondTree(), rain: rainTree(), cone: coneShrub() };
+  const geosLo = { round: roundTree(true), peepal: peepalTree(true), ashoka: ashokaTree(true), palm: palmTree(true), bush: bushGeometry(true), almond: almondTree(true), rain: rainTree(true), cone: coneShrub(true) };
+
   // Only the trunk spot was checked above, but a canopy spreads 2-3 m: a
   // footpath tree beside a building (value 3 in the occupancy grid) would
   // grow straight through its wall or overhang.
@@ -639,6 +789,69 @@ export function buildVegetation(world) {
     const hit = world.trackGrid.nearest(x, z, nearest);
     return !!hit && hit.dist < track.halfWidth + 1;
   };
+  // No crown grows into a building (world.buildMask: the buildings' own
+  // outlines, Mumbai's; a margin for their balconies and fins): a tree with
+  // too little room is a smaller one of its kind, as a tree by a wall grows,
+  // or a smaller kind (a rain tree's place, a gulmohar's), or moves a little
+  // along its street, or isn't planted
+  if (world.buildMask) {
+    const m = world.buildMask;
+    const MARGIN = 1.4;
+    const crownR = {};
+    for (const [type, g] of Object.entries(geos)) {
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      crownR[type] = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
+    }
+    const LOOK = 13;
+    // m from (x, z) to the nearest building cell, up to LOOK
+    const room = (x, z) => {
+      let best = LOOK;
+      for (let dz = -LOOK; dz <= LOOK; dz += 1) {
+        if (Math.abs(dz) >= best) continue;
+        for (let dx = -LOOK; dx <= LOOK; dx += 1) {
+          if (Math.abs(dx) >= best) continue;
+          if (m.get(x + dx, z + dz) !== 1) continue;
+          const d = Math.max(0, Math.hypot(dx, dz) - 0.5);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+    const fits = (type, s, r) => crownR[type] * s + MARGIN <= r;
+    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null };
+    for (const [type, list] of Object.entries(lists)) {
+      if (type === 'bush') continue;
+      lists[type] = list.filter((it) => {
+        let r = room(it.x, it.z);
+        if (fits(type, it.s, r)) return true;
+        const k = (r - MARGIN) / (crownR[type] * it.s);
+        if (k >= 0.62) {
+          it.s *= k;
+          return true;
+        }
+        const small = SMALLER[type];
+        if (small && fits(small, Math.min(it.s, 1), r)) {
+          lists[small].push({ ...it, s: Math.min(it.s, 1) });
+          return false;
+        }
+        for (const off of [3, -3, 6, -6]) {
+          const x = it.x + it.tx * off;
+          const z = it.z + it.tz * off;
+          if (occ.get(x, z) >= 2 && !it.lawn) continue;
+          r = room(x, z);
+          if (fits(type, it.s * 0.8, r)) {
+            it.x = x;
+            it.z = z;
+            it.s *= 0.8;
+            return true;
+          }
+        }
+        return false;
+      });
+    }
+  }
+
   // no tree may grow up through a flyover, the metro viaduct, a canopy or a building
   for (const [type, list] of Object.entries(lists)) {
     const g = geos[type];
@@ -649,6 +862,7 @@ export function buildVegetation(world) {
     lists[type] = list.filter((it) => {
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
       if (type !== 'bush' && it.y < 0.5 && !it.lawn && hitsBuilding(it.x, it.z, radius * it.s)) return false;
+
       if (world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s)) return false;
       // … and nothing tall stands up through its crown: it moves along the road
       // for a lamp post, a gantry's leg or a signal mast, or isn't planted
@@ -690,7 +904,7 @@ export function buildVegetation(world) {
   world.groves = groves;
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
-  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3 };
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55 };
   for (const [type, list] of Object.entries(lists)) {
     if (!TRUNK[type]) continue;
     for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');

@@ -1173,8 +1173,9 @@ function registerMumbaiSigns(atlas) {
   atlas.add('mb_vnroad', 640, 200, bmcBoard('वीर नरिमन मार्ग', 'VEER NARIMAN ROAD'));
   atlas.add('mb_mkroad', 640, 200, bmcBoard('महर्षी कर्वे मार्ग', 'MAHARSHI KARVE ROAD'));
   atlas.add('mb_madamecama', 640, 200, bmcBoard('मादाम कामा मार्ग', 'MADAME CAMA ROAD'));
-  // the junction island's board at Kilachand Chowk (the drive, 12:16): black, gold letters
-  atlas.add('mb_kilachand', 512, 300, (ctx, w, h) => {
+  // the junction islands' boards (the drives: Kilachand Chowk, 12:16; B D
+  // Somani Chowk at G Road, 0:36): black, gold letters
+  const chowk = (name) => (ctx, w, h) => {
     ctx.fillStyle = '#121212';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = '#c9a44c';
@@ -1183,11 +1184,272 @@ function registerMumbaiSigns(atlas) {
     ctx.fillStyle = '#d8b45a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const s1 = fitFont(ctx, 'KILACHAND', w * 0.84, h * 0.28, 800, SERIF);
+    const s1 = fitFont(ctx, name, w * 0.84, h * 0.28, 800, SERIF);
     ctx.font = `800 ${s1}px ${SERIF}`;
-    ctx.fillText('KILACHAND', w / 2, h * 0.36);
+    ctx.fillText(name, w / 2, h * 0.36);
     ctx.fillText('CHOWK', w / 2, h * 0.68);
+  };
+  atlas.add('mb_kilachand', 512, 300, chowk('KILACHAND'));
+  atlas.add('mb_bdsomani', 512, 300, chowk('B D SOMANI'));
+  // D Road's (Street View, the median's nose going south)
+  atlas.add('mb_garware', 512, 300, chowk('ABASAHEB GARWARE'));
+  // Mantralaya's junction, BMC blue (Street View)
+  atlas.add('mb_rajguru', 640, 200, bmcBoard('हुतात्मा राजगुरू चौक', 'HUTATMA RAJGURU CHOWK'));
+  // the BEST shelters' name bands, white on teal (Street View: Marine Drive,
+  // Wankhede Stadium, Government Law College, Mantralaya)
+  const stop = (mr, en) => (ctx, w, h) => {
+    ctx.fillStyle = '#2b5c6b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const s1 = fitFont(ctx, mr, w * 0.4, h * 0.62, 700, HINDI);
+    ctx.font = `700 ${s1}px ${HINDI}`;
+    ctx.fillText(mr, w * 0.04, h * 0.54);
+    ctx.textAlign = 'right';
+    const s2 = fitFont(ctx, en, w * 0.48, h * 0.5, 800, SANS);
+    ctx.font = `800 ${s2}px ${SANS}`;
+    ctx.fillText(en, w * 0.96, h * 0.54);
+  };
+  // the compound walls along Madame Cama Road (Street View): white panels of
+  // wheels, each a rim and eight spokes, open between (cut out)
+  atlas.add('mb_chakra', 256, 96, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = '#f2f0ea';
+    ctx.lineWidth = 7;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+    const n = 3;
+    const r = (h - 16) / 2;
+    for (let k = 0; k < n; k++) {
+      const cx = ((k + 0.5) * w) / n;
+      const cy = h / 2;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      for (let a = 0; a < 8; a++) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos((a * Math.PI) / 4) * (r - 3), cy + Math.sin((a * Math.PI) / 4) * (r - 3));
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#f2f0ea';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
+  // Hutatma Rajguru's memorial (Street View): the plinth's gold letters, the
+  // roundel with his portrait (a plain drawing), his name and dates under it
+  atlas.add('mb_rajguru_plinth', 768, 116, (ctx, w, h) => {
+    ctx.fillStyle = '#2b2926';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#d6ad4f';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const t = '॥ हुतात्मा राजगुरु चौक ॥';
+    const s1 = fitFont(ctx, t, w * 0.86, h * 0.62, 800, HINDI);
+    ctx.font = `800 ${s1}px ${HINDI}`;
+    ctx.fillText(t, w / 2, h * 0.56);
+  });
+  atlas.add('mb_rajguru_medal', 256, 256, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = '#c9a24c';
+    ctx.beginPath();
+    ctx.arc(cx, cy, w * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f6f3ea';
+    ctx.beginPath();
+    ctx.arc(cx, cy, w * 0.43, 0, Math.PI * 2);
+    ctx.fill();
+    // the bust: shoulders, the face, the cap
+    ctx.fillStyle = '#26231f';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.33, w * 0.3, h * 0.17, 0, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#f6f3ea';
+    ctx.strokeStyle = '#26231f';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.02, w * 0.13, h * 0.17, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#26231f';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.15, cy - h * 0.08);
+    ctx.lineTo(cx - w * 0.12, cy - h * 0.2);
+    ctx.lineTo(cx + w * 0.14, cy - h * 0.2);
+    ctx.lineTo(cx + w * 0.15, cy - h * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(cx - w * 0.05, cy + h * 0.0, w * 0.1, 5);
+    ctx.fillRect(cx - w * 0.015, cy + h * 0.05, w * 0.03, h * 0.05);
+    ctx.fillRect(cx - w * 0.05, cy + h * 0.11, w * 0.1, 5);
+  });
+  atlas.add('mb_rajguru_name', 512, 300, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#efe9da';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lines = [['शिवराम हरी राजगुरु', 0.3, 0.2], ['जन्म - २४ ऑगस्ट १९०८', 0.56, 0.15], ['मृत्यु - २३ मार्च १९३१', 0.8, 0.15]];
+    for (const [t, y, sz] of lines) {
+      const s1 = fitFont(ctx, t, w * 0.9, h * sz, 700, HINDI);
+      ctx.font = `700 ${s1}px ${HINDI}`;
+      ctx.fillText(t, w / 2, h * y);
+    }
+  });
+  // the stops the map names near the lap (OpenStreetMap), their real names
+  for (const [en, mr] of MUMBAI_STOPS) atlas.add('mb_stop_' + en.toLowerCase().replace(/[^a-z0-9]+/g, '_'), 1024, 64, stop(mr, en.toUpperCase()));
+  // BEST's own mark, red on white (the older shelters carry it, no name)
+  atlas.add('mb_best_logo', 512, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#2d5fa8';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(w * 0.38, h * 0.12, w * 0.24, h * 0.76);
+    ctx.fillStyle = '#d32027';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${h * 0.6}px ${HINDI}`;
+    ctx.fillText('बेस्ट', w / 2, h * 0.55);
+  });
+  // shops' boards (invented names), Eros's clock, the pump's company (invented), the chowks' brown boards
+  MUMBAI_SHOPS.forEach(([en, mr, bg, fg], k) => atlas.add('mbshop_' + k, 512, 128, shopBoard(en, mr, bg, fg)));
+  atlas.add('mb_clock', 256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#f4f2ec';
+    ctx.fillRect(0, 0, w, h);
+    const cx = w / 2;
+    const cy = h / 2;
+    const r = w * 0.4;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#2a2a2a';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2a2a2a';
+    for (let k = 0; k < 12; k++) {
+      const a = (k * Math.PI) / 6;
+      ctx.fillRect(cx + Math.sin(a) * r * 0.82 - 4, cy - Math.cos(a) * r * 0.82 - 4, 8, 8);
+    }
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(-0.5) * r * 0.5, cy - Math.cos(-0.5) * r * 0.5);
+    ctx.stroke();
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.sin(2.1) * r * 0.75, cy - Math.cos(2.1) * r * 0.75);
+    ctx.stroke();
+  });
+  atlas.add('mb_fuel', 768, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#f2c21b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#1d4f9c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, 'SAAGAR PETROLEUM', w * 0.86, h * 0.62, 800, SANS);
+    ctx.font = `italic 800 ${s1}px ${SANS}`;
+    ctx.fillText('SAAGAR PETROLEUM', w / 2, h * 0.55);
+  });
+  atlas.add('mb_notice', 256, 150, (ctx, w, h) => {
+    ctx.fillStyle = '#5b3a24';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#d9c08a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    // (its lettering, carved and weathered past reading)
+    ctx.fillStyle = '#d9c08a';
+    for (const [y, l] of [[0.3, 0.7], [0.5, 0.56], [0.7, 0.3]]) ctx.fillRect(w * (0.5 - l / 2), h * y - 5, w * l, 10);
+  });
+  atlas.add('mb_stop_marinedrive', 1024, 64, stop('मरीन ड्राइव्ह', 'MARINE DRIVE'));
+  atlas.add('mb_stop_wankhede', 1024, 64, stop('वानखेडे स्टेडियम', 'WANKHEDE STADIUM'));
+  atlas.add('mb_stop_lawcollege', 1024, 64, stop('गव्हर्नमेंट लॉ कॉलेज', 'GOVT. LAW COLLEGE'));
+  // the Coastal Road's gate just past G Road (the drives, 6:44 and 14:24): an
+  // LED panel in orange, and the road's name in white on blue under it
+  atlas.add('mb_coastal_led', 384, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#0c0c0e';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ff9a1f';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const lines = ['WELCOME', 'TO', 'MUMBAI', 'COASTAL ROAD'];
+    const sz = Math.min(...lines.map((t) => fitFont(ctx, t, w * 0.86, h * 0.2, 700, SANS)));
+    ctx.font = `700 ${sz}px ${SANS}`;
+    lines.forEach((t, k) => ctx.fillText(t, w / 2, h * (0.17 + k * 0.22)));
+    // (the dots of the matrix)
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1.4);
+    for (let x = 0; x < w; x += 4) ctx.fillRect(x, 0, 1.4, h);
+  });
+  atlas.add('mb_coastal_sign', 1024, 96, (ctx, w, h) => {
+    ctx.fillStyle = '#1f5cb0';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(5, 5, w - 10, h - 10);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const mr = 'धर्मवीर स्वराज्यरक्षक छत्रपती संभाजी महाराज मुंबई किनारी मार्ग';
+    const en = 'Dharmveer Swarajyarakshak Chhatrapati Sambhaji Maharaj Mumbai Coastal Road';
+    ctx.font = `600 ${fitFont(ctx, mr, w * 0.44, h * 0.42, 600, SANS)}px ${SANS}`;
+    ctx.fillText(mr, w * 0.25, h / 2);
+    ctx.font = `600 ${fitFont(ctx, en, w * 0.44, h * 0.36, 600, SANS)}px ${SANS}`;
+    ctx.fillText(en, w * 0.75, h / 2);
+  });
+  // Marine Drive's pick-up zones (the drive, 5:44-6:07): a letter on a yellow
+  // board on a post at the promenade's kerb, every 15 m or so; and on the
+  // median's lamp posts, the next two letters under PICK UP ZONE with an arrow
+  // across to them
+  const pickBoard = (txt, pair) => (ctx, w, h) => {
+    const top = h * (pair ? 0.2 : 0.18);
+    {
+      ctx.fillStyle = '#163f8c';
+      ctx.fillRect(0, 0, w, top);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${fitFont(ctx, 'PICK UP ZONE', w * 0.86, top * 0.62, 700, SANS)}px ${SANS}`;
+      ctx.fillText('PICK UP ZONE', w / 2, top / 2);
+    }
+    ctx.fillStyle = '#f7c81e';
+    ctx.fillRect(0, top, w, h - top);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = w * 0.035;
+    ctx.strokeRect(w * 0.04, top + w * 0.04, w * 0.92, h - top - w * 0.08);
+    ctx.fillStyle = '#141414';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bh = h - top;
+    ctx.font = `900 ${fitFont(ctx, txt, w * 0.8, bh * (pair ? 0.42 : 0.72), 900, SANS)}px ${SANS}`;
+    ctx.fillText(txt, w / 2, top + bh * (pair ? 0.36 : 0.52));
+    if (pair) {
+      // the arrow, pointing across to the promenade's kerb
+      const y = top + bh * 0.76;
+      ctx.lineWidth = bh * 0.07;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.78, y);
+      ctx.lineTo(w * 0.3, y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(w * 0.2, y);
+      ctx.lineTo(w * 0.36, y - bh * 0.12);
+      ctx.lineTo(w * 0.36, y + bh * 0.12);
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+  for (const L of PICKUP_LETTERS) atlas.add('mb_pick_' + L, 192, 230, pickBoard(L, false));
+  for (let k = 0; k < PICKUP_LETTERS.length; k += 2) {
+    const txt = PICKUP_LETTERS.slice(k, k + 2).join('');
+    atlas.add('mb_pickpair_' + txt, 256, 320, pickBoard(txt, true));
+  }
   atlas.add('bus_stop_mumbai', 512, 200, boardText([{ text: 'बस थांबा', scale: 0.66 }, { text: 'BUS STOP', scale: 0.62, weight: 800 }], { bg: '#c62828', fg: '#ffffff', border: '#ffffff', radius: 10 }));
   // the lamp posts' banners
   atlas.add('mb_ban_0', 256, 512, poleBanner('मरीन ड्राइव्ह', 'MARINE DRIVE', '#1d5fbf'));
@@ -1198,4 +1460,29 @@ function registerMumbaiSigns(atlas) {
   for (const s of MUMBAI_SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
 }
 
+// invented shops: [English, Marathi, board, letters, kind]
+export const MUMBAI_SHOPS = [
+  ['Marine Jewellers', 'मरीन ज्वेलर्स', '#7a1f1f', '#f2d27a', 'gold'],
+  ['Sea View Café', 'सी व्ह्यू कॅफे', '#1f5fae', '#ffffff', ''],
+  ['Irani Bakery', 'इराणी बेकरी', '#f3ead2', '#7a3b12', ''],
+  ['Churchgate Book Depot', 'चर्चगेट बुक डेपो', '#22543d', '#f4f1e6', ''],
+  ['Bay Pizzeria', 'बे पिझेरिया', '#b3261e', '#ffffff', ''],
+  ['Deco Opticians', 'डेको ऑप्टिशियन्स', '#1b1b22', '#f2f2f2', ''],
+  ['City Chemists', 'सिटी केमिस्ट', '#0f7a48', '#ffffff', ''],
+  ['Saagar Restaurant', 'सागर रेस्टॉरंट', '#173f7a', '#f7d774', ''],
+  ['Kilachand Silks', 'किलाचंद सिल्क्स', '#5b2a6e', '#f3e1a8', ''],
+  ['Oval Tailors', 'ओव्हल टेलर्स', '#e9e4d8', '#202020', ''],
+];
+
+/** BEST stops the map names near the lap: [the map's name, in Marathi]. */
+export const MUMBAI_STOPS = [
+  ['K.C. College', 'के. सी. कॉलेज'],
+  ['Mantralaya', 'मंत्रालय'],
+  ['Churchgate', 'चर्चगेट'],
+  ['Yashwantrao Chavan Center', 'यशवंतराव चव्हाण सेंटर'],
+  ['Hutatma Chowk', 'हुतात्मा चौक'],
+  ['Ahilyabai Holkar Chowk', 'अहिल्याबाई होळकर चौक'],
+];
 const MUMBAI_SLOGANS = [{ key: 'mb_slow', text: 'SLOW DOWN  •  सावकाश चला' }];
+/** Marine Drive's pick-up zones, south to north (world/mumbai.js pickUpZone). */
+export const PICKUP_LETTERS = 'ABCDEFGHIJKLM'.split('');

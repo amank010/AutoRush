@@ -170,8 +170,11 @@ export class LobbyUI {
       if (key === 'track' && this._trackLocked(value)) return this.o.onLockedTrack(value, b);
       const st = this.mp.room.settings;
       st[key] = value; // show it now; the server echoes it to everyone
-      // (another city: the server goes back to a random track of it)
-      if (key === 'city' && !TRACKS.some((t) => t.id === st.track && t.city === value)) st.track = 'random';
+      // (another city: the server goes back to a random track of it, or its only one)
+      if (key === 'city' && !TRACKS.some((t) => t.id === st.track && t.city === value)) {
+        const offered = this._offered(value);
+        st.track = offered.length === 1 ? offered[0] : 'random';
+      }
       this.mp.setSettings({ [key]: value });
       this.o.audio.click();
       this.render();
@@ -428,7 +431,8 @@ export class LobbyUI {
       seg.dataset.city = city;
       // (a track newer than the server is offered once the server lists it: layout.needs)
       const tracks = this._offered(city).map((id) => TRACKS.find((t) => t.id === id));
-      seg.replaceChildren(optionButton('random', 'Random'), ...tracks.map((t) => optionButton(t.id, t.tag || t.short)));
+      // (a city of one track, Mumbai's: no Random, there's nothing to pick from)
+      seg.replaceChildren(...(tracks.length > 1 ? [optionButton('random', 'Random')] : []), ...tracks.map((t) => optionButton(t.id, t.tag || t.short)));
     }
     const canEdit = host && room.phase === 'lobby';
     for (const seg of $('roomOpts').querySelectorAll('.seg')) {

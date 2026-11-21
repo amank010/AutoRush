@@ -120,10 +120,12 @@ export class World {
     // lane markings for this road's width (a wide road gets another lane)
     const roadW = track.halfWidth * 2;
     const laneN = track.layout.lanes || 0; // (a road with its own lane count: Marine Drive's three)
-    const roadKey = laneN ? `${roadW}/${laneN}` : roadW;
+    // (env.medianLine 'none': no yellow line along the median's kerb, Marine Drive's)
+    const medianLine = env.medianLine !== 'none';
+    const roadKey = medianLine ? (laneN ? `${roadW}/${laneN}` : roadW) : `${roadW}/${laneN}/bare`;
     this.roadTex ||= new Map([[14, this.mats.road.map]]);
     if (!this.roadTex.has(roadKey)) {
-      const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN });
+      const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN, medianLine });
       const t0 = this.mats.road.map;
       t.anisotropy = t0.anisotropy;
       t.colorSpace = t0.colorSpace;
@@ -438,6 +440,8 @@ export class World {
     else m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
     // barely there at sunset, a warm pool under every lamp at night
     m.lightPool.color.setRGB(1, 0.84, 0.6).multiplyScalar(p.lampPool ?? 0.3);
+    // (switched off by day they add nothing: not drawn at all, a long lap's pools are a lot of triangles)
+    m.lightPool.visible = (p.lampPool ?? 0.3) > 0.001;
     m.emissiveVC.color.setScalar(0.8 + 0.25 * p.neon);
     m.stud.color.setScalar(p.studGlow ?? 0.55);
     this.signMats.neon.color.setScalar(1.3 + 0.6 * p.neon);

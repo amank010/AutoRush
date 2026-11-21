@@ -9,6 +9,8 @@ import { mulberry32 } from '../world/textures.js';
 const LOD_FAR = [15, 62, 300];
 const LOD_FAR_LITE = [7, 34, 170];
 const REPICK = 4; // m the camera moves before the people in view are chosen again
+const REPICK_TURN = 0.985; // (the cosine of how far it turns first)
+const TURN_SLACK = Math.sqrt(1 - REPICK_TURN * REPICK_TURN) * 1.15;
 const LITE_SHARE = 0.55; // of the people a phone draws
 
 const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34', '#94603f', '#c08a62'].map((c) => new THREE.Color(c));
@@ -178,7 +180,7 @@ export class Crowd {
   pick(camera) {
     const cam = _cam.setFromMatrixPosition(camera.matrixWorld);
     camera.getWorldDirection(_fwd);
-    if (cam.distanceToSquared(this.lastCam) < REPICK * REPICK && _fwd.dot(this.lastFwd) > 0.985) return;
+    if (cam.distanceToSquared(this.lastCam) < REPICK * REPICK && _fwd.dot(this.lastFwd) > REPICK_TURN) return;
     this.lastCam.copy(cam);
     this.lastFwd.copy(_fwd);
     _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -196,7 +198,10 @@ export class Crowd {
       const d2 = dx * dx + dz * dz;
       if (d2 > f2 * f2) return;
       _sph.center.set(it.x, it.y + 0.9, it.z);
-      _sph.radius = 1.3 * REPICK;
+      // (slack for the camera moving REPICK m, and for it turning as far as the
+      // re-pick allows, ~10 degrees: that is wider the further off someone is;
+      // a fixed slack let people at 50 m pop into view as the camera came round)
+      _sph.radius = 1.3 * REPICK + Math.sqrt(d2) * TURN_SLACK;
       const inView = _view.intersectsSphere(_sph);
       _sph.radius = 1.5;
       const inShadow = !inView && d2 < 120 * 120 && _shadow.intersectsSphere(_sph);

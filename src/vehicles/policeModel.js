@@ -271,6 +271,7 @@ function roadPool(root, poolMaterial, size) {
   const g = new THREE.PlaneGeometry(size, size * 1.3).rotateX(-Math.PI / 2).translate(0, 0, size * 0.25);
   g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
   const mat = poolMaterial.clone();
+  mat.visible = true; // (the street lamps' pools are hidden by day, not this one)
   const pool = new THREE.Mesh(g, mat);
   pool.position.y = 0.05;
   pool.renderOrder = 2;

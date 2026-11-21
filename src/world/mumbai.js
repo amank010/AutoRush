@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, ROAD_TEX_LENGTH, mulberry32, waveNormals, cityGroundTexture } from './textures.js';
 import { WORLD_FX, paintWorld, RAMP_SOFT } from './materials.js';
-import { addSignQuad } from './signs.js';
+import { addSignQuad, PICKUP_LETTERS, MUMBAI_SHOPS, MUMBAI_STOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 import { TrackGrid } from './streets.js';
+import { streetWidth } from '../track/geoData.js';
+import { Occupancy } from './occupancy.js';
 import { Crowd } from '../people/Crowd.js';
 import { MARINE_SPINE } from '../track/layouts/marine.js';
 
@@ -45,6 +47,12 @@ export function buildMumbai(world) {
   // (Marine Drive along the lap and off it: props.js puts up its median's lamps)
   world.seaFront = seaFront(track);
   world.seaFront.poles = medianPoles(world.seaFront.F, world);
+  // the buildings' own outlines (no margin), for the trees planted on
+  // purpose: a crown may overhang a compound wall, never grow into a building
+  {
+    const o = world.occ;
+    world.buildMask = new Occupancy(o.minX, o.minZ, o.minX + o.w * o.cell, o.minZ + o.h * o.cell, 1);
+  }
   const ctx = { world, track, geo, cb, rnd, group, lite: world.lite, atlas: world.atlas, sea: wall.sea, wall };
   world.animated.push({ update: (dt, t, camera) => ctx.update?.forEach((f) => f(dt, t, camera)) });
   ctx.update = [];
@@ -62,9 +70,20 @@ export function buildMumbai(world) {
   coastFaces(ctx);
   median(ctx);
   frontage(ctx);
+  marineTrees(ctx);
+  pickUpZone(ctx);
+  boxJunctions(ctx);
+  coastalGate(ctx);
+  churchgateStatue(ctx);
+  rajguruMemorial(ctx);
   realBuildings(ctx);
   venues(ctx);
+  sideStreetDress(ctx);
   ovalCricket(ctx);
+  ovalRailing(ctx);
+  madameCamaFront(ctx);
+  promenadeFurniture(ctx);
+  lapBoxes(ctx);
   busShelters(ctx);
   promenadePeople(ctx);
   streetSigns(ctx);
@@ -104,9 +123,10 @@ const WALL_H = 0.78; // above the promenade
 const FOOT = PROM_Y;
 
 const C = (h) => new THREE.Color(h);
-const WALL = C('#d7d2c6'); // weathered concrete
-const WALL_TOP = C('#e2ddd1');
-const WALL_FACE = C('#8d877c'); // the sea side, wet and stained
+// (Street View's walk along it: a weathered mid grey, darker down its face)
+const WALL = C('#aaa59b'); // weathered concrete
+const WALL_TOP = C('#b8b3a8');
+const WALL_FACE = C('#6e695f'); // the sea side, wet and stained
 const ROCK = C('#5e5a52');
 const STEEL = C('#c9ccd0');
 const FENCE = C('#e4d8b8'); // the median fence's cream
@@ -789,7 +809,7 @@ function seaFace(ctx) {
  * (streets.js) gives way to it.
  */
 function driveBeyond(ctx) {
-  const { world, cb } = ctx;
+  const { world, cb, track } = ctx;
   const occ = world.occ;
   const grid = world.trackGrid;
   const { F } = ctx.wall;
@@ -807,19 +827,34 @@ function driveBeyond(ctx) {
     const n = grid.nearest(x, z, near);
     return !!n && n.dist < CROSS.walkEnd + 3 && Math.abs(n.d) < CROSS.walkEnd - 0.3;
   };
+  // G Road's junction, where the lap turns through the gap in the median: from
+  // the spine's end to past the turn's outside, one sheet of plain asphalt
+  // kerb to kerb (no lane lines across a junction), its outer kerbs running
+  // straight on as the carriageways' own; the median beyond starting again
+  // with a rounded nose
+  const S = MARINE_SPINE;
+  const J0 = S.length - 0.5;
+  const J1 = S.length + CROSS.HW + S.sep / 2 + 1.6;
+  let nosed = false;
   let v = 0;
   for (let k = 0; k + 1 < F.length; k++) {
     const fi = F[k];
     const fj = F[k + 1];
-    if (!fi.ext && !fj.ext) continue;
+    // (on the lap's own legs just short of the junction: only where the lap
+    // has already begun its turn there and left its outside open)
+    const pre = !fi.ext && !fj.ext;
+    if (pre && fj.u < S.length - 8) continue;
     const L = Math.hypot(fj.x - fi.x, fj.z - fi.z);
     const v0 = v;
     v += L;
+    const junction = pre || (fj.u > J0 && fi.u < J1);
+    // (the lap's footpath test is far too wide by the turn: its outside ends 13 m past the spine)
+    const free = junction || fi.u < J1 + 10;
     const mid = (d) => [(fi.x + fj.x) / 2 - ((fi.rx + fj.rx) / 2) * d, (fi.z + fj.z) / 2 - ((fi.rz + fj.rz) / 2) * d];
     // a strip from d0 out to d1, facing up (along, then out); uv: its own, or a world mapping every `uv` m
     const strip = (key, d0, d1, y, uv) => {
       const [x, z] = mid((d0 + d1) / 2);
-      if (onLap(x, z)) return;
+      if (!free && onLap(x, z)) return;
       const q = [P(fi, d0, y), P(fj, d0, y), P(fj, d1, y), P(fi, d1, y)];
       const t = typeof uv === 'number' ? q.flatMap((c) => [c[0] / uv, c[2] / uv]) : uv;
       cb.get(x, z, key).quad(q[0], q[1], q[2], q[3], t, W, [0, 1, 0]);
@@ -827,7 +862,7 @@ function driveBeyond(ctx) {
     // a kerb's face at d, looking out towards the sea (+1) or the land (-1)
     const face = (d, look) => {
       const [x, z] = mid(d);
-      if (onLap(x, z)) return;
+      if (!free && onLap(x, z)) return;
       const q = [P(fi, d, 0), P(fj, d, 0), P(fj, d, CH), P(fi, d, CH)];
       const uv = [0, v0 / 2, 0, v / 2, 0.15, v / 2, 0.15, v0 / 2];
       if (look < 0) cb.get(x, z, 'curb').quad(q[0], q[1], q[2], q[3], uv, W);
@@ -835,21 +870,69 @@ function driveBeyond(ctx) {
     };
     const tv0 = v0 / ROAD_TEX_LENGTH;
     const tv1 = v / ROAD_TEX_LENGTH;
-    const road = (d0, d1) => strip('road', d0, d1, 0, [0, tv0, 0, tv1, 1, tv1, 1, tv0]);
+    // (a carriageway in six strips along it, each left out only where it lies
+    // on the lap's own carriageway: round a U-turn the road beyond it runs
+    // right up to the lap's edge, lane lines and all)
+    const road = (d0, d1) => {
+      const n = 6;
+      for (let j = 0; j < n; j++) {
+        const a = d0 + ((d1 - d0) * j) / n;
+        const b = d0 + ((d1 - d0) * (j + 1)) / n;
+        const [x, z] = mid((a + b) / 2);
+        const m = grid.nearest(x, z, near);
+        if (m && m.dist < HW + 3 && Math.abs(m.d) < HW + 0.2) continue;
+        const q = [P(fi, a, 0), P(fj, a, 0), P(fj, b, 0), P(fi, b, 0)];
+        cb.get(x, z, 'road').quad(q[0], q[1], q[2], q[3], [j / n, tv0, j / n, tv1, (j + 1) / n, tv1, (j + 1) / n, tv0], W, [0, 1, 0]);
+      }
+    };
     const kerb = (d0, d1) => strip('curb', d0, d1, CH, [0, v0 / 2, 0, v / 2, 1, v / 2, 1, v0 / 2]);
-    // the sea-side carriageway, its kerb and footpath on the sea side
-    road(-HW, HW);
+    if (pre) {
+      const turning = (d) => {
+        const [x, z] = mid(d);
+        const n = grid.nearest(x, z, near);
+        return !!n && track.turnNear?.[n.i] === 1;
+      };
+      if (turning(HW - 0.5)) {
+        face(HW, -1);
+        kerb(HW, m0);
+        strip('paver', m0, CROSS.walkEnd, CH, 2);
+      }
+      if (turning(-CROSS.oppEnd + 0.5)) {
+        face(-CROSS.oppEnd, 1);
+        kerb(-CROSS.oppEnd - CB, -CROSS.oppEnd);
+        strip('paver', -CROSS.farWalkEnd, -CROSS.oppEnd - CB, CH, 2);
+      }
+      continue;
+    }
+    if (junction) {
+      // the junction's asphalt, in strips across it (a worn street's surface, clear of lines)
+      const n = 6;
+      const a0 = -CROSS.oppEnd;
+      for (let j = 0; j < n; j++) {
+        const a = a0 + ((HW - a0) * j) / n;
+        const b = a0 + ((HW - a0) * (j + 1)) / n;
+        const q = [P(fi, a, 0.008), P(fj, a, 0.008), P(fj, b, 0.008), P(fi, b, 0.008)];
+        const [x, z] = mid((a + b) / 2);
+        cb.get(x, z, 'roadOld').quad(q[0], q[1], q[2], q[3], [0.2, v0 / 12, 0.2, v / 12, 0.8, v / 12, 0.8, v0 / 12], W, [0, 1, 0]);
+      }
+    } else road(-HW, HW);
     face(HW, -1);
     kerb(HW, m0);
     strip('paver', m0, CROSS.walkEnd, CH, 2);
-    // the median
-    face(-HW, 1);
-    kerb(-m0, -HW);
-    strip('grass', -m1, -m0, CH + 0.04, 4);
-    kerb(-CROSS.oppStart, -m1);
-    face(-CROSS.oppStart, -1);
+    // the median (not across the junction; its nose where it starts again)
+    if (!junction) {
+      face(-HW, 1);
+      kerb(-m0, -HW);
+      strip('grass', -m1, -m0, CH + 0.04, 4);
+      kerb(-CROSS.oppStart, -m1);
+      face(-CROSS.oppStart, -1);
+      if (!nosed && fi.u >= J1) {
+        nosed = true;
+        medianNose(cb, fi, -(HW + CROSS.oppStart) / 2, (CROSS.oppStart - HW) / 2, CH);
+      }
+    }
     // the other carriageway, its kerb and footpath on the land side
-    road(-CROSS.oppEnd, -CROSS.oppStart);
+    if (!junction) road(-CROSS.oppEnd, -CROSS.oppStart);
     face(-CROSS.oppEnd, 1);
     kerb(-CROSS.oppEnd - CB, -CROSS.oppEnd);
     strip('paver', -CROSS.farWalkEnd, -CROSS.oppEnd - CB, CH, 2);
@@ -858,6 +941,36 @@ function driveBeyond(ctx) {
     occ.markRect(cx, cz, CROSS.farWalkEnd + CROSS.walkEnd + 1, L + 0.6, fi.heading, 2);
     const [rx, rz] = mid((HW - CROSS.oppEnd) / 2);
     occ.markRect(rx, rz, CROSS.oppEnd + HW, L + 0.4, fi.heading, 3);
+  }
+}
+
+/**
+ * A median's rounded nose (f: the frame where the median starts, d its
+ * middle out from the frame's, r half its width, h its kerbs' height):
+ * a half-disc of grass bulging back the way the frame came, ringed with
+ * kerb blocks painted black and white.
+ */
+function medianNose(cb, f, d, r, h) {
+  const cx = f.x - f.rx * d;
+  const cz = f.z - f.rz * d;
+  const N = 10;
+  const at = (a, rr) => [cx - f.rx * Math.cos(a) * rr - f.tx * Math.sin(a) * rr, cz - f.rz * Math.cos(a) * rr - f.tz * Math.sin(a) * rr];
+  const g = cb.get(cx, cz, 'grass');
+  const b = cb.get(cx, cz, 'plain');
+  for (let k = 0; k < N; k++) {
+    const a0 = (k / N) * Math.PI;
+    const a1 = ((k + 1) / N) * Math.PI;
+    const [x0, z0] = at(a0, r - 0.3);
+    const [x1, z1] = at(a1, r - 0.3);
+    g.quad([cx, h + 0.04, cz], [x0, h + 0.04, z0], [x1, h + 0.04, z1], [x1, h + 0.04, z1], [cx / 4, cz / 4, x0 / 4, z0 / 4, x1 / 4, z1 / 4, x1 / 4, z1 / 4], undefined, [0, 1, 0]);
+    // the kerb block on the arc between them
+    const am = (a0 + a1) / 2;
+    const [kx, kz] = at(am, r - 0.15);
+    const len = r * (Math.PI / N) + 0.04;
+    // (its long side along the arc: the box's local x is (cos ry, -sin ry))
+    const tx = f.rx * Math.sin(am) - f.tx * Math.cos(am);
+    const tz = f.rz * Math.sin(am) - f.tz * Math.cos(am);
+    b.box(kx, h / 2, kz, len, h, 0.3, Math.atan2(-tz, tx), k % 2 ? C('#1c1c1c') : C('#ecebe6'));
   }
 }
 
@@ -964,7 +1077,8 @@ function tetrapods(ctx, list) {
       meshH.setMatrixAt(k, m);
       // dry and pale up top, dark and wet down by the water, the odd one weed-green
       const dry = THREE.MathUtils.clamp((y + 2.4) / 1.9, 0, 1);
-      col.setRGB(0.3, 0.31, 0.3).lerp(_dry.setRGB(0.58, 0.56, 0.52), dry).multiplyScalar(0.88 + rnd() * 0.18);
+      // (Street View: weathered dark grey, near black where the sea wets them)
+      col.setRGB(0.17, 0.17, 0.165).lerp(_dry.setRGB(0.36, 0.35, 0.33), dry).multiplyScalar(0.88 + rnd() * 0.18);
       if (dry < 0.35 && rnd() < 0.3) col.lerp(_dry.setRGB(0.26, 0.33, 0.24), 0.5);
       meshH.setColorAt(k, col);
       cx += x;
@@ -1057,6 +1171,12 @@ function coastFaces(ctx) {
  * lays it.
  */
 export const MEDIAN_POLES = 34; // m between the median's lamp poles (props.js puts them up)
+/** The median's top (m above the road) at u m along the spine: up on Marine Drive's tall kerbs where the lap runs beside it (marine.js KERB). */
+function medianTop(u) {
+  const S = MARINE_SPINE;
+  if (u < S.at_.airIndia + 20 || u > S.length - 2) return PROM_Y + 0.04;
+  return (u < S.at_.dinshaw ? S.kerb.low : S.kerb.high) + 0.02;
+}
 export function medianGap(u) {
   const S = MARINE_SPINE;
   return Math.abs(u - S.at_.kilachand) < 9 || Math.abs(u - S.at_.dRoad) < 6 || (u > S.length - 12 && u < S.length + 30);
@@ -1085,26 +1205,38 @@ function median(ctx) {
       board = true;
       chowkBoard(ctx, mx, mz, fi.heading);
     }
+    // B D Somani Chowk's, at G Road's end of the median (the drive south, 0:36)
+    if (fi.u < S.length - 38 && fj.u >= S.length - 38) chowkBoard(ctx, mx, mz, fi.heading, 'mb_bdsomani');
+    // Abasaheb Garware Chowk's, on the nose south of D Road's gap (Street View going south)
+    if (fi.u < S.at_.dRoad - 8 && fj.u >= S.at_.dRoad - 8) chowkBoard(ctx, mx, mz, fi.heading, 'mb_garware');
     const nx = fj.x + fj.rx * mid;
     const nz = fj.z + fj.rz * mid;
-    const fenced = fi.u >= S.at_.dinshaw && fi.u < S.length - 12 && !medianGap(fi.u) && !crossing(mx, mz) && !crossing(nx, nz);
+    // (the fence stops short of G Road's junction, as it does: the drive, 6:32)
+    // (on to the U-turn's gap at G Road: Street View, April 2026)
+    const fenced = fi.u >= S.at_.dinshaw && fi.u < S.length - 16 && !medianGap(fi.u) && !crossing(mx, mz) && !crossing(nx, nz);
+    // the median's top: up on its kerbs (Marine Drive's stand higher than a footpath's: layout dividedRoads, twin)
+    const top = medianTop(fi.u);
     if (!fenced) {
       carry = 0;
       // shrubs past the fence's ends (not in a gap or an opening, nor on the lap's road)
-      if (!medianGap(fi.u) && k % 2 === 0 && (fi.u < S.at_.dinshaw - 6 || fi.u > S.length) && !crossing(mx, mz)) world.treeRequests.push({ type: 'bush', x: mx, z: mz });
+      if (!medianGap(fi.u) && k % 2 === 0 && (fi.u < S.at_.dinshaw - 6 || fi.u > S.length) && !crossing(mx, mz)) world.treeRequests.push({ type: 'bush', x: mx, z: mz, y: top - 0.05 });
       continue;
     }
     const L = Math.hypot(nx - mx, nz - mz);
-    cb.get(mx, mz, 'plain').box((mx + nx) / 2, PROM_Y + 0.14, (mz + nz) / 2, 0.34, 0.28, L + 0.05, fi.heading, FENCE_BASE, { faces: '+x-x+y' });
+    cb.get(mx, mz, 'plain').box((mx + nx) / 2, top - 0.02, (mz + nz) / 2, 0.34, 0.2, L + 0.05, fi.heading, FENCE_BASE, { faces: '+x-x+y' });
     for (; carry < L; carry += step) {
       const t = carry / L;
       const ox = mx + (nx - mx) * t;
       const oz = mz + (nz - mz) * t;
-      // (none through a lamp's pole)
-      if (byPole(ox, oz)) continue;
-      blades.push([ox, oz, fi.heading]);
+      // (none through a lamp's pole, nor B D Somani Chowk's board)
+      if (byPole(ox, oz) || Math.abs(fi.u + carry - (S.length - 38)) < 1.2) continue;
+      blades.push([ox, oz, fi.heading, top + 0.06, fi.u + carry]);
     }
     carry -= L;
+    // the painted stretch's plants, along both sides of the fence
+    if (fi.u >= FENCE_PAINT_FROM && k % 2 === 0) {
+      for (const o of [-1.05, 1.05]) world.treeRequests.push({ type: 'bush', x: mx + fi.rx * o, z: mz + fi.rz * o, s: 0.8, y: top - 0.05 });
+    }
   }
   fenceBlades(ctx, blades);
 }
@@ -1119,7 +1251,9 @@ export function medianPoles(F, world) {
     if (f.u < next) continue;
     next = f.u + MEDIAN_POLES;
     if (medianGap(f.u) || medianGap(f.u - 4) || medianGap(f.u + 4)) continue;
-    if (crossing(f.x + f.rx * mid, f.z + f.rz * mid, 2.5)) continue;
+    // (not where the lap's own road crosses the median's line, turning in off
+    // Madame Cama Road: the median beside the lap, 7.25 m from its middle, has them)
+    if (crossing(f.x + f.rx * mid, f.z + f.rz * mid, 0.9)) continue;
     out.push(f);
   }
   return out;
@@ -1147,12 +1281,13 @@ function fenceBlades(ctx, list) {
   if (!list.length) return;
   const { world, group } = ctx;
   const b = new GeoBuilder();
-  b.box(0, PROM_Y + 0.28 + 0.62, 0, 0.05, 1.24, 0.12, 0, FENCE, { faces: '+x-x+z-z' });
+  // (from its foot at 0: each blade is set on the median's top and stretched from there)
+  b.box(0, 0.62, 0, 0.05, 1.24, 0.12, 0, FENCE, { faces: '+x-x+z-z' });
   // the bent top: tilted over, a short leaf
   const top = new THREE.BoxGeometry(0.05, 0.42, 0.12);
   top.translate(0, 0.21, 0);
   top.deleteAttribute('uv');
-  const m = new THREE.Matrix4().compose(new THREE.Vector3(0, PROM_Y + 0.28 + 1.22, 0), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.62), new THREE.Vector3(1, 1, 1));
+  const m = new THREE.Matrix4().compose(new THREE.Vector3(0, 1.22, 0), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.62), new THREE.Vector3(1, 1, 1));
   b.addGeometry(top, m, FENCE);
   const geom = b.toGeometry();
   b.release();
@@ -1170,10 +1305,16 @@ function fenceBlades(ctx, list) {
   const mm = new THREE.Matrix4();
   for (const items of chunks.values()) {
     const mesh = new THREE.InstancedMesh(geom.clone(), mat, items.length);
-    items.forEach(([x, z, h], k) => {
-      // the blade's face across the road (its thin side along it), the tops bent to the sea
+    const painted = items.some((it) => (it[4] || 0) >= FENCE_PAINT_FROM);
+    items.forEach(([x, z, h, y = PROM_Y + 0.28, u = 0], k) => {
+      // the stretch by G Road painted in bands of blue, teal, yellow and white
+      // (Street View); the rest the fence's own cream
+      if (painted) mesh.setColorAt(k, u >= FENCE_PAINT_FROM ? fencePaint(u) : _white);
+      // the blade's face across the road (its thin side along it), the tops bent
+      // to the sea, their heights rising and falling in long slow waves (the drives)
       q.setFromAxisAngle(_up, h + Math.PI / 2);
-      mm.compose(_p.set(x, 0, z), q, _s.set(1, 0.97 + ((k * 7919) % 11) * 0.006, 1));
+      const wave = 0.86 + 0.13 * Math.sin((u / 6.5) * Math.PI * 2) + 0.05 * Math.sin((u / 2.3) * Math.PI * 2);
+      mm.compose(_p.set(x, y, z), q, _s.set(1, wave + ((k * 7919) % 11) * 0.006, 1));
       mesh.setMatrixAt(k, mm);
     });
     mesh.computeBoundingSphere();
@@ -1187,11 +1328,22 @@ function fenceBlades(ctx, list) {
   geom.dispose();
 }
 const _up = new THREE.Vector3(0, 1, 0);
+const _white = new THREE.Color(1, 1, 1);
+// the median fence's painted stretch, from here (m along the spine) to its end by G Road
+const FENCE_PAINT_FROM = 1972;
+const FENCE_BANDS = ['#2f6db5', '#4fa3d9', '#f3f0e6', '#edc531', '#2a9d8f', '#f3f0e6'].map((h) => C(h));
+const _paint = new THREE.Color();
+/** A blade's paint at u: bands of three or four blades, each colour over the cream it multiplies. */
+function fencePaint(u) {
+  const k = Math.floor((u - FENCE_PAINT_FROM) / 1.1);
+  const c = FENCE_BANDS[((k % FENCE_BANDS.length) + FENCE_BANDS.length) % FENCE_BANDS.length];
+  return _paint.setRGB(c.r / FENCE.r, c.g / FENCE.g, c.b / FENCE.b);
+}
 
-/** Kilachand Chowk's board in the median: black, gold lettering, on a short pillar. */
-function chowkBoard(ctx, x, z, heading) {
+/** A chowk's board in the median (Kilachand's, B D Somani's at G Road): black, gold lettering, on a short pillar. */
+function chowkBoard(ctx, x, z, heading, key = 'mb_kilachand') {
   const { cb, atlas } = ctx;
-  const item = atlas.items.has('mb_kilachand') ? atlas.get('mb_kilachand') : null;
+  const item = atlas.items.has(key) ? atlas.get(key) : null;
   const b = cb.get(x, z, 'plain');
   b.box(x, PROM_Y + 0.5, z, 0.5, 1.0, 0.5, heading, C('#3b3a37'));
   b.box(x, PROM_Y + 1.6, z, 0.16, 1.2, 1.9, heading, C('#141414'));
@@ -1201,6 +1353,257 @@ function chowkBoard(ctx, x, z, heading) {
     const ox = x + Math.sin(ry) * 0.09;
     const oz = z + Math.cos(ry) * 0.09;
     addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, PROM_Y + 1.6, oz, 1.8, 1.8 / item.aspect, ry);
+  }
+}
+
+// --------------------------------------------------------------------- trees
+
+// The promenade's Indian almond trees, one by one: m along the spine where
+// the drive north (Nariman Point to the Coastal Road, 4:02-6:40; its time
+// pinned to the spine at the signals of Air India, Dinshaw Wachha Road,
+// Kilachand Chowk, D Road and G Road) passes each, 2.6 m in from the kerb.
+// A coconut palm among them near G Road; none from there on.
+const PROMENADE_ALMONDS = [566, 585, 601, 628, 661, 683, 697, 741, 759, 791, 845, 873, 896, 1024, 1090, 1148, 1193, 1210, 1248, 1268, 1306, 1331, 1383, 1403, 1443, 1473, 1526, 1546, 1573, 1588, 1620, 1637, 1668, 1683, 1701, 1720, 1734, 1759, 1798, 1815, 1831, 1870, 1891];
+const PROMENADE_PALMS = [1901];
+// The Art Deco row's footpath on the land side: how much of the view to the
+// left is under trees on the drives south (12:16-12:57 by day; 0:36-2:06 by
+// the trip meter), every 10 m of the spine from INLAND_FROM, 0 to 9. Rain
+// trees, gulmohar and coconut palms, close together.
+const INLAND_FROM = 550;
+const INLAND_COVER = '559988898767328867200112256875997317634666656642287731287889942333239745844233322422254562212123232674111224479974327428977457844777842589974793455489';
+
+/**
+ * Marine Drive's trees, where the drives see them: the promenade's almonds
+ * (and the row down Nariman Point, off the lap), and the trees along the
+ * land side's footpath in front of the Art Deco row, not across a street's
+ * mouth nor on the lap's own road where it turns in and out.
+ */
+function marineTrees(ctx) {
+  const { world } = ctx;
+  // (its own seed: a phone and a desktop plant the same trees, whatever the steps before drew)
+  const rnd = mulberry32(1937);
+  const { F } = ctx.wall;
+  const S = MARINE_SPINE;
+  const at = (u) => F[Math.max(0, Math.min(F.length - 1, Math.round(u / FRONT_STEP)))];
+  // (d out from the sea-side carriageway's middle towards the sea; the land side negative)
+  const P = (f, d) => [f.x - f.rx * d, f.z - f.rz * d];
+  const onLap = onLapRoad(world);
+  const plant = (type, u, d, s = 1) => {
+    const [x, z] = P(at(u), d);
+    // (not on the lap's own road, where it turns in and out; the land side's
+    // footpath beside the lap's southbound leg, 6.9 m from its middle, has them)
+    if (onLap(x, z, 1.0)) return;
+    const f = at(u);
+    world.treeRequests.push({ type, x, z, s, lawn: true, tx: f.tx, tz: f.tz });
+  };
+  const prom = CROSS.HW + CROSS.CURB + 2.6;
+  for (const u of PROMENADE_ALMONDS) plant('almond', u, prom, 0.95 + rnd() * 0.15);
+  for (const u of PROMENADE_PALMS) plant('palm', u, prom - 0.4);
+  // down Nariman Point (off the lap; the map has a row of them there)
+  for (let u = 196; u < S.at_.airIndia - 12; u += 25 + rnd() * 7) plant('almond', u, prom, 0.9 + rnd() * 0.15);
+  // the land side: rain trees, gulmohar and palms, as close as the drives show them
+  const mouths = sideStreets(ctx);
+  const land = -(S.sep + CROSS.HW + CROSS.CURB + 1.15);
+  for (let u = 190; u < S.length + 380; u += 12 + rnd() * 3) {
+    const c = u < INLAND_FROM ? 7 : u <= S.length ? +INLAND_COVER[Math.min(INLAND_COVER.length - 1, Math.floor((u - INLAND_FROM) / 10))] : 4;
+    if (rnd() * 9 > c * 1.15) continue;
+    if (mouths.some((m) => Math.abs(m - u) < 8)) continue;
+    const t = rnd();
+    plant(t < 0.35 ? 'rain' : t < 0.68 ? 'round' : 'palm', u, land, 0.9 + rnd() * 0.2);
+  }
+}
+
+/** m along the spine where a street meets Marine Drive's land-side footpath (the map's roads crossing it). */
+function sideStreets(ctx) {
+  const { F } = ctx.wall;
+  const CELL = 16;
+  const grid = new Map();
+  F.forEach((f, k) => {
+    const key = Math.floor(f.x / CELL) + ',' + Math.floor(f.z / CELL);
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(k);
+  });
+  const out = [];
+  const band0 = MARINE_SPINE.sep + CROSS.HW - 1;
+  const band1 = MARINE_SPINE.sep + CROSS.walkEnd + 3;
+  for (const r of ctx.track.geo?.roads || []) {
+    const P = r.pts;
+    for (let k = 0; k + 3 < P.length; k += 2) {
+      const [ax, az, bx, bz] = [P[k], P[k + 1], P[k + 2], P[k + 3]];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 0.5) continue;
+      const n = Math.max(1, Math.ceil(L / 2));
+      for (let q = 0; q <= n; q++) {
+        const x = ax + ((bx - ax) * q) / n;
+        const z = az + ((bz - az) * q) / n;
+        let best = null;
+        let bd = 30 * 30;
+        for (let i = -1; i <= 1; i++) {
+          for (let j = -1; j <= 1; j++) {
+            for (const fk of grid.get(Math.floor(x / CELL) + i + ',' + (Math.floor(z / CELL) + j)) || []) {
+              const f = F[fk];
+              const d = (x - f.x) ** 2 + (z - f.z) ** 2;
+              if (d < bd + 900) {
+                const along = Math.abs((x - f.x) * f.tx + (z - f.z) * f.tz);
+                if (along < 1.5 && (!best || along < best[1])) best = [f, along];
+              }
+            }
+          }
+        }
+        if (!best) continue;
+        const f = best[0];
+        const d = (x - f.x) * f.rx + (z - f.z) * f.rz; // (the land side: +)
+        // across the footpath, and across Marine Drive's line, not along it
+        if (d < band0 || d > band1) continue;
+        if (Math.abs(((bx - ax) * f.tx + (bz - az) * f.tz) / L) > 0.8) continue;
+        out.push(f.u);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Marine Drive's pick-up zones (the drive, 5:44-6:07: north of D Road): a
+ * yellow board with its letter on a post at the promenade's kerb every 15 m,
+ * A to M going north, and on the median's lamp posts beside them the next
+ * two letters under PICK UP ZONE, an arrow pointing across, facing the
+ * northbound traffic.
+ */
+const PICKUP_FROM = 1490;
+const PICKUP_EVERY = 15;
+function pickUpZone(ctx) {
+  const { cb, atlas, world } = ctx;
+  const { F } = ctx.wall;
+  const at = (u) => F[Math.max(0, Math.min(F.length - 1, Math.round(u / FRONT_STEP)))];
+  const POST = C('#8f969c');
+  PICKUP_LETTERS.forEach((L, k) => {
+    const key = 'mb_pick_' + L;
+    if (!atlas.items.has(key)) return;
+    const f = at(PICKUP_FROM + k * PICKUP_EVERY);
+    const d = CROSS.HW + CROSS.CURB + 0.95;
+    const x = f.x - f.rx * d;
+    const z = f.z - f.rz * d;
+    cb.get(x, z, 'plain').box(x, PROM_Y + 1.15, z, 0.07, 2.3, 0.07, f.heading, POST);
+    const item = atlas.get(key);
+    for (const turn of [0, Math.PI]) {
+      const ry = f.heading + Math.PI + turn;
+      const ox = x + Math.sin(ry) * 0.05;
+      const oz = z + Math.cos(ry) * 0.05;
+      addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, PROM_Y + 2.05, oz, 0.7, 0.7 / item.aspect, ry);
+    }
+  });
+  // the pairs, on the median's lamp posts alongside (props.js puts the posts up)
+  const mid = CROSS.medianCentre;
+  let k = 0;
+  for (const f of world.seaFront.poles || []) {
+    if (f.u < PICKUP_FROM - 10 || k >= PICKUP_LETTERS.length) continue;
+    const txt = PICKUP_LETTERS.slice(k, k + 2).join('');
+    k += 2;
+    const key = 'mb_pickpair_' + txt;
+    if (!atlas.items.has(key)) continue;
+    const item = atlas.get(key);
+    const ry = f.heading + Math.PI;
+    const x = f.x + f.rx * mid + Math.sin(ry) * 0.17;
+    const z = f.z + f.rz * mid + Math.cos(ry) * 0.17;
+    addSignQuad(cb.get(x, z, 'signBoard'), item, x, 3.6, z, 0.72, 0.72 / item.aspect, ry);
+    cb.get(x, z, 'plain').box(x, 3.6, z, 0.76, 0.76 / item.aspect + 0.04, 0.04, ry, C('#2b2e31'));
+  }
+}
+
+/**
+ * The yellow-box junctions' white grids (the drives: the Air India Building's
+ * junction, 4:01-4:05, and Kilachand Chowk's, 5:09-5:13 northbound, 12:16
+ * southbound): a square lattice painted across the carriageway where traffic
+ * mustn't stop. [from, to] m along the spine, which carriageway.
+ */
+const BOXES = [
+  { u0: 548, u1: 584, side: 'sea' },
+  { u0: 1024, u1: 1064, side: 'sea' },
+  { u0: 1026, u1: 1060, side: 'land' },
+];
+function boxJunctions(ctx) {
+  const { cb } = ctx;
+  const { F } = ctx.wall;
+  const HW = CROSS.HW;
+  const PAINT = C('#e7e4da');
+  const GRID = 1.9;
+  const LINE = 0.14;
+  // the sea front's frame at u, between its 2 m frames
+  const at = (u) => {
+    const k = Math.max(0, Math.min(F.length - 2, Math.floor(u / FRONT_STEP)));
+    const t = Math.max(0, Math.min(1, (u - F[k].u) / (F[k + 1].u - F[k].u || 1)));
+    const a = F[k];
+    const b = F[k + 1];
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, rx: a.rx + (b.rx - a.rx) * t, rz: a.rz + (b.rz - a.rz) * t };
+  };
+  for (const { u0, u1, side } of BOXES) {
+    const c = side === 'sea' ? 0 : -MARINE_SPINE.sep; // (d out to sea from the sea-side carriageway's middle)
+    const P = (f, d) => [f.x - f.rx * (c + d), 0.025, f.z - f.rz * (c + d)];
+    const quad = (ua, ub, d0, d1) => {
+      const f0 = at(ua);
+      const f1 = at(ub);
+      const a = P(f0, d0);
+      cb.get(a[0], a[2], 'plain').quad(a, P(f1, d0), P(f1, d1), P(f0, d1), undefined, PAINT, [0, 1, 0]);
+    };
+    // the lines along it, its sides among them
+    const n = Math.round((2 * HW - 0.6) / GRID);
+    for (let q = 0; q <= n; q++) {
+      const d = -HW + 0.3 + (q * (2 * HW - 0.6)) / n;
+      for (let u = u0; u < u1; u += FRONT_STEP) quad(u, Math.min(u1, u + FRONT_STEP), d - LINE / 2, d + LINE / 2);
+    }
+    // the lines across it, its ends among them
+    for (let u = u0; u <= u1 + 1e-6; u += GRID) quad(u - LINE / 2, u + LINE / 2, -HW + 0.3, HW - 0.3);
+  }
+}
+
+/**
+ * The Coastal Road's gate on the northbound carriageway just past G Road,
+ * straight ahead as the lap comes up to its U-turn (the drives, 6:44 and
+ * 14:24): a grey steel truss on two posts, kerb to kerb, its LED panel over
+ * the left lanes and the road's name in white on blue along its foot.
+ */
+function coastalGate(ctx) {
+  const { cb, atlas } = ctx;
+  const { F } = ctx.wall;
+  const S = MARINE_SPINE;
+  const f = F[Math.min(F.length - 1, Math.round((S.length + 72) / FRONT_STEP))];
+  if (!f || f.u < S.length + 40) return;
+  const HW = CROSS.HW;
+  const STEEL_G = C('#8d9399');
+  // (d out to sea from the carriageway's middle)
+  const P = (d) => [f.x - f.rx * d, f.z - f.rz * d];
+  const ry = f.heading;
+  const span = 2 * (HW + 0.7);
+  const [cx, cz] = P(0);
+  const B = cb.get(cx, cz, 'plain');
+  for (const d of [HW + 0.7, -(HW + 0.7)]) {
+    const [x, z] = P(d);
+    B.box(x, 3.7, z, 0.4, 7.4, 0.4, ry, STEEL_G);
+    B.box(x, 0.35, z, 0.8, 0.7, 0.8, ry, C('#b9b5ab'));
+  }
+  // the truss: two chords and the struts between
+  for (const y of [5.75, 7.15]) B.box(cx, y, cz, span + 0.3, 0.22, 0.3, ry + Math.PI / 2, STEEL_G);
+  for (let k = 0; k <= 8; k++) {
+    const [x, z] = P(-(HW + 0.7) + (k * span) / 8);
+    B.box(x, 6.45, z, 0.12, 1.4, 0.12, ry, STEEL_G);
+  }
+  // facing the traffic coming up to it (and the lap, before its U-turn)
+  const face = ry + Math.PI;
+  const toward = (d, out) => {
+    const [x, z] = P(d);
+    return [x + Math.sin(face) * out, z + Math.cos(face) * out];
+  };
+  const led = atlas.items.has('mb_coastal_led') ? atlas.get('mb_coastal_led') : null;
+  if (led) {
+    const [x, z] = toward(HW * 0.25, 0.22);
+    B.box(x - Math.sin(face) * 0.12, 6.45, z - Math.cos(face) * 0.12, 2.9, 1.95, 0.22, face, C('#1b1c1f'));
+    addSignQuad(cb.get(x, z, 'signBoard'), led, x, 6.45, z, 2.6, 2.6 / led.aspect, face);
+  }
+  const sign = atlas.items.has('mb_coastal_sign') ? atlas.get('mb_coastal_sign') : null;
+  if (sign) {
+    const [x, z] = toward(0, 0.2);
+    addSignQuad(cb.get(x, z, 'signBoard'), sign, x, 5.2, z, span - 1.0, (span - 1.0) / sign.aspect, face);
   }
 }
 
@@ -1288,18 +1691,65 @@ const LOOKS = {
   'The Oberoi': { key: 'concrete', col: C('#ebe5d8'), ribbons: { floor: 3.4, band: 1.4, col: C('#f5f1e8') } },
   // blue glass front banded in white (the drive, 12:40)
   'Hotel Marine Plaza': { key: 'glass', col: C('#3f74ad'), ribbons: { floor: 3.4, band: 0.7, col: C('#f2f2ee') } },
-  'InterContinental Marine Drive, Mumbai': { key: 'glass', col: C('#7d8a93'), ribbons: { floor: 3.5, band: 0.9, col: C('#d9d4c8') } },
+  // pale limestone, a window band to every floor (Street View by day; the
+  // sunset drive made it look peach)
+  'InterContinental Marine Drive, Mumbai': { key: 'concrete', col: C('#ddd3c1'), ribbons: { floor: 3.5, band: 1.1, col: C('#ece6da') } },
+  // Mantralaya: the long white block of the state's offices, rows of windows
+  Mantralaya: { key: 'concrete', col: C('#efeee9'), ribbons: { floor: 3.6, band: 1.4, col: C('#f7f6f2') } },
   'NCPA apartments': { key: 'concrete', col: C('#c9a888') },
   'Jamshed Bhabha Theatre': { key: 'concrete', col: C('#d6c9b4') },
   'Tata Theatre': { key: 'concrete', col: C('#d9cdb9') },
 };
+// The Art Deco row, house by house as the drives south show it by day
+// (12:16-12:57 and 0:36-2:06): its paint (cream and off-white mostly; Soona
+// Mahal and its neighbour yellow, Podar House pale green, peach and the odd
+// weathered grey), and Soona Mahal's drum on the corner over Kilachand Chowk
+// and the orange fin up its front.
+// (the corner blocks on Kilachand Chowk with shops at their feet: Street View)
+const SHOP_ROW = new Set(['Soona Mahal', 'Sunder Mahal']);
+const DECO_ROW = {
+  // Eros at Churchgate: sandstone cream, its white clock tower on the corner
+  Eros: { tint: '#dcc79f', accent: '#eadcbc' },
+  Riviera: { tint: '#e4e1d6' },
+  Shalimar: { tint: '#d4d3ca' },
+  'Shanti Kuteer': { tint: '#ece4d6', accent: '#a5463b' },
+  Oceana: { tint: '#e9e1cf' },
+  'St. James Court': { tint: '#e9c7a4' },
+  'Framroz Court': { tint: '#eeebe2' },
+  'Soona Mahal': { tint: '#efd88a', accent: '#f4e4a8', fin: '#cf5e2d', drum: true },
+  'Sunder Mahal': { tint: '#e6dcc6' },
+  'Podar House': { tint: '#cbd6bf' },
+  'Jyoti Sadan': { tint: '#b3aa9e', accent: '#c7bfb3' },
+  'Chateau Marine': { tint: '#e6e8e4' },
+  'Shiv Sadan': { tint: '#f0efea' },
+  'Ganga Vihar': { tint: '#e8d9bd' },
+  'Norman Firdaus': { tint: '#eadcbe' },
+  'Krishna Mahal': { tint: '#e8c49e' },
+  'Keval Mahal': { tint: '#efebe2' },
+  'Kapur Mahal': { tint: '#ecebe6' },
+  'Zaver Mahal': { tint: '#e9e4d6' },
+  'Sonawala Building': { tint: '#958f83', accent: '#a39d91' },
+  'Hem Prabha': { tint: '#eadfc4' },
+  'Al-Jabreya Court, colaba': { tint: '#ece6d6' },
+  Matruchhaya: { tint: '#e4dccb' },
+  'Giri Kunj': { tint: '#e6dbc0' },
+  'Bharatiya Bhavan': { tint: '#e8dcbc' },
+  'Al-Sabah Court': { tint: '#dcc7b0' },
+  Seksaria: { tint: '#d8c6a8' },
+  'Bharat Mahal': { tint: '#d9c2a8' },
+  'Shri Niketan': { tint: '#e6d49d' },
+  'Gobind Mahal': { tint: '#e5d6a6' },
+};
+// (the map gives some of them two or three floors; every one of them stands five to seven)
+const DECO_MIN_H = 5 * 3.35 + 1.2;
 // the Art Deco row's paint
 const DECO_TINTS = ['#efe3c4', '#f2e0a8', '#e8d2b0', '#f3ede2', '#ead2c3', '#dbe4d4', '#e2e1d9', '#f0d8a6', '#eadcc8', '#e6dccf'].map(C);
 const BAND_WHITE = C('#f5f1e8');
 const OFFICE_TINTS = ['#d9d3c6', '#cfc9bc', '#e2dccf', '#c7c1b4', '#dcd5c5'].map(C);
 
 // where a street's first row is Art Deco (decoBuilding), and on which side of the lap
-const FRONT_ROWS = { mdSB: -1, oval: 1, mdNB: 1 };
+// (and Veer Nariman Road's north side, its row of the same age: the drive, 2:12-2:36)
+const FRONT_ROWS = { mdSB: -1, oval: 1, mdNB: 1, vnRoad: -1 };
 
 /**
  * Every building the map has near the lap (and the tall ones further off,
@@ -1327,6 +1777,11 @@ function realBuildings(ctx) {
     x /= n;
     z /= n;
     area = Math.abs(area) / 2;
+    // the petrol pump at Brabourne Stadium's corner (the map's outline of its canopy, a 'roof')
+    if (b.name === 'Bharat Petroleum') {
+      fuelStation(ctx, P, { i: track.project(x, z, -1, {}).index });
+      continue;
+    }
     if (area < 20 || b.kind === 'roof' || b.kind === 'toilets' || b.kind === 'shed') continue;
     if (ctx.wall.inside(x, z)) continue;
     // nothing on the road or its footpaths (the far carriageway's too, beside a
@@ -1389,15 +1844,17 @@ function realBuildings(ctx) {
     const look = LOOKS[name];
     // the Victorian Gothic (by name, or where the layout says a street of it stands), the Rajabai Tower
     const her = HERITAGE[name] || (ctx.gothicAt(x, z) ? {} : null);
+    // Eros, on Churchgate's junction (no name on the map: its outline)
+    const eros = inside(P, 236, 262);
     if (TOWERS[name]) {
       rajabaiTower(ctx, x, z);
-      if (tracked) markPoly(occ, ring2(P), 3);
+      if (tracked) markBuilding(world, ring2(P));
       world.landmarks.push({ name, x, z });
       continue;
     }
     if (her && !look) {
       gothicBuilding(ctx, P, Math.max(h, 15), her, nr);
-      if (tracked) markPoly(occ, ring2(P), 3);
+      if (tracked) markBuilding(world, ring2(P));
       world.landmarks.push({ name: name || 'building', x, z });
       continue;
     }
@@ -1405,8 +1862,9 @@ function realBuildings(ctx) {
     const zone = nr ? track.zones[track.zoneIndex[nr.i]].kind : null;
     const side = nr && FRONT_ROWS[zone];
     const deep = nr && nr.d > 0 && track.divided[nr.i] ? CROSS.farWalkEnd - CROSS.walkEnd : 0;
-    const front = !look && side && nr.dist < 40 + deep && Math.sign(nr.d) === side && h < 40;
-    if (front) decoBuilding(ctx, P, h, name, nr);
+    const front = eros || (!look && side && nr.dist < 40 + deep && Math.sign(nr.d) === side && h < 40);
+    // (Eros stands back from the lap: the junction's middle is what it faces)
+    if (front) decoBuilding(ctx, P, Math.max(h, DECO_MIN_H), eros ? 'Eros' : name, nr || { i: track.project(250, 190, -1, {}).index });
     else if (look) namedBuilding(ctx, P, h, look);
     else if (h > 26) {
       const tint = OFFICE_TINTS[Math.floor(rnd() * OFFICE_TINTS.length)];
@@ -1420,10 +1878,14 @@ function realBuildings(ctx) {
       for (let y = 4.0; y < h - 1.5; y += 3.4) ringBand(cb, P, y, 0.16, BAND_WHITE, 0.5);
       roofTop(ctx, P, h, tint);
     }
+    if (eros) erosClock(ctx, P, Math.max(h, DECO_MIN_H));
+    // shops along the ground floor where the street has them (Veer Nariman
+    // Road both sides; the corner blocks at Kilachand Chowk)
+    if (nr && nr.dist < 50 && (zone === 'vnRoad' || SHOP_ROW.has(name))) shopFronts(ctx, P, name);
     if (tracked) {
       const ring = [];
       for (let k = 0; k < n; k++) ring.push([P[k * 2], P[k * 2 + 1]]);
-      markPoly(occ, ring, 3);
+      markBuilding(world, ring);
     }
     world.landmarks.push({ name: name || 'building', x, z });
   }
@@ -1462,8 +1924,11 @@ function edgesOf(P) {
  */
 function decoBuilding(ctx, P, h, name, nr) {
   const { cb, rnd, track, atlas } = ctx;
-  const tint = DECO_TINTS[Math.floor(rnd() * DECO_TINTS.length)];
-  const accent = rnd() < 0.5 ? BAND_WHITE : tint.clone().multiplyScalar(0.9);
+  const own = DECO_ROW[name];
+  const pick = DECO_TINTS[Math.floor(rnd() * DECO_TINTS.length)];
+  const tint = own ? C(own.tint) : pick;
+  const white = rnd() < 0.5;
+  const accent = own?.accent ? C(own.accent) : white ? BAND_WHITE : tint.clone().multiplyScalar(0.9);
   prismOf(cb, P, h, 'deco', tint, FACADE_TILE.deco, rnd());
   // which faces look at the road (and the sea beyond it)
   const i = nr.i;
@@ -1511,7 +1976,7 @@ function decoBuilding(ctx, P, h, name, nr) {
     const gx = fx + nx * 0.45;
     const gz = fz + nz * 0.45;
     const F = cb.get(gx, gz, 'plain');
-    F.box(gx, finH / 2, gz, fw, finH, 0.9 + out, ry, accent.clone().multiplyScalar(1.02));
+    F.box(gx, finH / 2, gz, fw, finH, 0.9 + out, ry, own?.fin ? C(own.fin) : accent.clone().multiplyScalar(1.02));
     // the glass strip up it
     const sx = gx + nx * (0.46 + out / 2);
     const sz = gz + nz * (0.46 + out / 2);
@@ -1537,6 +2002,48 @@ function decoBuilding(ctx, P, h, name, nr) {
   }
   ringBand(cb, P, h + 0.45, 0.9, accent, 0.12);
   roofTop(ctx, P, h, tint);
+  if (own?.drum) cornerDrum(ctx, P, h, tint, accent);
+}
+
+/**
+ * Soona Mahal's drum: a round tower of two stepped rings on its roof, over
+ * the curved corner that looks across Kilachand Chowk (the drives, 2:06,
+ * 12:16), a band of windows round it and a flat cap.
+ */
+function cornerDrum(ctx, P, h, tint, accent) {
+  const { cb } = ctx;
+  const S = MARINE_SPINE;
+  const a = S.at(S.at_.kilachand);
+  const kx = a.x + a.rx * (S.sep / 2 + 14);
+  const kz = a.z + a.rz * (S.sep / 2 + 14);
+  // the corner nearest the junction, in from it a little
+  let best = 0;
+  let bd = Infinity;
+  let cx = 0;
+  let cz = 0;
+  const n = P.length / 2;
+  for (let k = 0; k < n; k++) {
+    cx += P[k * 2] / n;
+    cz += P[k * 2 + 1] / n;
+    const d = (P[k * 2] - kx) ** 2 + (P[k * 2 + 1] - kz) ** 2;
+    if (d < bd) [bd, best] = [d, k];
+  }
+  const vx = P[best * 2];
+  const vz = P[best * 2 + 1];
+  const L = Math.hypot(cx - vx, cz - vz) || 1;
+  const x = vx + ((cx - vx) / L) * 3.6;
+  const z = vz + ((cz - vz) / L) * 3.6;
+  const ring = (y, r, hh, col, key = 'plain') => {
+    const g = new THREE.CylinderGeometry(r, r, hh, 20, 1);
+    g.deleteAttribute('uv');
+    cb.get(x, z, key).addGeometry(g, new THREE.Matrix4().makeTranslation(x, y + hh / 2, z), col);
+    g.dispose();
+  };
+  ring(h, 3.3, 1.1, tint);
+  ring(h + 1.1, 2.9, 1.4, GLASS_DARK);
+  ring(h + 2.5, 3.0, 0.6, accent);
+  ring(h + 3.1, 2.4, 1.0, tint);
+  ring(h + 4.1, 2.7, 0.25, accent);
 }
 
 /** A sign key for a building's name (signs.js MARINE_NAMES). */
@@ -1675,6 +2182,33 @@ function edgeDist(P, x, z) {
     best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
   }
   return best;
+}
+
+/** Something built (a shelter, a canopy, a memorial): an oriented rectangle in world.buildMask, no tree's crown in it. */
+function markStructure(world, x, z, w, d, ry) {
+  const m = world.buildMask;
+  if (!m) return;
+  const c = Math.cos(ry);
+  const sn = Math.sin(ry);
+  for (let v = -d / 2; v <= d / 2 + 1e-6; v += 0.5) {
+    for (let u = -w / 2; u <= w / 2 + 1e-6; u += 0.5) m.markPoint(x + u * c + v * sn, z - u * sn + v * c, 1);
+  }
+}
+
+/** A building's outline: in the occupancy grid (with its margin) and in world.buildMask (just its own cells). */
+function markBuilding(world, ring) {
+  markPoly(world.occ, ring, 3);
+  const m = world.buildMask;
+  if (!m) return;
+  const flat = ring.flat();
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const [x, z] of ring) {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    z0 = Math.min(z0, z);
+    z1 = Math.max(z1, z);
+  }
+  for (let z = z0 + 0.25; z <= z1; z += 0.5) for (let x = x0 + 0.25; x <= x1; x += 0.5) if (inside(flat, x, z) || edgeDist(flat, x, z) < 0.3) m.markPoint(x, z, 1);
 }
 
 /** Mark a polygon's whole area in the occupancy grid. */
@@ -1942,7 +2476,7 @@ function venues(ctx) {
       if (tall) roofTop(ctx, P, h, C('#ddd6c8'));
     }
     const ring = ring2(P);
-    markPoly(occ, ring, 3);
+    markBuilding(world, ring);
     world.landmarks.push({ name: v.name || v.kind, x, z });
   }
 }
@@ -2027,56 +2561,925 @@ function busShelters(ctx) {
   const { world, track, geo, cb, atlas } = ctx;
   const pj = { index: 0, s: 0, d: 0, y: 0 };
   const placed = [];
+  // the stops Street View passes (layout.mumbai.busStops: a name on each),
+  // then the map's own
+  const stops = [];
+  for (const b of track.layout.mumbai?.busStops || []) stops.push({ s: track.wrapS(track.cpS[b.at[0]] + b.at[1]), side: b.side ?? -1, key: b.key, style: b.style });
+  // (the map's own stops, by their real names; one the map doesn't name isn't built)
   for (const st of geo.busStops || []) {
+    const key = stopKey(st.name);
+    if (!key || !atlas.items.has(key)) continue;
     track.project(st.x, st.z, -1, pj);
-    const i = pj.index;
+    stops.push({ s: pj.s, side: pj.d < 0 ? -1 : 1, d: pj.d, key });
+  }
+  world.shelters = [];
+  for (const st of stops) {
+    const i = track.indexAt(st.s);
     if (track.elevated[i] || track.sunk?.[i]) continue;
-    const side = pj.d < 0 ? -1 : 1;
+    const side = st.side;
     const zone = track.zones[track.zoneIndex[i]].kind;
     if (side > 0 && track.twin?.[i]) continue; // (the median: the lap's other leg has the stop)
     const divided = side > 0 && track.divided[i];
     // on Marine Drive's sea side: out on the promenade; beside a median: the far footpath; else the near one
     const seaSide = side < 0 && zone === 'mdNB';
     const reach = divided ? CROSS.farWalkEnd + 2 : seaSide ? CROSS.walkEnd + 8 : CROSS.walkEnd + 6;
-    if (Math.abs(pj.d) > reach) continue;
-    if (placed.some((s) => Math.abs(track.deltaS(s, pj.s)) < 60)) continue;
+    if (st.d !== undefined && Math.abs(st.d) > reach) continue;
+    if (placed.some((s) => Math.abs(track.deltaS(s, st.s)) < 60)) continue;
     // (the frame turned to put the stop on its left, the way the shelter is built)
-    const t = track.frameAt(pj.s, {});
+    const t = track.frameAt(st.s, {});
     const f = side < 0 ? t : { x: t.x, z: t.z, tx: -t.tx, tz: -t.tz, rx: -t.rx, rz: -t.rz, heading: t.heading + Math.PI };
     const d = seaSide ? CROSS.walkEnd + 2.4 : (divided ? CROSS.farWalkEnd : CROSS.walkEnd) - 1.3;
     const x = f.x - f.rx * d;
     const z = f.z - f.rz * d;
     if (world.occ.get(x, z) >= 3 && !seaSide) continue;
     if (ctx.wall.inside(x, z)) continue;
-    placed.push(pj.s);
-    const ry = Math.atan2(f.rx, f.rz); // (its open front to the road)
-    const L = 7.5;
-    const b = cb.get(x, z, 'plain');
-    // the posts behind, the back panel, the bench
-    for (const o of [-L / 2 + 0.3, 0, L / 2 - 0.3]) b.box(x + f.tx * o - f.rx * 0.9, FOOT + 1.4, z + f.tz * o - f.rz * 0.9, 0.12, 2.8, 0.12, f.heading, STEEL);
-    b.box(x - f.rx * 0.95, FOOT + 1.2, z - f.rz * 0.95, 0.05, 1.7, L - 0.4, f.heading, C('#9fb3bf'));
-    b.box(x - f.rx * 0.45, FOOT + 0.45, z - f.rz * 0.45, 0.5, 0.08, L - 1.2, f.heading, STEEL);
-    // the curved roof, in three planes
-    for (const [o, y] of [[-0.9, 2.78], [0, 2.9], [0.8, 2.82]]) b.box(x + f.rx * o, FOOT + y, z + f.rz * o, 1.0, 0.08, L, f.heading, C('#dfe3e6'));
-    const item = atlas.items.has('bus_stop_mumbai') ? atlas.get('bus_stop_mumbai') : null;
-    if (item) {
-      const sx = x + f.tx * (L / 2 + 0.4);
-      const sz = z + f.tz * (L / 2 + 0.4);
-      b.box(sx, FOOT + 1.4, sz, 0.08, 2.8, 0.08, f.heading, STEEL);
-      addSignQuad(cb.get(sx, sz, 'signBoard'), item, sx, FOOT + 2.6, sz, 1.4, 1.4 / item.aspect, ry, null, true);
+    placed.push(st.s);
+    world.shelters.push({ s: Math.round(st.s), key: st.key, style: st.style || 'best' });
+    if (st.style === 'canopy') {
+      seaShelter(ctx, f, x, z);
+      continue;
     }
-    world.occ.markRect(x, z, 3, L + 1, f.heading, 3);
-    world.gatherings.push([x, z]);
+    bestShelter(ctx, f, x, z, st.key, st.style === 'old');
     // people waiting
     ctx.crowd ||= new Crowd({ lite: world.lite, seed: 9301 });
-    const pd = mulberry32(Math.round(pj.s));
+    const pd = mulberry32(Math.round(st.s));
     for (let k = 0; k < 3; k++) {
-      const o = (pd() - 0.5) * L * 0.7;
+      const o = (pd() - 0.5) * 7.5 * 0.7;
       const px = x + f.tx * o + f.rx * 0.9;
       const pz = z + f.tz * o + f.rz * 0.9;
       ctx.crowd.add(px, FOOT, pz, f.heading + Math.PI + (pd() - 0.5) * 0.8, 1, { clip: pd() < 0.5 ? 'idle' : 'phone' });
     }
   }
+}
+
+/** The atlas key of a BEST stop's name board, by the stop's name on the map (signs.js MUMBAI_STOPS). */
+const stopKey = (name) => (name && MUMBAI_STOPS.some(([n]) => n === name) ? 'mb_stop_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_') : null);
+
+/**
+ * The promenade's shelters from the sun (Street View, before Dinshaw Wachha
+ * Road): a long flat oval canopy, white, on slim steel posts, benches
+ * under it facing the sea. Not a bus stop. f: the frame with it on its left.
+ */
+function seaShelter(ctx, f, x, z) {
+  const { world, cb } = ctx;
+  const ry = f.heading;
+  const L = 12;
+  const D = 4.2;
+  const roof = new THREE.CylinderGeometry(1, 1, 0.16, 28);
+  const mtx = new THREE.Matrix4().compose(new THREE.Vector3(x, FOOT + 3.05, z), new THREE.Quaternion().setFromAxisAngle(_up, ry), new THREE.Vector3(D / 2, 1, L / 2));
+  cb.get(x, z, 'plain').addGeometry(roof, mtx, C('#ecebe6'));
+  const rim = new THREE.CylinderGeometry(1, 1, 0.08, 28);
+  cb.get(x, z, 'plain').addGeometry(rim, new THREE.Matrix4().compose(new THREE.Vector3(x, FOOT + 3.17, z), new THREE.Quaternion().setFromAxisAngle(_up, ry), new THREE.Vector3(D / 2 - 0.15, 1, L / 2 - 0.15)), C('#c9ccd0'));
+  const b = cb.get(x, z, 'plain');
+  for (const o of [-4.4, -1.5, 1.5, 4.4]) {
+    b.box(x + f.tx * o, FOOT + 1.5, z + f.tz * o, 0.12, 3.0, 0.12, ry, STEEL);
+    // a bench either side of the post, facing out to sea
+    for (const side of [-1, 1]) {
+      const bx = x + f.tx * (o + side * 0.75) - f.rx * 0.6;
+      const bz = z + f.tz * (o + side * 0.75) - f.rz * 0.6;
+      b.box(bx, FOOT + 0.45, bz, 0.45, 0.06, 1.2, ry, C('#8a8f94'));
+      b.box(bx, FOOT + 0.22, bz, 0.06, 0.44, 0.06, ry, STEEL);
+    }
+  }
+  world.occ.markRect(x, z, D, L, ry, 2);
+  markStructure(world, x, z, D, L, ry);
+  for (const o of [-4.4, -1.5, 1.5, 4.4]) world.solids?.pole(x + f.tx * o, z + f.tz * o, 0.3);
+}
+
+/**
+ * A BEST bus shelter as Mumbai's are now (Street View: Marine Drive, the
+ * Oval, Mantralaya): a steel frame in dark teal, a flat roof, the stop's
+ * name in white on a teal band along its front, a lit advert standing on
+ * the roof, glass behind, a steel bench. f: the frame with the shelter on
+ * its left, its open front to the road.
+ */
+function bestShelter(ctx, f, x, z, key, old = false) {
+  const { world, cb, atlas } = ctx;
+  const L = 7.2;
+  // (the older ones, the Oval's: a blue frame, BEST's logo, no name band)
+  const TEAL = old ? C('#2d5fa8') : C('#2b5c6b');
+  const b = cb.get(x, z, 'plain');
+  const at = (o, back) => [x + f.tx * o - f.rx * back, z + f.tz * o - f.rz * back];
+  // the posts at the back, the glass between, the bench
+  for (const o of [-L / 2 + 0.2, -L / 6, L / 6, L / 2 - 0.2]) {
+    const [px, pz] = at(o, 0.85);
+    b.box(px, FOOT + 1.35, pz, 0.12, 2.7, 0.12, f.heading, TEAL);
+  }
+  {
+    const [px, pz] = at(0, 0.9);
+    b.box(px, FOOT + 1.25, pz, 0.04, 1.9, L - 0.5, f.heading, C('#9db4bf'));
+    const [bx, bz] = at(0, 0.45);
+    b.box(bx, FOOT + 0.46, bz, 0.42, 0.06, L - 1.4, f.heading, STEEL);
+    for (const o of [-L / 3, 0, L / 3]) {
+      const [lx, lz] = at(o, 0.45);
+      b.box(lx, FOOT + 0.22, lz, 0.06, 0.44, 0.06, f.heading, STEEL);
+    }
+  }
+  // the roof, its teal band along the front, the name on it
+  {
+    const [rx, rz] = at(0, 0.15);
+    b.box(rx, FOOT + 2.74, rz, 2.0, 0.12, L + 0.3, f.heading, C('#d9dde0'));
+    const [fx, fz] = at(0, -0.88);
+    b.box(fx, FOOT + 2.62, fz, 0.1, 0.42, L + 0.3, f.heading, TEAL);
+    const item = old ? (atlas.items.has('mb_best_logo') ? atlas.get('mb_best_logo') : null) : key && atlas.items.has(key) ? atlas.get(key) : null;
+    if (item) {
+      const ry = Math.atan2(f.rx, f.rz); // (to the road)
+      const [sx, sz] = at(0, -0.94);
+      const w = Math.min(L - 0.6, 0.4 * item.aspect);
+      addSignQuad(cb.get(sx, sz, 'signBoard'), item, sx, FOOT + 2.62, sz, w, w / item.aspect, ry);
+    }
+  }
+  // the advert on the roof, lit, back to back
+  {
+    const ads = ['bb_chai', 'bb_samosa', 'bb_namaste', 'bb_bollywood', 'bb_realestate'].filter((k) => atlas.items.has(k));
+    const [ax, az] = at(0, 0.55);
+    b.box(ax, FOOT + 3.75, az, 0.22, 1.85, 5.6, f.heading, TEAL);
+    if (ads.length) {
+      const item = atlas.get(ads[Math.abs(Math.round(x * 7 + z * 3)) % ads.length]);
+      for (const side of [1, -1]) {
+        const ry = Math.atan2(f.rx, f.rz) + (side < 0 ? Math.PI : 0);
+        const [qx, qz] = at(0, 0.55 - side * 0.125);
+        addSignQuad(cb.get(qx, qz, 'signBoard'), item, qx, FOOT + 3.75, qz, 5.3, 1.6, ry);
+      }
+    }
+  }
+  world.occ.markRect(x, z, 3, L + 1, f.heading, 3);
+  markStructure(world, x - f.rx * 0.3, z - f.rz * 0.3, 2.6, L + 0.6, f.heading);
+  world.gatherings.push([x, z]);
+}
+
+// ----------------------------------------- Street View pass (21 Nov 2026)
+
+/** The lap's frame s m round it and a point d m to its right there. */
+const lapAt = (track, s, d = 0) => {
+  const f = track.frameAt(track.wrapS(s), {});
+  return { f, x: f.x + f.rx * d, z: f.z + f.rz * d };
+};
+
+/**
+ * Churchgate's junction (Street View, April 2026): on its island, a
+ * railing round it, a statue in bronze on a tall stone pedestal.
+ */
+function churchgateStatue(ctx) {
+  const { world, cb } = ctx;
+  // (where Street View's views of it cross: on the island the lap passes on
+  // its right as it comes round out of Veer Nariman Road, 9 m off its middle)
+  const x = 266;
+  const z = 187.5;
+  const ry = -Math.PI / 2 + 0.2; // (facing west, down Veer Nariman Road)
+  const b = cb.get(x, z, 'plain');
+  const STONE = C('#a79e90');
+  const STONE_D = C('#8f877a');
+  const BRONZE = C('#4a4239');
+  const IRON = C('#1f2123');
+  b.box(x, 0.12, z, 4.8, 0.24, 4.8, ry, C('#c9c3b7'));
+  // its kerb, black and white
+  for (let k = 0; k < 4; k++) {
+    const a = ry + (k * Math.PI) / 2;
+    for (let q = -2; q <= 2; q++) {
+      const ox = Math.sin(a) * 2.45 + Math.cos(a) * q * 0.96;
+      const oz = Math.cos(a) * 2.45 - Math.sin(a) * q * 0.96;
+      b.box(x + ox, 0.14, z + oz, 0.96, 0.28, 0.2, a, (q + k) % 2 ? C('#1c1c1c') : C('#ecebe6'));
+    }
+  }
+  // the railing round it
+  for (let k = 0; k < 4; k++) {
+    const a = ry + (k * Math.PI) / 2;
+    const ox = Math.sin(a) * 2.15;
+    const oz = Math.cos(a) * 2.15;
+    b.box(x + ox, 1.05, z + oz, 4.3, 0.05, 0.05, a, IRON);
+    b.box(x + ox, 0.45, z + oz, 4.3, 0.05, 0.05, a, IRON);
+    for (let q = -2; q <= 2; q++) b.box(x + ox + Math.cos(a) * q * 1.05, 0.65, z + oz - Math.sin(a) * q * 1.05, 0.06, 0.85, 0.06, a, IRON);
+  }
+  // the pedestal: a stepped base, the shaft, its cornice
+  b.box(x, 0.55, z, 2.0, 0.62, 2.0, ry, STONE_D);
+  b.box(x, 2.25, z, 1.25, 2.8, 1.25, ry, STONE);
+  b.box(x, 3.75, z, 1.55, 0.26, 1.55, ry, STONE_D);
+  b.box(x, 4.0, z, 1.15, 0.24, 1.15, ry, STONE);
+  // the figure, standing, in a long coat
+  const F = (lx, ly, lz, w, h, d) => {
+    const c = Math.cos(ry);
+    const sn = Math.sin(ry);
+    b.box(x + lx * c + lz * sn, 4.12 + ly, z - lx * sn + lz * c, w, h, d, ry, BRONZE);
+  };
+  F(-0.13, 0.45, 0, 0.2, 0.9, 0.24);
+  F(0.13, 0.45, 0.04, 0.2, 0.9, 0.24);
+  F(0, 1.32, 0, 0.6, 1.05, 0.36);
+  F(0, 1.9, 0, 0.66, 0.16, 0.38);
+  F(-0.38, 1.45, 0.02, 0.13, 0.8, 0.14);
+  F(0.38, 1.5, 0.1, 0.13, 0.75, 0.14);
+  F(0, 2.02, 0, 0.14, 0.1, 0.14);
+  const head = new THREE.SphereGeometry(0.135, 10, 8);
+  b.addGeometry(head, new THREE.Matrix4().makeTranslation(x, 4.12 + 2.2, z), BRONZE);
+  world.occ.markRect(x, z, 5.4, 5.4, ry, 3);
+  markStructure(world, x, z, 3, 3, ry);
+  world.solids?.offer(x, z, 2.5, 2.5, ry, 0, 4, false, 'stone');
+}
+
+/**
+ * Hutatma Rajguru Chowk at Mantralaya (Street View, April 2026): the
+ * martyr's memorial on the chowk's corner. A squat pyramid of dark grey
+ * stone blocks on a plinth; high on its front a white roundel with his
+ * portrait, under it his name and dates; along the plinth's front, in gold,
+ * "हुतात्मा राजगुरु चौक". Either side, a stone pillar with a flame of
+ * beaten copper on it; round it all a small garden behind a low railing.
+ */
+function rajguruMemorial(ctx) {
+  const { world, track, cb, atlas } = ctx;
+  const m = track.layout.marks;
+  if (m?.madameCama === undefined) return;
+  const { f, x, z } = lapAt(track, track.cpS[m.madameCama] + 143, -15.5);
+  if (world.occ.get(x, z) >= 3) return;
+  // (its front to the road: local +z)
+  const ry = f.heading - Math.PI / 2;
+  const c = Math.cos(ry);
+  const sn = Math.sin(ry);
+  const W = (u, v) => [x + u * c + v * sn, z - u * sn + v * c];
+  const box = (key, u, y, v, w, h, d, col, opt) => {
+    const [px, pz] = W(u, v);
+    cb.get(px, pz, key).box(px, y, pz, w, h, d, ry, col, opt);
+  };
+  const STONE = C('#55524d');
+  const STONE_L = C('#6c6862');
+  const IRON = C('#1f2123');
+  const PAVE = C('#bdb6a8');
+  // the garden's paving and low wall, the railing on it
+  box('plain', 0, 0.12, 0, 8.4, 0.24, 7.4, PAVE, { faces: '+y+x-x+z-z' });
+  for (const [u, v, w, d] of [[0, 3.6, 8.4, 0.3], [0, -3.6, 8.4, 0.3], [4.1, 0, 0.3, 7.4], [-4.1, 0, 0.3, 7.4]]) {
+    box('stucco', u, 0.42, v, w, 0.36, d, C('#d8d3c8'));
+    box('plain', u, 1.3, v, w, 0.05, Math.max(0.05, d - 0.25), IRON);
+  }
+  for (let u = -4.1; u <= 4.11; u += 0.7) for (const v of [-3.6, 3.6]) box('plain', u, 0.95, v, 0.05, 0.7, 0.05, IRON);
+  for (let v = -3.6; v <= 3.61; v += 0.7) for (const u of [-4.1, 4.1]) box('plain', u, 0.95, v, 0.05, 0.7, 0.05, IRON);
+  // the plinth, its gold-lettered front
+  box('plain', 0, 0.55, 0, 3.6, 0.62, 3.6, STONE);
+  box('plain', 0, 0.92, 0, 3.3, 0.12, 3.3, STONE_L);
+  const plaque = atlas.items.has('mb_rajguru_plinth') ? atlas.get('mb_rajguru_plinth') : null;
+  if (plaque) {
+    const [px, pz] = W(0, 1.815);
+    addSignQuad(cb.get(px, pz, 'signBoard'), plaque, px, 0.55, pz, 3.3, 0.5, ry);
+  }
+  // the pyramid: four faces of stone blocks to a point, its front the inscription's
+  const A = 1.5; // half its base
+  const H = 3.8;
+  const y0 = 0.98;
+  const apex = [0, y0 + H, 0];
+  const corner = [[-A, A], [A, A], [A, -A], [-A, -A]];
+  const P3 = (u, y, v) => {
+    const [px, pz] = W(u, v);
+    return [px, y, pz];
+  };
+  const pb = cb.get(x, z, 'plain');
+  for (let k = 0; k < 4; k++) {
+    const [u0, v0] = corner[k];
+    const [u1, v1] = corner[(k + 1) % 4];
+    // (wound so the face looks out: base left, base right, the point)
+    pb.quad(P3(u0, y0, v0), P3(u1, y0, v1), P3(...apex), P3(...apex), undefined, k % 2 ? STONE_L : STONE);
+    // its courses of blocks: a band every 45 cm, a shade lighter
+    for (let y = 0.45; y < H - 0.5; y += 0.45) {
+      const t = y / H;
+      const a0 = [u0 * (1 - t), y0 + y, v0 * (1 - t)];
+      const a1 = [u1 * (1 - t), y0 + y, v1 * (1 - t)];
+      const t2 = (y + 0.035) / H;
+      const b1 = [u1 * (1 - t2), y0 + y + 0.035, v1 * (1 - t2)];
+      const b0 = [u0 * (1 - t2), y0 + y + 0.035, v0 * (1 - t2)];
+      const out = (p, e) => [p[0] * (1 + e / A), p[1], p[2] * (1 + e / A)];
+      pb.quad(P3(...out(a0, 0.012)), P3(...out(a1, 0.012)), P3(...out(b1, 0.012)), P3(...out(b0, 0.012)), undefined, C('#7a766f'));
+    }
+  }
+  // on the front face (it leans back): the roundel with his portrait, and under it his name and dates
+  const onFace = (u, y) => {
+    const t = (y - y0) / H;
+    return P3(u * 1, y, A * (1 - t) + 0.03);
+  };
+  const faceQuad = (key, yb, yt, w) => {
+    if (!atlas.items.has(key)) return;
+    const [u0, v0, u1, v1] = atlas.get(key).uv;
+    cb.get(x, z, 'signCut').quad(onFace(-w / 2, yb), onFace(w / 2, yb), onFace(w / 2, yt), onFace(-w / 2, yt), [u0, v0, u1, v0, u1, v1, u0, v1]);
+  };
+  faceQuad('mb_rajguru_medal', y0 + 1.75, y0 + 2.6, 0.86);
+  faceQuad('mb_rajguru_name', y0 + 0.35, y0 + 1.5, 1.95);
+  // the torches: a stone pillar either side of its front, a copper flame on each
+  for (const u of [-2.6, 2.6]) {
+    box('plain', u, 0.95, 2.2, 0.62, 1.7, 0.62, STONE_L);
+    box('plain', u, 1.85, 2.2, 0.72, 0.1, 0.72, STONE);
+    const [px, pz] = W(u, 2.2);
+    const flame = new THREE.SphereGeometry(0.26, 10, 8);
+    cb.get(px, pz, 'plain').addGeometry(flame, new THREE.Matrix4().compose(new THREE.Vector3(px, 2.25, pz), new THREE.Quaternion(), new THREE.Vector3(1, 1.3, 1)), C('#d8642a'));
+    const tip = new THREE.ConeGeometry(0.2, 0.62, 10);
+    cb.get(px, pz, 'plain').addGeometry(tip, new THREE.Matrix4().makeTranslation(px, 2.72, pz), C('#e98a2e'));
+  }
+  // the information board on its two posts, in the garden's corner
+  box('plain', -3.5, 0.9, -0.2, 0.08, 1.8, 0.08, IRON);
+  box('plain', -3.5, 0.9, -1.2, 0.08, 1.8, 0.08, IRON);
+  box('plain', -3.5, 1.45, -0.7, 0.05, 0.8, 1.1, C('#e9e4d6'));
+  world.treeRequests.push(
+    { type: 'bush', x: W(3.2, -2.6)[0], z: W(3.2, -2.6)[1] },
+    { type: 'bush', x: W(-3.2, -2.6)[0], z: W(-3.2, -2.6)[1] },
+    { type: 'bush', x: W(3.2, 0.6)[0], z: W(3.2, 0.6)[1] },
+    { type: 'bush', x: W(-3.2, 0.6)[0], z: W(-3.2, 0.6)[1] }
+  );
+  world.occ.markRect(x, z, 8.8, 7.8, ry, 3);
+  markStructure(world, x, z, 8.4, 7.4, ry);
+  world.solids?.offer(x, z, 4.2, 3.7, ry, 0, 1.4, false, 'stone');
+  world.landmarks.push({ name: 'Hutatma Rajguru memorial', x, z });
+}
+
+/**
+ * The Oval Maidan's railing along Maharshi Karve Road (Street View, 2021
+ * and 2026): black iron bars with spear tips, 1.8 m, on a low plinth at
+ * the back of the footpath, wherever the Oval is behind it; and inside it,
+ * a row of tall coconut palms with the odd great rain tree.
+ */
+function ovalRailing(ctx) {
+  const { world, track, geo, cb, lite, group } = ctx;
+  const m = track.layout.marks;
+  if (m?.churchgate === undefined || m.madameCama === undefined) return;
+  const parks = (geo.green || []).filter((g) => g.kind === 'park');
+  const inPark = (x, z) => parks.some((g) => inside(g.pts, x, z));
+  const s0 = track.cpS[m.churchgate] + 60;
+  const s1 = track.cpS[m.madameCama] - 14;
+  const d = -(CROSS.walkEnd - 0.2);
+  const IRON = C('#1c1e20');
+  const PLINTH = C('#b3ab9c');
+  const bars = [];
+  const BAR = lite ? 0.3 : 0.2;
+  const rnd = mulberry32(4711);
+  let nextTree = s0 + 4;
+  let run = 0;
+  for (let s = s0; s < s1; s += 2.4) {
+    const a = lapAt(track, s, d);
+    const e = lapAt(track, s + 2.4, d);
+    const i = track.indexAt(s);
+    // (not across a street's mouth, nor where the Oval isn't behind it)
+    if (track.mouth?.[i] & 1 || track.mouth?.[track.indexAt(s + 2.4)] & 1 || !inPark(a.x - a.f.rx * 3, a.z - a.f.rz * 3)) {
+      run = 0;
+      continue;
+    }
+    run++;
+    const L = Math.hypot(e.x - a.x, e.z - a.z);
+    const mx = (a.x + e.x) / 2;
+    const mz = (a.z + e.z) / 2;
+    const b = cb.get(mx, mz, 'plain');
+    b.box(mx, FOOT + 0.15, mz, 0.3, 0.3, L, a.f.heading, PLINTH);
+    b.box(a.x, FOOT + 1.05, a.z, 0.09, 1.9, 0.09, a.f.heading, IRON);
+    // a gate every hundred metres or so: no bars there
+    if (run % 40 === 20) continue;
+    for (const y of [0.42, 1.62]) b.box(mx, FOOT + y, mz, 0.04, 0.05, L, a.f.heading, IRON);
+    for (let t = BAR / 2; t < L; t += BAR) bars.push([a.x + (e.x - a.x) * (t / L), a.z + (e.z - a.z) * (t / L)]);
+    world.occ.markRect(mx, mz, 0.6, L, a.f.heading, 3);
+    // the palms (and a rain tree now and then) a couple of metres inside
+    if (s >= nextTree) {
+      nextTree = s + 8 + rnd() * 5;
+      const p = lapAt(track, s + 1.2, d - 2.4);
+      world.treeRequests.push({ type: rnd() < 0.72 ? 'palm' : 'rain', x: p.x, z: p.z, s: 0.95 + rnd() * 0.2, lawn: true, tx: p.f.tx, tz: p.f.tz });
+    }
+  }
+  if (!bars.length) return;
+  // the bars, instanced: a square rod and its spear tip
+  const g = new THREE.BoxGeometry(0.024, 1.5, 0.024);
+  g.translate(0, FOOT + 0.3 + 0.75, 0);
+  const tipG = new THREE.ConeGeometry(0.03, 0.12, 4);
+  tipG.translate(0, FOOT + 1.86, 0);
+  const geom = mergeTwo(g, tipG);
+  const mat = new THREE.MeshToonMaterial({ color: IRON, gradientMap: world.mats.plain.gradientMap });
+  const CH = 160;
+  const chunks = new Map();
+  for (const it of bars) {
+    const k = Math.floor(it[0] / CH) + ',' + Math.floor(it[1] / CH);
+    if (!chunks.has(k)) chunks.set(k, []);
+    chunks.get(k).push(it);
+  }
+  const mm = new THREE.Matrix4();
+  for (const items of chunks.values()) {
+    const mesh = new THREE.InstancedMesh(geom, mat, items.length);
+    items.forEach(([x, z], k) => mesh.setMatrixAt(k, mm.makeTranslation(x, 0, z)));
+    mesh.computeBoundingSphere();
+    mesh.matrixAutoUpdate = false;
+    mesh.castShadow = false;
+    mesh.name = 'ovalRailing';
+    group.add(mesh);
+  }
+}
+
+/**
+ * Madame Cama Road's south side (Street View, April 2026): along the back of
+ * the footpath, low white compound walls of wheel panels between square
+ * piers, a gate now and then; behind them, among big trees, the parties'
+ * and the clubs' old bungalows, one storey, cream, under hipped roofs of red
+ * tile. Not where a building of the map's stands, nor across a street.
+ */
+function madameCamaFront(ctx) {
+  const { world, track, cb, atlas } = ctx;
+  const m = track.layout.marks;
+  if (m?.madameCama === undefined || m.airIndia === undefined) return;
+  const item = atlas.items.has('mb_chakra') ? atlas.get('mb_chakra') : null;
+  const WALL_W = C('#efede6');
+  const ROOF = C('#9a4a33');
+  const BUNG = C('#e7dcc3');
+  const s0 = track.cpS[m.madameCama] + 150;
+  const s1 = track.cpS[m.airIndia] - 70;
+  const d = -(CROSS.walkEnd - 0.15);
+  const P = 2.6; // a panel between piers
+  let lastHouse = -Infinity;
+  const rnd = mulberry32(1906);
+  for (let s = s0; s < s1; s += P) {
+    const a = lapAt(track, s, d);
+    const e = lapAt(track, s + P, d);
+    const i = track.indexAt(s);
+    if (track.mouth?.[i] & 1 || track.mouth?.[track.indexAt(s + P)] & 1) continue;
+    if (world.occ.get(a.x, a.z) >= 3 || world.occ.get(e.x, e.z) >= 3) continue;
+    const mx = (a.x + e.x) / 2;
+    const mz = (a.z + e.z) / 2;
+    const h = a.f.heading;
+    const b = cb.get(mx, mz, 'stucco');
+    // the pier, the plinth, the coping
+    b.box(a.x, FOOT + 0.62, a.z, 0.42, 1.24, 0.42, h, WALL_W);
+    b.box(mx, FOOT + 0.14, mz, 0.26, 0.28, P, h, WALL_W, { faces: '+x-x+y' });
+    b.box(mx, FOOT + 1.06, mz, 0.3, 0.07, P, h, WALL_W, { faces: '+x-x+y-y' });
+    if (item) addSignQuad(cb.get(mx, mz, 'signCut'), item, mx, FOOT + 0.65, mz, P - 0.42, 0.74, h + Math.PI / 2, null, true);
+    world.occ.markRect(mx, mz, 0.5, P, h, 3);
+    // a bungalow behind, every 40-60 m where there's room
+    if (s - lastHouse > 40 + rnd() * 20) {
+      const bw = 14 + rnd() * 6;
+      const bd = 9 + rnd() * 3;
+      const back = 7 + bd / 2;
+      const c = lapAt(track, s + bw / 2, d - back);
+      let free = true;
+      for (const [u, v] of [[0, 0], [-bw / 2, -bd / 2], [bw / 2, -bd / 2], [-bw / 2, bd / 2], [bw / 2, bd / 2]]) {
+        const x = c.x + c.f.tx * u - c.f.rx * v;
+        const z = c.z + c.f.tz * u - c.f.rz * v;
+        if (world.occ.get(x, z) >= 2) free = false;
+      }
+      if (!free) continue;
+      lastHouse = s;
+      const hb = cb.get(c.x, c.z, 'stucco');
+      hb.box(c.x, FOOT + 1.9, c.z, bd, 3.8, bw, h, BUNG);
+      hb.box(c.x, FOOT + 0.3, c.z, bd + 0.12, 0.6, bw + 0.12, h, C('#bcae94'));
+      // its front: tall shuttered windows either side of the door, all round its walls
+      const fw = cb.get(c.x, c.z, 'plain');
+      for (const [ox, oz, along, n] of [[1, 0, bw, Math.floor(bw / 2.6)], [-1, 0, bw, Math.floor(bw / 2.6)], [0, 1, bd, Math.floor(bd / 2.6)], [0, -1, bd, Math.floor(bd / 2.6)]]) {
+        const out = ox ? bd / 2 + 0.04 : bw / 2 + 0.04;
+        for (let q = 0; q < n; q++) {
+          const o = -along / 2 + ((q + 0.5) * along) / n;
+          const door = ox === 1 && q === Math.floor(n / 2);
+          const px = c.x + c.f.rx * ox * out + c.f.tx * (ox ? o : oz * out) + (ox ? 0 : c.f.rx * o);
+          const pz = c.z + c.f.rz * ox * out + c.f.tz * (ox ? o : oz * out) + (ox ? 0 : c.f.rz * o);
+          fw.box(px, FOOT + (door ? 1.25 : 1.75), pz, ox ? 0.08 : 1.0, door ? 2.3 : 1.5, ox ? 1.0 : 0.08, h, door ? C('#5a3b26') : C('#3f5a4e'));
+          fw.box(px, FOOT + (door ? 2.48 : 2.58), pz, ox ? 0.12 : 1.2, 0.12, ox ? 1.2 : 0.12, h, C('#f3efe4'));
+        }
+      }
+      // the veranda's posts along its front
+      for (let o = -bw / 2 + 1; o <= bw / 2 - 1; o += 2.4) {
+        const px = c.x + c.f.tx * o + c.f.rx * (bd / 2 + 1.2);
+        const pz = c.z + c.f.tz * o + c.f.rz * (bd / 2 + 1.2);
+        hb.box(px, FOOT + 1.45, pz, 0.18, 2.9, 0.18, h, WALL_W);
+      }
+      // the hipped roof of red tile, out over the veranda
+      const roof = new THREE.ConeGeometry(1, 1, 4, 1);
+      roof.rotateY(Math.PI / 4);
+      const mtx = new THREE.Matrix4().compose(
+        new THREE.Vector3(c.x + c.f.rx * 0.6, FOOT + 3.8 + 1.3, c.z + c.f.rz * 0.6),
+        new THREE.Quaternion().setFromAxisAngle(_up, h),
+        new THREE.Vector3((bd + 3.4) * 0.72, 2.6, (bw + 1.6) * 0.72)
+      );
+      cb.get(c.x, c.z, 'plain').addGeometry(roof, mtx, ROOF);
+      markBuilding(world, [
+        [c.x - c.f.tx * bw / 2 - c.f.rx * bd / 2, c.z - c.f.tz * bw / 2 - c.f.rz * bd / 2],
+        [c.x + c.f.tx * bw / 2 - c.f.rx * bd / 2, c.z + c.f.tz * bw / 2 - c.f.rz * bd / 2],
+        [c.x + c.f.tx * bw / 2 + c.f.rx * bd / 2, c.z + c.f.tz * bw / 2 + c.f.rz * bd / 2],
+        [c.x - c.f.tx * bw / 2 + c.f.rx * bd / 2, c.z - c.f.tz * bw / 2 + c.f.rz * bd / 2],
+      ]);
+      // and a big tree or a palm in its garden
+      const g = lapAt(track, s + bw + 3, d - 5);
+      world.treeRequests.push({ type: rnd() < 0.5 ? 'rain' : 'palm', x: g.x, z: g.z, lawn: true, tx: g.f.tx, tz: g.f.tz });
+    }
+  }
+}
+
+/**
+ * Eros's clock tower (Street View from Churchgate's junction): over the
+ * corner of the block nearest the junction, a white tower in two steps, a
+ * clock in each face.
+ */
+function erosClock(ctx, P, h) {
+  const { cb, atlas } = ctx;
+  const n = P.length / 2;
+  let best = 0;
+  let bd = Infinity;
+  for (let k = 0; k < n; k++) {
+    const d = Math.hypot(P[k * 2] - 250, P[k * 2 + 1] - 190);
+    if (d < bd) [bd, best] = [d, k];
+  }
+  // in from the corner a little, square to the street it looks up (Maharshi Karve Road's line)
+  let cx = 0;
+  let cz = 0;
+  for (let k = 0; k < n; k++) {
+    cx += P[k * 2] / n;
+    cz += P[k * 2 + 1] / n;
+  }
+  const kx = P[best * 2];
+  const kz = P[best * 2 + 1];
+  const L = Math.hypot(cx - kx, cz - kz) || 1;
+  const x = kx + ((cx - kx) / L) * 4.5;
+  const z = kz + ((cz - kz) / L) * 4.5;
+  const ry = Math.atan2(kx - cx, kz - cz); // (its face to the junction)
+  const WHITE = C('#f3f1ea');
+  const b = cb.get(x, z, 'stucco');
+  b.box(x, h + 3.6, z, 6.2, 7.2, 6.2, ry, WHITE);
+  b.box(x, h + 7.7, z, 5.0, 1.0, 5.0, ry, WHITE);
+  b.box(x, h + 8.5, z, 3.6, 0.6, 3.6, ry, C('#e6e2d6'));
+  // its piers' lines up the corners
+  for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const px = x + Math.cos(ry) * ox * 3.05 + Math.sin(ry) * oz * 3.05;
+    const pz = z - Math.sin(ry) * ox * 3.05 + Math.cos(ry) * oz * 3.05;
+    b.box(px, h + 3.6, pz, 0.35, 7.4, 0.35, ry, C('#ffffff'));
+  }
+  const item = atlas.items.has('mb_clock') ? atlas.get('mb_clock') : null;
+  if (!item) return;
+  for (let f = 0; f < 4; f++) {
+    const a = ry + (f * Math.PI) / 2;
+    const fx = x + Math.sin(a) * 3.13;
+    const fz = z + Math.cos(a) * 3.13;
+    addSignQuad(cb.get(fx, fz, 'signBoard'), item, fx, h + 4.4, fz, 3.4, 3.4, a);
+  }
+}
+
+/**
+ * The petrol pump on Veer Nariman Road, under Brabourne Stadium's stand
+ * (Street View): a forecourt off the road, a flat canopy with a deep
+ * yellow fascia banded in blue on white columns, two islands of
+ * dispensers, the sales office behind. Its company invented (no real
+ * brand). Built over the map's outline of it.
+ */
+function fuelStation(ctx, P, nr) {
+  const { world, cb, atlas, track } = ctx;
+  const n = P.length / 2;
+  let x = 0;
+  let z = 0;
+  for (let k = 0; k < n; k++) {
+    x += P[k * 2] / n;
+    z += P[k * 2 + 1] / n;
+  }
+  const i = nr.i;
+  const ry = track.heading[i]; // (local z along the road)
+  const c = Math.cos(ry);
+  const sn = Math.sin(ry);
+  // local (u across, v along) -> world
+  const W = (u, v) => [x + u * c + v * sn, z - u * sn + v * c];
+  const box = (key, u, y, v, w, hh, d, col, opt) => {
+    const [px, pz] = W(u, v);
+    cb.get(px, pz, key).box(px, y, pz, w, hh, d, ry, col, opt);
+  };
+  const YEL = C('#f2c21b');
+  const BLUE = C('#1d4f9c');
+  const WHITE_PAINT = C('#f4f2ea');
+  // (which way the road is, across: the canopy's front to it)
+  const toRoad = Math.sign((track.x[i] - x) * c - (track.z[i] - z) * sn) || 1;
+  box('plain', 0, 0.07, 0, 20, 0.14, 22, C('#c2bdb2'), { faces: '+y' });
+  const H = 5.0;
+  const CW = 13;
+  const CD = 16;
+  for (const u0 of [-3.2, 3.2]) {
+    // an island along the road: its kerb, two dispensers, two of the canopy's columns
+    box('plain', u0, 0.2, 0, 1.4, 0.4, 7.5, YEL);
+    for (const o of [-2.0, 2.0]) {
+      box('plain', u0, 1.35, o, 0.7, 1.9, 1.2, WHITE_PAINT);
+      box('plain', u0, 2.5, o, 0.74, 0.45, 1.25, BLUE);
+      box('emissive', u0 + 0.36 * toRoad, 1.6, o, 0.02, 0.32, 0.6, C('#7bd3ff'));
+    }
+    for (const v of [-3.4, 3.4]) box('plain', u0, H / 2, v, 0.55, H, 0.55, WHITE_PAINT);
+  }
+  // the canopy: white soffit, the yellow fascia with its blue band
+  box('plain', 0, H + 0.55, 0, CW, 1.1, CD, YEL);
+  for (const [u, w, d] of [[CW / 2 + 0.02, 0.04, CD], [-CW / 2 - 0.02, 0.04, CD]]) box('plain', u, H + 0.36, 0, w, 0.26, d, BLUE);
+  for (const [v, w, d] of [[CD / 2 + 0.02, CW, 0.04], [-CD / 2 - 0.02, CW, 0.04]]) box('plain', 0, H + 0.36, v, w, 0.26, d, BLUE);
+  box('emissive', 0, H - 0.01, 0, CW - 1.5, 0.03, CD - 1.5, C('#ffffff').multiplyScalar(0.9), { faces: '-y' });
+  const item = atlas.items.has('mb_fuel') ? atlas.get('mb_fuel') : null;
+  if (item) {
+    for (const side of [1, -1]) {
+      const [px, pz] = W(side * (CW / 2 + 0.05), 0);
+      addSignQuad(cb.get(px, pz, 'signBoard'), item, px, H + 0.78, pz, 6.5, 6.5 / item.aspect, ry + (side > 0 ? Math.PI / 2 : -Math.PI / 2));
+    }
+  }
+  // the sales office at the back, away from the road
+  box('stucco', -toRoad * 8.2, 1.7, 0, 3.6, 3.4, 9, WHITE_PAINT);
+  box('plain', -toRoad * 8.2, 3.55, 0, 3.8, 0.4, 9.2, YEL);
+  box('glass', -toRoad * 6.38, 1.5, 0, 0.05, 2.0, 6, GLASS_DARK);
+  world.occ.markRect(x, z, 20, 22, ry, 3);
+  markStructure(world, x, z, CW + 1, CD + 1, ry);
+  world.clear.markRect(x, z, CW, CD, ry, 0, H + 3);
+  for (const u0 of [-3.2, 3.2]) for (const v of [-3.4, 3.4]) world.solids?.pole(...W(u0, v), 0.4);
+  world.landmarks.push({ name: 'petrol pump', x, z });
+}
+
+/**
+ * Shops along a building's ground floor, on its faces to the street (Veer
+ * Nariman Road's, Street View: jewellers, cafés, a restaurant under a blue
+ * awning, a pizzeria's red ones at Soona Mahal): dark glass, an awning
+ * over it, the name board above. Invented names (no real brand); the odd
+ * jeweller hangs marigold strings.
+ */
+function shopFronts(ctx, P, name) {
+  const { world, cb, atlas } = ctx;
+  const grid = world.trackGrid;
+  const near = {};
+  const rnd = mulberry32(Math.round(Math.abs(P[0] * 31 + P[1] * 17)) + 3);
+  const SHOP_KEYS = MUMBAI_SHOPS.map((_, k) => 'mbshop_' + k).filter((k) => atlas.items.has(k));
+  if (!SHOP_KEYS.length) return;
+  const AWNINGS = [C('#1f5fae'), C('#b3261e'), C('#2e7d4f'), C('#7a2f3a'), C('#e0a31a')];
+  for (const [ax, az, bx, bz, nx, nz, len] of edgesOf(P)) {
+    if (len < 4.5) continue;
+    const mx = (ax + bx) / 2;
+    const mz = (az + bz) / 2;
+    const m = grid.nearest(mx, mz, near);
+    if (!m || m.dist > 45) continue;
+    // a face to the road: the road straight out from it
+    const tx = world.track.x[m.i] - mx;
+    const tz = world.track.z[m.i] - mz;
+    if ((nx * tx + nz * tz) / (Math.hypot(tx, tz) || 1) < 0.6) continue;
+    const ux = (bx - ax) / len;
+    const uz = (bz - az) / len;
+    const ry = Math.atan2(nx, nz); // (facing out)
+    const count = Math.max(1, Math.round(len / 7));
+    const w = len / count;
+    for (let q = 0; q < count; q++) {
+      const t = (q + 0.5) * w;
+      const px = ax + ux * t + nx * 0.06;
+      const pz = az + uz * t + nz * 0.06;
+      const shop = Math.floor(rnd() * SHOP_KEYS.length);
+      const red = name === 'Soona Mahal';
+      const col = red ? AWNINGS[1] : AWNINGS[Math.floor(rnd() * AWNINGS.length)];
+      const b = cb.get(px, pz, 'plain');
+      // (from the ground up: the shop's glass and door to 2.45 m, a small
+      // awning sloping out over the footpath under its board, the board on a
+      // dark fascia above, and the first floor's balconies only from 3.9 m:
+      // from a driver's eye, a couple of metres up, nothing covers the name)
+      b.box(px, FOOT + 1.275, pz, w - 0.7, 2.35, 0.08, ry, GLASS_DARK);
+      b.box(px, FOOT + 2.5, pz, w - 0.5, 0.12, 0.14, ry, C('#2a2c2f'));
+      const ox = px + nx * 0.65;
+      const oz = pz + nz * 0.65;
+      const aw = new THREE.Matrix4().compose(new THREE.Vector3(ox, FOOT + 2.59, oz), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.2, ry, 0, 'YXZ')), new THREE.Vector3(1, 1, 1));
+      b.addGeometry(new THREE.BoxGeometry(w - 0.6, 0.06, 1.3), aw, col);
+      // the fascia, and the name board on it
+      b.box(px + nx * 0.03, FOOT + 3.2, pz + nz * 0.03, w - 0.4, 0.8, 0.1, ry, C('#1d1e20'));
+      const item = atlas.get(SHOP_KEYS[shop % SHOP_KEYS.length]);
+      const bh = 0.7;
+      const bw = Math.min(w - 0.8, bh * item.aspect);
+      const sx = px + nx * 0.1;
+      const sz = pz + nz * 0.1;
+      addSignQuad(cb.get(sx, sz, 'signBoard'), item, sx, FOOT + 3.2, sz, bw, bh, ry);
+      // marigold strings across a jeweller's front, hung from its frame
+      if (MUMBAI_SHOPS[shop % MUMBAI_SHOPS.length][4] === 'gold') {
+        for (let g = -(w - 1.2) / 2; g <= (w - 1.2) / 2 + 1e-6; g += 0.5) {
+          const gx = px + ux * g + nx * 0.2;
+          const gz = pz + uz * g + nz * 0.2;
+          b.box(gx, FOOT + 2.05, gz, 0.09, 0.8, 0.09, ry, C('#f08a1c'));
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Along the promenade by the kerb (Street View): the electricity company's
+ * feeder pillars, red with a black foot, in twos; and at the junctions, the
+ * chowk's name on a brown board on two posts, facing the road.
+ */
+function promenadeFurniture(ctx) {
+  const { world, cb, atlas } = ctx;
+  const { F } = ctx.wall;
+  const at = (u) => F[Math.max(0, Math.min(F.length - 1, Math.round(u / FRONT_STEP)))];
+  const P = (f, d, o = 0) => [f.x - f.rx * d + f.tx * o, f.z - f.rz * d + f.tz * o];
+  const onLap = onLapRoad(world);
+  const RED = C('#c62a1f');
+  const RED_OLD = C('#8c3a2c');
+  const BLACK = C('#1b1b1b');
+  // (the pair Street View passes before Dinshaw Wachha Road, 752; and on along the promenade)
+  for (const u of [752, 1112, 1486, 1852]) {
+    const f = at(u);
+    for (const [o, col] of [[0, RED], [1.6, RED_OLD]]) {
+      const [x, z] = P(f, CROSS.HW + CROSS.CURB + 1.45, o);
+      if (onLap(x, z, 0.6)) continue;
+      const b = cb.get(x, z, 'plain');
+      b.box(x, FOOT + 0.8, z, 0.62, 1.0, 1.15, f.heading, col);
+      b.box(x, FOOT + 0.15, z, 0.64, 0.3, 1.17, f.heading, BLACK);
+      b.box(x, FOOT + 1.33, z, 0.68, 0.06, 1.22, f.heading, col.clone().multiplyScalar(0.8));
+      world.solids?.offer(x, z, 0.32, 0.6, f.heading, FOOT, FOOT + 1.3, false, 'metal');
+    }
+  }
+  // the chowks' boards, just past each junction going north (Street View: Dinshaw Wachha Road's, 812)
+  const S = MARINE_SPINE;
+  const item = atlas.items.has('mb_notice') ? atlas.get('mb_notice') : null;
+  for (const u of [S.at_.dinshaw + 10, S.at_.kilachand + 14, S.at_.dRoad + 12]) {
+    const f = at(u);
+    const [x, z] = P(f, CROSS.HW + CROSS.CURB + 3.6);
+    if (onLap(x, z, 0.6)) continue;
+    const ry = f.heading - Math.PI / 2; // (its face to the road)
+    const b = cb.get(x, z, 'plain');
+    const WOOD = C('#5b3a24');
+    for (const o of [-0.78, 0.78]) b.box(x + f.tx * o, FOOT + 1.15, z + f.tz * o, 0.12, 2.3, 0.12, f.heading, WOOD);
+    b.box(x, FOOT + 1.85, z, 0.08, 1.0, 1.7, f.heading, WOOD);
+    if (item) for (const side of [0, Math.PI]) {
+      const sx = x - Math.sin(ry + side) * -0.045;
+      const sz = z - Math.cos(ry + side) * -0.045;
+      addSignQuad(cb.get(sx, sz, 'signBoard'), item, sx, FOOT + 1.85, sz, 1.55, 0.9, ry + side);
+    }
+  }
+}
+
+/**
+ * The streets off the lap, as South Mumbai's are (Street View: the lanes
+ * off Marine Drive, Veer Nariman Road, round the Oval, off Madame Cama
+ * Road): a footpath either side, paved, on a kerb painted black and white
+ * at the corners, and a row of big old trees along it (rain trees,
+ * gulmohar, the odd coconut palm), close enough that their crowns meet
+ * over the street. Within sight of the lap only.
+ */
+function sideStreetDress(ctx) {
+  const { world, track, geo, cb, lite } = ctx;
+  const grid = world.trackGrid;
+  const mask = world.buildMask;
+  const near = {};
+  const rnd = mulberry32(2207);
+  const REACH = 150; // m from the lap
+  const WALK = 2.6;
+  const KERB_H = 0.16;
+  const STEP = 2;
+  const TREE_EVERY = lite ? 22 : 15;
+  const PAVE = C('#c9c4b8');
+  const KERB_W = C('#e4e2dc');
+  const KERB_B = C('#262626');
+  const scale = track.layout.geo.scale;
+  const maxCls = scale >= 0.7 ? 4 : 3;
+  const built = (x, z) => mask && mask.get(x, z) === 1;
+  // every street's centre line in a hash grid: a footpath stops where it would cross another street
+  const CELL = 24;
+  const segs = new Map();
+  geo.roads.forEach((r, ri) => {
+    if (r.cls > maxCls || r.tunnel) return;
+    const hw = streetWidth(track.layout, r) / 2;
+    for (let k = 0; k + 3 < r.pts.length; k += 2) {
+      const sg = [r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3], hw, ri];
+      const x0 = Math.floor(Math.min(sg[0], sg[2]) / CELL) - 1;
+      const x1 = Math.floor(Math.max(sg[0], sg[2]) / CELL) + 1;
+      const z0 = Math.floor(Math.min(sg[1], sg[3]) / CELL) - 1;
+      const z1 = Math.floor(Math.max(sg[1], sg[3]) / CELL) + 1;
+      for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
+        const key = i + ',' + j;
+        if (!segs.has(key)) segs.set(key, []);
+        segs.get(key).push(sg);
+      }
+    }
+  });
+  const onStreet = (x, z, self) => {
+    for (const [ax, az, bx, bz, hw, ri] of segs.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) || []) {
+      if (ri === self) continue;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz || 1e-6;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      if (Math.hypot(x - ax - dx * t, z - az - dz * t) < hw + 0.3) return true;
+    }
+    return false;
+  };
+  for (const [ri, road] of geo.roads.entries()) {
+    if (road.cls > maxCls || road.tunnel || road.bridge || road.cls < 1) continue;
+    const half = streetWidth(track.layout, road) / 2;
+    const P = road.pts;
+    // resampled every STEP m
+    const S = [];
+    for (let k = 0; k + 3 < P.length; k += 2) {
+      const [ax, az, bx, bz] = [P[k], P[k + 1], P[k + 2], P[k + 3]];
+      const n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / STEP));
+      for (let t = 0; t < n; t++) S.push([ax + ((bx - ax) * t) / n, az + ((bz - az) * t) / n]);
+    }
+    if (P.length >= 2) S.push([P[P.length - 2], P[P.length - 1]]);
+    if (S.length < 3) continue;
+    let along = 0;
+    const nextTree = [rnd() * TREE_EVERY, rnd() * TREE_EVERY];
+    for (let k = 0; k + 1 < S.length; k++) {
+      const [ax, az] = S[k];
+      const [bx, bz] = S[k + 1];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 0.2) continue;
+      along += L;
+      const m = grid.nearest((ax + bx) / 2, (az + bz) / 2, near);
+      if (!m || m.dist > REACH) continue;
+      const tx = (bx - ax) / L;
+      const tz = (bz - az) / L;
+      const nx = -tz;
+      const nz = tx;
+      for (const [si, side] of [[0, -1], [1, 1]]) {
+        const d0 = half + 0.1;
+        const d1 = half + WALK;
+        const mx = (ax + bx) / 2 + nx * side * (d0 + d1) / 2;
+        const mz = (az + bz) / 2 + nz * side * (d0 + d1) / 2;
+        // (not on the lap's road or its footpaths, the map's other streets, nor inside a building)
+        if (grid.onRoad(mx, mz, 0.5) || built(mx, mz) || onStreet(mx, mz, ri)) continue;
+        if (ctx.wall.inside(mx, mz)) continue;
+        const p = (x, z, d, y) => [x + nx * side * d, y, z + nz * side * d];
+        const a0 = p(ax, az, d0, KERB_H);
+        const a1 = p(ax, az, d1, KERB_H);
+        const b0 = p(bx, bz, d0, KERB_H);
+        const b1 = p(bx, bz, d1, KERB_H);
+        const w = cb.get(mx, mz, 'paver');
+        if (side > 0) w.quad(a0, b0, b1, a1, [a0[0] / 2, a0[2] / 2, b0[0] / 2, b0[2] / 2, b1[0] / 2, b1[2] / 2, a1[0] / 2, a1[2] / 2], PAVE, [0, 1, 0]);
+        else w.quad(a1, b1, b0, a0, [a1[0] / 2, a1[2] / 2, b1[0] / 2, b1[2] / 2, b0[0] / 2, b0[2] / 2, a0[0] / 2, a0[2] / 2], PAVE, [0, 1, 0]);
+        // its kerb's face to the street, in black and white blocks
+        const f0 = p(ax, az, d0, 0);
+        const f1 = p(bx, bz, d0, 0);
+        const col = Math.floor(along / 1.2) % 2 ? KERB_B : KERB_W;
+        if (side > 0) cb.get(mx, mz, 'plain').quad(f0, f1, b0, a0, undefined, col, [-nx, 0, -nz]);
+        else cb.get(mx, mz, 'plain').quad(f1, f0, a0, b0, undefined, col, [nx, 0, nz]);
+        world.occ.markRect(mx, mz, WALK, L + 0.4, Math.atan2(tx, tz), 2);
+        // its trees, along the footpath's outer edge
+        if (along >= nextTree[si]) {
+          nextTree[si] = along + TREE_EVERY * (0.8 + rnd() * 0.45);
+          const [qx, , qz] = p((ax + bx) / 2, (az + bz) / 2, d1 - 0.7, 0);
+          if (grid.onRoad(qx, qz, 2.5) || built(qx, qz) || onStreet(qx, qz, ri)) continue;
+          const t = rnd();
+          world.treeRequests.push({ type: t < 0.5 ? 'rain' : t < 0.82 ? 'round' : 'palm', x: qx, z: qz, s: 0.85 + rnd() * 0.25, lawn: true, tx, tz });
+        }
+      }
+    }
+  }
+}
+
+/** Two geometries as one (position and normal only). */
+function mergeTwo(a, b) {
+  for (const g of [a, b]) {
+    g.deleteAttribute('uv');
+    if (g.index) g.copy(g.toNonIndexed());
+  }
+  const pos = new Float32Array(a.attributes.position.count * 3 + b.attributes.position.count * 3);
+  pos.set(a.attributes.position.array, 0);
+  pos.set(b.attributes.position.array, a.attributes.position.count * 3);
+  const nor = new Float32Array(pos.length);
+  nor.set(a.attributes.normal.array, 0);
+  nor.set(b.attributes.normal.array, a.attributes.normal.count * 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+}
+
+/**
+ * The box junctions off Marine Drive (Street View): the grid painted over
+ * Churchgate's junction, Hutatma Rajguru Chowk's, and Madame Cama Road's
+ * end at the Air India Building. Painted where the lap's own road is.
+ */
+function lapBoxes(ctx) {
+  const { track, cb } = ctx;
+  const m = track.layout.marks;
+  if (m?.churchgate === undefined) return;
+  const PAINT = C('#e7e4da');
+  const GRID = 1.9;
+  const LINE = 0.14;
+  const STEP = 0.5;
+  const pj = { index: 0, s: 0, d: 0, y: 0 };
+  const box = (s, dOff, A, B) => {
+    const { f, x: cx, z: cz } = lapAt(track, s, dOff);
+    const ux = Math.sin(f.heading);
+    const uz = Math.cos(f.heading);
+    const vx = uz;
+    const vz = -ux;
+    const sMid = track.wrapS(s);
+    // the road's height under (x, z), or null off the lap's own road here
+    const road = (x, z) => {
+      track.project(x, z, -1, pj);
+      if (Math.abs(pj.d) > CROSS.HW - 0.3 || Math.abs(track.deltaS(sMid, pj.s)) > Math.max(A, B) + 8) return null;
+      return pj.y;
+    };
+    const strip = (x0, z0, x1, z1, nx, nz) => {
+      const ya = road(x0, z0);
+      const yb = road(x1, z1);
+      if (ya === null || yb === null) return;
+      const h = LINE / 2;
+      const a = [x0 - nx * h, ya + 0.026, z0 - nz * h];
+      const b = [x1 - nx * h, yb + 0.026, z1 - nz * h];
+      const c = [x1 + nx * h, yb + 0.026, z1 + nz * h];
+      const d = [x0 + nx * h, ya + 0.026, z0 + nz * h];
+      cb.get(x0, z0, 'plain').quad(a, b, c, d, undefined, PAINT, [0, 1, 0]);
+    };
+    for (let v = -B; v <= B + 1e-6; v += GRID) {
+      for (let u = -A; u < A; u += STEP) {
+        const x0 = cx + ux * u + vx * v;
+        const z0 = cz + uz * u + vz * v;
+        strip(x0, z0, x0 + ux * STEP, z0 + uz * STEP, vx, vz);
+      }
+    }
+    for (let u = -A; u <= A + 1e-6; u += GRID) {
+      for (let v = -B; v < B; v += STEP) {
+        const x0 = cx + ux * u + vx * v;
+        const z0 = cz + uz * u + vz * v;
+        strip(x0, z0, x0 + vx * STEP, z0 + vz * STEP, ux, uz);
+      }
+    }
+  };
+  box(track.cpS[m.churchgate] - 6, 3, 18, 16);
+  if (m.madameCama !== undefined) box(track.cpS[m.madameCama] + 118, 0, 15, 12);
+  if (m.airIndia !== undefined) box(track.cpS[m.airIndia] - 22, 0, 15, 9);
 }
 
 // ------------------------------------------------------------- promenade life

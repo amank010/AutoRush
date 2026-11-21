@@ -12,6 +12,10 @@ const PARAPET_TOP = 0.3;
 const PARAPET_H = 1.05;
 const DECK = 1.4;
 export const RAMP_SOLID_BELOW = 4.5; // below this height the flyover is an earth-filled ramp
+// a walled median (layout.dividedRoads median: 'wall'): Veer Nariman Road's,
+// a planter as high as a car's bonnet, its face painted in black and white
+// blocks, a hedge along its top
+export const MEDIAN_WALL_H = 0.95;
 
 /**
  * The road's cross-section, in metres from the centreline (the numbers in
@@ -77,6 +81,14 @@ export function buildRoad(track, mats, occ) {
   // fence's stretch, nothing planted on it)
   const closed = (track.closedMedian = new Uint8Array(N));
   const fenced = (track.medianFence = new Uint8Array(N));
+  const walledM = (track.medianWall = new Uint8Array(N));
+  // (a median planted with clipped cones among its shrubs: Madame Cama Road's)
+  const coned = (track.medianCones = new Uint8Array(N));
+  // the median's kerbs: as high as the layout says (Marine Drive's stand
+  // higher than an ordinary kerb), a walled median's its wall's height
+  // (only beside a median nobody crosses: an auto is walled in at its kerb,
+  // corridor.js, so it never climbs one)
+  const kerbH = new Float32Array(N).fill(CURB_H);
   for (const r of layout.dividedRoads) {
     const s0 = track.cpS[r.from[0]] + r.from[1];
     const s1 = track.cpS[r.to[0]] + r.to[1];
@@ -85,8 +97,53 @@ export function buildRoad(track, mats, occ) {
       divided[i] = 1;
       if (r.closed) closed[i] = 1;
       if (r.median === 'fence') fenced[i] = 1;
+      if (r.median === 'cones') coned[i] = 1;
+      if (r.closed && r.median === 'wall') {
+        walledM[i] = 1;
+        kerbH[i] = MEDIAN_WALL_H;
+      } else if (r.closed && r.kerbH) kerbH[i] = r.kerbH;
     }
   }
+  // A U-turn through the shared median (layout.twin.turn: its zone's kind;
+  // Marine Drive's at G Road): round it, past its outside, the road carries
+  // on (the carriageways beyond the gap: no footpath across them, asphalt);
+  // up to it and away from it, where the two legs are too close together
+  // for Track.twin, the median between them (1: the turn; 2: the approach,
+  // which lays the median; 3: the way out, its kerb only)
+  const turnNear = (track.turnNear = new Uint8Array(N));
+  if (layout.twin?.turn) {
+    let s0 = Infinity;
+    let s1 = -Infinity;
+    for (let i = 0; i < N; i++) {
+      if (track.zones[track.zoneIndex[i]].kind !== layout.twin.turn) continue;
+      turnNear[i] = 1;
+      s0 = Math.min(s0, i * ds);
+      s1 = Math.max(s1, i * ds);
+    }
+    // (out from the turn either way until the legs are twinned again)
+    if (s0 < s1) {
+      const twinAt = (i) => !!track.twin?.[(i + N) % N];
+      const a = Math.round(s0 / ds);
+      const b = Math.round(s1 / ds);
+      for (let k = 1; k < 160 / ds && !twinAt(a - k); k++) turnNear[(a - k + N) % N] ||= 2;
+      for (let k = 1; k < 160 / ds && !twinAt(b + k); k++) turnNear[(b + k) % N] ||= 3;
+    }
+  }
+  // (half the way across to the other leg, where its median's grass meets the other half)
+  const halfGap = new Float32Array(N).fill(layout.twin?.sep / 2 || 0);
+  if (layout.twin?.turn) {
+    const way = [[], []];
+    for (let i = 0; i < N; i++) if (turnNear[i] > 1) way[turnNear[i] - 2].push(i);
+    for (let w = 0; w < 2; w++) {
+      for (const i of way[w]) {
+        let best = Infinity;
+        for (const j of way[1 - w]) best = Math.min(best, Math.hypot(track.x[i] - track.x[j], track.z[i] - track.z[j]));
+        if (best < Infinity) halfGap[i] = Math.min(halfGap[i], best / 2);
+      }
+    }
+  }
+  if (layout.twin?.kerbH) for (let i = 0; i < N; i++) if ((track.twin?.[i] || turnNear[i] > 1) && !divided[i]) kerbH[i] = layout.twin.kerbH;
+  track.medianKerbH = kerbH;
   for (let i = 0; i < N; i++) elev[i] = track.y[i] > 0.25 ? 1 : 0;
   const sunk = track.sunk || new Uint8Array(N);
   const roofed = track.roofed || new Uint8Array(N);
@@ -323,8 +380,15 @@ export function buildRoad(track, mats, occ) {
       };
       const walkL = inner(-1);
       const walkR = inner(1);
+      // round a U-turn through a median's gap (layout.twin.turn), its outside
+      // is the junction: no kerb nor footpath of the lap's own there (the
+      // city lays the junction's asphalt and its straight outer kerbs:
+      // world/mumbai.js driveBeyond)
+      const openTurn = turnNear[i] === 1 && turnNear[next] === 1;
       if (mL) flat('roadOld', i, -out, -HW, 0.004, 'street', white);
-      else {
+      else if (openTurn) {
+        // (nothing)
+      } else {
         // ---- left kerb + footpath
         wall('curb', i, -HW, 0, CURB_H, true, white);
         flat('curb', i, -HW - CURB, -HW, CURB_H, 'curb', white);
@@ -349,22 +413,37 @@ export function buildRoad(track, mats, occ) {
         flat('paver', i, CROSS.oppEnd + CURB, CROSS.farWalkEnd, CURB_H, 'paver', white);
         wall('plain', i, CROSS.farWalkEnd, -0.12, CURB_H, true, COL.walkEdge, 'unit');
       } else {
-        wall('curb', i, HW, 0, CURB_H, false, white);
-        flat('curb', i, HW, HW + CURB, CURB_H, 'curb', white);
+        // (beside a median: the median's own kerb height)
+        const kh = (twin[i] && twin[next]) || (divided[i] && divided[next]) || turnNear[i] || turnNear[next] ? Math.max(kerbH[i], kerbH[next]) : CURB_H;
+        wall('curb', i, HW, 0, kh, false, white);
+        flat('curb', i, HW, HW + CURB, kh, 'curb', white);
       }
+      const mh = Math.max(kerbH[i], kerbH[next]); // (the median's top, its kerbs' height)
       if (mR || open) {
         // (opened above)
+      } else if ((turnNear[i] || turnNear[next]) && !twinHere) {
+        // the median up to a U-turn, its rounded nose in the turn (each leg
+        // lays its half, out to the line between them)
+        if (turnNear[i] > 1 || turnNear[next] > 1 || !turnNear[i] || !turnNear[next]) {
+          const far = Math.min(turnNear[i] ? halfGap[i] : Infinity, turnNear[next] ? halfGap[next] : Infinity, layout.twin.sep / 2);
+          // (the way out's half a hair higher: where the two halves meet they never flicker)
+          if (far > HW + CURB) flat('grass', i, HW + CURB, far, mh + (turnNear[i] === 3 ? 0.026 : 0.02), 'grass', white);
+        }
+        else if (turnNear[i] === 1 && walkR > HW + CURB) flat('grass', i, HW + CURB, Math.min(walkR + 0.3, layout.twin.sep / 2), mh + 0.023, 'grass', white);
       } else if (twinHere) {
         if (twin[i] === 1 && twin[next] === 1) {
-          const far = Math.min(track.twinD[i], track.twinD[next]) - HW - CURB;
-          flat('grass', i, HW + CURB, far, CURB_H + 0.04, 'grass', white);
+          // (never past where the other leg's kerb should be: near the legs'
+          // ends the nearest of it can be round the turn, further off)
+          const far = Math.min(track.twinD[i], track.twinD[next], layout.twin.sep + 0.1) - HW - CURB;
+          flat('grass', i, HW + CURB, far, mh + 0.02, 'grass', white);
         }
       } else if (divided[i] && divided[next]) {
         const m0 = HW + CURB;
         const m1 = m0 + MEDIAN;
-        flat('grass', i, m0, m1, CURB_H + 0.04, 'grass', white);
-        flat('curb', i, m1, m1 + CURB, CURB_H, 'curb', white);
-        wall('curb', i, m1 + CURB, 0, CURB_H, true, white);
+        // (a walled median: the planter's earth a little under its rim)
+        flat('grass', i, m0, m1, walledM[i] ? mh - 0.06 : mh === CURB_H ? CURB_H + 0.04 : mh + 0.02, 'grass', white);
+        flat('curb', i, m1, m1 + CURB, mh, 'curb', white);
+        wall('curb', i, m1 + CURB, 0, mh, true, white);
         flat('road', i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
         wall('curb', i, CROSS.oppEnd, 0, CURB_H, false, white);
         flat('curb', i, CROSS.oppEnd, CROSS.oppEnd + CURB, CURB_H, 'curb', white);
@@ -382,19 +461,23 @@ export function buildRoad(track, mats, occ) {
           for (const f of [true, false]) cap('plain', next, HW, CROSS.oppStart, 0, CURB_H + 0.04, f, COL.medianEdge);
         }
       }
-      // the shared median's noses, where the two legs part (a U-turn's ends)
-      if (!twin[i] !== !twin[next]) {
+      // the shared median's noses, where the two legs part (a U-turn's ends;
+      // not where its median runs on up to the turn)
+      if (!twin[i] !== !twin[next] && !turnNear[i] && !turnNear[next]) {
         const k = twin[next] ? next : i;
         if (twin[k] === 1) {
           const far = track.twinD[k] - HW - CURB;
-          for (const f of [true, false]) cap('plain', k, HW, far, 0, CURB_H + 0.04, f, COL.medianEdge);
+          for (const f of [true, false]) cap('plain', k, HW, far, 0, Math.max(CURB_H + 0.04, kerbH[k] + 0.02), f, COL.medianEdge);
         }
       }
       // caps where the divided section starts / ends (both facings; cheap)
       if (divided[i] !== divided[next]) {
         const k = divided[next] ? next : i;
         for (const f of [true, false]) {
-          cap('plain', k, HW + CURB, CROSS.walkEnd, -0.1, CURB_H + 0.04, f, COL.medianEdge);
+          // (the median's own end, kerb to kerb: no wider than it, or a tall
+          // one, Veer Nariman Road's wall, juts out into the far carriageway;
+          // a walled median's end painted white like its stripes)
+          cap('plain', k, HW, CROSS.oppStart, -0.1, Math.max(CURB_H + 0.04, kerbH[k] + 0.02), f, walledM[k] ? C('#e4e2dc') : COL.medianEdge);
           cap('plain', k, CROSS.oppEnd, CROSS.farWalkEnd, -0.1, CURB_H, f, COL.walkEdge);
         }
       }
@@ -463,6 +546,7 @@ export function buildRoad(track, mats, occ) {
     for (let s = half * 0.72; s < L - 2; s += half) {
       const i = Math.floor(s / ds);
       if (sunk[i] && roofed[i]) continue; // (the tunnel lights do it there)
+      if (turnNear[i] === 1) continue; // (none across a junction)
       const f = track.frameAt(s, {});
       const y = f.y + 0.02;
       const put = (d, col) => {

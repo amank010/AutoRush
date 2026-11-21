@@ -24,7 +24,8 @@ export class LightPools {
 
   /** Emit one row-major grid of vertices (rows x cols) as quads. */
   _grid(rows, cols, verts) {
-    const b = this.b;
+    // (a ChunkedBuilder: the chunk the pool's first corner is in)
+    const b = this.b.get ? this.b.get(verts[0][0], verts[0][2], 'pool') : this.b;
     b.note(); // (a lamp knocked down takes its pool of light with it: see Solids._fold)
     const base = b.count;
     for (const [x, y, z, lit, u, v] of verts) b.vert(x, y, z, 0, 1, 0, u, v, lit ? LIT : DARK);
@@ -130,15 +131,17 @@ function surfaceY(track, i, d, x, z, beyond) {
   if (d > 0 && track.twin?.[i]) {
     // the median the lap's two legs share, and the other leg's carriageway and footpath
     const D = track.twinD[i];
-    if (d <= CROSS.HW + CROSS.CURB) return y + CURB_TOP;
-    if (d < D - CROSS.HW - CROSS.CURB) return y + CURB_TOP + 0.04;
-    if (d < D - CROSS.HW) return y + CURB_TOP;
+    const kh = track.medianKerbH?.[i] ?? CURB_TOP; // (Marine Drive's median kerbs stand higher)
+    if (d <= CROSS.HW + CROSS.CURB) return y + kh;
+    if (d < D - CROSS.HW - CROSS.CURB) return y + (kh > CURB_TOP ? kh + 0.02 : CURB_TOP + 0.04);
+    if (d < D - CROSS.HW) return y + kh;
     if (d <= D + CROSS.HW) return y;
     if (d <= D + CROSS.HW + CROSS.CURB + CROSS.WALK) return y + CURB_TOP;
   } else if (d > 0 && track.divided[i]) {
-    if (d <= CROSS.HW + CROSS.CURB) return y + CURB_TOP;
-    if (d < CROSS.oppStart - CROSS.CURB) return y + CURB_TOP + 0.04; // median
-    if (d < CROSS.oppStart) return y + CURB_TOP;
+    const kh = track.medianKerbH?.[i] ?? CURB_TOP;
+    if (d <= CROSS.HW + CROSS.CURB) return y + kh;
+    if (d < CROSS.oppStart - CROSS.CURB) return y + (kh > CURB_TOP ? kh + 0.02 : CURB_TOP + 0.04); // median
+    if (d < CROSS.oppStart) return y + kh;
     if (d <= CROSS.oppEnd) return y; // opposite carriageway
     if (d <= CROSS.farWalkEnd) return y + CURB_TOP;
   } else if (a <= CROSS.walkEnd) return y + CURB_TOP;
