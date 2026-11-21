@@ -9070,3 +9070,349 @@ body.touch .news-x::after {
     font-size: 21px; /* (one line on the smallest phones held sideways) */
   }
 }
+
+/* ------------------------------------------------------------- weapons */
+/* health: a bar under the speed on the auto's label (sized by the speed's font) */
+.cl-hp {
+  position: relative;
+  display: block;
+  width: 1.95em;
+  height: max(6px, 0.2em);
+  margin: 0.14em auto 0;
+  border: max(2px, 0.05em) solid var(--ink);
+  border-radius: 0.12em;
+  background: rgba(27, 18, 51, 0.62);
+  box-shadow: 0 0 0 max(1.5px, 0.035em) var(--cream), 0 0.05em 0 max(1.5px, 0.035em) rgba(27, 18, 51, 0.45);
+  overflow: hidden;
+}
+.cl-hp i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hp, 1));
+  background: linear-gradient(180deg, #8dff8a, #2fd25a 55%, #1c9e44);
+  transition: transform 0.18s ease-out;
+}
+.cl-hp.mid i {
+  background: linear-gradient(180deg, #ffe08a, #ffb21f 55%, #e0730e);
+}
+.cl-hp.low i {
+  background: linear-gradient(180deg, #ff9a8a, #ff3b2f 55%, #c41e1e);
+  animation: hpLow 0.5s ease-in-out infinite alternate;
+}
+.cl-hp.hit {
+  animation: hpHit 0.22s ease-out;
+}
+@keyframes hpLow {
+  to {
+    filter: brightness(1.6);
+  }
+}
+@keyframes hpHit {
+  30% {
+    transform: translateX(-0.04em) scale(1.06);
+  }
+  60% {
+    transform: translateX(0.04em);
+  }
+}
+
+/* FIRE: with a keyboard, a small gauge beside N2O (F); on a touch screen, a button above the steering */
+.hud-btn.fire {
+  left: 160px;
+  bottom: 196px;
+  width: 104px;
+  height: 104px;
+}
+.hud-btn.fire .ring {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.ring-fill.fire-heat {
+  stroke: #ff8a3d;
+  filter: drop-shadow(0 0 6px #ff6a2a);
+  stroke-dashoffset: 276.46;
+}
+.hud-btn.fire.hot .ring-fill.fire-heat {
+  stroke: #ff3b2f;
+}
+.fire-icon {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: linear-gradient(160deg, #ff9a6a, #ff3b2f 60%, #c41e1e);
+  border: 4px solid var(--cream);
+}
+.fire-icon svg {
+  width: 46%;
+  height: 46%;
+  color: #fff;
+  filter: drop-shadow(1px 1px 0 var(--ink));
+}
+.fire-icon span {
+  font: 700 15px/1 var(--hud);
+  letter-spacing: 0.04em;
+  color: #fff;
+  text-shadow: 1px 1px 0 var(--ink);
+}
+.fire-ammo {
+  position: absolute;
+  top: 2%;
+  right: 2%;
+  min-width: 1.6em;
+  padding: 0.18em 0.32em 0.06em;
+  border-radius: 1em;
+  border: 2px solid var(--cream);
+  background: var(--ink);
+  color: #fff;
+  font: 700 17px/1 var(--hud);
+  text-align: center;
+}
+.hud-btn.fire.special .fire-icon {
+  background: linear-gradient(160deg, #ffd27a, #ff8a1f 55%, #d4560e);
+}
+.hud-btn.fire.locked .fire-icon {
+  box-shadow: 0 0 0 3px rgba(255, 59, 47, 0.55), 0 0 18px rgba(255, 80, 50, 0.85);
+}
+.hud-btn.fire.hot {
+  filter: grayscale(0.55);
+}
+.hud-btn.fire.hot .fire-icon span::after {
+  content: '!';
+}
+body.hud-clean:not(.touch) .hud-btn.fire {
+  left: 122px;
+  right: auto;
+  bottom: 33px;
+  width: 78px;
+  height: 78px;
+}
+body.hud-clean:not(.touch) .fire-icon {
+  width: 48px;
+  height: 48px;
+  border-width: 3px;
+}
+body.hud-clean:not(.touch) .fire-icon span {
+  font-size: 11px;
+}
+body.hud-clean:not(.touch) .fire-ammo {
+  font-size: 14px;
+}
+body.touch .hud-btn.fire {
+  --s: calc(var(--tb) * 0.95);
+  top: auto;
+  width: var(--s);
+  height: var(--s);
+  left: calc(var(--tedge-x) + var(--tb) + var(--tgap) / 2 - var(--s) / 2 + env(safe-area-inset-left));
+  right: auto;
+  bottom: calc(var(--tedge-y) + var(--tb) + var(--tgap) * 1.6 + env(safe-area-inset-bottom));
+}
+body.touch .hud-btn.fire::before {
+  /* a finger-sized hit area */
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+body.touch .hud-btn.fire .fire-icon {
+  width: 62%;
+  height: 62%;
+  border-width: calc(var(--s) * 0.035);
+}
+body.touch .hud-btn.fire .fire-icon span {
+  font-size: calc(var(--s) * 0.15);
+}
+body.touch .hud-btn.fire .fire-ammo {
+  font-size: calc(var(--s) * 0.17);
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .hud-btn.fire {
+    left: 110px;
+    bottom: 112px;
+    width: 74px;
+    height: 74px;
+  }
+  .fire-icon {
+    width: 44px;
+    height: 44px;
+    border-width: 3px;
+  }
+  .fire-icon span {
+    font-size: 11px;
+  }
+}
+
+/* locked on: brackets round whatever the guns are aimed at */
+.lock {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--s, 60px);
+  height: var(--s, 60px);
+  margin: calc(var(--s, 60px) / -2) 0 0 calc(var(--s, 60px) / -2);
+  pointer-events: none;
+  will-change: transform;
+  filter: drop-shadow(0 0 4px rgba(255, 50, 40, 0.8));
+}
+.lock i {
+  position: absolute;
+  width: 28%;
+  height: 28%;
+  border: 3px solid #ff3b2f;
+}
+.lock i:nth-child(1) {
+  left: 0;
+  top: 0;
+  border-right: 0;
+  border-bottom: 0;
+}
+.lock i:nth-child(2) {
+  right: 0;
+  top: 0;
+  border-left: 0;
+  border-bottom: 0;
+}
+.lock i:nth-child(3) {
+  left: 0;
+  bottom: 0;
+  border-right: 0;
+  border-top: 0;
+}
+.lock i:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-left: 0;
+  border-top: 0;
+}
+.lock.firing i {
+  border-color: #ffd23f;
+}
+
+/* health over a vehicle that has just been hit */
+.hp-tags {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hp-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 58px;
+  height: 8px;
+  margin: -4px 0 0 -29px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: rgba(27, 18, 51, 0.6);
+  box-shadow: 0 0 0 1.5px var(--cream);
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+.hp-tag i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hp, 1));
+  background: linear-gradient(180deg, #ffe08a, #ff8a1f);
+  transition: transform 0.15s ease-out;
+}
+.hp-tag.cop i {
+  background: linear-gradient(180deg, #9ec4ff, #2a5cff);
+}
+.hp-tag.low i {
+  background: linear-gradient(180deg, #ff9a8a, #ff3b2f);
+}
+
+/* hit: the screen's edges flash red */
+.hit-edge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--k, 0);
+  background: radial-gradient(ellipse at center, rgba(255, 40, 30, 0) 52%, rgba(255, 40, 30, 0.42) 82%, rgba(170, 10, 10, 0.7) 100%);
+}
+#hud.over .lock,
+#hud.over .hp-tags,
+#hud.over .hit-edge {
+  display: none;
+}
+
+/* the toasts for weapons and wrecks: pale yellow on a deep red, readable on any sky
+   (a light orange on the default orange shadow washed out) */
+.toast.gun {
+  color: #fff1a8;
+  text-shadow: 5px 5px 0 #c8161d;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .toast.gun {
+    text-shadow: 3px 3px 0 #c8161d;
+  }
+}
+/* the player's own wreck, popped in the middle as BUSTED! is */
+.countdown.wreck {
+  font-size: 170px;
+  color: #ffe14a;
+  text-shadow: 10px 10px 0 #c8161d;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .countdown.wreck {
+    font-size: 96px;
+    text-shadow: 6px 6px 0 #c8161d;
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .countdown.wreck {
+    font-size: calc(100 * var(--u));
+  }
+}
+
+/* settings: where FIRE is on a phone */
+.tm-fire {
+  left: 13.5%;
+  bottom: 50%;
+  width: 14%;
+  font-size: 10px;
+  background: linear-gradient(180deg, #ff9a6a, #e0301e);
+}
+
+/* the garage: DRIVING | WEAPONS, under the auto's name */
+.gar-tabs {
+  display: inline-flex;
+  flex: none;
+  margin-top: 8px;
+}
+.gar-tabs button {
+  position: relative;
+  font-size: 16px;
+  padding: 7px 16px 4px;
+}
+.gar-tabs button.has-dot::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.up-card[hidden] {
+  display: none !important;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .gar-tabs {
+    margin-top: 4px;
+  }
+  .gar-tabs button {
+    font-size: 13px;
+    padding: 5px 10px 3px;
+  }
+}

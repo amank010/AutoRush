@@ -156,6 +156,69 @@ test('police online: a red light brings them, a friend sees them and gets a case
   }
 });
 
+test('guns online: a friend sees the shots, a hit comes off the victim’s own health, and wrecked is back to the start', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const guestContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const guest = await guestContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`host: ${e.message}`));
+  guest.on('pageerror', (e) => errors.push(`guest: ${e.message}`));
+  await guest.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page, '?police=off');
+    await boot(guest, '?police=off');
+    await page.locator('#mpBtn').click();
+    await page.locator('#mpName').fill('Host');
+    await page.locator('#mpCreate').click();
+    await expect(page.locator('#lobbyRoom')).toBeVisible();
+    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await guest.locator('#mpBtn').click();
+    await guest.locator('#mpName').fill('Guest');
+    await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
+    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await page.locator('#mpStart').click();
+    await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
+    const [host, me] = [await page.evaluate(() => window.__game.mp.me), await guest.evaluate(() => window.__game.mp.me)];
+    for (const who of [page, guest]) expect(await who.evaluate(() => window.__game.mp.supports('guns'))).toBe(true);
+    // the guest 30 m up the road from the host, both held still, the host's guns on them
+    const park = (who, s) => who.evaluate((s) => {
+      const p = window.__game.player;
+      p.place(s, 0);
+      p.frozen = true;
+    }, s);
+    await park(guest, 430);
+    await park(page, 400);
+    await expect.poll(() => page.evaluate((id) => window.__game.net.byPid.get(id).pos.distanceTo(window.__game.player.pos), me), { timeout: 10_000 }).toBeLessThan(34);
+    await page.evaluate(() => window.__game.input.keys.add('fire'));
+    // the guest sees the host's tracers, and the hits come off the guest's health in the guest's own browser
+    await expect.poll(() => guest.evaluate(() => window.__game.combat.fx.tracers.length + window.__game.combat.fx.flashes.length), { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => guest.evaluate(() => window.__game.player.hp), { timeout: 10_000 }).toBeLessThan(95);
+    await page.evaluate(() => window.__game.input.keys.delete('fire'));
+    // … and the host sees the health the guest reports (once the rounds still in the air have landed)
+    const both = () => Promise.all([guest.evaluate(() => Math.round(window.__game.player.hp)), page.evaluate((id) => Math.round(window.__game.net.byPid.get(id).hp), me)]);
+    await expect.poll(async () => { const [mine, seen] = await both(); return mine === seen; }, { timeout: 5_000 }).toBe(true);
+    expect(await page.evaluate(() => window.__game.player.hp), 'the host was never hit').toBe(100);
+    // the guest shot to pieces: wrecked (the host sees it go over), then back on the start line, patched up
+    await guest.evaluate((id) => {
+      const g = window.__game;
+      const by = g.net.byPid.get(id);
+      g.combat._hit(g.player, 500, by, 'rocket', g.player.pos.clone(), by.pos);
+    }, host);
+    await guest.waitForFunction(() => window.__game.state === 'wrecked', null, { timeout: 5_000 });
+    await expect.poll(() => page.evaluate((id) => !!window.__game.net.byPid.get(id).crash, me), { timeout: 5_000 }).toBe(true);
+    await guest.waitForFunction(() => window.__game.state === 'race', null, { timeout: 8_000 });
+    expect(await guest.evaluate(() => {
+      const g = window.__game;
+      return { hp: g.player.hp, laps: g.player.lapsDone, crash: !!g.player.crash, line: Math.round(g.track.deltaS(g.player.proj.s, 0)) < 45 };
+    })).toEqual({ hp: 100, laps: 0, crash: false, line: true });
+    await expect.poll(() => page.evaluate((id) => Math.round(window.__game.net.byPid.get(id).hp), me), { timeout: 5_000 }).toBe(100);
+    expect(errors).toEqual([]);
+  } finally {
+    await guestContext.close();
+  }
+});
+
 test('a finish made with the connection down still counts, and a phone back after the race ended goes to the room', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'the relay and its timing, not the browser');
   test.setTimeout(240_000);

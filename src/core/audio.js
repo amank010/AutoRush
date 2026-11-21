@@ -55,6 +55,23 @@ export const METAL_HITS = {
   'frame-hard': [[13.0713, 0.2041],  [13.3053, 0.131],  [13.4663, 0.2511],  [13.7474, 0.1066]],
 };
 export const MAX_IMPACTS = 10; // voices at once (a run through a row of chevrons)
+/**
+ * Gunfire, recorded (public/sfx/guns.wav, see CREDITS.txt): [start, length]
+ * of each take. mg: the mounted guns, near; mgFar: the same heard from down
+ * the road; police: the police units' guns; rifle, gunner (the officer's,
+ * further off), shotgun, shotgunFar; boom: a grenade or rocket going off.
+ */
+export const GUNS = {
+  mg: [[0.0, 0.34], [0.38, 0.34], [0.76, 0.34], [1.14, 0.34], [1.52, 0.34]],
+  mgFar: [[1.9, 0.42], [2.36, 0.42], [2.82, 0.42], [3.28, 0.42], [3.74, 0.42]],
+  police: [[4.2, 0.34], [4.58, 0.34], [4.96, 0.34]],
+  rifle: [[5.34, 0.5], [5.88, 0.5]],
+  gunner: [[6.42, 0.5], [6.96, 0.5]],
+  shotgun: [[7.5, 0.75], [8.29, 0.75]],
+  shotgunFar: [[9.08, 0.75], [9.87, 0.75]],
+  boom: [[10.66, 2.6]],
+};
+const MAX_GUNS = 9; // gunshots sounding at once (the quietest wait)
 
 /**
  * Auto-rickshaw engines, horn and city ambience are synthesised. Recorded
@@ -314,7 +331,8 @@ export class AudioEngine {
   /** speed (m/s), throttle 0..1, nitro bool, revOnly = countdown revving */
   updatePlayer(dt, speed, throttle, nitro, revOnly = false) {
     if (!this.ready) return;
-    const tops = [8, 15, 23, 32, 60];
+    // (a gear more for nitro's top end)
+    const tops = [8, 15, 23, 32, 50, 82];
     let g = this.gear;
     if (speed > tops[g] * 0.97 && g < tops.length - 1) g++;
     if (g > 0 && speed < tops[g - 1] * 0.72) g--;
@@ -401,7 +419,7 @@ export class AudioEngine {
    * until they arrive (or if they can't) those sounds just stay quiet.
    */
   _loadSamples() {
-    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits'];
+    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits', 'guns'];
     this.samples = {};
     this.samplesReady = Promise.all(
       names.map(async (n) => {
@@ -830,6 +848,90 @@ export class AudioEngine {
     const out = this._out(pan, 0.2);
     for (let i = 0; i < 10; i++) this._noiseBurst(t + Math.random() * 0.4, 0.012 + Math.random() * 0.03, (0.06 + Math.random() * 0.08) * vol, 'highpass', 3200 + Math.random() * 3500, 0.8, out);
     this._tone(110, 'sawtooth', t, 0.45, 0.05 * vol, out, 55);
+  }
+
+  /**
+   * A shot (weapons/Combat.js): kind mg, rifle, shotgun, police, gunner,
+   * rocketLaunch, throw, bounce (a pellet is the shotgun's own); vol 0..1
+   * by distance (far off, the distant recording); pan -1..1.
+   */
+  gunshot(kind, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.03 || kind === 'pellet') return;
+    const buf = this.samples?.guns;
+    if (kind === 'bounce' || kind === 'throw') {
+      // a grenade clattering down the road (the pin and the lever, thrown)
+      if (this.samples?.impacts) this._sprite('metal-soft', vol * (kind === 'throw' ? 0.22 : 0.4), kind === 'throw' ? 1.7 : 1.25 + Math.random() * 0.2, pan, 0.1);
+      return;
+    }
+    if (!buf) return;
+    const far = vol < 0.42;
+    let key = kind === 'mg' ? (far ? 'mgFar' : 'mg') : kind === 'shotgun' || kind === 'rocketLaunch' ? (far ? 'shotgunFar' : 'shotgun') : GUNS[kind] ? kind : 'mg';
+    let rate = 0.94 + Math.random() * 0.12;
+    let gain = { mg: 0.5, mgFar: 0.75, police: 0.55, rifle: 0.6, gunner: 0.6, shotgun: 0.75, shotgunFar: 0.9 }[key] * (far ? Math.min(1, vol * 2.2) : vol);
+    // a rocket going: the shotgun's blast, deep and slowed, under the motor's roar (the nitro flame)
+    if (kind === 'rocketLaunch') {
+      rate *= 0.55;
+      gain *= 1.1;
+      if (this.samples['nitro-loop']) this._play(this.samples['nitro-loop'], { gain: 0.5 * vol, rate: 0.8, pan, wet: 0.2 }).src.stop(this.now + 0.7);
+    }
+    this._gunVoice(buf, GUNS[key], key, gain, rate, pan, far ? 0.3 : 0.14);
+  }
+
+  /** A round striking a vehicle: a tinny clank off an auto, a heavier one off a police jeep. */
+  bulletHit(kind = 'tin', vol = 1, pan = 0) {
+    if (!this.live || vol < 0.05) return;
+    this._sprite(kind === 'heavy' ? 'frame-hard' : 'sheet-soft', vol * (kind === 'heavy' ? 0.45 : 0.38), 1.15 + Math.random() * 0.25, pan, 0.08);
+  }
+
+  /** A grenade or a rocket going off (size ~1), heard from the camera: the recording, muffled with distance. */
+  explosion(size = 1, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.02) return;
+    const buf = this.samples?.guns;
+    if (!buf) {
+      this.crash(14 * size, vol, pan);
+      return;
+    }
+    const [t0, len] = GUNS.boom[0];
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = (0.92 + Math.random() * 0.1) * this.warp / Math.sqrt(size);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 900 + 15000 * vol * vol; // (far off, the crack is gone: just the rumble)
+    const g = this.ctx.createGain();
+    g.gain.value = Math.min(1.5, (0.35 + 0.95 * vol) * size);
+    src.connect(f).connect(g).connect(this._out(pan, 0.35));
+    src.start(this.now, t0, len);
+  }
+
+  /** One take of a gunshot from the sprite (not the one played last), keeping to MAX_GUNS at once. */
+  _gunVoice(buf, list, key, gain, rate, pan, wet) {
+    if (!list || gain < 0.01) return;
+    const t = this.now;
+    this._gunVoices = (this._gunVoices || []).filter((v) => v.end > t);
+    if (this._gunVoices.length >= MAX_GUNS) {
+      // full: this one only if it's louder than the quietest still sounding
+      let q = 0;
+      for (let k = 1; k < this._gunVoices.length; k++) if (this._gunVoices[k].gain < this._gunVoices[q].gain) q = k;
+      if (this._gunVoices[q].gain >= gain) return;
+      try {
+        this._gunVoices[q].src.stop();
+      } catch {}
+      this._gunVoices.splice(q, 1);
+    }
+    const last = (this._lastGun ||= {});
+    let i = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && i === last[key]) i = (i + 1) % list.length;
+    last[key] = i;
+    const [t0, len] = list[i];
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate * this.warp;
+    const g = this.ctx.createGain();
+    g.gain.value = Math.min(1.3, gain);
+    src.connect(g).connect(this._out(pan, wet));
+    src.start(t, t0, len);
+    this._gunVoices.push({ src, gain, end: t + len / (rate * this.warp) });
   }
 
   /** One variant (not the last one played) of a recorded impact from the sprite. */

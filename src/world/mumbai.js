@@ -849,7 +849,7 @@ function driveBeyond(ctx) {
     v += L;
     const junction = pre || (fj.u > J0 && fi.u < J1);
     // (the lap's footpath test is far too wide by the turn: its outside ends 13 m past the spine)
-    const free = junction || fi.u < J1 + 10;
+    const free = junction || (fi.u > S.length && fi.u < J1 + 10);
     const mid = (d) => [(fi.x + fj.x) / 2 - ((fi.rx + fj.rx) / 2) * d, (fi.z + fj.z) / 2 - ((fi.rz + fj.rz) / 2) * d];
     // a strip from d0 out to d1, facing up (along, then out); uv: its own, or a world mapping every `uv` m
     const strip = (key, d0, d1, y, uv) => {
@@ -913,7 +913,9 @@ function driveBeyond(ctx) {
         const b = a0 + ((HW - a0) * (j + 1)) / n;
         const q = [P(fi, a, 0.008), P(fj, a, 0.008), P(fj, b, 0.008), P(fi, b, 0.008)];
         const [x, z] = mid((a + b) / 2);
-        cb.get(x, z, 'roadOld').quad(q[0], q[1], q[2], q[3], [0.2, v0 / 12, 0.2, v / 12, 0.8, v / 12, 0.8, v0 / 12], W, [0, 1, 0]);
+        // (every other strip mirrored: where two meet, the texture runs on unbroken)
+        const [ua, ub] = j % 2 ? [0.8, 0.2] : [0.2, 0.8];
+        cb.get(x, z, 'roadOld').quad(q[0], q[1], q[2], q[3], [ua, v0 / 12, ua, v / 12, ub, v / 12, ub, v0 / 12], W, [0, 1, 0]);
       }
     } else road(-HW, HW);
     face(HW, -1);
@@ -3426,8 +3428,9 @@ function mergeTwo(a, b) {
 
 /**
  * The box junctions off Marine Drive (Street View): the grid painted over
- * Churchgate's junction, Hutatma Rajguru Chowk's, and Madame Cama Road's
- * end at the Air India Building. Painted where the lap's own road is.
+ * Churchgate's junction and Hutatma Rajguru Chowk's (the Air India
+ * Building's is Marine Drive's own: boxJunctions). Painted where the lap's
+ * own road is.
  */
 function lapBoxes(ctx) {
   const { track, cb } = ctx;
@@ -3455,7 +3458,10 @@ function lapBoxes(ctx) {
       const ya = road(x0, z0);
       const yb = road(x1, z1);
       if (ya === null || yb === null) return;
-      const h = LINE / 2;
+      // (wound to face up whichever way the line runs: the lines across the
+      // box run the other way round from the ones along it)
+      const up = (z1 - z0) * nx - (x1 - x0) * nz > 0;
+      const h = (up ? 1 : -1) * LINE / 2;
       const a = [x0 - nx * h, ya + 0.026, z0 - nz * h];
       const b = [x1 - nx * h, yb + 0.026, z1 - nz * h];
       const c = [x1 + nx * h, yb + 0.026, z1 + nz * h];
@@ -3479,7 +3485,6 @@ function lapBoxes(ctx) {
   };
   box(track.cpS[m.churchgate] - 6, 3, 18, 16);
   if (m.madameCama !== undefined) box(track.cpS[m.madameCama] + 118, 0, 15, 12);
-  if (m.airIndia !== undefined) box(track.cpS[m.airIndia] - 22, 0, 15, 9);
 }
 
 // ------------------------------------------------------------- promenade life

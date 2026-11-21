@@ -66,6 +66,8 @@ const ADSENSE_META = /\s*<meta name="google-adsense-account"[^>]*\/?>/g;
 const AD_BLOCK = /\s*<aside class="ad"[\s\S]*?<\/aside>/g;
 const SITE_NAV = /\s*<nav class="site"[\s\S]*?<\/nav>|\s*<nav aria-label="Footer">[\s\S]*?<\/nav>/g;
 const MENU_SITE_LINKS = /\s*<nav\b[^>]*\bid="siteLinks"[^>]*>[\s\S]*?<\/nav>/g;
+// (the update box's Support link: news.js drops it at run time where there are no links out; gone from the page too)
+const NEWS_SUPPORT = /\s*<div class="news-foot">[\s\S]*?<\/div>/g;
 const AD_SLOT = /\s*<aside class="ad-slot[\s\S]*?<\/aside>/g;
 const PAGE_JS = /\s*<script src="page\.js"><\/script>/g;
 const GOOGLE_TAG = /\s*<!-- google-tag:start[\s\S]*?google-tag:end -->/g;
@@ -106,7 +108,7 @@ function strip(file, extra = []) {
   writeFileSync(path, html);
 }
 
-strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS]);
+strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS, NEWS_SUPPORT]);
 strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
 // Belt and braces: nothing in the shipped build may mention an ad network,

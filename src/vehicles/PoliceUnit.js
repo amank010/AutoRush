@@ -33,6 +33,7 @@ export class PoliceUnit extends Vehicle {
     this.bodyTop = type.top;
     this.mass = type.mass;
     this.police = true;
+    this.guns = model.guns || null; // (the pair on its sides: weapons/gunModels.js mountGuns)
     this.planted = true; // (no jumps: a jeep or a bike at speed stays on the road over a crest)
     this.seed = seed;
     this.siren = false; // lights and siren going

@@ -22,6 +22,10 @@ import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData, rivalHits } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
+import { loadGunModels, mountGuns, weaponMesh } from './weapons/gunModels.js';
+import { Combat, WRECK_VIEW } from './weapons/Combat.js';
+import { GunFx } from './weapons/GunFx.js';
+import { WeaponPickups, pairStations } from './weapons/WeaponPickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Police } from './race/Police.js';
 import { Wreckage } from './fx/Wreckage.js';
@@ -53,7 +57,7 @@ import { CommsUI } from './ui/comms.js';
 import { NewsCard } from './ui/news.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
-import { Profile, STATS, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
+import { Profile, STATS, UPGRADES, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
 import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
@@ -75,12 +79,14 @@ const ICONS = {
   siren: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 17v-5a5 5 0 0 1 10 0v5z"/><path d="M4 20.5h16M12 3v1.6M4.6 6.2l1.2 1.2M19.4 6.2l-1.2 1.2"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
-const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
+const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip', gun: 'i-aim', armour: 'i-shield' };
 /** Points on the auto the garage's cards point at (model space, metres). */
 const PART_ANCHORS = {
   handling: new THREE.Vector3(0, 0.3, 1.02), // front tyre (refined from the model below)
   topSpeed: new THREE.Vector3(0, 0.62, -1.12), // engine, under the rear seat
   accel: new THREE.Vector3(0.2, 0.26, -1.46), // exhaust
+  gun: new THREE.Vector3(0.84, 1.06, 0.3), // the left gun's receiver (the one facing the garage's camera)
+  armour: new THREE.Vector3(0.66, 1.0, -0.55), // the cab's side
 };
 /**
  * A livery colour the comic shout can be read in (it is outlined in ink):
@@ -105,7 +111,8 @@ const $ = (id) => document.getElementById(id);
 const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
-const RACING = new Set(['countdown', 'race', 'finished', 'busted']); // (a race on screen)
+const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station
+const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
 // test and dev builds: ?track= races any track of an owned city (in a real
 // build only an owned one: tracks are bought one by one)
 const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
@@ -177,6 +184,7 @@ export class Game {
     const quality0 = this.params.get('quality');
     const peopleModel = loadPeople({ lite: quality0 ? quality0 === 'lite' : matchMedia('(pointer: coarse)').matches });
     const autoModel = loadAutoModel(); // downloads while the city is built
+    const gunModels = loadGunModels(); // (the guns on every auto and police vehicle, the pickups)
     const propsModel = loadProps();
     const fonts = loadFonts();
     const renderer = (this.renderer = new THREE.WebGLRenderer({
@@ -252,6 +260,7 @@ export class Game {
     // they're given their track once it's known.
     loadText.textContent = 'Starting the autos…';
     await autoModel;
+    await gunModels;
     await new Promise((r) => requestAnimationFrame(r));
     // an online race can need a second of the same livery, and those are
     // built when first needed (see _raceAuto)
@@ -328,10 +337,20 @@ export class Game {
     const mats = this.world.mats;
     setPolicePlates(TRACKS[this.trackIdx].city); // (Gurugram's are HR, Delhi's DL)
     this.police = new Police(this, {
-      build: (kind, seed) => (kind === 'jeep' ? buildPoliceJeep : buildPoliceBike)({ glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed }),
+      build: (kind, seed) => {
+        const model = (kind === 'jeep' ? buildPoliceJeep : buildPoliceBike)({ glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed });
+        // (a jeep's mounted guns; a bike has none: its rider raises a pistol, policeModel.js)
+        if (kind === 'jeep') model.guns = mountGuns(model, kind, { lite: this.lite, parent: model.shell || model.body });
+        return model;
+      },
       cones: buildPoliceCones(),
       report: track,
     });
+    // guns: who shoots whom, health, wrecks (weapons/Combat.js), and the weapons lying in the road
+    const meshes = (name, o = {}) => weaponMesh(name, { lite: this.lite, ...o });
+    this.combat = new Combat(this, { fx: new GunFx(this.scene), meshes });
+    this.weaponPickups = new WeaponPickups(this.scene, this.track, meshes, mats.tex.glow);
+    pairStations(this.pickups.items, this.weaponPickups.items); // (a can and the weapon beside it)
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
     this.chase.setMode(this.settings.camera);
@@ -408,7 +427,9 @@ export class Game {
     };
     const model = buildAuto(lv, opts);
     this.scene.add(model.root);
-    return new Vehicle({ track: this.track, model, livery: lv, name: lv.name });
+    const v = new Vehicle({ track: this.track, model, livery: lv, name: lv.name });
+    v.guns = mountGuns(model, 'auto', { lite: this.lite }); // (one each side of the cab, pointing forward)
+    return v;
   }
 
   /** Every auto built so far, whether or not it is in use. */
@@ -570,7 +591,7 @@ export class Game {
       $('upPop').classList.add('hidden');
     });
     $('upPopGo').addEventListener('click', async () => {
-      const { unlock, track } = $('upPopGo').dataset;
+      const { unlock, track, tab } = $('upPopGo').dataset;
       if (track) {
         // the home screen, with the track's unlock box open over it
         await this.enterMenu();
@@ -578,7 +599,7 @@ export class Game {
       } else if (unlock) {
         this.settings.livery = LIVERIES.findIndex((lv) => lv.id === unlock);
         this.enterMenu();
-      } else this.openGarage();
+      } else this.openGarage(tab);
     });
     $('dailyClaim').addEventListener('click', () => this._claimDaily());
     // daily challenges and the next goal (menu card, phone pop-up, results)
@@ -600,6 +621,7 @@ export class Game {
       if (e.target.closest('button')) return;
       if (this.state === 'finished') this._showResults();
       else if (this.state === 'busted' && this.bustT > 1 && !this.net) this._showResults(); // (online the arrest always plays out: see _backToStart)
+      else if (this.state === 'wrecked' && this.wreckT > 1.2 && !this.net) this._showResults();
     });
   }
 
@@ -707,6 +729,8 @@ export class Game {
       v.proj.index = Math.min(v.proj.index, this.track.N - 1);
     }
     this.pickups.setTrack(this.track);
+    this.weaponPickups.setTrack(this.track);
+    pairStations(this.pickups.items, this.weaponPickups.items);
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
     this._saveSettings();
@@ -931,7 +955,7 @@ export class Game {
       'Tip: Minto Bridge dips under the railway — fast autos fly in',
     ] : [
       'Collect N₂O canisters on the road for nitro!',
-      'Tip: press ↑ when the countdown shows 1 for a PERFECT START',
+      'Tip: a can or a weapon? They lie side by side — you get one',
       'Tip: lift off before the IFFCO Chowk hairpin — autos tip over!',
       'Tip: burn nitro on the long NH-48 straights',
       'Tip: press H to honk — every auto driver does',
@@ -1079,6 +1103,7 @@ export class Game {
     this._soundHint();
     this.crashes.reset();
     this.police.reset();
+    this.combat.reset(); // (no tracer or rocket left hanging in the showroom; everyone mended)
     this.policeHud.set(null);
     this.hud.signalCue(null);
     this.particles.clear();
@@ -1213,8 +1238,10 @@ export class Game {
     this.headlight.target = this.headTarget;
 
     this.pickups.reset();
+    this.weaponPickups.reset();
     this.crashes.reset();
     this.police.reset(); // (after this.vehicles is set: the police steer round them)
+    this.combat.reset(); // (everyone mended, the guns cold)
     this.policeHud.set(null);
     this.world.solids?.reset(); // every lamp post back up
     this.wreckage.clear();
@@ -1378,7 +1405,7 @@ export class Game {
     } else if (a === 'enter' && this.state === 'results') {
       if (this.net) this.enterLobby();
       else this.startRace();
-    } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1 && !this.net))) {
+    } else if (a === 'enter' && (this.state === 'finished' || (this.state === 'busted' && this.bustT > 1 && !this.net) || (this.state === 'wrecked' && this.wreckT > 1.2 && !this.net))) {
       this._showResults();
     }
   }
@@ -1684,7 +1711,8 @@ export class Game {
           v.frozen = false;
           v.lapStart = 0;
         }
-        if (input.throttle && race.perfectWindow && !race.jumpedStart) {
+        // (a perfect start: online only, single player has none, the user's call)
+        if (this.net && input.throttle && race.perfectWindow && !race.jumpedStart) {
           p.nitro = Math.min(1, p.nitro + 0.35);
           p.vx += Math.sin(p.heading) * 6;
           p.vz += Math.cos(p.heading) * 6;
@@ -1707,7 +1735,7 @@ export class Game {
       // online the race goes on behind the menu: coast (and nobody drives a flipped
       // auto, or one the police have stopped)
       const busted = this.state === 'busted';
-      const live = !this.netMenu && !p.crash && !busted;
+      const live = !this.netMenu && !p.crash && !busted && !p.wrecked;
       p.controls.throttle = live ? input.throttle : 0;
       p.controls.brake = live ? input.brake : busted && p.speed > 0.5 ? 1 : 0;
       p.controls.steer = live ? input.steer : 0;
@@ -1721,10 +1749,10 @@ export class Game {
     const onHorn = (v) => this._rivalHorn(v);
     const traffic = this.police.traffic; // (the autos, and any police: everyone steers round them)
     // (no leaning on anyone while the cut scene plays or the player is being arrested)
-    const calm = !!this.crashes.cine || this.state === 'busted' || this.state === 'countdown';
+    const calm = !!this.crashes.cine || this.state === 'busted' || this.state === 'wrecked' || this.state === 'countdown';
     for (const ai of this.ai.values()) {
       ai.calm = calm;
-      ai.update(dt, traffic, p, onHorn, this.pickups);
+      ai.update(dt, traffic, p, onHorn, this.pickups, this.weaponPickups);
     }
     if (this.autopilot) this.autopilot.update(dt, traffic, null);
     this.crashes.drive(dt);
@@ -1796,6 +1824,7 @@ export class Game {
     // ---- pickups
     for (const ev of this.pickups.update(dt, this.vehicles, this.time)) {
       if (ev.vehicle === p) {
+        this._leftOver(ev.item);
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
         this.haptics.pulse(0, 0.4, 70);
@@ -1804,6 +1833,16 @@ export class Game {
         this.post.params.flash = 0.2;
         this.particles.burst(ev.pos, new THREE.Color(0.3, 1.6, 2.2), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
+    }
+    for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time)) {
+      if (ev.vehicle.remote) continue; // (a friend's: their game hands it over)
+      this.combat.pickup(ev.vehicle, ev.kind);
+      if (ev.vehicle === p) {
+        this._leftOver(ev.item);
+        this.audio.pickup();
+        this.haptics.pulse(0, 0.45, 80);
+        this.particles.burst(ev.pos, new THREE.Color(2.2, 1.1, 0.3), 36);
+      } else this.particles.burst(ev.pos, new THREE.Color(1.8, 0.9, 0.3), 14);
     }
 
     // ---- impacts (felt through the controller only while we are racing, not
@@ -1952,11 +1991,13 @@ export class Game {
       }
       this._driftFx(v, dt, vel, tmp);
     }
+    this.combat.update(dt, realDt); // (gunfire, rockets, wrecks burning: after every vehicle has moved)
     this.particles.update(dt);
     this.skids.update(this.time);
 
     // ---- camera
-    const speedRatio = THREE.MathUtils.clamp(Math.abs(p.speed) / PHYS.topSpeed, 0, 1.5);
+    // (up to nitro's twice the top speed: the camera pulls back a little more and the blur builds)
+    const speedRatio = THREE.MathUtils.clamp(Math.abs(p.speed) / PHYS.topSpeed, 0, PHYS.nitroTop / PHYS.topSpeed);
     if (this.state === 'countdown') {
       // sweep in from beside the grid to the chase view
       this.introT += dt / 3.0;
@@ -2054,7 +2095,7 @@ export class Game {
     if (this.net && this.state !== 'countdown' && this.world.signals) this.world.signals.clock = race.time - dt;
     this.world.update(dt, this.camera, p.renderPos);
     if (this.state !== 'results') {
-      this.hud.update(realDt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings });
+      this.hud.update(realDt, { race, camera: this.camera, input, width: this.width, height: this.height, standings: race.standings, combat: this.combat });
     }
 
     // ---- finish handling
@@ -2077,6 +2118,11 @@ export class Game {
     // caught: a moment to see it, then the results (online: back to the start line, racing on)
     if (this.state === 'busted' && (this.bustT += realDt) > (this.net ? BUST_VIEW_NET : 2.8)) {
       if (this.net) this._backToStart();
+      else this._showResults();
+    }
+    // wrecked: the same, with the auto burning on its roof
+    if (this.state === 'wrecked' && (this.wreckT += realDt) > WRECK_VIEW) {
+      if (this.net) this._backToStart('wreck');
       else this._showResults();
     }
     // online, the leaderboard fills in as friends cross the line
@@ -2206,6 +2252,19 @@ export class Game {
     }
   }
 
+  /**
+   * The player took one of a station's pair (a can, or the weapon beside it): the
+   * one left is the rivals' to go for, and they're quick about it (the user's
+   * call): it's marked for a few seconds (item.hot, AIDriver._seekPickup) and
+   * every rival looks again at once.
+   */
+  _leftOver(item) {
+    const other = item?.pair;
+    if (!other?.active || this.net) return;
+    other.hot = LEFTOVER_HOT;
+    for (const ai of this.ai.values()) ai.seekT = 0;
+  }
+
   _onPlayerLap(lapTime) {
     const p = this.player;
     this.audio.lap();
@@ -2256,6 +2315,30 @@ export class Game {
   }
 
   /**
+   * Shot to pieces (weapons/Combat.js): the auto has flipped over and lies
+   * burning. In single player the race ends there (last place, the race's
+   * points kept but no finishing bonus, and the cup doesn't move on until it
+   * is finished); online, after the same few seconds, back to the start line.
+   */
+  /** how: 'shot' (out of health under fire) or 'crash' (out of health going over). */
+  onWrecked(by, how = 'shot') {
+    if (this.state !== 'race') return;
+    this.state = 'wrecked';
+    this.wreckT = 0;
+    this.autopilot = null;
+    this.race.wrecked = { by: by && !by.police ? by.name : by?.police ? 'the police' : null, how };
+    this.hud.root.classList.add('over'); // (no speed or pedals over the wreck)
+    this.hud.countdown('WRECKED!', false, 'wreck');
+    this.hud.signalCue(null);
+    this.audio.explosion(1.25, 1, 0); // (the tank going up: the recorded blast, not a synth sting)
+    this.haptics.pulse(1, 1, 650);
+    this.chase.addShake(0.6);
+    const pp = this.post.params;
+    pp.flashColor.setRGB(1, 0.55, 0.3);
+    pp.flash = 0.4;
+  }
+
+  /**
    * Where the camera watches an arrest from: up and back off one side of
    * the auto, inside the street (not in a building), with no pier, tree or
    * pole between it and the auto. { a: bearing from the auto, r, h }.
@@ -2288,11 +2371,13 @@ export class Game {
    * of them at the arrest: Police._caught); the race clock runs on, and the
    * others see the auto jump back to the line.
    */
-  _backToStart() {
+  _backToStart(why = 'bust') {
     const p = this.player;
     const race = this.race;
     this.police.afterBust();
     if (p.crash) p.endCrash();
+    this.combat.mend(p); // (patched up: full health on the line)
+    race.wrecked = null;
     const at = this._startSpot();
     p.place(at.s, at.d);
     p.lapsDone = 0;
@@ -2308,7 +2393,9 @@ export class Game {
     this.hud.root.classList.remove('over');
     this.chase.snap(p);
     this.net.nextSend = 0; // (the others see it back on the line at once)
-    this.notify({ icon: 'siren', cls: 'cop', title: 'BACK TO THE START', text: 'Caught by the police — every lap to race again', duration: 3.2 });
+    this.notify(why === 'wreck'
+      ? { icon: 'road', title: 'BACK TO THE START', text: 'Wrecked — patched up, every lap to race again', duration: 3.2 }
+      : { icon: 'siren', cls: 'cop', title: 'BACK TO THE START', text: 'Caught by the police — every lap to race again', duration: 3.2 });
   }
 
   /** Online: a place on the grid for an auto sent back to the start, its own if nobody is on it. */
@@ -2354,23 +2441,23 @@ export class Game {
       return { v, t };
     });
     rows.sort((a, b) => a.t - b.t);
-    // caught by the police: last, wherever the auto was
+    // caught by the police (or wrecked): last, wherever the auto was
     const busted = race.busted;
-    if (busted) {
-      rows.push(...rows.splice(rows.findIndex((r) => r.v === this.player), 1));
-      busted.taken = this.profile.fine(busted.fine);
-    }
+    const wrecked = !busted && race.wrecked;
+    if (busted || wrecked) rows.push(...rows.splice(rows.findIndex((r) => r.v === this.player), 1));
+    if (busted) busted.taken = this.profile.fine(busted.fine);
     const pos = rows.findIndex((r) => r.v === this.player) + 1;
     if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
-    $('resultTitle').textContent = busted ? 'BUSTED!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
+    $('resultTitle').textContent = busted ? 'BUSTED!' : wrecked ? 'WRECKED!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     const local = cityOf(TRACKS[this.trackIdx].city).local;
     const caught = busted && (busted.taken ? `Caught by the police — fined ${fmtPts(busted.taken)} points` : 'Caught by the police — nothing left to fine');
-    $('resultSub').textContent = busted ? caught : pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
-    $('results').classList.toggle('busted', !!busted);
+    const shot = wrecked && (wrecked.how === 'crash' ? (wrecked.by ? `Wrecked in a crash with ${wrecked.by}` : 'Wrecked in a crash') : wrecked.by ? `Shot to pieces by ${wrecked.by}` : 'Shot to pieces');
+    $('resultSub').textContent = busted ? caught : wrecked ? shot : pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
+    $('results').classList.toggle('busted', !!(busted || wrecked));
     $('results').classList.remove('hidden');
     showAd($('resultsAd'), SLOTS.results);
     // Google Ads: finishing a race is the thing worth paying for a click over.
-    if (!busted) conversion('raceFinished', { position: pos, laps: this.laps });
+    if (!busted && !wrecked) conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
       this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : 'Your friends were quicker — rematch!';
@@ -2384,27 +2471,28 @@ export class Game {
     const cup = this._cup();
     const cupName = `${cityOf(cup.city).name} Cup`;
     const nameOf = (v) => (v === this.player ? 'You' : v.name);
-    if (!busted) {
+    const out = busted || wrecked; // (didn't finish: it doesn't count for the cup)
+    if (!out) {
       cup.record(rows.map((r) => nameOf(r.v)), this.laps, TRACKS[this.trackIdx].id);
       // the track row moves on to the next track the cup suggests (the player can pick another)
       this.settings.track = this._suggestTrack();
       this._saveSettings();
     }
-    const final = !busted && cup.over;
+    const final = !out && cup.over;
     const cupPos = cup.position('You');
     if (final) {
       this.profile.recordCup(cupPos);
       if (cupPos === 1 && pos !== 1) CG.happytime();
       $('resultTitle').textContent = cupPos === 1 ? 'CUP WINNER!' : `CUP: ${cupPos}${ordinal(cupPos).toUpperCase()}`;
       $('resultSub').textContent = cupPos === 1 ? `The ${cupName} is yours — asli Auto Raja!` : cupPos <= 3 ? `${cupName} podium — shabaash!` : `${cupName} over — ${pos}${ordinal(pos)} in the last race`;
-    } else if (busted) {
-      $('resultSub').textContent = `${caught} · finish this race to move on`;
+    } else if (out) {
+      $('resultSub').textContent = `${busted ? caught : shot} · finish this race to move on`;
     } else {
       $('resultSub').textContent = `${cupName}, race ${cup.race} of ${cup.length} — you’re ${cupPos}${ordinal(cupPos)} overall`;
     }
     // (and where it goes: the same track again, or the next one picked)
     const again = $('againBtn');
-    again.textContent = busted ? `RETRY RACE ${cup.race + 1}/${cup.length}` : final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
+    again.textContent = out ? `RETRY RACE ${cup.race + 1}/${cup.length}` : final ? 'NEW CUP' : `NEXT RACE ${cup.race + 1}/${cup.length}`;
     const where = document.createElement('small');
     where.className = 'again-track';
     where.textContent = trackLabel(TRACKS[this.pickTrack()].id);
@@ -2422,8 +2510,8 @@ export class Game {
           // phones list only the podium and you ("extra" rows are hidden there)
           ({ v, t }, i) =>
             (i === me - 1 && me > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td><td></td><td></td></tr>' : '') +
-            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${busted && v === this.player ? '<b class="busted-tag">BUSTED</b>' : fmtTime(t)}</td>` +
-            `<td class="cup">${cup.points.get(nameOf(v)) || 0}${busted ? '' : `<small>+${cup.gained.get(nameOf(v))}</small>`}</td></tr>`
+            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}<small class="livery"> · ${v.livery.name}</small></td><td>${fmtTime(v.bestLap)}</td><td>${out && v === this.player ? `<b class="busted-tag">${busted ? 'BUSTED' : 'WRECKED'}</b>` : fmtTime(t)}</td>` +
+            `<td class="cup">${cup.points.get(nameOf(v)) || 0}${out ? '' : `<small>+${cup.gained.get(nameOf(v))}</small>`}</td></tr>`
         )
         .join('');
     this._showRewards(pos, final ? { position: cupPos, points: cup.bonus(cupPos) } : null);
@@ -2440,10 +2528,11 @@ export class Game {
     const before = pr.points;
     // caught by the police: no race points, no challenge progress (it isn't a finish), the fine
     const busted = this.race?.busted;
+    const wrecked = !busted && this.race?.wrecked;
     const streak = pr.recordRace(pos);
     const chalBefore = this.challenges.rows();
-    const chal = busted ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
-    const sum = busted ? this.rewards.busted(busted.taken, cup) : this.rewards.finish(pos, streak, { challenges: chal, cup });
+    const chal = busted || wrecked ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
+    const sum = busted ? this.rewards.busted(busted.taken, cup) : wrecked ? this.rewards.wreckedOut(cup) : this.rewards.finish(pos, streak, { challenges: chal, cup });
     pr.add(sum.total);
     const list = $('rwList');
     list.innerHTML = '';
@@ -2462,6 +2551,11 @@ export class Game {
       }
       const val = document.createElement('b');
       val.textContent = minus ? '−' + fmtPts(Math.abs(l.points)) : '+' + fmtPts(l.points);
+      if (l.lost && !l.points) {
+        // (wrecked: nothing taken, just no finishing bonus)
+        li.className = 'lost';
+        val.textContent = '—';
+      }
       li.append(name, val);
       list.appendChild(li);
     });
@@ -2503,7 +2597,7 @@ export class Game {
       if (t < 1) requestAnimationFrame(step);
       else {
         if (sum.total > 0) this.audio.coins(5);
-        if (sum.total > 0 && !this.net && !busted && CG.canOfferRewarded) dbl.classList.remove('hidden');
+        if (sum.total > 0 && !this.net && !busted && !wrecked && CG.canOfferRewarded) dbl.classList.remove('hidden');
         setTimeout(() => this.rewardAnim === token && this.state === 'results' && this._offerUpgrade(), 900);
       }
     };
@@ -2522,13 +2616,21 @@ export class Game {
     const stats = $('upPopStats');
     delete go.dataset.unlock;
     delete go.dataset.track;
+    delete go.dataset.tab;
     if (ups.length) {
       $('upPopTitle').textContent = 'UPGRADE READY!';
       const also = track || unlock;
-      $('upPopText').textContent = `Your ${lv.name} can get faster` + (also ? ` — and ${also.name} is ready to unlock` : '');
+      const fighting = ups.every((k) => k === 'gun' || k === 'armour');
+      // shot to pieces: nothing on the track mends an auto, its armour is what keeps it going
+      const armour = !!this.race?.wrecked && ups.includes('armour');
+      $('upPopText').textContent = armour ? `More ARMOUR and your ${lv.name} takes more to wreck` : `Your ${lv.name} can get ${fighting ? 'tougher' : 'faster'}` + (also ? ` — and ${also.name} is ready to unlock` : '');
+      if (armour) go.dataset.tab = 'guns';
       go.textContent = 'UPGRADE NOW';
       stats.hidden = false;
-      stats.innerHTML = STATS.map(({ key, label, part }, i) => {
+      // (three of the five: what can be bought first; after a wreck, the armour)
+      const first = (k) => (armour && k === 'armour' ? 2 : 0) + (ups.includes(k) ? 1 : 0);
+      const shown = [...UPGRADES].sort((a, b) => first(b.key) - first(a.key)).slice(0, 3);
+      stats.innerHTML = shown.map(({ key, label, part }, i) => {
         const n = pr.level(lv.id, key);
         const cost = pr.upgradeCost(lv.id, key);
         const ok = ups.includes(key);
@@ -2755,7 +2857,8 @@ export class Game {
 
   // -------------------------------------------------------------- garage
   /** The upgrade garage: the player's auto side-on, a card on each part. */
-  openGarage() {
+  /** tab: 'guns' or 'drive' to open on (otherwise the one with something to buy). */
+  openGarage(tab = null) {
     const lv = LIVERIES[this.settings.livery];
     if (!this.profile.owns(lv.id)) return;
     this.audio.init();
@@ -2774,6 +2877,7 @@ export class Game {
     this.audio.startMusic('menu');
     this.crashes.reset();
     this.police.reset();
+    this.combat.reset();
     this.policeHud.set(null);
     this.hud.signalCue(null);
     this.particles.clear();
@@ -2782,6 +2886,11 @@ export class Game {
     this.post.params.speedBlur = this.post.params.speedLines = this.post.params.aberration = 0;
     this._arrangeShowroom();
     this.garageT = 0;
+    // (the tab with something to buy: the weapons one when only the guns or armour can be had)
+    const ups = this.profile.affordableUpgrades(lv.id);
+    if (tab) this.garage.setTab(tab);
+    else if (ups.length && ups.every((k) => k === 'gun' || k === 'armour')) this.garage.setTab('guns');
+    else if (ups.length) this.garage.setTab('drive');
     this.garage.open(lv);
   }
 
@@ -2802,7 +2911,7 @@ export class Game {
     cam.updateMatrixWorld();
     v.model.root.updateMatrixWorld(true);
     const anchors = {};
-    for (const { key } of STATS) {
+    for (const key of this.garage.keys) {
       const w = this._partWorld(v, key, this._tmpA || (this._tmpA = new THREE.Vector3()));
       w.project(cam);
       anchors[key] = { x: (w.x * 0.5 + 0.5) * this.width, y: (-w.y * 0.5 + 0.5) * this.height, visible: w.z < 1 };
@@ -2924,11 +3033,11 @@ export class Game {
     this.audio.upgrade();
     this.showroomHop = 1;
     const at = this._partWorld(v, key, new THREE.Vector3());
-    const col = { topSpeed: new THREE.Color(2.2, 0.9, 0.4), accel: new THREE.Color(0.4, 1.6, 2.2), handling: new THREE.Color(0.5, 2.2, 0.8) }[key];
+    const col = { topSpeed: new THREE.Color(2.2, 0.9, 0.4), accel: new THREE.Color(0.4, 1.6, 2.2), handling: new THREE.Color(0.5, 2.2, 0.8), gun: new THREE.Color(2.2, 0.5, 0.3), armour: new THREE.Color(1.4, 1.6, 2.2) }[key];
     this.particles.burst(at, col, 50);
     this.particles.sparks(at, 10);
     const sc = at.clone().project(this.camera);
-    const label = STATS.find((st) => st.key === key).label;
+    const label = UPGRADES.find((st) => st.key === key).label;
     this.garage.pop(`${label} UP!`, (sc.x * 0.5 + 0.5) * this.width, (-sc.y * 0.5 + 0.5) * this.height - 20);
     if (this.profile.level(v.livery.id, key) === MAX_LEVEL) this.notify({ icon: 'unlock', title: `${label} MAXED!`, text: `${v.livery.name} is fully tuned in ${label.toLowerCase()}`, duration: 2.6 });
   }
@@ -3001,6 +3110,7 @@ export class Game {
       })
       .on('crash', (pid, by, d) => this.crashes.onNet(pid, by, d))
       .on('cops', (pid, d) => this.police.onNet(pid, d))
+      .on('gun', (pid, to, d) => this.combat.onNet(pid, to, d))
       .on('finish', (m) => this._onNetFinish(m))
       .on('results', (m) => this._onNetResults(m))
       .on('left', (pid, reason) => this._onNetLeft(pid, reason))

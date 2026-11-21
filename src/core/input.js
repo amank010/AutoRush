@@ -8,7 +8,7 @@ import { Gamepads, PAD } from './gamepad.js';
 export class Input {
   constructor() {
     this.keys = new Set();
-    this.touch = { gas: false, brake: false, nitro: false, drift: false, left: false, right: false };
+    this.touch = { gas: false, brake: false, nitro: false, drift: false, left: false, right: false, fire: false };
     this.actions = [];
     this.onAction = null;
     this.onPadMenu = null; // ('up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'start' | 'prev' | 'next')
@@ -30,6 +30,7 @@ export class Input {
       Space: 'nitro', KeyN: 'nitro',
       ShiftLeft: 'drift', ShiftRight: 'drift',
       KeyB: 'back',
+      KeyF: 'fire',
     };
     // (T and V only do something in an online room: chat, and the voice chat mic)
     const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter', KeyT: 'chat', KeyV: 'mic' };
@@ -82,6 +83,7 @@ export class Input {
     bind('brakeBtn', 'brake');
     bind('nitroBtn', 'nitro');
     bind('driftBtn', 'drift');
+    bind('fireBtn', 'fire');
     bind('steerL', 'left');
     bind('steerR', 'right');
     if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
@@ -105,7 +107,8 @@ export class Input {
     if (!g.count) return;
     const hit = (b) => g.pressed.has(b);
     if (driving) {
-      if (hit(PAD.LB) || hit(PAD.L3)) this.onAction?.('horn');
+      // (LB fires: the horn is on the left stick's click, and D-pad up)
+      if (hit(PAD.L3) || hit(PAD.UP)) this.onAction?.('horn');
       if (hit(PAD.Y)) this.onAction?.('camera');
       if (hit(PAD.VIEW)) this.onAction?.('reset');
       if (hit(PAD.MENU)) this.onAction?.('pause');
@@ -140,6 +143,10 @@ export class Input {
   }
   get nitro() {
     return this.keys.has('nitro') || this.touch.nitro || this._pad.held.has(PAD.X);
+  }
+  /** Held: the guns fire (F, LB / L1, FIRE). */
+  get fire() {
+    return this.keys.has('fire') || this.touch.fire || this._pad.held.has(PAD.LB);
   }
   /** Held: the rear lets go and the auto slides (Shift, RB / R1, DRIFT). */
   get drift() {

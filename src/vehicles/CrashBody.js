@@ -70,6 +70,7 @@ export class CrashBody {
     this.R = new Array(9).fill(0);
     this.proj = { ...vehicle.proj };
     this.phase = 'tumble'; // tumble → rest → right → done
+    this.hold = false; // true: it stays where it came to rest (a wreck burning out, see weapons/Combat.js)
     this.t = 0;
     this.still = 0;
     this.restT = 0;
@@ -387,7 +388,8 @@ export class CrashBody {
       // lying still: bleed off what is left so it doesn't creep
       vel.multiplyScalar(1 - Math.min(1, 3 * dt));
       w.multiplyScalar(1 - Math.min(1, 3 * dt));
-      if (this.restT > (wheelsDown === WHEELS ? 0.35 : REST_HOLD)) this._startRighting(fr);
+      // (held: shot to pieces, it lies burning until Combat lets it be patched up)
+      if (!this.hold && this.restT > (wheelsDown === WHEELS ? 0.35 : REST_HOLD)) this._startRighting(fr);
     }
     this._syncVehicle();
   }

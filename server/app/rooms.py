@@ -50,6 +50,7 @@ BUILD_CAPS = {
     "roads2": "the roads have changed",
     "roads3": "the roads have changed",
     "police": "police chases are online now",
+    "guns": "the autos have guns now",
 }
 # tracks added after the builds already out there: only a room whose every
 # racer's build lists the track's cap races it (cpc: Connaught Place at 1:1)
@@ -88,7 +89,12 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # whose victim is the sender; "tracks": a host's Random race is on one of the
 # tracks they own, see Player.tracks; "mumbai": this server has the city, so
 # the game offers it)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai")
+# "guns": gunfire passed round the room (`gun`: [time, kind, numbers…], a hit
+# sent to its victim alone; each racer's browser keeps its own auto's health)
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns")
+GUN_FIELDS = 12  # numbers in one `gun` message, at most
+GUN_BURST = 14.0  # `gun` messages a racer can send at once…
+GUN_REFILL_MS = 45.0  # …then one more each this often (shots go ~10 a second, in batches)
 # chat: typed messages (cleaned and filtered here, see chatfilter.py) and quick
 # chat (a preset phrase or emoji, sent as an id: clients show the ones they know)
 CHAT_KEEP = 30  # recent messages a room keeps for anyone joining or coming back
@@ -195,6 +201,7 @@ class Player:
         self.mic = False  # …with the microphone on (others see who is muted)
         self.color = 0  # the player's colour in the room (chat names): unique among those in it, 0..MAX_PLAYERS-1
         self.chat_limit = Bucket(CHAT_BURST, CHAT_REFILL_MS, now)
+        self.gun_limit = Bucket(GUN_BURST, GUN_REFILL_MS, now)
         self.voice_limit = Bucket(VOICE_BURST, VOICE_REFILL_MS, now)
         self.reset_race()
 
@@ -356,6 +363,8 @@ class Room:
             self._relay_crash(player, msg.get("p"), msg.get("d"), now)
         elif t == "cops":
             self._relay_cops(player, msg.get("d"), msg.get("to"), now)
+        elif t == "gun":
+            self._relay_gun(player, msg.get("d"), msg.get("to"), now)
         elif t == "livery":
             player.livery = clean_livery(msg.get("livery"))
             self.broadcast_room()
@@ -642,6 +651,28 @@ class Room:
             return
         player.last_crash = now
         self.broadcast({"t": "crash", "p": victim.pid, "by": player.pid, "d": d}, exclude=player, racers_only=True)
+
+    def _relay_gun(self, player: Player, d: Any, to: Any, now: float) -> None:
+        """
+        A racer's gunfire, for the others to see (shots, rockets, blasts, their
+        own health) or, with `to`, a hit on that racer's auto, which only they
+        are sent (their browser takes it off their health).
+        """
+        if not player.in_race or self.phase != "racing" or player.status != "racing":
+            return
+        if not isinstance(d, list) or not 3 <= len(d) <= GUN_FIELDS:
+            return
+        if not all(type(x) in (int, float) for x in d) or any(abs(x) > STATE_LIMIT for x in d[1:]):
+            return
+        if not player.gun_limit.take(now):
+            return
+        if to is not None:
+            victim = self.players.get(to) if isinstance(to, str) else None
+            if victim is None or victim is player or not victim.in_race:
+                return
+            victim.send(dumps({"t": "gun", "p": player.pid, "to": victim.pid, "d": d}))
+            return
+        self.broadcast({"t": "gun", "p": player.pid, "d": d}, exclude=player, racers_only=True)
 
     def _relay_cops(self, player: Player, d: Any, to: Any, now: float) -> None:
         """

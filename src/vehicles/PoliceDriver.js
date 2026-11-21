@@ -258,7 +258,8 @@ export class PoliceDriver {
     // (Police._shoved); one from behind, with room to build up the speed, now and then
     this.chargeCool -= dt;
     const gapNow = dir * tr.deltaS(s, p.proj.s);
-    if (mode !== 'pursue' || !ctx.charge || gapNow < -1 || gapNow > 40 || this.backoff > 0) this.chargeT = 0;
+    // (not at a player burning nitro: nitro outruns any unit, a run at them included)
+    if (mode !== 'pursue' || !ctx.charge || gapNow < -1 || gapNow > 40 || this.backoff > 0 || p.nitroActive) this.chargeT = 0;
     else if (this.chargeT > 0) this.chargeT -= dt;
     else if (this.chargeCool <= 0 && this.role === 'ram' && gapNow > 6 && gapNow < 26 && this.rnd() < ctx.charge * dt) {
       this.chargeT = 4.2;

@@ -47,7 +47,7 @@ export function findJunctions(track) {
   const found = [];
   const n = {};
 
-  const record = (out, inn, cls, w) => {
+  const record = (out, inn, cls, w, name = null) => {
     const m = grid.nearest(out[0], out[1], {});
     if (!m) return;
     const i = m.i;
@@ -66,7 +66,7 @@ export function findJunctions(track) {
     // half the opening along the road: wider for a street meeting it at a
     // slant, plus a flare for the corners
     const span = Math.min(2.2 * w, w / Math.sqrt(1 - along * along)) / 2 + 2.5;
-    found.push({ i, s, side, w, cls, span, reach: band(w) + 1.5, ux, uz });
+    found.push({ i, s, side, w, cls, span, reach: band(w) + 1.5, ux, uz, name });
   };
 
   for (const road of geo.roads) {
@@ -86,8 +86,8 @@ export function findJunctions(track) {
       const hit = grid.nearest(S[k][0], S[k][1], n);
       const inside = !!hit && Math.abs(n.d) < band(rw) && Math.abs(n.t) < 3 && track.y[n.i] < RAMP_SOLID_BELOW;
       if (was !== null && inside !== was) {
-        if (inside) record(S[k - 1], S[k], road.cls, rw);
-        else record(S[k], S[k - 1], road.cls, rw);
+        if (inside) record(S[k - 1], S[k], road.cls, rw, road.name);
+        else record(S[k], S[k - 1], road.cls, rw, road.name);
       }
       was = inside;
     }
@@ -102,7 +102,7 @@ export function findJunctions(track) {
     if (last && j.s - last.s < last.span + j.span + 3) {
       const s0 = Math.min(last.s - last.span, j.s - j.span);
       const s1 = Math.max(last.s + last.span, j.s + j.span);
-      if (j.w > last.w) Object.assign(last, { w: j.w, cls: j.cls, ux: j.ux, uz: j.uz });
+      if (j.w > last.w) Object.assign(last, { w: j.w, cls: j.cls, ux: j.ux, uz: j.uz, name: j.name ?? last.name });
       last.s = (s0 + s1) / 2;
       last.span = (s1 - s0) / 2;
       last.reach = Math.max(last.reach, j.reach);
@@ -166,7 +166,13 @@ export function buildJunctions(world) {
   const disc = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 20);
   const discQ = new THREE.Quaternion();
   const islands = track.layout.env?.junctions === 'island';
+  // (a layout's own carriageways running on past a corner it turns at —
+  // Marine Drive's, past the Air India Building — are left open, as the real
+  // junction is: the corridor's wall a few metres in still keeps the race on
+  // the lap, and nothing stands across a real road)
+  const unblocked = new Set(track.layout.openMouths || []);
   for (const j of track.junctions) {
+    if (!j.open && j.name && unblocked.has(j.name)) continue;
     if (j.open) {
       // a shortcut's way in: a yellow SHORTCUT board just before it
       const item = j.entry && world.atlas.get(j.side < 0 ? 'shortcut_l' : 'shortcut_r');

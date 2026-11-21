@@ -171,4 +171,7 @@ test('race payouts apply laps and difficulty while challenge payouts remain unsc
   assert.equal(sum.lines.find(l => l.kind === 'place').points, 375);
   assert.equal(sum.lines.find(l => l.kind === 'challenge').points, 200);
   assert.equal(r.stats(1).takedown, 1);
+  // a canister counts for the daily challenge, but pays nothing (the user's call)
+  assert.equal(r.stats(1).nitro, 1);
+  assert.ok(!sum.lines.some(l => l.kind === 'nitro'), 'no N₂O line on the results');
 });

@@ -25,8 +25,8 @@ test('valid settings and explicit time overrides are preserved', () => {
 });
 
 test('multiplayer has its own music level: low until the player picks one', () => {
-  assert.equal(normalizeSettings({}).musicVolMp, 2);
-  assert.equal(normalizeSettings({ musicVolMp: 'x' }).musicVolMp, 2);
+  assert.equal(normalizeSettings({}).musicVolMp, 3);
+  assert.equal(normalizeSettings({ musicVolMp: 'x' }).musicVolMp, 3);
   assert.equal(normalizeSettings({ musicVolMp: 7 }).musicVolMp, 7);
   assert.equal(normalizeSettings({ musicVolMp: 0 }).musicVolMp, 0);
   assert.equal(normalizeSettings({ musicVolMp: 99 }).musicVolMp, 10);

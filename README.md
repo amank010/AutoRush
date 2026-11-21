@@ -74,6 +74,7 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | ← → / A D | Steer |
 | Space / N | Nitro (fill the tank by driving through N₂O canisters) |
 | Shift (hold) | Drift: the rear lets go and the auto slides; steer to hold the slide angle |
+| F (hold) | Fire: the guns on both sides of the cab, at what's ahead (see *Guns* below) |
 | H | Horn |
 | C | Camera: low / normal / high / roof (also in Settings) |
 | B (hold) | Look behind, at what's chasing you |
@@ -92,7 +93,8 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | Left stick or D-pad | same | Steer (analogue stick) |
 | X | □ | Nitro |
 | RB (hold) | R1 (hold) | Drift |
-| LB | L1 | Horn |
+| LB (hold) | L1 (hold) | Fire |
+| Left stick click or D-pad up | L3 or D-pad up | Horn |
 | Y | △ | Camera |
 | Right stick: pull back or click (hold) | same | Look behind |
 | View | Create | Put the auto back on the road |
@@ -107,14 +109,16 @@ wall hits scaled by the impact, takedowns and flips at full strength, a held buz
 while nitro burns or the auto grinds along a wall, countdown ticks, and a light tick
 on menu presses. Settings → Controller → Vibration: Off / Light / Full (saved).
 
-Touch devices get on-screen gas, brake, nitro and drift buttons plus left/right steering pads.
+Touch devices get on-screen gas, brake, nitro and drift buttons plus left/right steering pads,
+with FIRE above the steering pads (the user's pick from mockups: the right thumb keeps the gas).
 
 The gear on the home screen (and **Settings** in the pause menu) opens the settings:
 music and effects volume (0–100%, 80% is the mix as designed; saved with the other
 settings) and the controls for keyboard, controller and touch.
 
-Tips: press ↑ while the countdown shows **1** for a perfect-start boost, lift off
-before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
+Tips: a canister or a weapon? They lie side by side and you get one; lift off before
+the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights. (Online, ↑ while
+the countdown shows **1** is a perfect-start boost; single player has none.)
 
 ## What's in the game
 
@@ -124,12 +128,21 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   Chennai Sunshine) are yours from the start; the better ones are unlocked with points.
 - **Points, upgrades and streaks** (see below).
 - **CPU rivals** (Raju, Pappu, Bunty…) that follow a racing line, brake for corners,
-  overtake, grab nitro, and honk at you. Easy / Normal / Hard. They hold lanes across the
-  whole road, and on two-way roads they race both carriageways, crossing through the
-  gaps in the median (`vehicles/lanes.js`), often for the nitro on the far side.
-- **Nitro on both sides of a divided road**: a planted median has proper U-turn gaps
-  (`markOpenings` in `world/corridor.js`), and the far carriageway's canisters sit just
-  past them (`race/nitroSpots.js`), so you can see the way to them and going over pays.
+  overtake, grab nitro and weapons, and honk at you. Easy / Normal / Hard. They hold lanes
+  across the whole road, and on two-way roads they race both carriageways, crossing through
+  the gaps in the median (`vehicles/lanes.js`), now and then for the nitro on the far side.
+  How sharp they are about what lies in the road goes by the difficulty (`RIVAL.seek` in
+  `AIDriver.js`, `_seekPickup`): on Easy they take a can or a weapon only if it's nearly in
+  their way; on Hard they spot one 110 m off, cross the road for it, and want a weapon most;
+  at a station they take whichever of the two they can use that nobody else is going for.
+- **Pickup stations** (`race/nitroSpots.js` `stations`, the user's design): a nitro canister
+  and a weapon side by side across the race road, 6.4 m apart, so you get one or the other;
+  one station every 420 m on straights and gentle bends, the can on alternate sides, the
+  weapons round in turn. 4 to 6 a lap (11 on Marine Drive's long one): few, far apart, and
+  worth no points (nitro is its own reward). A planted median has proper U-turn gaps
+  (`markOpenings` in `world/corridor.js`), and past one roughly midway between two
+  stations the far carriageway has a canister of its own (none within 200 m of another),
+  so going over can pay. A can goes only where the asphalt plainly leads.
   A can goes only where the asphalt plainly leads: none on NH-48's expressway, which has
   a kerb, a footpath and a strip of grass between it and the race road, with no gap.
 - **Takedowns**: ram an auto from behind at speed (75+ km/h, closing faster than
@@ -140,10 +153,49 @@ before the IFFCO Chowk hairpin, and save nitro for the long NH-48 straights.
   flipping auto from behind to the front as everyone swerves past and your auto
   bursts out of the smoke; later ones are the crash alone. Online the flip
   happens in every friend's game (no slow motion: nobody's race can pause).
+- **Guns** (`src/weapons/`): every auto, and every police jeep, has a mounted
+  machine gun on each side, pointing forward (models built in Blender by
+  `scripts/models/build-guns.py` into `src/weapons/models/guns.glb`: generic designs, no real
+  maker's gun copied). On an auto each one is clamped to the rod beside the driver's seat,
+  low enough to leave a clear gap under the mirror (`gunModels.js` `rodMount`: a split
+  clamp, an arm out to the pad the gun is bolted to, a lower clamp and a brace; only the gun
+  recoils). Hold F / LB / FIRE: they fire left and right in turn at whatever is in a narrow
+  cone ahead, out to 45 m (aim by steering; red brackets show the lock), and overheat if
+  held too long. Every vehicle has health (the bar under the speed);
+  badly damaged ones smoke and burn; at none an auto flips and lies burning
+  (`CrashBody.hold`): a rival is patched up after a few seconds and races on, the player's
+  race is over (last place, points kept, no finishing bonus, the cup waits; online: back to
+  the start line, patched up). Your auto going over costs health too, however it happened
+  (rammed over by the police, nose first into something at speed, flipped by a friend):
+  about 20 at city speed, 35 flat out, less with armour (`FLIP_DAMAGE`). Nothing on the track mends an auto (the user's rule): the
+  ARMOUR upgrade is what keeps it going. Pickups in the road like the nitro
+  (`WeaponPickups.js`): rifle, shotgun, grenades (thrown back) and rockets (forward, homing a
+  little). Get in front of a CPU rival and it opens fire, for as long as you stay in its
+  sights (`RIVAL_GUNS` by difficulty: how quick to react, how long its bursts, its aim, its
+  punch, how readily it spends a rocket on you). With you locked on, rounds land, from
+  rivals and police alike (fewer far off or across a fast crossing): no tracers flying past
+  from right behind. Each does little, so it's how long you stay in their sights that
+  counts. A rival holding a picked-up weapon fires it at you whenever you're in its sights;
+  a rocket goes even with you well off its nose, aimed where you'll be, and steers after
+  you. What you leave at a station (taking the can or the weapon), the rivals behind go
+  for at once (`Game._leftOver`). In single player every rival's gun is
+  turned on the player: they never shoot each other, and their blasts don't hurt each other.
+  The police open fire as soon as a chase is on, whoever fired first, from further off than
+  an auto's guns reach (55–70 m by difficulty) and near enough non-stop (the user's rules): a jeep's guns fire forward and its officer leans out of a window with a
+  rifle (`policeModel.js` gunner); a motorbike has no guns of its own: its rider takes his
+  right hand off the bars and raises a pistol at you, as far round as his arm reaches
+  from the saddle (`buildRiderGun`; Blender-built pistol). Police vehicles have the most health and take a fraction of
+  each hit (`TOUGH`); shot out, a unit spins to a stop, smoking, and drops out of the chase.
+  GUNS and ARMOUR upgrades in the garage's WEAPONS tab. Numbers in `src/weapons/arsenal.js`;
+  balance measured with whole-race runs (no-render, virtual clock, see *Gun balance* below).
 - **Police chases** (single-player): cross a stop line on red (0.5 s after it turned)
-  or flip a rival and a chase starts; smashed props and hard shunts into rivals build
-  heat until one does. Four-wheel-drive jeeps (a white and a navy livery) and big yellow
-  motorbikes, all painted on canvases at load (`src/vehicles/policeLivery.js`, generic:
+  or flip a rival and a chase starts. The light ahead can turn against you as you come up
+  to it (`Police._signals`, `LURE`: 45 / 65 / 80 % of the time on Easy / Normal / Hard,
+  2.8–5 s out, never the first lap's start-area greens): a green that would have stayed
+  green turns amber, a red about to go green stays red, so you meet far more reds; smashed props and hard shunts into rivals build
+  heat until one does. A takedown during a chase (flipped, shot to pieces, blown up)
+  always takes the case up a level, as far as the top one (`Police.takedown`).
+  Four-wheel-drive jeeps (a white and a navy livery) and big yellow motorbikes, all painted on canvases at load (`src/vehicles/policeLivery.js`, generic:
   POLICE / पुलिस / 112, no real crest or maker's badge; sirens, flashing light bars),
   come from behind, pull out of side streets, shove, swipe and cut in and brake, work
   together in a rolling block, and park across the road with one gap at high heat. They
@@ -398,7 +450,7 @@ the chat and the racers list. On screens too small to dock it the chat opens
 as a panel (right side when landscape, a bottom sheet when upright) over a
 dimmed, blurred screen. The room's top row turns CHAT, then Leave, into icons
 when it doesn't fit (`LobbyUI.fitHead`, measured, so zoom is covered). In a
-room the music uses its own level, `settings.musicVolMp` (2 to start). The mid-race buttons read taps from pointer
+room the music uses its own level, `settings.musicVolMp` (3, 30%, to start). The mid-race buttons read taps from pointer
 events, so they work with the other thumb on GAS (phones send no click for a
 second finger).
 
@@ -414,6 +466,37 @@ elements. Who is talking comes from RTP audio levels; the game's world sound
 dips while a friend talks (`AudioEngine.talkDuck`). A player without a mic
 joins to listen. Anyone can mute a player for themselves (their chat and
 voice).
+
+**Guns online** (`Combat.onNet`, the server's `gun` relay, feature `guns`): each racer's
+browser shoots for its own auto and tells the room: the rounds it fired (in one message
+every 0.1 s, so friends see the tracers from its guns), rockets and grenades launched and
+where they went off, and its own health when it changes. A hit on a friend is sent to that
+friend alone (`to`), whose browser takes it off their own health with their own armour and,
+at none, wrecks their auto (sent to the room as their own wreck, feature `wreck`), then puts
+it back on the start line patched up. Shooting somebody else's police is a case of your own.
+A friend whose health goes to nothing within 3 s of a hit of ours (their `hp` message) was
+shot to pieces by us: it pays as a rival's wreck and counts as our takedown, so our police
+come (`Combat._wreckedFriend`).
+`guns` is also a build cap: a build with guns and one without can't race together (the
+server says who must refresh). With a server that doesn't list `guns` nothing is sent, and
+shots can't hurt a friend. Needs the Render redeploy.
+
+**Gun balance** (`src/weapons/arsenal.js`), measured with whole races run with no rendering
+on a virtual clock, the autopilot driving the player (it leads on Easy and Normal, never
+escapes the police and runs every red light), stock armour, never firing back:
+- Locked on, a round lands (acc 0.88–1 for the rivals, 0.8–0.95 for the police; fewer far
+  off or across a fast crossing), so each one does little (`damage` 0.04–0.06 x a round's for
+  the rivals, 0.03–0.1 for the police). Every rival with you in its sights fires, but the
+  pack shares `RIVAL_GUNS.shooters` (1, 1, 2) rivals' worth of damage; only the nearest
+  police units fire (`POLICE_GUNS.shooters`: 1, 2, 2). Rockets and grenades: `blast`.
+- An auto's guns reach 45 m (rifle 70, shotgun 25); the police's 55, 62 and 70 m, in long
+  bursts with short breathers. A chase costs about 0.1, 0.3 and 0.9 health a second; a rival
+  with you in its sights about 0.3, 0.5 and 1. A flip costs 10–28 (`FLIP_DAMAGE`).
+- Three Gurugram tracks, police on: Easy finished first on 53–96 health; Normal finished on
+  17–63 after chases of one and a half to two and a half minutes; Hard wrecked a stock auto
+  in two of three. Leading on Hard, or a long chase there, needs the ARMOUR upgrade. (The
+  autopilot finishes near last on Hard however sharp the rivals are about pickups:
+  Normal's pickup sense gave 8th, 6th, 8th.)
 
 Online races pay Rush points like any other race (difficulty ×1). Nobody can
 pause an online race: P / Esc opens a menu while your auto coasts. A dropped
@@ -453,8 +536,9 @@ they are banked only when you cross the finish line (quitting mid-race pays noth
 | Beating your lap record on a track | 100 |
 | Leading a lap | 50 |
 | Escaping the police | 150 × (heat level + 1) |
-| Perfect start | 50 |
-| N₂O canister | 10 |
+| Perfect start (online only) | 50 |
+| A rival shot to pieces (WRECKED!) | 120 |
+| A police unit shot out of the chase | 250 |
 | 3 wins in a row (and every 3rd after) | 750 |
 
 Rival difficulty multiplies everything: Easy ×0.8, Normal ×1, Hard ×1.5. A daily
@@ -463,7 +547,8 @@ bonus pops up on the first visit each day and grows with the streak
 
 Spend points in the **Upgrade garage** (the UPGRADE button on the auto card, or
 the pop-up after a race when something is affordable): five levels each of Speed
-(engine), Accel (exhaust) and Grip (tyres). Every auto has its own upgrade
+(engine), Accel (exhaust) and Grip (tyres) on the DRIVING tab, and Guns (damage, up to
++60%) and Armour (hits take less, up to 75% more to wreck) on the WEAPONS tab. Every auto has its own upgrade
 prices and price growth per level, and premium autos go further when fully
 tuned. CPU rivals always race the stock autos. Locked autos cost 2,500 (Pink Rani)
 up to 15,000 (Raja Red).
@@ -583,6 +668,9 @@ src/
   people/            NPC bodies: Rig (poses), clips, faces, Crowd (GPU crowds)
   race/Pickups.js    nitro canisters (race/nitroSpots.js: where, far carriageways included)
   race/Crashes.js    takedowns: when a hit flips an auto, its effects, the slow-motion cut scene
+  weapons/           guns: arsenal.js (the numbers), Combat.js (aiming, firing, damage, wrecks,
+                     rivals' and police's shooting, online), GunFx.js (muzzle flashes, tracers),
+                     gunModels.js (the GLB, mounting a pair on a vehicle), WeaponPickups.js
   race/Police.js     police chases: heat, units, roadblocks, line of sight, escape and arrest
                      (vehicles/PoliceUnit.js, PoliceDriver.js, policeModel.js, policeLights.js;
                      ui/police.js the siren pill; world/signals.js the traffic signals,
@@ -666,6 +754,11 @@ Trimmed, looped and levelled for the game.
   breaking): [Impact Sounds](https://kenney.nl/assets/impact-sounds) by Kenney (CC0) and
   [75 CC0 breaking / falling / hit sfx](https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx)
   by rubberduck (CC0)
+
+- Gunfire: "The Free Firearm Sound Library" by Ben Jaszczak et al.
+  ([OpenGameArt](https://opengameart.org/content/the-free-firearm-sound-library), CC0)
+- Explosions: "Grenade Explosion SFX (medium-sized, meaty, realistic)" by
+  [unfa](https://freesound.org/people/unfa/sounds/609587/) (CC0)
 
 ## Music credits
 

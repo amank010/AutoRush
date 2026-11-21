@@ -584,7 +584,8 @@ test.describe('people', () => {
         p.crash = null;
         return { noWay, missed, far: far.length, cans: g.pickups.items.length, gaps: (tr.openings || []).length };
       });
-      expect(r.cans, `${track}: canisters`).toBeGreaterThan(15);
+      // (few and far apart since the weapons went down beside them: nitroSpots stations, 4 to 11 a lap)
+      expect(r.cans, `${track}: canisters`).toBeGreaterThan(3);
       expect(r.noWay, `${track}: no way to them on asphalt`).toEqual([]);
       // (not the odd one a thumb overshoots: the way there must work)
       expect(r.missed.filter((m) => m[2] === 'crashed'), `${track}: crashed going for them`).toEqual([]);
@@ -783,7 +784,9 @@ test.describe('lanes', () => {
       return { share: far / Math.max(1, on), crossed, rescues, lanes: lanes.size };
     });
     expect(r.share).toBeGreaterThan(0.15);
-    expect(r.crossed).toBeGreaterThan(4);
+    // (4 to 11 crossings in the 80 s since the far side's cans went down to one between stations, from
+    // ten to a lap on Cyber City, that drew them over: it's the crossing at all, and nobody stuck, that counts)
+    expect(r.crossed).toBeGreaterThan(2);
     expect(r.lanes).toBeGreaterThanOrEqual(3);
     expect(r.rescues).toBeLessThan(6);
   });

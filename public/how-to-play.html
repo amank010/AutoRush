@@ -77,6 +77,7 @@
           <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Steer</td></tr>
           <tr><td><kbd>Space</kbd> or <kbd>N</kbd></td><td>Nitro — only works when you have some in the tank</td></tr>
           <tr><td><kbd>Shift</kbd> (hold)</td><td>Drift — the rear lets go; steer to hold the slide</td></tr>
+          <tr><td><kbd>F</kbd> (hold)</td><td>Fire — the guns on both sides of your auto, at whatever is ahead (<a href="#guns">guns</a>)</td></tr>
           <tr><td><kbd>H</kbd></td><td>Horn (pom pom!)</td></tr>
           <tr><td><kbd>C</kbd></td><td>Change camera — low, normal, high or roof (also in Settings)</td></tr>
           <tr><td><kbd>B</kbd> (hold)</td><td>Look behind, at what's chasing you</td></tr>
@@ -102,7 +103,8 @@
           <tr><td>Left stick or D-pad</td><td>Left stick or D-pad</td><td>Steer</td></tr>
           <tr><td>X</td><td>□</td><td>Nitro</td></tr>
           <tr><td>RB (hold)</td><td>R1 (hold)</td><td>Drift</td></tr>
-          <tr><td>LB</td><td>L1</td><td>Horn</td></tr>
+          <tr><td>LB (hold)</td><td>L1 (hold)</td><td>Fire</td></tr>
+          <tr><td>Left stick click, or D-pad up</td><td>L3, or D-pad up</td><td>Horn</td></tr>
           <tr><td>Y</td><td>△</td><td>Change camera</td></tr>
           <tr><td>Right stick: pull back or click (hold)</td><td>Right stick: pull back or click (hold)</td><td>Look behind</td></tr>
           <tr><td>View</td><td>Create</td><td>Respawn</td></tr>
@@ -122,9 +124,9 @@
       <h3>Phone and tablet</h3>
       <p>
         On a touchscreen the game switches to on-screen controls by itself:
-        steering buttons on the left, the GAS and BRAKE pedals on the right,
-        the nitro button above GAS and the DRIFT button above BRAKE (hold it
-        while you steer). Hold the phone in landscape — the track is
+        steering buttons on the left with the FIRE button above them, the GAS
+        and BRAKE pedals on the right, the nitro button above GAS and the
+        DRIFT button above BRAKE (hold it while you steer). Hold the phone in landscape — the track is
         wide and you want to see what is coming.
       </p>
       <p>
@@ -140,18 +142,24 @@
 
       <h2>Nitro</h2>
       <p>
-        Blue N₂O canisters sit on the racing line all around the circuit. Drive
-        over one and it goes into your tank; press <kbd>Space</kbd> to burn it.
-        Two things are worth knowing:
+        Blue N₂O canisters lie in the road a few hundred metres apart, each
+        beside a weapon: they sit too far apart to take both, so you choose,
+        the can or the gun. Drive over a can and it goes into your tank;
+        press <kbd>Space</kbd> to burn it. A few things are worth knowing:
       </p>
       <ul>
+        <li>
+          Nitro is strong: it takes an auto from about 115 km/h on to about
+          230, past anything the police drive. The rival autos burn it too,
+          with the same power, so a lead on a long straight is never safe.
+        </li>
         <li>
           Nitro does nothing while you are braking, so spend it on a straight —
           the Cyber City run and the flyover descent are the two that pay.
         </li>
         <li>
-          Every canister you use is also worth points, so a lap where you collect
-          and spend everything earns more than a clean, cautious one.
+          Canisters are few now, so a full tank is worth saving for the straight
+          that pays. They earn no points: the speed is the reward.
         </li>
       </ul>
 
@@ -183,7 +191,10 @@
       <h2 id="police">Red lights and the police</h2>
       <p>
         Traffic signals work now. Cross the white stop line while the light is
-        red and the police come after you. A little traffic light beside your
+        red and the police come after you. Watch them as you come up to one:
+        a green can turn amber on you, and a red you thought was about to
+        change can stay red (more often the harder the race). Amber gives you
+        just long enough to stop. A little traffic light beside your
         speed warns you when a red or amber is coming up. The CPU rivals ignore
         the signals: only you get chased. Online races have police too, with
         rules of their own: see <a href="#police-online">Police online</a>.
@@ -193,7 +204,9 @@
           <strong>What starts a chase</strong> — running a red light or flipping
           a rival, straight away. Smashing up the street and shunting rivals build
           heat instead (watch the HEAT bar at the top): when it fills, they come.
-          A traffic signal or a hoarding is worth more heat than a dustbin.
+          A traffic signal or a hoarding is worth more heat than a dustbin. Take
+          down a rival while they're already after you (flip it, shoot it to
+          pieces, blow it up) and the case goes up a level every time.
         </li>
         <li>
           <strong>What they do</strong> — jeeps and bikes come up from behind,
@@ -219,7 +232,8 @@
           <strong>The heat</strong> — the police are faster than you, and the
           longer it goes on the harder they drive: sliding through corners,
           burning nitro, cutting across your road. Your nitro still outruns
-          them, so use it when they drop back. On a two-way road you can also
+          every one of them, and none tries to ram you while it's burning, so
+          use it when they drop back. On a two-way road you can also
           cross the median to the other side.
         </li>
         <li>
@@ -272,6 +286,74 @@
         </li>
       </ul>
 
+      <h2 id="guns">Guns</h2>
+      <p>
+        Every auto has a mounted gun on each side of its cab, clamped to the rod
+        beside the driver's seat and pointing forward.
+        Hold <kbd>F</kbd> (LB on a controller, FIRE on a touchscreen) and they
+        fire, left and right in turn, at whatever is in a narrow cone ahead, up
+        to about 45 metres away: aim by steering. Red brackets show what they're locked on to. They never run
+        out, but hold the trigger too long and they overheat for a moment (the
+        ring round the FIRE button fills up, and it says HOT).
+      </p>
+      <ul>
+        <li>
+          <strong>Health.</strong> The bar under your speed is your auto's
+          health. Hits take it down, and so does going over (rammed by the
+          police, or nose first into something at speed: the faster, the
+          more). Nothing on the track puts it back: the <em>Armour</em>
+          upgrade is what keeps you going. Badly damaged
+          autos smoke, then catch fire.
+        </li>
+        <li>
+          <strong>Wrecked.</strong> Lose all your health and your auto flips
+          over and burns: the race is over, you're placed last, and you keep the
+          points you'd earned so far but get no finishing bonus. Retry it to
+          move on in the cup. Online you're patched up and sent back to the
+          start line instead, every lap to race again.
+        </li>
+        <li>
+          <strong>Pickups.</strong> Each weapon lies beside a nitro canister,
+          too far from it to take both: drive through one and the FIRE button
+          fires it until it's empty, then you're back on the guns. A <em>rifle</em> (long range,
+          accurate), a <em>shotgun</em> (close range, big hits), <em>grenades</em>
+          (thrown back at whoever is right behind you) and <em>rockets</em>
+          (forward, steering a little toward what you're locked on to). The
+          rivals go for them too, and for the nitro: on Easy only what's nearly
+          in their way, on Hard anything they can reach, weapons first.
+        </li>
+        <li>
+          <strong>Get in front of a rival and it opens fire</strong>, for as
+          long as you stay in its sights: slow to react and soon letting up on
+          Easy, quick and relentless on Hard, with a rocket for you if it has
+          one. Every rival's gun is turned on you, never on each other, and once
+          one has you locked on its rounds land. A rocket can come even when
+          you're off to one side: it's aimed where you're going. Weave out of
+          its line, or get away. Take the can or the weapon at a station and the
+          rivals behind you go for the one you left. Shoot one to pieces and it
+          flips and burns (WRECKED!, 120 points) before it's patched up and
+          races on. That counts as a takedown, so the police come for you.
+        </li>
+        <li>
+          <strong>The police shoot.</strong> Once a chase is on they open fire,
+          from further off than your guns reach, and keep it up nearly non-stop:
+          a jeep's mounted guns and an officer leaning out of its window with a
+          rifle, and a motorbike rider taking a hand off the bars to raise his
+          pistol. Once they have you in their sights the rounds land, each
+          taking a little: stay there and it adds up. Shooting at them is an
+          offence of its own. Police jeeps
+          and bikes have far more health than an auto and take only a fraction
+          of every hit; shoot one out (250 points) and it spins to a stop,
+          smoking.
+        </li>
+        <li>
+          <strong>Upgrades.</strong> In the garage, the WEAPONS tab has
+          <em>Guns</em> (each round hits harder, up to +60%) and
+          <em>Armour</em> (hits take less off your health, so it takes up to
+          75% more to wreck you), five levels each.
+        </li>
+      </ul>
+
       <h2 id="points">Earning points</h2>
       <p>
         Points buy new autos, upgrades, Delhi, Mumbai and <a href="#tracks-unlock">new tracks</a>. They are only banked when a race
@@ -286,13 +368,14 @@
           <tr><td>Every overtake</td><td class="num">50</td></tr>
           <tr><td>Chaining another one within 3.5 s</td><td class="num">+25 each</td></tr>
           <tr><td>A kilometre flat out without lifting</td><td class="num">100</td></tr>
-          <tr><td>Each nitro canister used</td><td class="num">10</td></tr>
           <tr><td>A drift (half a point a metre, MEGA DRIFT past 100 m: half as much again)</td><td class="num">10–150</td></tr>
           <tr><td>Air time off a crest (half a second or more)</td><td class="num">30–50</td></tr>
-          <tr><td>A perfect start off the line</td><td class="num">50</td></tr>
+          <tr><td>A perfect start off the line (online races only)</td><td class="num">50</td></tr>
           <tr><td>Beating your own lap record</td><td class="num">100</td></tr>
           <tr><td>Completing a lap in the lead</td><td class="num">50</td></tr>
           <tr><td>Escaping the police (150 × heat level + 150)</td><td class="num">300–900</td></tr>
+          <tr><td>Shooting a rival to pieces (WRECKED!)</td><td class="num">120</td></tr>
+          <tr><td>Shooting a police unit out of the chase</td><td class="num">250</td></tr>
           <tr><td>Finishing without a serious hit</td><td class="num">150</td></tr>
           <tr><td>Three wins in a row</td><td class="num">750</td></tr>
         </table>
@@ -412,6 +495,19 @@
           told you’ve been sent back. Escaping pays points, as in single player.
         </li>
       </ul>
+      <h3 id="guns-online">Guns online</h3>
+      <p>
+        Friends can shoot each other. Everybody sees everybody's gunfire,
+        rockets and explosions; a hit is taken off the health of the friend
+        it hit, by their own game (with their armour), and the health bar over
+        them shows what they have left. Shot to pieces, an auto flips and
+        burns where everyone can see it, and its driver goes back to the start
+        line, patched up, every lap to race again. Shoot a friend to pieces
+        and it counts as your takedown: it pays, and your police come for you. Fire on somebody else's
+        police and it's a case of your own: your own police come for you, and
+        they shoot. A friend still on an older version of the game has to
+        refresh before you can race together.
+      </p>
       <h3>Chat and quick chat</h3>
       <p>
         On a laptop the chat sits beside the room; on a phone, tap

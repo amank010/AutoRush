@@ -215,6 +215,10 @@ export const MARINE = {
   ],
   metro: null,
   stations: [],
+  // (at the Air India Building, Marine Drive carries on south as Barrister
+  // Rajni Patel Marg, and its other carriageway comes down to the corner: no
+  // barricades across them, as on the real road; world/junctions.js)
+  openMouths: ['Marine Drive', 'Barrister Rajni Patel Marg'],
 
   // the sea, the promenade and its wall, the median's fence and lamps, the
   // Art Deco rows (Marine Drive's and the Oval's), Nariman Point's towers,

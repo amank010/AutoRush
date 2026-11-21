@@ -10,7 +10,7 @@ const CYCLE = [[GREEN, 13], [AMBER, 2.5], [RED, 6.5]]; // (colour, seconds)
 export const CYCLE_T = CYCLE.reduce((a, [, t]) => a + t, 0);
 /** A signal's lamp: what Signals.state() answers. */
 export const LAMP = { dark: -1, green: 0, amber: 1, red: 2 };
-const GRACE_S = 500; // m: signals this close after the start are green when the pack gets there
+export const GRACE_S = 500; // m: signals this close after the start are green when the pack gets there
 const GLOW = [new THREE.Color('#30ff70'), new THREE.Color('#ffa000'), new THREE.Color('#ff3020')]; // by lamp: green, amber, red
 
 /**
@@ -70,6 +70,42 @@ export class Signals {
   /** The lamp signal k shows now (LAMP: dark, green, amber or red). */
   state(k) {
     return this.lit[k] < 0 ? LAMP.dark : this.lit[k];
+  }
+
+  /** Seconds signal k stays green from now (0 if it isn't green). */
+  greenLeft(k) {
+    if (this.down[k] || !this.lights.length) return 0;
+    const u = (this.clock + this.lights[k].phase) % CYCLE_T;
+    return u < CYCLE[0][1] ? CYCLE[0][1] - u : 0;
+  }
+
+  /** Seconds signal k stays red from now (0 if it isn't red). */
+  redLeft(k) {
+    if (this.down[k] || !this.lights.length) return 0;
+    const u = (this.clock + this.lights[k].phase) % CYCLE_T;
+    const red = CYCLE[0][1] + CYCLE[1][1];
+    return u >= red ? CYCLE_T - u : 0;
+  }
+
+  /**
+   * Signal k turns amber now (and red after it), with the other one at its
+   * junction: the light turning against a driver coming up to it (Police).
+   */
+  turnAmber(k) {
+    this._from(k, CYCLE[0][1]);
+  }
+
+  /** Signal k's red starts over (a full red from now), with the other one at its junction. */
+  holdRed(k) {
+    this._from(k, CYCLE[0][1] + CYCLE[1][1]);
+  }
+
+  /** Signal k (and its junction's other) at `u` s into its cycle, now. */
+  _from(k, u) {
+    const l = this.lights[k];
+    if (!l || this.down[k]) return;
+    const phase = (((u - this.clock) % CYCLE_T) + CYCLE_T) % CYCLE_T;
+    for (const o of this.lights) if (o === l || Math.abs(o.lead - l.lead) < 30) o.phase = phase;
   }
 
   /**

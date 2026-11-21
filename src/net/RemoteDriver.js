@@ -26,7 +26,7 @@ const KNOCK = 12; // m/s: speed lost beyond what brakes can do between two poses
 const STALE = 2.5; // s without a pose: they have gone quiet (back in the room, offline)
 const MAX_SKEW = 10000; // ms: a pose stamped this far off the server clock is bogus
 const MAP_LIMIT = 5000; // m: every track fits well inside this
-const MAX_SPEED = 80; // m/s: nitro tops out near 50
+const MAX_SPEED = 120; // m/s: nitro tops out near 64, a fully tuned auto's near 80
 const MAX_YAW_RATE = 12; // rad/s: a rescue (R) turns the auto instantly; clamp that
 const clamp = THREE.MathUtils.clamp;
 

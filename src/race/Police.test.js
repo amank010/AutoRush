@@ -93,8 +93,14 @@ test('a red light or a takedown starts a chase at once; smashing up the street o
   b.t += 3;
   b.redLight();
   assert.equal(b.level, 2);
+  // a takedown in a chase always takes the case up a level (the user's rule), however it was done
   b.takedown();
-  assert.equal(b.heat, 2.75);
+  assert.equal(b.level, 3);
+  b.heat = 3.9; // (nearly at the next level anyway: still just the one level)
+  b.takedown();
+  assert.equal(b.level, 4);
+  b.takedown();
+  assert.equal(b.level, 4, 'no further than the top level');
 });
 
 test('ramming a rival counts once a moment, and only a real shunt', () => {

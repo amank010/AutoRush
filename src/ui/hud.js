@@ -65,7 +65,18 @@ export class HUD {
       wrong: $('wrongWay'),
       minimap: $('minimap'),
       tags: $('nameTags'),
+      // weapons
+      fireBtn: $('fireBtn'),
+      fireRing: $('fireRing'),
+      fireWord: $('fireWord'),
+      fireAmmo: $('fireAmmo'),
+      hp: $('clHp'),
+      hpFill: $('clHpFill'),
+      lock: $('lockRet'),
+      hpTags: $('hpTags'),
+      hitEdge: $('hitEdge'),
     };
+    this.hpTagEls = new Map(); // vehicle -> its health bar, while it shows
     this._v = new THREE.Vector3();
     this._r = new THREE.Vector3();
     this.compact = matchMedia(COMPACT_QUERY);
@@ -104,9 +115,9 @@ export class HUD {
     // the siren pill's neighbours along the top (_fitPolice), the chat feed's on the right (_fitChat)
     this.polSides = all(['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#minimap', '#ptsBox']);
     this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic']);
-    this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn']);
+    this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn']);
     // what a centre pop (3-2-1, BUSTED!…) must not cover (_fitPop)
-    this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn']);
+    this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn']);
   }
 
   show(on) {
@@ -452,6 +463,10 @@ export class HUD {
     this.root.classList.remove('over'); // (an arrest hid the speed and pedals)
     this.el.driftTag.className = 'drift-tag hidden';
     this._driftOn = false;
+    this.el.hpTags.innerHTML = '';
+    this.hpTagEls.clear();
+    this.el.lock.classList.add('hidden');
+    this._hp = 1;
     this._driftEndAt = 0;
     this.last = {};
     // online: a name tag over every friend's auto (with their chat bubble, and a light while they talk)
@@ -718,7 +733,7 @@ export class HUD {
     el[prop] = value;
   }
 
-  update(dt, { race, camera, input, width, height, standings }) {
+  update(dt, { race, camera, input, width, height, standings, combat = null }) {
     this._tickCallouts(dt);
     const p = this.player;
     const pos = standings.indexOf(p) + 1;
@@ -760,6 +775,7 @@ export class HUD {
     this.el.steerR.classList.toggle('pressed', input.right);
 
     this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
+    if (combat) this._combat(combat, camera, width, height);
     this._drawMinimap();
     if (this.tagEls.size) this._updateTags(camera, width, height, standings);
   }
@@ -794,6 +810,101 @@ export class HUD {
         t.pos.textContent = pos;
         t.pos0 = pos;
       }
+    }
+  }
+
+  // ------------------------------------------------------------- weapons
+  /**
+   * The guns on the HUD: the player's health under the speed, the FIRE button
+   * (the guns' heat round it, a special weapon's shots left on it), brackets
+   * round whatever the guns are locked on to, a health bar over anyone just
+   * hit, and the screen's edges flashing red when we are.
+   */
+  _combat(combat, camera, width, height) {
+    const st = combat.status;
+    if (!st) return;
+    const el = this.el;
+    // health
+    const hp = Math.max(0, Math.min(1, st.hp));
+    const hk = hp.toFixed(3);
+    if (hk !== this.last.hp) {
+      el.hpFill.style.setProperty('--hp', hk);
+      el.hp.classList.toggle('mid', hp < 0.5 && hp >= 0.25);
+      el.hp.classList.toggle('low', hp < 0.25);
+      if (hp < this._hp - 0.004) {
+        el.hp.classList.remove('hit');
+        void el.hp.offsetWidth;
+        el.hp.classList.add('hit');
+      }
+      this._hp = hp;
+      this.last.hp = hk;
+    }
+    // FIRE: the guns' heat, or a special weapon and what's left of it
+    const special = st.weapon !== 'mg';
+    const ring = special ? 0 : 276.46 * (1 - st.heat);
+    this._set('fring', el.fireRing.style, ring.toFixed(1), 'strokeDashoffset');
+    const b = el.fireBtn.classList;
+    b.toggle('pressed', st.firing);
+    b.toggle('hot', !special && st.hot);
+    b.toggle('locked', !!st.lock);
+    b.toggle('special', special);
+    this._set('fword', el.fireWord, special ? st.label : st.hot ? 'HOT' : 'FIRE');
+    const ammo = special && Number.isFinite(st.ammo) ? String(st.ammo) : '';
+    this._set('fammo', el.fireAmmo, ammo);
+    el.fireAmmo.classList.toggle('hidden', !ammo);
+    // locked on
+    const v3 = this._v;
+    const lock = st.lock;
+    let shown = false;
+    if (lock && !lock.absent) {
+      const lp = lock.renderPos || lock.pos;
+      v3.set(lp.x, lp.y + (lock.bodyTop ?? 1.8) * 0.55, lp.z).project(camera);
+      if (v3.z < 1 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1) {
+        const d = lp.distanceTo(camera.position);
+        const size = Math.max(34, Math.min(120, 980 / Math.max(1, d)));
+        el.lock.style.transform = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
+        el.lock.style.setProperty('--s', size.toFixed(0) + 'px');
+        el.lock.classList.toggle('firing', st.firing);
+        shown = true;
+      }
+    }
+    el.lock.classList.toggle('hidden', !shown);
+    // the edges, when we're hit
+    this._set('hit', el.hitEdge.style, (Math.min(1, st.flash) * 0.95).toFixed(2), 'opacity');
+    // health over whoever has just been hit
+    const seen = this._seenTags || (this._seenTags = new Set());
+    seen.clear();
+    for (const v of combat.targets) {
+      if (v === this.player || !(v.hpShowT > 0) || v.wrecked || !v.hpMax) continue;
+      const p = v.renderPos || v.pos;
+      const d = p.distanceTo(camera.position);
+      if (d > 120) continue;
+      v3.set(p.x, p.y + (v.bodyTop ?? 1.8) + (v.isPlayer ? 0 : 0.75), p.z).project(camera);
+      if (v3.z >= 1 || Math.abs(v3.x) > 1.1 || Math.abs(v3.y) > 1.1) continue;
+      let t = this.hpTagEls.get(v);
+      if (!t) {
+        const tag = document.createElement('div');
+        tag.className = 'hp-tag' + (v.police ? ' cop' : '');
+        const fill = document.createElement('i');
+        tag.append(fill);
+        el.hpTags.append(tag);
+        t = { tag, fill, hp: '' };
+        this.hpTagEls.set(v, t);
+      }
+      seen.add(v);
+      t.tag.style.transform = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
+      t.tag.style.opacity = (Math.min(1, v.hpShowT / 0.5) * Math.max(0, Math.min(1, (120 - d) / 40))).toFixed(2);
+      const k = Math.max(0, v.hp / v.hpMax).toFixed(3);
+      if (k !== t.hp) {
+        t.fill.style.setProperty('--hp', k);
+        t.tag.classList.toggle('low', k < 0.3);
+        t.hp = k;
+      }
+    }
+    for (const [v, t] of this.hpTagEls) {
+      if (seen.has(v)) continue;
+      t.tag.remove();
+      this.hpTagEls.delete(v);
     }
   }
 

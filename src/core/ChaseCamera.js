@@ -110,10 +110,12 @@ export class ChaseCamera {
     const boostPull = boosting ? 0.6 : 0;
     const tail = m.roof || this.lookBack ? 0 : this.tail;
     const dist = (m.roof ? m.dist : m.dist * this.pull) + speedRatio * 0.45 + boostPull + tail * TAIL_BACK;
-    const desired = new THREE.Vector3(p.x + back.x * dist, p.y + m.height - speedRatio * 0.25 + tail * TAIL_UP, p.z + back.z * dist);
+    const desired = new THREE.Vector3(p.x + back.x * dist, p.y + m.height - Math.min(speedRatio, 1.5) * 0.25 + tail * TAIL_UP, p.z + back.z * dist);
     if (!this.initialized || cut) this.pos.copy(desired);
     else {
-      const k = 1 - Math.exp(-dt * (m.roof ? 30 : 9));
+      // (it keeps up as well at nitro's top speed as it did at 165 km/h: the
+      // auto no further ahead of it, however fast)
+      const k = 1 - Math.exp(-dt * (m.roof ? 30 : 9) * Math.max(1, Math.abs(vehicle.speed) / 46));
       this.pos.lerp(desired, k);
       // never sink below the road the auto is on
       this.pos.y = Math.max(this.pos.y, p.y + 1.0);
@@ -142,7 +144,7 @@ export class ChaseCamera {
 
     // speed FOV. On a portrait screen the vertical FOV opens up so the view
     // stays wide (screenFov).
-    const targetFov = this.screenFov(m.fov + speedRatio * 6 + (boosting ? 8 : 0));
+    const targetFov = this.screenFov(m.fov + Math.min(speedRatio, 1.5) * 6 + (boosting ? 8 : 0));
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-dt * 4));
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;

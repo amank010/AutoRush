@@ -211,6 +211,8 @@ export class Crashes {
     if (age > 0) body.advance(age, STEP);
     victim.startCrash(body);
     this.trail.delete(victim);
+    // (the player's own auto going over costs it health, whatever did it)
+    if (victim === g.player) g.combat?.crashed(victim, closing, striker);
 
     // where the bumpers met (front: its nose met something solid)
     const h = victim.heading;

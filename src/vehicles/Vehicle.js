@@ -3,12 +3,14 @@ import { wrapAngle } from '../track/Track.js';
 import { COM } from './CrashBody.js';
 import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
 
-// Arcade tuning (metres, seconds). Autos top out ~115 km/h, ~165 with nitro.
+// Arcade tuning (metres, seconds). Autos top out ~115 km/h, and nitro takes
+// them on to ~230 (twice that, the buildings flying by; past any police unit):
+// every auto's the same, the rivals' and the police's too
 export const PHYS = {
   topSpeed: 32,
-  nitroTop: 46,
+  nitroTop: 64,
   accel: 10.5,
-  nitroAccel: 19,
+  nitroAccel: 30,
   brake: 24,
   reverseTop: 9,
   reverseAccel: 8,

@@ -3,7 +3,7 @@ import { PoliceUnit } from '../vehicles/PoliceUnit.js';
 import { PoliceDriver, BACK_FAR } from '../vehicles/PoliceDriver.js';
 import { setPoliceDetail, setPoliceSky } from '../vehicles/policeLights.js';
 import { PHYS } from '../vehicles/Vehicle.js';
-import { LAMP } from '../world/signals.js';
+import { LAMP, GRACE_S } from '../world/signals.js';
 import { SLAM_SPEED, SLAM_HEAD } from '../world/solids.js';
 import { wrapAngle } from '../track/Track.js';
 import { RemoteDriver } from '../net/RemoteDriver.js';
@@ -115,7 +115,8 @@ export function onlinePolice(level) {
 const SEND_EVERY = 100; // ms: the units' poses, ~10 a second
 const UNIT_FIELDS = 11; // a unit: id, look (1: a bike, 2: a navy jeep), x, y, z, heading, vx, vz, yaw rate, steer, flags
 const SEND_MAX = 6; // units in one message (the server takes no more)
-export const UFLAG = { throttle: 1, brake: 2, nitro: 4, drift: 8, siren: 32, wheelie: 64, stoppie: 128, spin: 256 };
+// (fire: its mounted guns going; gunner: its officer out of a window, gunnerRight: the rear right one, gunnerFire: his rifle going)
+export const UFLAG = { throttle: 1, brake: 2, nitro: 4, drift: 8, siren: 32, wheelie: 64, stoppie: 128, spin: 256, fire: 512, gunner: 1024, gunnerRight: 2048, gunnerFire: 4096 };
 const CAUGHT = 8; // (in a message's state, with the heat level: the racer has just been caught)
 const NEAR_IN = 320; // m: a racer this near the units (or the auto they're after) is sent them …
 const NEAR_OUT = 420; // … until they're this far off again
@@ -129,14 +130,26 @@ export const HEAT = {
   takedown: 1,
   obstruct: 1, // online: driving into somebody else's police in their chase
   redLightAgain: 0.5, // (and in one, push it up)
-  takedownAgain: 0.75,
+  takedownAgain: 0.75, // (at least: in a chase a takedown always takes the case up a level, Police.takedown)
   obstructAgain: 0.5,
   ram: 0.25, // a hard shunt into a rival
   hitPolice: 0.35, // ramming a police unit
+  shoot: 1, // firing on the police (always starts a chase; they shoot in every chase anyway)
+  shootAgain: 0.3, // … and again, in one (no more than every SHOT_EVERY s)
+  knockOut: 0.6, // shooting a unit out of the chase
   spinPolice: 0.6, // … hard enough to spin it out
   smash: { signal: 0.6, hoarding: 0.5, lamp: 0.35, cart: 0.35, other: 0.15 },
 };
 export const BUST_TIME = 3; // s stopped with police on you: caught
+/**
+ * The light ahead turning against the player as it comes up to it (the user's
+ * call: more reds): a green that would have stayed green turns amber, a red that
+ * would have gone green stays red. The chance each time, by difficulty, and when
+ * (at: s from the stop line, at the player's speed). Amber lasts 2.5 s, so there's
+ * time to stop; one still going when it turns red, and on over the line, has jumped it.
+ */
+const LURE = { easy: 0.45, normal: 0.65, hard: 0.8, at: [2.8, 5] };
+const SHOT_EVERY = 1.5; // s: firing on them goes on counting as an offence, this often
 const CAUSE = { 'RED LIGHT JUMPED!': 'red_light', 'TAKEDOWN!': 'takedown', 'RAMMED THE POLICE!': 'obstruct' }; // (for the analytics)
 const STOPPED = 3; // m/s: as good as stopped
 const BOX_FROM = 7; // m/s: slower than this the units close in round the player (until 9 again)
@@ -328,8 +341,14 @@ export class Police {
   }
 
   /** The player flipped a rival (online: a friend). */
+  /**
+   * The player took a rival down, any way at all (flipped it, shot it to pieces,
+   * blew it up). Not in a chase: one starts. In one: the case goes up a level
+   * (the user's rule), whatever heat it had built to, as far as the top level.
+   */
   takedown() {
-    this._offence(this.active ? HEAT.takedownAgain : HEAT.takedown, 'TAKEDOWN!', true);
+    if (!this.active) return this._offence(HEAT.takedown, 'TAKEDOWN!', true);
+    this._offence(Math.max(HEAT.takedownAgain, Math.floor(this.heat) + 1 - this.heat), 'TAKEDOWN!', true);
   }
 
   /**
@@ -341,6 +360,33 @@ export class Police {
   obstruct(u) {
     if (u.siren) this._offence(this.active ? HEAT.obstructAgain : HEAT.obstruct, 'RAMMED THE POLICE!', true);
     else this._offence(HEAT.hitPolice * this.cfg.heatMul);
+  }
+
+  /**
+   * The player opened fire on one of their units (u): an offence, a chase at
+   * once if there wasn't one, more heat if there was. (They shoot in any chase,
+   * whoever fired first: weapons/Combat.js, the user's rule.)
+   */
+  firedOn(u) {
+    const g = this.game;
+    if (!this.enabled || this.caught || g.state !== 'race' || g.player?.finished || !this.units.includes(u)) return;
+    if (this._cooling('shot', SHOT_EVERY)) return;
+    this._offence(this.active ? HEAT.shootAgain : HEAT.shoot, this.active ? null : 'SHOTS FIRED AT POLICE!', true);
+  }
+
+  /**
+   * A unit shot to pieces (weapons/Combat.js): it spins out and sits there
+   * smoking, out of the chase (it drives off once it has burnt out). The rest
+   * come on harder.
+   */
+  knockedOut(u) {
+    if (!this.units.includes(u)) return;
+    u.spinOut(18, Math.random() < 0.5 ? -1 : 1);
+    u.siren = false;
+    u.mode = 'leave';
+    u.parked = u.fixed = false;
+    this.sent?.delete(u);
+    this._offence(HEAT.knockOut * this.cfg.heatMul);
   }
 
   /** The player knocked down a prop (world/solids.js breakable). */
@@ -528,7 +574,7 @@ export class Police {
       // (once a visit: what to do about it; not behind a takedown's cut scene)
       if (!this.told && !g.crashes.cine) {
         this.told = true;
-        g.notify({ icon: 'siren', cls: 'cop', title: 'POLICE CHASE!', text: 'Keep moving and get out of sight — stop and you’re caught', duration: 4.5 });
+        g.notify({ icon: 'siren', cls: 'cop', title: 'POLICE CHASE!', text: 'They shoot on sight — keep moving; stop and you’re caught', duration: 4.5 });
       }
       this._spawning(dt, p);
       if ((this.sightT -= dt) <= 0) {
@@ -603,7 +649,14 @@ export class Police {
       // (a run at the player's back, hard enough to flip them: when they're going fast, now and then)
       const charge = this.active && this.level >= sq.flipLevel && this.t - this.lastFlip > sq.flipCool && p.speed > sq.flipMin && !p.crash && !p.sc ? sq.charge : 0;
       const ctx = { player: p, top: cruise * this.cfg.speed * (1 + 0.02 * Math.max(0, this.level - 1)), cruise, pace: paceOf(p), others: this.traffic, lastSeen: this.lastSeen, squeeze: this.waveOn && this._squeeze(p), regroup: !this.waveOn, tactic, charge, flipAt: sq.flipAt, dir: this.dir, hemmed: this.hemmed };
-      for (const u of this.units) this.drivers.get(u)?.update(dt, ctx);
+      for (const u of this.units) {
+        if (u.wrecked) {
+          // (shot out: nobody at the wheel, it just stands there burning)
+          Object.assign(u.controls, { throttle: 0, brake: 1, steer: 0, nitro: false, drift: false });
+          continue;
+        }
+        this.drivers.get(u)?.update(dt, ctx);
+      }
       this._tidy(realDt);
     }
     this._effects(dt, p);
@@ -684,18 +737,36 @@ export class Police {
     return n >= 2;
   }
 
-  /** Did the player cross a stop line on red? Also: the signal ahead, for the HUD. */
+  /**
+   * Did the player cross a stop line on red? Also: the signal ahead, for the HUD;
+   * and a green one ahead turning against the player as it comes up to it, now and
+   * then (the user's call: more red lights), with an amber's warning to stop in.
+   */
   _signals(p) {
     const sig = this.game.world.signals;
     this.cue = null;
     if (!sig?.lights.length || this.prevS === null) return;
     const tr = this.game.track;
+    const lure = this.online ? LURE.normal : LURE[this.game.settings?.difficulty] ?? LURE.normal;
     let nearest = 141;
     for (let k = 0; k < sig.lights.length; k++) {
       const l = sig.lights[k];
-      const state = sig.state(k);
       const before = tr.deltaS(this.prevS, l.s);
       const after = tr.deltaS(p.proj.s, l.s);
+      // (once each time round: decided as the player comes within LURE.at of it, forgotten once by)
+      if (after <= 0 || after > 220) l.lured = false;
+      else if (!l.lured && p.speed > 8 && !p.sc && after / p.speed < LURE.at[1] && !(p.lapsDone === 0 && l.lead < GRACE_S)) {
+        l.lured = true;
+        const eta = after / p.speed;
+        if (eta > LURE.at[0] && this.rnd() < lure) {
+          if (sig.greenLeft(k) > eta) sig.turnAmber(k);
+          else {
+            const red = sig.redLeft(k);
+            if (red > 0 && red < eta + 0.5) sig.holdRed(k);
+          }
+        }
+      }
+      const state = sig.state(k);
       // (through a lane, round a signal, or tumbling: no offence)
       if (before > 0 && after <= 0 && before < 30 && state === LAMP.red && sig.since[k] > RED_GRACE && p.speed > 2 && !p.sc && !p.crash) this.redLight();
       if (after > 0 && after < nearest && (state === LAMP.red || state === LAMP.amber)) {
@@ -849,6 +920,7 @@ export class Police {
     u.siren = true;
     u.mode = 'pursue';
     u.model.root.visible = true;
+    g.combat?.arm(u); // (full health, its guns cold)
     this.drivers.set(u, new PoliceDriver(u, tr, g.racing, this.cfg, this.rnd));
     this.units.push(u);
     this._roster();
@@ -1214,9 +1286,11 @@ export class Police {
     const yaw = dts > 0.001 && dts < 1 ? wrapAngle(u.heading - last.h) / dts : 0;
     this.sent.set(u, { t: at, h: u.heading });
     const c = u.controls;
+    const gun = u.model.gunner; // (the officer at the window: friends see him lean out and shoot too)
     const flags =
       (c.throttle > 0 ? UFLAG.throttle : 0) | (c.brake > 0 ? UFLAG.brake : 0) | (u.nitroActive ? UFLAG.nitro : 0) | (u.driftAmt > 0.5 ? UFLAG.drift : 0) |
-      (u.siren ? UFLAG.siren : 0) | (u.wantWheelie ? UFLAG.wheelie : 0) | (u.wantStoppie ? UFLAG.stoppie : 0) | (u.spinT > 0 ? UFLAG.spin : 0);
+      (u.siren ? UFLAG.siren : 0) | (u.wantWheelie ? UFLAG.wheelie : 0) | (u.wantStoppie ? UFLAG.stoppie : 0) | (u.spinT > 0 ? UFLAG.spin : 0) |
+      (u.arms?.trigger ? UFLAG.fire : 0) | (gun?.want ? UFLAG.gunner : 0) | (gun?.side ? UFLAG.gunnerRight : 0) | (gun?.firing ? UFLAG.gunnerFire : 0);
     const look = (u.kind === 'bike' ? 1 : 0) + (u.kind === 'jeep' && u.seed % 2 ? 2 : 0); // (policeModel: an odd seed is a navy jeep)
     return [u.seed, look, r(u.pos.x, 100), r(u.pos.y, 10), r(u.pos.z, 100), r(u.heading, 1000), r(u.vx, 10), r(u.vz, 10), r(yaw, 100), r(u.steerSmooth, 100), flags];
   }
@@ -1481,7 +1555,8 @@ export class Police {
     }
     for (const u of [...this.units]) {
       if (u.mode === 'leave') {
-        if (!this._inView(u.pos, 140)) this._release(u); // (nobody sees it go)
+        if (!u.wrecked && !this._inView(u.pos, 140)) this._release(u); // (nobody sees it go)
+        else if (u.wrecked && u.pos.distanceTo(cam) > 320) this._release(u); // (left far behind, still smoking)
         continue;
       }
       if (!this.active || u.parked) continue;

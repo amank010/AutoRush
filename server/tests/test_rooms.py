@@ -828,3 +828,75 @@ def test_owned_tracks_are_cleaned_and_resume_can_update_them():
     room.disconnect(players[0], 0)
     lobby.resume({"t": "resume", "pin": room.pin, "pid": players[0].pid, "token": players[0].token, "v": PROTOCOL, "tracks": ["cyber", "nh48"]}, FakeConn(), "9.9.9.9", 1)
     assert players[0].tracks == frozenset({"cyber", "nh48"})
+
+
+# ------------------------------------------------------------------- guns
+def gun_msg(at, kind=1, *nums, to=None):
+    """Gunfire: [time, kind, numbers…]; to: the victim of a hit."""
+    msg = {"t": "gun", "d": [at, kind, *(nums or (0, 3, 12.5, 1.2, -40.0))]}
+    if to is not None:
+        msg["to"] = to
+    return msg
+
+
+def test_welcome_lists_the_guns():
+    lobby, room, players, conns = make_room(2)
+    assert "guns" in conns[0].last("welcome")["features"]
+
+
+def test_shots_go_to_the_rest_of_the_race_and_a_hit_to_its_victim_alone():
+    lobby, room, players, conns = make_room(3)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    room.handle(players[0], gun_msg(t), t)
+    for c in conns[1:]:
+        assert c.last("gun") == {"t": "gun", "p": players[0].pid, "d": gun_msg(t)["d"]}
+    assert conns[0].last("gun") is None
+    hit = gun_msg(t + 50, 2, 6.6, 0, 10.0, 1.0, -4.0, to=players[2].pid)
+    room.handle(players[0], hit, t + 50)
+    assert conns[2].last("gun") == {"t": "gun", "p": players[0].pid, "to": players[2].pid, "d": hit["d"]}
+    assert len(conns[1].of("gun")) == 1, "the bystander never hears of the hit"
+
+
+def test_gunfire_needs_a_race_sane_numbers_and_a_real_victim():
+    lobby, room, players, conns = make_room(3)
+    room.handle(players[0], gun_msg(10), 10)  # still in the lobby
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    bad = [
+        {"t": "gun", "d": [t, 1]},  # too short
+        {"t": "gun", "d": [t, 1] + [0] * 11},  # too long
+        {"t": "gun", "d": [t, 1, "x", 0]},  # not numbers
+        {"t": "gun", "d": [t, 1, 1e20, 0]},  # absurd
+        {"t": "gun", "d": [t, True, 0, 0]},  # booleans aren't numbers
+        gun_msg(t, 2, 5, 0, 0, 0, 0, to="p99"),  # nobody
+        gun_msg(t, 2, 5, 0, 0, 0, 0, to=players[0].pid),  # yourself
+        {"t": "gun", "d": "nope"},
+    ]
+    for i, msg in enumerate(bad):
+        room.handle(players[0], msg, t + i * 1000)
+    assert all(c.last("gun") is None for c in conns)
+
+
+def test_gunfire_is_rate_limited_per_racer():
+    lobby, room, players, conns = make_room(2)
+    race_id, go_at = start_race(room, players, conns)
+    t = go_at + 3000
+    for i in range(40):
+        room.handle(players[0], gun_msg(t), t)  # all at once: a burst gets through, then no more
+    burst = len(conns[1].of("gun"))
+    assert 5 <= burst <= 20
+    room.handle(players[0], gun_msg(t + 1000), t + 1000)  # a second on: the bucket has refilled
+    assert len(conns[1].of("gun")) == burst + 1
+
+
+def test_a_build_with_guns_and_one_without_cannot_race_together():
+    lobby = Lobby()
+    conns = [FakeConn(), FakeConn()]
+    caps = ["delhi", "roads2", "roads3", "cpc", "police", "mumbai"]
+    room, host = lobby.create({"t": "create", "name": "New", "livery": "classic", "v": PROTOCOL, "caps": caps + ["guns"]}, conns[0], "9.9.9.9", 0)
+    _, old = lobby.join({"t": "join", "pin": room.pin, "name": "Old", "livery": "mumbai", "v": PROTOCOL, "caps": caps}, conns[1], "1.2.3.4", 0)
+    with pytest.raises(GameError) as err:
+        room.handle(host, {"t": "start"}, 1000)
+    assert "guns" in str(err.value)
+    assert room.race is None

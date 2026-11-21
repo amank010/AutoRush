@@ -283,6 +283,35 @@ export class Particles {
     this.puffs.spawn(p.x + (r() - 0.5) * 0.5, p.y, p.z + (r() - 0.5) * 0.5, vel.x * 0.3 + (r() - 0.5) * 0.8, 1.1 + r() * 1.3, vel.z * 0.3 + (r() - 0.5) * 0.8, 2.2 + r() * 1.6, 0.9 + r() * 0.5, 2.8 + r() * 1.6, g, g * 0.94, g * 1.08, dark ? 0.92 : 0.7, 0.9, -0.25);
   }
 
+  /**
+   * Fire licking up off a wreck (k: how big, 0..1): tongues of flame, white-hot
+   * at the root, orange then red as they rise and shrink, flickering about.
+   */
+  flame(p, k = 1) {
+    const r = Math.random;
+    for (let i = 0; i < 3; i++) {
+      const hot = r() < 0.3;
+      const w = 0.7 * k;
+      this.glow.spawn(
+        p.x + (r() - 0.5) * w,
+        p.y + r() * 0.15,
+        p.z + (r() - 0.5) * w,
+        (r() - 0.5) * 0.7,
+        1.4 + r() * 1.6 * k,
+        (r() - 0.5) * 0.7,
+        0.35 + r() * 0.4,
+        (0.9 + r() * 0.8) * (0.55 + 0.45 * k),
+        0.12,
+        hot ? 2.1 : 1.85,
+        hot ? 1.45 : 0.62 + r() * 0.2,
+        hot ? 0.5 : 0.1,
+        0.9,
+        1.4,
+        -2.2
+      );
+    }
+  }
+
   /** A ring of road dust kicked out sideways from a heavy landing. */
   dustCloud(p, n = 16, power = 1) {
     const r = Math.random;

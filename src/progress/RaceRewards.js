@@ -5,16 +5,17 @@ export const REWARD = {
   overtake: 50,
   combo: 25, // extra per overtake chained within COMBO_WINDOW of the last
   throttleKm: 100, // every kilometre flat out: throttle held the whole way
-  nitro: 10,
   drift: 0.5, // per metre slid in one drift (paid when the slide ends)
   air: 10, // a jump off a crest: this, plus airPerSec for every second in the air
   airPerSec: 40,
-  perfectStart: 50,
+  perfectStart: 50, // (online only: single player has none, the user's call)
   bestLap: 100, // beat your own lap record on this track
   lapLeader: 50, // complete a lap in 1st
   noScratch: 150, // finish without hitting a wall or a rival hard (3 laps; scales with laps)
   streak: 750, // STREAK_WINS wins in a row
   escape: 150, // got away from the police: this x (1 + the heat level)
+  wreck: 120, // a rival shot to pieces (weapons/Combat.js)
+  copDown: 250, // a police unit shot out of the chase
 };
 /** Finishing bonus by position, for a 3-lap race. */
 export const PLACE = [500, 300, 200, 120, 80, 60, 40, 20];
@@ -154,8 +155,12 @@ export class RaceRewards {
     return Math.min(1, this.throttleDist / THROTTLE_KM);
   }
 
+  /** A canister taken: counted (a daily challenge counts them), but worth no points (the user's call). */
   nitro() {
-    this._award('nitro', REWARD.nitro, 'N₂O');
+    const t = this.tally.get('nitro') || { count: 0, points: 0 };
+    t.count++;
+    this.tally.set('nitro', t);
+    this.onStat?.();
   }
 
   /** Back down after `secs` in the air (short hops pay nothing). */
@@ -187,6 +192,13 @@ export class RaceRewards {
     this.onStat?.();
   }
 
+  /** The player's guns wrecked a rival (a police unit: `cop`). It counts as a takedown for the challenges. */
+  wrecked(o, cop = false) {
+    this.counts.takedown++;
+    if (cop) this._award('copDown', REWARD.copDown, 'POLICE UNIT DOWN');
+    else this._award('wreck', REWARD.wreck, 'WRECKED!');
+  }
+
   /** Got away from a police chase at heat `level`. Returns the points (after the multiplier). */
   escape(level) {
     this.counts.escape++;
@@ -207,6 +219,7 @@ export class RaceRewards {
       throttleKm: n('throttleKm'),
       lapLeader: n('lapLeader'),
       perfectStart: n('perfectStart'),
+      wreck: n('wreck'),
       takedown: this.counts.takedown,
       triple: this.counts.triple,
       driftM: Math.floor(this.driftTotal),
@@ -248,9 +261,40 @@ export class RaceRewards {
     add('drift', 'Drifts');
     add('air', 'Air time');
     add('escape', 'Police escapes');
-    add('nitro', 'N₂O collected');
+    add('wreck', 'Rivals wrecked');
+    add('copDown', 'Police units shot down');
     add('noScratch', 'No scratch');
     return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty };
+  }
+
+  /**
+   * Wrecked (shot to pieces): the race is over, without a finish. What it
+   * earned on the way is kept (no place bonus, no NO SCRATCH); cup: { position,
+   * points } when this race ended a cup (it can't: a wreck isn't a finish, but
+   * kept for symmetry with busted()).
+   */
+  wreckedOut(cup = null) {
+    const t = (k) => this.tally.get(k);
+    const lines = [];
+    const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
+    add('overtake', 'Overtakes');
+    add('wreck', 'Rivals wrecked');
+    add('copDown', 'Police units shot down');
+    add('throttleKm', 'Full-throttle kilometres');
+    add('lapLeader', 'Laps led');
+    add('bestLap', 'Lap records');
+    add('perfectStart', 'Perfect start');
+    add('drift', 'Drifts');
+    add('air', 'Air time');
+    add('escape', 'Police escapes');
+    lines.push({ kind: 'lost', label: 'Wrecked — no finishing bonus', count: 1, points: 0, lost: true });
+    let total = this.total;
+    if (cup) {
+      const pts = Math.round(cup.points * this.mult);
+      lines.unshift({ kind: 'cup', label: 'Cup bonus', count: 1, points: pts });
+      total += pts;
+    }
+    return { lines, total, mult: this.mult, difficulty: this.difficulty };
   }
 
   /**

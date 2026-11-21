@@ -440,6 +440,72 @@ function remapUV(geom, r) {
   return geom;
 }
 
+/**
+ * The side mirrors made round, as a real auto's are (the user's call): the
+ * model's heads came out of its simplification as octagons. Each one, measured
+ * off auto-rickshaw.glb (c: the middle of its chrome glass; n: the way the
+ * glass faces, back at the driver), is cut out of the chassis and a round one
+ * put on the same stalk: the glass, a lip round it, and the housing domed out
+ * in front.
+ */
+const MIRRORS = [
+  { c: [0.7267, 1.4933, 0.5348], n: [-0.0164, 0.0345, -0.9993] },
+  { c: [-0.7121, 1.4866, 0.5341], n: [-0.0185, 0.0764, -0.9969] },
+];
+const MIRROR_GLASS = 0.064; // m: the glass's radius (the octagons' corners were at 0.068)
+
+function roundMirrors(slots) {
+  if (!slots.dark || !slots.chrome) return;
+  const R = MIRROR_GLASS;
+  // the housing's outline, turned round the glass's axis: (radius, along it: + behind
+  // the glass, toward the driver; - in front), from the middle of the back round to the lip
+  const outline = [
+    [0, -0.032],
+    [0.02, -0.031],
+    [0.04, -0.029],
+    [R - 0.006, -0.025],
+    [R + 0.005, -0.019],
+    [R + 0.009, -0.011],
+    [R + 0.009, -0.003],
+    [R + 0.006, 0.003],
+    [R + 0.001, 0.004],
+    [R - 0.002, -0.001], // (the lip's inside, just past the glass's edge)
+  ].map(([r, a]) => new THREE.Vector2(r, a));
+  const v = new THREE.Vector3();
+  const plain = (g) => {
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    return g;
+  };
+  const add = { dark: [slots.dark], chrome: [slots.chrome] };
+  for (const m of MIRRORS) {
+    const c = new THREE.Vector3(...m.c);
+    const n = new THREE.Vector3(...m.n).normalize();
+    // out with the old head: every triangle wholly inside where the new one goes
+    const inside = (pos, i) => {
+      v.fromBufferAttribute(pos, i).sub(c);
+      const along = v.dot(n);
+      return along > -0.036 && along < 0.009 && v.addScaledVector(n, -along).length() < 0.075;
+    };
+    for (const slot of ['dark', 'chrome']) {
+      const g = slots[slot];
+      const pos = g.attributes.position;
+      const idx = g.index.array;
+      const keep = [];
+      for (let t = 0; t < idx.length; t += 3) {
+        if (inside(pos, idx[t]) && inside(pos, idx[t + 1]) && inside(pos, idx[t + 2])) continue;
+        keep.push(idx[t], idx[t + 1], idx[t + 2]);
+      }
+      g.setIndex(keep);
+    }
+    // in with the round one: built round +y (the glass's way), then turned to face n
+    const place = new THREE.Matrix4().compose(c, new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n), new THREE.Vector3(1, 1, 1));
+    add.dark.push(plain(new THREE.LatheGeometry(outline, 28)).applyMatrix4(place));
+    add.chrome.push(plain(new THREE.CircleGeometry(R, 28).rotateX(-Math.PI / 2)).applyMatrix4(place));
+  }
+  slots.dark = mergeGeometries(add.dark);
+  slots.chrome = mergeGeometries(add.chrome);
+}
+
 function prepareTemplate(gltf) {
   const meta = gltf.scene.userData.meta;
   const parts = {};
@@ -454,6 +520,7 @@ function prepareTemplate(gltf) {
     const part = (parts[o.parent.name] ||= { pivot: o.parent.position.clone(), slots: {} });
     part.slots[o.material.name] = g;
   });
+  roundMirrors(parts.chassis.slots);
   const V = (a) => new THREE.Vector3(...a);
   const centre = (b) => V(b.min).add(V(b.max)).multiplyScalar(0.5);
 
@@ -812,13 +879,41 @@ export function seatedPeople(seed = 0, lod = 0) {
   const seedLegs = TROUSERS[seed % TROUSERS.length];
   const dark = col('#1a1418');
 
+  /** An arm: a short sleeve from the shoulder S, the bare forearm from the elbow E, a fist at the hand. */
+  const limb = (S, E, hand, sx, shirt, shirtHi, skin) => {
+    const cuff = S.clone().lerp(E, 0.62);
+    capsule(0.062, S, cuff, shirt, KIND.shirt, true);
+    if (fine) cone(0.066, 0.066, S.clone().lerp(E, 0.56), S.clone().lerp(E, 0.66), shirtHi, KIND.shirt); // sleeve hem
+    capsule(0.043, cuff, E, skin, KIND.skin, true);
+    const wrist = E.clone().lerp(hand, 0.84);
+    cone(0.042, 0.034, E, wrist, skin, KIND.skin, true);
+    add(ball, place(null, E.x, E.y, E.z, 0, 0, 0, 0.042, 0.042, 0.042), skin, KIND.skin);
+    // fist, oriented along the forearm, with the thumb on top
+    const fa = between(E, hand);
+    const fist = fa.m.clone().setPosition(hand);
+    add(sphere, fist.clone().multiply(place(null, 0, 0, 0, 0, 0, 0, 0.042, 0.055, 0.047)), skin, KIND.skin, true);
+    if (fine) add(ball, fist.clone().multiply(place(null, sx * -0.012, 0.012, 0.03, 0.4, 0, 0, 0.016, 0.03, 0.016)), skin, KIND.skin);
+  };
+
+  /**
+   * One arm on its own, to be swung about at the shoulder (a rider raising a
+   * pistol): the shoulder at the origin, the arm held out along +z, nearly
+   * straight, the fist `length` out. sx: the side it's on (-1 the right).
+   */
+  const addArm = ({ shirt, skinTone = seedSkin, length = 0.55, sx = -1, plain = true }) => {
+    variant = plain ? 0.9 : rnd();
+    const skin = col(skinTone);
+    limb(V3(0, 0, 0), V3(sx * 0.012, -0.03, length * 0.52), V3(0, 0, length), sx, shirt, shirt.clone().multiplyScalar(1.12), skin);
+  };
+
   /**
    * One seated person. (x, z): seat position; lean: forward tilt of the torso
    * (radians); arms: 'bar' (hands on the handlebar, or at hands: [+x, -x]) or
    * 'lap'. knees, feet: [+x, -x] where a seat wants them other than an auto's;
-   * shoes: their colour, for chappals' bare feet; plain: no checks or stripes.
+   * shoes: their colour, for chappals' bare feet; plain: no checks or stripes;
+   * noArm: +1 or -1, that side's arm left off (it's a rig of its own: addArm).
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain }) => {
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0 }) => {
     const pattern = rnd();
     variant = plain ? 0.9 : pattern;
     const skin = col(skinTone);
@@ -902,6 +997,7 @@ export function seatedPeople(seed = 0, lod = 0) {
 
     // ---- arms: short sleeves, bare forearms, fists
     for (const sx of [-1, 1]) {
+      if (sx === noArm) continue;
       const S = T(sx * 0.172, 0.4, -0.005);
       let hand;
       let E;
@@ -912,18 +1008,7 @@ export function seatedPeople(seed = 0, lod = 0) {
         hand = V3(x + sx * 0.11, seatY + 0.15, z + 0.3);
         E = S.clone().lerp(hand, 0.5).add(V3(sx * 0.07, -0.02, -0.08));
       }
-      const cuff = S.clone().lerp(E, 0.62);
-      capsule(0.062, S, cuff, shirt, KIND.shirt, true);
-      if (fine) cone(0.066, 0.066, S.clone().lerp(E, 0.56), S.clone().lerp(E, 0.66), shirtHi, KIND.shirt); // sleeve hem
-      capsule(0.043, cuff, E, skin, KIND.skin, true);
-      const wrist = E.clone().lerp(hand, 0.84);
-      cone(0.042, 0.034, E, wrist, skin, KIND.skin, true);
-      add(ball, place(null, E.x, E.y, E.z, 0, 0, 0, 0.042, 0.042, 0.042), skin, KIND.skin);
-      // fist, oriented along the forearm, with the thumb on top
-      const fa = between(E, hand);
-      const fist = fa.m.clone().setPosition(hand);
-      add(sphere, fist.clone().multiply(place(null, 0, 0, 0, 0, 0, 0, 0.042, 0.055, 0.047)), skin, KIND.skin, true);
-      if (fine) add(ball, fist.clone().multiply(place(null, sx * -0.012, 0.012, 0.03, 0.4, 0, 0, 0.016, 0.03, 0.016)), skin, KIND.skin);
+      limb(S, E, hand, sx, shirt, shirtHi, skin);
     }
 
     // ---- legs: trousers, bare ankles, chappals (or shoes)
@@ -950,6 +1035,7 @@ export function seatedPeople(seed = 0, lod = 0) {
 
   return {
     addPerson,
+    addArm,
     /** Something plain worn on top (a helmet); m places it. */
     wear: (geom, m, c, inked = true) => add(geom, m, c, KIND.plain, inked),
     geometry: () => people.toGeometry(),

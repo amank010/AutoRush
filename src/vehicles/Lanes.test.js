@@ -5,7 +5,9 @@ import { TRACKS } from '../track/layouts/index.js';
 import { buildCorridor, clearMedianEnds, markOpenings, surfaceAt, SURF } from '../world/corridor.js';
 import { Lanes, LanePlan } from './lanes.js';
 import { AIDriver, RacingData } from './AIDriver.js';
-import { farSpots, spotsFor } from '../race/nitroSpots.js';
+import { farSpots, spotsFor, stations, STATION_EVERY, NITRO_GAP } from '../race/nitroSpots.js';
+import { weaponSpots } from '../weapons/WeaponPickups.js';
+import { PICKUPS } from '../weapons/arsenal.js';
 
 /** A track with one long stretch of two-way road, flags set by hand as in Corridor.test.js. */
 function twoWayTrack(from = 300, to = 900) {
@@ -176,8 +178,80 @@ test('the far carriageway has nitro of its own, just past each opening, in reach
     });
     assert.ok(back, `an opening just before ${s}`);
   }
-  // and they're as well as the race road's, not instead of them
-  assert.ok(spotsFor(tr).length > spots.length);
+  // and they're as well as the race road's, not instead of them, but none close to another can
+  const all = spotsFor(tr);
+  assert.ok(all.some(([s, d]) => !L.isFar(tr.indexAt(s), d)), 'the race road has its own');
+  for (const [s, d] of all) {
+    if (!L.isFar(tr.indexAt(s), d)) continue;
+    const near = all.filter(([o]) => o !== s && Math.abs(tr.deltaS(o, s)) < NITRO_GAP);
+    assert.deepEqual(near, [], `a far can at ${Math.round(s)} m with another within ${NITRO_GAP} m`);
+  }
+});
+
+test('what the player leaves at a station, the rivals go for at once', () => {
+  const tr = twoWayTrack();
+  const s = 400 * tr.ds;
+  const rival = (d, nitro) => {
+    const v = { proj: { index: 400, s, d }, nitro, isPlayer: false, stats: {}, speed: 25, arms: { weapon: 'mg' } };
+    const ai = new AIDriver(v, tr, new RacingData(tr), () => 0.1, 'normal');
+    ai.aggression = 1;
+    return ai;
+  };
+  const station = () => {
+    const can = canister(tr, 40, 3.2);
+    const gun = { ...canister(tr, 40, -3.2), kind: 'rifle' };
+    can.pair = gun;
+    gun.pair = can;
+    return { can, gun };
+  };
+  // a rival by the can, nearly full of nitro: neither is worth its while (the gun is a long way across)
+  const a = rival(3, 0.9);
+  const st = station();
+  a._seekPickup(1, s, { items: [st.can] }, { items: [st.gun] });
+  assert.equal(a.goal, null);
+  // the player takes the can: the gun is left, and it goes across the road for it
+  st.can.active = false;
+  st.gun.hot = 6;
+  a._seekPickup(1, s, { items: [st.can] }, { items: [st.gun] });
+  assert.equal(a.goal, st.gun);
+  // the other way about: the player takes the gun, the can left; even a near-full tank has room for it
+  const b = rival(-3, 0.9);
+  const st2 = station();
+  st2.gun.active = false;
+  st2.can.hot = 6;
+  b._seekPickup(1, s, { items: [st2.can] }, { items: [st2.gun] });
+  assert.equal(b.goal, st2.can);
+  // a rival already going for a can further on drops it for the one left
+  const c = rival(0, 0.1);
+  const st3 = station();
+  const later = canister(tr, 70, 0);
+  c._seekPickup(1, s, { items: [later] }, null);
+  assert.equal(c.goal, later);
+  st3.gun.active = false;
+  st3.can.hot = 6;
+  c._seekPickup(1, s, { items: [later, st3.can] }, null);
+  assert.equal(c.goal, st3.can);
+  assert.equal(later.claim, null, 'and lets the other go');
+});
+
+test('stations: a canister and a weapon side by side, too far apart to take both, few and far between', () => {
+  for (const id of ['nh48', 'cyber', 'marine']) {
+    const tr = new Track(TRACKS.find((l) => l.id === id));
+    const st = stations(tr);
+    assert.ok(st.length >= 3, `${id}: ${st.length} stations`);
+    st.forEach((a, k) => {
+      // (a can takes 1.7 m of reach either side, a weapon 1.8: more than both between them)
+      assert.ok(Math.abs(a.nitro - a.weapon) > 1.7 + 1.8, `${id}: a pair ${Math.abs(a.nitro - a.weapon)} m apart`);
+      assert.ok(Math.abs(a.nitro) < tr.halfWidth - 1.5 && Math.abs(a.weapon) < tr.halfWidth - 1.5, 'on the race road');
+      assert.equal(a.kind, PICKUPS[k % PICKUPS.length]);
+      if (k) assert.ok(tr.deltaS(st[k - 1].s, a.s) >= STATION_EVERY - 10, `${id}: ${Math.round(tr.deltaS(st[k - 1].s, a.s))} m from the last`);
+    });
+    assert.ok(st[0].s >= 150, 'none on the grid');
+    // the weapons are the stations' (WeaponPickups), the race road's cans too (Pickups)
+    assert.deepEqual(weaponSpots(tr), st.map((a) => [a.s, a.weapon, a.kind]));
+    const cans = spotsFor(tr);
+    for (const a of st) assert.ok(cans.some(([s, d]) => s === a.s && d === a.nitro));
+  }
 });
 
 test('no nitro across a kerb and a verge: the expressway beside NH-48 has no gap to get to it by', () => {
@@ -214,15 +288,15 @@ test('low on nitro, a rival goes for a canister, over the median if that is wher
   const L = new Lanes(tr);
   const { ai } = rivalAt(tr, 1);
   const farCan = canister(tr, 110, L.farC[500]);
-  ai._seekNitro(1, 400 * tr.ds, { items: [farCan] });
+  ai._seekPickup(1, 400 * tr.ds, { items: [farCan] });
   assert.equal(ai.goal, farCan, 'worth crossing for');
   // too close to get across to: it leaves that one
   const r2 = rivalAt(tr, 1);
-  r2.ai._seekNitro(1, 400 * tr.ds, { items: [canister(tr, 30, L.farC[500])] });
+  r2.ai._seekPickup(1, 400 * tr.ds, { items: [canister(tr, 30, L.farC[500])] });
   assert.equal(r2.ai.goal, null);
   // full up: no need
   const r3 = rivalAt(tr, 1, 0.95);
-  r3.ai._seekNitro(1, 400 * tr.ds, { items: [canister(tr, 110, L.farC[500])] });
+  r3.ai._seekPickup(1, 400 * tr.ds, { items: [canister(tr, 110, L.farC[500])] });
   assert.equal(r3.ai.goal, null);
 });
 
@@ -231,13 +305,58 @@ test('one rival to a canister, and it lets go once the canister has been taken',
   const a = rivalAt(tr, 1);
   const b = rivalAt(tr, 1);
   const can = canister(tr, 40, 2);
-  a.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
-  b.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
+  a.ai._seekPickup(1, 400 * tr.ds, { items: [can] });
+  b.ai._seekPickup(1, 400 * tr.ds, { items: [can] });
   assert.equal(a.ai.goal, can);
   assert.equal(b.ai.goal, null);
   can.active = false;
-  a.ai._seekNitro(1, 400 * tr.ds, { items: [can] });
+  a.ai._seekPickup(1, 400 * tr.ds, { items: [can] });
   assert.equal(a.ai.goal, null);
+});
+
+test('how sharp a rival is about the cans and the weapons in the road goes by the difficulty', () => {
+  const tr = twoWayTrack();
+  const L = new Lanes(tr);
+  const s = 400 * tr.ds;
+  const rival = (diff, weapon = 'mg', nitro = 0.1) => {
+    const v = { proj: { index: 400, s, d: -3 }, nitro, isPlayer: false, stats: {}, speed: 25, arms: { weapon } };
+    const ai = new AIDriver(v, tr, new RacingData(tr), () => 0.1, diff);
+    ai.aggression = 1;
+    return ai;
+  };
+  const gun = (gap, d) => ({ ...canister(tr, gap, d), kind: 'rocket' });
+  // a weapon right across the road and a long way on: a hard driver goes for it, an easy one doesn't
+  const across = gun(95, 3.5);
+  const hard = rival('hard');
+  hard._seekPickup(1, s, null, { items: [across] });
+  assert.equal(hard.goal, across);
+  const easy = rival('easy');
+  easy._seekPickup(1, s, null, { items: [gun(95, -3)] });
+  assert.equal(easy.goal, null, 'too far off for an easy driver to see');
+  easy._seekPickup(1, s, null, { items: [gun(40, 3.5)] });
+  assert.equal(easy.goal, null, 'too far across the road to bother');
+  const handy = gun(40, -2);
+  easy._seekPickup(1, s, null, { items: [handy] });
+  assert.equal(easy.goal, handy, 'but one in its way, it takes');
+  // got one: it lets go of the next it was going for
+  hard.v.arms.weapon = 'rocket';
+  hard._seekPickup(1, s, null, { items: [across] });
+  assert.equal(hard.goal, null);
+  hard._seekPickup(1, s, null, { items: [gun(50, -3)] });
+  assert.equal(hard.goal, null, 'no use for another weapon');
+  // a can or a weapon: a hard driver wants the weapon, an easy one the can
+  const can = canister(tr, 30, -3);
+  const rocket = gun(40, -3);
+  const h2 = rival('hard');
+  h2._seekPickup(1, s, { items: [can] }, { items: [rocket] });
+  assert.equal(h2.goal, rocket);
+  const e2 = rival('easy');
+  e2._seekPickup(1, s, { items: [canister(tr, 30, -3)] }, { items: [gun(40, -3)] });
+  assert.equal(e2.goal.kind, undefined, 'the can');
+  // over the median for a can: never on easy
+  const e3 = rival('easy');
+  e3._seekPickup(1, s, { items: [canister(tr, 110, L.farC[500])] });
+  assert.equal(e3.goal, null);
 });
 
 test('something across the far carriageway counts as its end; something in one lane, the driver goes round', () => {

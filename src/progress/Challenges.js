@@ -20,12 +20,15 @@ const POOL = [
   { id: 'podium', stat: 'podium', group: 'place', goals: [1, 2, 4], text: (n) => plural(n, 'Finish on the podium', 'Finish on the podium # times') },
   { id: 'win', stat: 'win', group: 'place', minTier: 1, goals: [1, 2, 3], text: (n) => plural(n, 'Win a race', 'Win # races') },
   { id: 'overtake', stat: 'overtake', goals: [5, 12, 25], text: (n) => `Overtake ${n} autos` },
-  { id: 'nitro', stat: 'nitro', goals: [8, 20, 40], text: (n) => `Collect ${n} N₂O canisters` },
+  // (half what it was once the cans were halved for the weapons in the road: nitroSpots SPREAD)
+  { id: 'nitro', stat: 'nitro', goals: [4, 10, 20], text: (n) => `Collect ${n} N₂O canisters` },
   { id: 'throttle', stat: 'throttleKm', minTier: 1, goals: [1, 2, 4], text: (n) => plural(n, 'Drive 1 km flat out', 'Drive # km flat out') },
   { id: 'takedown', stat: 'takedown', goals: [1, 3, 5], text: (n) => plural(n, 'Take down a rival', 'Take down # rivals') },
   { id: 'clean', stat: 'clean', goals: [1, 2, 3], text: (n) => plural(n, 'Finish a race with no scratch', 'Finish # races with no scratch') },
   { id: 'lead', stat: 'lapLeader', minTier: 1, goals: [1, 2, 4], text: (n) => plural(n, 'Lead a lap', 'Lead # laps') },
-  { id: 'perfect', stat: 'perfectStart', goals: [1, 2, 3], text: (n) => plural(n, 'Get a perfect start', 'Get # perfect starts') },
+  // (where 'perfect' was, a perfect start, before single player had none: in the same
+  // place in the list, so every day's set stays as it was apart from this one)
+  { id: 'wreck', stat: 'wreck', goals: [1, 2, 4], text: (n) => plural(n, 'Shoot a rival to pieces', 'Shoot # rivals to pieces') },
   { id: 'triple', stat: 'triple', minTier: 1, goals: [1, 2, 3], text: (n) => plural(n, 'Pull off a triple overtake', 'Pull off # triple overtakes') },
   { id: 'cup', stat: 'cup', minTier: 1, goals: [1, 1, 2], text: (n) => plural(n, 'Finish a cup', 'Finish # cups') },
   { id: 'drift', stat: 'driftM', goals: [150, 400, 1000], text: (n) => `Drift ${n} m in total` },

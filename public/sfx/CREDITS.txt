@@ -38,3 +38,14 @@ metal-hits.wav (crisp steel hits, one set per kind: poles, barricades, sheet met
 
 Trimmed, looped (crossfaded), mixed to mono and level-normalised for the game.
 Every other sound in the game is synthesised at run time (src/core/audio.js).
+
+guns.wav (gunfire and explosions: the mounted guns, the rifle, the police's guns, the shotgun, blasts)
+  Gunshots from "The Free Firearm Sound Library" by Ben Jaszczak et al. — CC0
+  https://opengameart.org/content/the-free-firearm-sound-library
+    AK-47 C_28P / C_31P, PPSh P_30P, Carl Gustav M45 G_31P / G_20P (near and mid distance single
+    rounds), AR-15 D_32P / D_24P, Benelli Nova O_21P / O_17P (the recordings' own names; the
+    game's guns are generic designs of its own)
+  Explosion: "Grenade Explosion SFX (medium-sized, meaty, realistic)" by unfa — CC0
+  https://freesound.org/people/unfa/sounds/609587/
+  Single rounds cut from each take, mixed to mono at 44.1 kHz, trimmed with a short fade, levelled
+  per set and packed into one file (src/core/audio.js GUNS lists where each one starts).

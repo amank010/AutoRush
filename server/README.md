@@ -43,6 +43,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `horn`, `finish {race, time, best}`, `retire`, `leave` | race |
 | `crash {p, d}` | I flipped racer `p`'s auto: `d` = [server time, its starting state (13 numbers), closing speed]; one every 0.4 s at most |
 | `cops {d, to?}` | the police after me (my browser runs my chase): `d` = [server time, state (heat level 0-5, +8 when I was just caught), then 11 numbers a unit: id, look, x, y, z, heading, vx, vz, yaw rate, steer, flags]; ~10 a second while I have units, to the racers in `to` (the ones near enough to see them) or everyone; one with no units (chase over, caught) always goes to everyone |
+| `gun {d, to?}` | my gunfire (weapons/Combat.js): `d` = [server time, kind, numbers…] (1 rounds fired, 2 a hit, 3 my health, 4 a rocket or grenade launched, 5 one going off), at most 12 numbers; a hit goes only to its victim `to`, the rest to every other racer; a burst of 14, then one every 45 ms |
 | `chat {k, x \| i, c}` | a message to the room: `k` `t` (typed text `x`, ≤ 120 characters, cleaned and filtered here), `q` (quick phrase number `i`) or `e` (emoji number `i`); `c` is the sender's own number for it (5 at once, then one every 1.2 s) |
 | `voice {on, mic, ice?}` | into / out of voice chat, mic on or muted; `ice: true` asks for the STUN/TURN servers |
 | `rtc {to, d}` | a voice setup message (offer / answer in parts, network candidates, `retry`) for player `to`; passed on only if both are in voice |
@@ -53,7 +54,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `pong {c, s}` | server clock |
 | `prepare {race, track, laps, time, weather, grid, players}` | build this track |
 | `go {race, at}` | green light at server time `at` |
-| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser) |
+| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer) |
 | `results {rows, final}`, `kicked` | after |
 | `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 |
 | `chatno {c, why}` | one of yours refused: `slow` (too many at once) or `empty` |

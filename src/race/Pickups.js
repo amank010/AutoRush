@@ -160,6 +160,7 @@ export class NitroPickups {
         }
         continue;
       }
+      if (it.hot > 0) it.hot = Math.max(0, it.hot - dt); // (left by the player: the rivals go for it, Game._leftOver)
       // pop-in animation after respawn
       const sc = Math.min(1, it.root.scale.x + dt * 3);
       it.root.scale.setScalar(sc);
@@ -177,7 +178,8 @@ export class NitroPickups {
           it.timer = 7;
           it.root.visible = false;
           it.root.scale.setScalar(0.01);
-          events.push({ vehicle: v, pos: it.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)) });
+          it.hot = 0;
+          events.push({ vehicle: v, item: it, pos: it.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)) });
           break;
         }
       }

@@ -1,12 +1,15 @@
-import { STATS, MAX_LEVEL } from '../progress/Profile.js';
+import { STATS, COMBAT, UPGRADES, MAX_LEVEL } from '../progress/Profile.js';
+import { AUTO_HP } from '../weapons/arsenal.js';
 import { PHYS } from '../vehicles/Vehicle.js';
 import { fmtPts } from './points.js';
 
 const $ = (id) => document.getElementById(id);
 const SVGNS = 'http://www.w3.org/2000/svg';
-const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip' };
+const ICON = { topSpeed: 'i-speed', accel: 'i-accel', handling: 'i-grip', gun: 'i-aim', armour: 'i-shield' };
 /** Where each card sits on screen (the auto faces left, so its tyre is on the left). */
-const SLOT = { handling: 'slot-l', topSpeed: 'slot-tr', accel: 'slot-br' };
+// (the WEAPONS tab's two take the places of the DRIVING tab's: the guns by the front, the armour at the top)
+const SLOT = { handling: 'slot-l', topSpeed: 'slot-tr', accel: 'slot-br', gun: 'slot-l', armour: 'slot-tr' };
+const TAB = { drive: STATS.map((s) => s.key), guns: COMBAT.map((s) => s.key) };
 
 /** Seconds from standstill to 80 km/h, from the same curve Vehicle.step uses. */
 function zeroTo80(accel, topSpeed) {
@@ -35,6 +38,16 @@ function readout(profile, id, key) {
     const f = (s) => zeroTo80(s, top).toFixed(2) + 's';
     return { now: f(now), next: next && f(next), unit: '0-80' };
   }
+  if (key === 'gun') {
+    // how much harder each round hits
+    const f = (s) => `+${Math.round((s - 1) * 100)}%`;
+    return { now: f(now), next: next && f(next), unit: 'DAMAGE' };
+  }
+  if (key === 'armour') {
+    // what it takes to wreck the auto, in the guns' damage
+    const f = (s) => Math.round(AUTO_HP * s);
+    return { now: f(now), next: next && f(next), unit: 'TOUGH' };
+  }
   const f = (s) => Math.round(s * 100);
   return { now: f(now), next: next && f(next), unit: 'GRIP' };
 }
@@ -53,8 +66,13 @@ export class GarageUI {
     this.linesEl = $('garLines');
     this.cards = {};
     this.lines = {};
-    for (const [i, s] of STATS.entries()) this._build(s, i);
+    for (const [i, s] of UPGRADES.entries()) this._build(s, i % STATS.length);
     this.rects = null;
+    // DRIVING | WEAPONS
+    this.tab = 'drive';
+    this.tabs = [...document.querySelectorAll('#garTabs button')];
+    for (const b of this.tabs) b.addEventListener('click', () => this.setTab(b.dataset.tab));
+    this.setTab('drive');
     window.addEventListener('resize', () => (this.rects = null));
   }
 
@@ -95,6 +113,30 @@ export class GarageUI {
     this.lines[key] = { g, line, pulse, dot, text, x: NaN, y: NaN };
   }
 
+  /** Show one tab's cards (and their leader lines): 'drive' or 'guns'. */
+  setTab(tab) {
+    this.tab = TAB[tab] ? tab : 'drive';
+    for (const b of this.tabs) {
+      const on = b.dataset.tab === this.tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    }
+    for (const { key } of UPGRADES) {
+      const shown = TAB[this.tab].includes(key);
+      const card = this.cards[key].card;
+      card.hidden = !shown;
+      // (only the tab showing holds the places: one card to each slot, as before the tabs)
+      card.classList.toggle(SLOT[key], shown);
+      this.lines[key].g.style.display = shown ? '' : 'none';
+    }
+    this.rects = null;
+  }
+
+  /** The upgrades on the tab showing. */
+  get keys() {
+    return TAB[this.tab];
+  }
+
   open(livery) {
     this.livery = livery;
     $('garName').textContent = livery.name;
@@ -121,7 +163,12 @@ export class GarageUI {
     const p = this.profile;
     const id = this.livery.id;
     $('garPts').textContent = fmtPts(p.points);
-    for (const { key } of STATS) {
+    // (a dot on a tab with something to buy in it)
+    for (const b of this.tabs || []) b.classList.toggle('has-dot', TAB[b.dataset.tab].some((k) => {
+      const c = p.upgradeCost(id, k);
+      return c != null && c <= p.points;
+    }));
+    for (const { key } of UPGRADES) {
       const c = this.cards[key];
       const n = p.level(id, key);
       const cost = p.upgradeCost(id, key);
@@ -183,10 +230,10 @@ export class GarageUI {
   layout(anchors) {
     if (!this.rects) {
       this.rects = {};
-      for (const { key } of STATS) this.rects[key] = this.cards[key].card.getBoundingClientRect();
+      for (const key of this.keys) this.rects[key] = this.cards[key].card.getBoundingClientRect();
       this.stacked = getComputedStyle(this.cardsEl).display === 'grid' || innerWidth / innerHeight <= 0.8;
     }
-    for (const { key } of STATS) {
+    for (const key of this.keys) {
       const a = anchors[key];
       const l = this.lines[key];
       if (!a?.visible) {

@@ -128,7 +128,8 @@ test('future cities default to locked and support their own configured price', (
 });
 
 test('city and track unlocks appear as progress goals, cheapest first, and disappear after purchase', () => {
-  const levels = { classic: { topSpeed: MAX_LEVEL, accel: MAX_LEVEL, handling: MAX_LEVEL } };
+  // (every upgrade maxed, the guns and armour too: only the unlocks are left to go for)
+  const levels = { classic: { topSpeed: MAX_LEVEL, accel: MAX_LEVEL, handling: MAX_LEVEL, gun: MAX_LEVEL, armour: MAX_LEVEL } };
   const { profile } = saved({ profile: { v: 4, points: 30000, owned: LIVERIES.map((lv) => lv.id), levels, cities: ['gurugram'] } });
   const goals = [];
   for (let goal = profile.nextGoal('classic'); goal; goal = profile.nextGoal('classic')) {

@@ -36,7 +36,8 @@ export class RacingData {
     const v = new Float32Array(N);
     for (let i = 0; i < N; i++) {
       const k = Math.max(Math.abs(track.curv[i]), 1e-4);
-      v[i] = Math.min(60, Math.sqrt(grip / k));
+      // (no slower than nitro itself on a straight: a rival on it goes as fast as anyone's)
+      v[i] = Math.min(PHYS.nitroTop * 1.3, Math.sqrt(grip / k));
     }
     for (let pass = 0; pass < 2; pass++) {
       for (let i = N - 1; i >= 0; i--) {
@@ -48,7 +49,7 @@ export class RacingData {
     // … and for the lap driven the other way round (police after a player who turned
     // round): the same corners, braking for them on the other side
     const back = new Float32Array(N);
-    for (let i = 0; i < N; i++) back[i] = Math.min(60, Math.sqrt(grip / Math.max(Math.abs(track.curv[i]), 1e-4)));
+    for (let i = 0; i < N; i++) back[i] = Math.min(PHYS.nitroTop * 1.3, Math.sqrt(grip / Math.max(Math.abs(track.curv[i]), 1e-4)));
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < N; i++) {
         const prev = back[(i - 1 + N) % N];
@@ -77,12 +78,18 @@ export class RacingData {
  *  reclaim: going after whoever just passed them (pace, nitro);
  *  lastLap: pace on the final lap (and more fight in all of the above);
  *  leader: how much harder a long-time leader defends;
- *  cool: s between one driver's attacks (from, to).
+ *  cool: s between one driver's attacks (from, to);
+ *  seek: going for what lies in the road (nitro cans, weapons: _seekPickup):
+ *        look, how often it keeps an eye out (x its aggression); reach, m ahead
+ *        it spots one; side, m it will move across the road for one; far, whether
+ *        it goes over a median for a can; arms, how keen it is on a weapon (with
+ *        only its guns) over nitro; grab, m it will move across for the one the
+ *        player left at a station (taking the other: Game._leftOver).
  */
 export const RIVAL = {
-  easy: { drift: 0.45, driftGain: 0.03, push: 0.04, shove: 0.3, bump: 0.05, pass: 0.35, defend: 0.2, payback: 0.3, reclaim: 0.45, lastLap: 0.015, leader: 0.3, cool: [16, 26] },
-  normal: { drift: 0.8, driftGain: 0.045, push: 0.2, shove: 0.65, bump: 0.25, pass: 0.7, defend: 0.5, payback: 0.65, reclaim: 0.75, lastLap: 0.03, leader: 0.65, cool: [8, 14] },
-  hard: { drift: 1, driftGain: 0.06, push: 0.4, shove: 1, bump: 0.5, pass: 1, defend: 0.85, payback: 1, reclaim: 1, lastLap: 0.045, leader: 1, cool: [4.5, 8] },
+  easy: { drift: 0.45, driftGain: 0.03, push: 0.04, shove: 0.3, bump: 0.05, pass: 0.35, defend: 0.2, payback: 0.3, reclaim: 0.45, lastLap: 0.015, leader: 0.3, cool: [16, 26], seek: { look: 0.3, reach: 45, side: 2.5, far: false, arms: 0.3, grab: 5 } },
+  normal: { drift: 0.8, driftGain: 0.045, push: 0.2, shove: 0.65, bump: 0.25, pass: 0.7, defend: 0.5, payback: 0.65, reclaim: 0.75, lastLap: 0.03, leader: 0.65, cool: [8, 14], seek: { look: 0.75, reach: 75, side: 5, far: true, arms: 0.7, grab: 8.5 } },
+  hard: { drift: 1, driftGain: 0.06, push: 0.4, shove: 1, bump: 0.5, pass: 1, defend: 0.85, payback: 1, reclaim: 1, lastLap: 0.045, leader: 1, cool: [4.5, 8], seek: { look: 1, reach: 110, side: 9, far: true, arms: 1, grab: 12 } },
 };
 const SHARP = 7; // m/s²: a corner this hard at this speed (v²·curvature) is one to slide
 const RACE_IN = 6; // s after the start before anyone leans on anyone (the start is chaos enough)
@@ -184,7 +191,7 @@ export class AIDriver {
     this.laneTimer = 2 + rnd() * 4;
     this.run = -1; // the stretch of two-way road it is on
     this.sideTimer = 0; // s until it thinks again about which side of that road to race
-    this.goal = null; // the nitro canister it is going for
+    this.goal = null; // the nitro canister (or weapon) it is going for
     this.seekT = rnd(); // s until it next looks for one
     this.edgeCheck = 0; // s until it next looks along its line for something solid
     this.dodge = 0; // s left steering clear of it
@@ -252,45 +259,82 @@ export class AIDriver {
   }
 
   /**
-   * Low on nitro, it looks out for a canister down the road: on its own side, or
-   * over on the far carriageway of a two-way road (further off: going over takes
-   * a while). One driver to a canister, or the field all makes for the same one.
+   * What it goes for in the road, as sharp about it as the difficulty says
+   * (RIVAL seek): low on nitro, a canister down the road, on its own side or
+   * over on the far carriageway of a two-way road (further off: going over
+   * takes a while); with only its guns, a weapon (WeaponPickups), the keener the
+   * harder the race. One driver to each, or the field all makes for the same one.
+   * pickups / weapons: { items: [{ s, d, active, kind? }] }.
    */
-  _seekNitro(dt, s, pickups) {
+  _seekPickup(dt, s, pickups, weapons = null) {
     this.seekT -= dt;
     if (this.seekT > 0) return;
     this.seekT = 0.3;
-    if (this.goal && (!this.goal.active || this.track.deltaS(s, this.goal.s) < 0)) this.goal = null;
     const v = this.v;
-    if (this.goal || !pickups || v.isPlayer || v.nitro > 0.8) return;
-    // (not every driver is always on the lookout)
-    if (this.rnd() > 0.3 + 0.7 * this.aggression) {
+    const goal = this.goal;
+    // (gone, passed, or a weapon it no longer has a use for: it has one)
+    if (goal && (!goal.active || this.track.deltaS(s, goal.s) < 0 || (goal.kind && v.arms?.weapon !== 'mg'))) this.goal = null;
+    if (v.isPlayer) return;
+    // what the player just left at a station (it took the other): everyone sees that one, at once
+    const hot = (it) => it.hot > 0 && it.active;
+    const anyHot = !!(pickups?.items.some(hot) || weapons?.items.some(hot));
+    if (this.goal && (!anyHot || this.goal.hot > 0)) return;
+    const canNitro = !!pickups && v.nitro < 0.95; // (room in the tank: for one left, any)
+    const wantNitro = canNitro && v.nitro <= 0.8;
+    const wantArms = !!weapons && v.arms?.weapon === 'mg';
+    if (!canNitro && !wantArms) return;
+    const seek = this.cfg.seek;
+    // (not every driver is always on the lookout: the harder the race, the sharper they are)
+    const looking = this.rnd() <= seek.look * (0.4 + 0.6 * this.aggression);
+    if (!looking && !anyHot) {
       this.seekT = 1.5;
       return;
     }
     const tr = this.track;
     const L = this.data.lanes;
     const plan = this.plan;
-    let best = null;
-    let bestCost = Infinity;
-    for (const it of pickups.items) {
-      if (!it.active || (it.claim && it.claim !== this && it.claim.goal === it)) continue;
-      const gap = tr.deltaS(s, it.s);
-      const far = L.isFar(tr.indexAt(it.s), it.d);
-      const over = far !== plan.onFar;
-      if (gap < 8 || gap > (over ? 180 : 70)) continue;
-      // (over on the other side only with road left to get there, and not straight back again)
-      if (over && (gap < 60 || plan.since < 6 || L.left(tr.indexAt(s)) < gap + 80)) continue;
-      const cost = gap + Math.abs(it.d - v.proj.d) * (over ? 1.1 : 3);
-      if (cost < bestCost) {
-        bestCost = cost;
-        best = it;
+    let best = this.goal;
+    let bestCost = best ? this._pickupCost(best, s) : Infinity;
+    for (const [list, arms] of [
+      [canNitro && pickups.items, false],
+      [wantArms && weapons.items, true],
+    ]) {
+      if (!list) continue;
+      for (const it of list) {
+        if (!it.active || (it.claim && it.claim !== this && it.claim.goal === it)) continue;
+        const left = hot(it);
+        if (!left && (!looking || (!arms && !wantNitro))) continue;
+        const gap = tr.deltaS(s, it.s);
+        const far = L.isFar(tr.indexAt(it.s), it.d);
+        const over = far !== plan.onFar;
+        // (over a median only for nitro, and only a driver who knows to)
+        if (over && (arms || !seek.far)) continue;
+        if (gap < 8 || gap > (over ? 180 : seek.reach)) continue;
+        // (over on the other side only with road left to get there, and not straight back again)
+        if (over && (gap < 60 || plan.since < 6 || L.left(tr.indexAt(s)) < gap + 80)) continue;
+        if (!over && Math.abs(it.d - v.proj.d) > (left ? seek.grab : seek.side)) continue;
+        const cost = this._pickupCost(it, s);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = it;
+        }
       }
     }
-    if (best) {
+    if (best && best !== this.goal) {
+      if (this.goal?.claim === this) this.goal.claim = null;
       this.goal = best;
       best.claim = this;
     }
+  }
+
+  /** How much going for `it` costs (lower: better): how far on and across, a weapon worth more to a keen driver, one left by the player most of all. */
+  _pickupCost(it, s) {
+    const tr = this.track;
+    const over = this.data.lanes.isFar(tr.indexAt(it.s), it.d) !== this.plan.onFar;
+    let cost = tr.deltaS(s, it.s) + Math.abs(it.d - this.v.proj.d) * (over ? 1.1 : 3);
+    if (it.kind) cost /= 0.5 + this.cfg.seek.arms;
+    if (it.hot > 0) cost *= 0.3;
+    return cost;
   }
 
   /** Along a shortcut's lane at a steady pace, back out onto the race road. */
@@ -485,7 +529,8 @@ export class AIDriver {
     return out(d, follow);
   }
 
-  update(dt, vehicles, player, onHorn, pickups = null) {
+  /** pickups: the nitro canisters (NitroPickups); weapons: the weapons in the road (WeaponPickups). */
+  update(dt, vehicles, player, onHorn, pickups = null, weapons = null) {
     const v = this.v;
     const tr = this.track;
     const data = this.data;
@@ -530,7 +575,7 @@ export class AIDriver {
       // (the player's autopilot keeps to the race road)
       plan.wantFar = run >= 0 && !v.isPlayer && this.rnd() < FAR_SHARE + 0.25 * this.aggression;
     }
-    this._seekNitro(dt, s, pickups);
+    this._seekPickup(dt, s, pickups, weapons);
     const goal = this.goal;
     if (goal) plan.wantFar = data.lanes.isFar(tr.indexAt(goal.s), goal.d);
     // (over a median it follows its line closely: nothing cut across the way it checked)
@@ -546,7 +591,7 @@ export class AIDriver {
     const c0 = plan.c0; // the carriageway it is on
     const chw = plan.chw;
     let dTarget = plan.cross ? plan.d : plan.d + data.line[iAhead] * (0.45 + 0.3 * this.aggression);
-    // lined up on the canister it's going for, once on the right side of the road
+    // lined up on the canister (or weapon) it's going for, once on the right side of the road
     if (goal && !plan.cross && plan.onFar === plan.wantFar) {
       const gap = tr.deltaS(s, goal.s);
       if (gap < 60) dTarget = THREE.MathUtils.lerp(goal.d, dTarget, THREE.MathUtils.smoothstep(gap, 25, 60));
@@ -650,7 +695,8 @@ export class AIDriver {
     if (plan.cross) target = Math.min(target, CROSS_SPEED);
     // (the far carriageway is on the bend's inside or outside: tighter or wider than the race road)
     if (plan.onFar) target *= Math.sqrt(THREE.MathUtils.clamp(1 + tr.curv[iAhead] * v.proj.d, 0.45, 1.5));
-    target = Math.min(target, followSpeed, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? 1.45 : 1));
+    // (on nitro, as fast as nitro takes anyone: the player's own)
+    target = Math.min(target, followSpeed, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? PHYS.nitroTop / PHYS.topSpeed : 1));
     c.throttle = speed < target - 0.3 ? 1 : 0;
     c.brake = speed > target + 1.2 ? THREE.MathUtils.clamp((speed - target) / 6, 0.25, 1) : 0;
     c.drift = !!craft?.drift;

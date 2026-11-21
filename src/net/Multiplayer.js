@@ -19,7 +19,8 @@ export const PROTOCOL = 1;
 // (roads2: wider roads, underpasses, jumps; roads3: footpaths you can
 // drive up onto, solid scenery), the real CP (cpc), police chases online
 // (police); the server keeps older builds apart
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai'];
+// (guns: autos and police shoot; a build without them can't race one with them, see the server's BUILD_CAPS)
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;
@@ -228,6 +229,15 @@ export class Multiplayer {
     if (!this.supports('police')) return;
     if (d.length > 2 && this.ws?.bufferedAmount > 32768) return;
     this._send(to ? { t: 'cops', d, to } : { t: 'cops', d });
+  }
+
+  /**
+   * Gunfire (weapons/Combat.js): d [time, kind, ...numbers]; to: a victim's pid
+   * (a hit goes to them alone). Only to a server that passes it on ('guns').
+   */
+  gun(d, to = null) {
+    if (!this.supports('guns')) return;
+    this._send(to ? { t: 'gun', d, to } : { t: 'gun', d });
   }
 
   finish(race, time, best) {
@@ -467,6 +477,9 @@ export class Multiplayer {
         break;
       case 'cops':
         this._emit('cops', m.p, m.d);
+        break;
+      case 'gun':
+        this._emit('gun', m.p, m.to ?? null, m.d);
         break;
       case 'fin':
         this._emit('finish', m);

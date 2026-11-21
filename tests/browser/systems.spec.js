@@ -134,7 +134,7 @@ test('sound assets decode, platform mute works and all four cameras render', asy
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
   await page.evaluate(async () => { await window.__game.audio.samplesReady; });
-  expect(await page.evaluate(() => Object.keys(window.__game.audio.samples).sort())).toEqual(['coins', 'coins-big', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']);
+  expect(await page.evaluate(() => Object.keys(window.__game.audio.samples).sort())).toEqual(['coins', 'coins-big', 'guns', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']);
   await page.evaluate(() => window.__game.audio.setPlatformMuted(true));
   expect(await page.evaluate(() => window.__game.audio.silent)).toBe(true);
   await page.evaluate(() => window.__game.audio.setPlatformMuted(false));

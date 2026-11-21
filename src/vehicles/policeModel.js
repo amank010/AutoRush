@@ -6,6 +6,7 @@ import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD, withCityAO } from '../world/materials.js';
 import { outlineGeometry, sharedMaterials, selfLight, LENS_FADE, seatedPeople } from './autoModel.js';
 import { DIM_RED, DIM_BLUE, skyUniform } from './policeLights.js';
+import { weaponMesh, MUZZLE } from '../weapons/gunModels.js';
 import {
   AW, AH, JEEP_MAP, JEEP_DISC, WHITE_PX, BAR_FACE, JEEP_WINDOWS, WIN_Y0, WIN_Y1, REAR_WIN, ARCH_Z, ARCH_Y, ARCH_R, LIVERIES, jeepTexture,
   BW, BH, BIKE_MAP, BIKE_SEAT, BIKE_WHITE, BIKE_PLATE, bikeTexture, lensTexture, PLATES, repaintJeepPlates, repaintBikePlate,
@@ -735,15 +736,137 @@ function jeepGeometry(L) {
 }
 
 let crewGeo = null;
+/** The driver and the officer beside him, each a mesh of its own (the passenger climbs out of the window to shoot). */
 function crewGeometry() {
   if (crewGeo) return crewGeo;
-  const crew = seatedPeople(0);
   const seat = { ...OFFICER, z: 0.03, seatY: 0.81, cap: true, capColor: NAVY_CAP };
   // (at the wheel: right-hand drive)
-  crew.addPerson({ ...seat, x: -0.38, lean: 0.12, arms: 'bar', hands: [[-0.24, 1.32, 0.5], [-0.52, 1.32, 0.5]], feet: [[-0.28, 0.42, 0.56], [-0.48, 0.42, 0.56]] });
-  crew.addPerson({ ...seat, x: 0.38, lean: 0.08, feet: [[0.48, 0.42, 0.5], [0.28, 0.42, 0.5]] });
-  crewGeo = crew.geometry();
+  const driver = seatedPeople(0);
+  driver.addPerson({ ...seat, x: -0.38, lean: 0.12, arms: 'bar', hands: [[-0.24, 1.32, 0.5], [-0.52, 1.32, 0.5]], feet: [[-0.28, 0.42, 0.56], [-0.48, 0.42, 0.56]] });
+  const passenger = seatedPeople(0);
+  passenger.addPerson({ ...seat, x: 0.38, lean: 0.08, feet: [[0.48, 0.42, 0.5], [0.28, 0.42, 0.5]] });
+  crewGeo = { driver: driver.geometry(), passenger: passenger.geometry() };
   return crewGeo;
+}
+
+let gunnerGeo = null;
+/**
+ * An officer with a rifle at the shoulder, for leaning out of a window: built
+ * facing +z, hip at the origin, the legs folded down inside (out of sight
+ * behind the door). The rifle's butt is in his right shoulder, his right hand
+ * on its grip and his left out on the handguard.
+ */
+function gunnerGeometry() {
+  if (gunnerGeo) return gunnerGeo;
+  const crew = seatedPeople(2);
+  crew.addPerson({
+    ...OFFICER,
+    x: 0,
+    z: 0,
+    seatY: 0,
+    lean: 0.06,
+    cap: true,
+    capColor: NAVY_CAP,
+    arms: 'bar',
+    hands: [[-0.07, 0.54, 0.6], [-0.12, 0.49, 0.27]],
+    // (straight down from the hip: turning him to aim leaves them where they are, and his lean out of
+    // the window tips them in, inside the door)
+    knees: [[0.09, -0.34, 0.03], [-0.09, -0.34, 0.03]],
+    feet: [[0.1, -0.7, 0.05], [-0.1, -0.7, 0.05]],
+  });
+  gunnerGeo = { body: crew.geometry(), ink: crew.ink() };
+  return gunnerGeo;
+}
+
+// the gunner's hip inside (sitting) and out on the sill, each side's window: 0 the front passenger's (left), 1 the rear right one
+const GUNNER_AT = [
+  { in: new THREE.Vector3(0.38, 0.87, 0.03), out: new THREE.Vector3(0.86, 1.2, 0.22), lean: -0.58, yaw: [0.25, 2.8] },
+  { in: new THREE.Vector3(-0.36, 0.86, -0.62), out: new THREE.Vector3(-0.86, 1.2, -0.6), lean: 0.58, yaw: [-2.8, -0.25] },
+];
+const RIFLE_AT = new THREE.Vector3(-0.11, 0.57, 0.36);
+
+/**
+ * The officer who leans out of a window to shoot (weapons/Combat.js drives
+ * him): want 0..1 (stay in, or lean out), side (which window), aimAt(point,
+ * unit) turns him to face it; he eases out and in, and the seated passenger
+ * is hidden while he's out of the front window.
+ */
+function buildGunner(shell, passenger, M, lite) {
+  const G = gunnerGeometry();
+  const group = new THREE.Group();
+  group.name = 'gunner';
+  const aim = new THREE.Group();
+  group.add(aim);
+  const person = new THREE.Mesh(G.body, M.people);
+  person.castShadow = !lite;
+  aim.add(person);
+  const inks = [];
+  if (!lite) {
+    const ink = new THREE.Mesh(G.ink, M.inkThin);
+    aim.add(ink);
+    inks.push(ink);
+  }
+  const rifle = weaponMesh('rifle', { lite });
+  rifle.position.copy(RIFLE_AT);
+  aim.add(rifle);
+  const tip = new THREE.Object3D();
+  tip.position.copy(MUZZLE.rifle);
+  rifle.add(tip);
+  group.visible = false;
+  shell.add(group);
+  const _p = new THREE.Vector3();
+  const rig = {
+    group,
+    inks,
+    out: 0,
+    want: 0,
+    side: 0,
+    shown: 0,
+    yaw: 0.9,
+    aimYaw: 0.9,
+    cool: 0,
+    kick: 0,
+    firing: false,
+    /** Face `point` (world), from `unit`'s frame. */
+    aimAt(point, unit) {
+      const at = GUNNER_AT[rig.shown];
+      const h = unit.renderHeading ?? unit.heading;
+      const c = Math.cos(h);
+      const s = Math.sin(h);
+      const p = unit.renderPos || unit.pos;
+      const dx = point.x - (p.x + at.out.x * c + at.out.z * s);
+      const dz = point.z - (p.z - at.out.x * s + at.out.z * c);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      rig.aimYaw = THREE.MathUtils.clamp(Math.atan2(lx, lz), at.yaw[0], at.yaw[1]);
+    },
+    update(dt) {
+      // (going round to the other window: in first, then out of that one)
+      if (rig.side !== rig.shown && rig.out < 0.05) rig.shown = rig.side;
+      const want = rig.side === rig.shown ? rig.want : 0;
+      rig.out += (want - rig.out) * Math.min(1, dt * (want > rig.out ? 4.5 : 6));
+      if (rig.out < 0.01 && !want) rig.out = 0;
+      const k = rig.out * rig.out * (3 - 2 * rig.out);
+      const at = GUNNER_AT[rig.shown];
+      group.visible = rig.out > 0.02;
+      passenger.visible = !(rig.shown === 0 && group.visible);
+      if (!group.visible) return;
+      group.position.lerpVectors(at.in, at.out, k);
+      group.rotation.z = at.lean * k;
+      rig.yaw += (rig.aimYaw - rig.yaw) * Math.min(1, dt * 8);
+      aim.rotation.y = THREE.MathUtils.lerp(rig.shown ? -0.2 : 0.2, rig.yaw, k);
+      // the rifle bucks with each round, and comes back
+      rig.kick = Math.max(0, rig.kick - dt * 14);
+      rifle.position.z = RIFLE_AT.z - 0.035 * rig.kick;
+      rifle.rotation.x = -0.06 * rig.kick;
+    },
+    /** Where the rifle's muzzle is in the world (as of the last frame drawn). */
+    muzzle(out) {
+      tip.updateWorldMatrix(true, false);
+      return tip.getWorldPosition(out || _p);
+    },
+  };
+  return rig;
 }
 
 const textures = new Map();
@@ -806,8 +929,13 @@ export function buildPoliceJeep(opts = {}) {
   const ink = new THREE.Mesh(G.ink, M.ink);
   inks.push(ink);
   shell.add(ink);
-  // the crew: driver and a second officer, seen through the glass
-  shell.add(new THREE.Mesh(crewGeometry(), M.people));
+  // the crew: driver and a second officer, seen through the glass (who can lean out of the window to shoot)
+  const crew = crewGeometry();
+  shell.add(new THREE.Mesh(crew.driver, M.people));
+  const passenger = new THREE.Mesh(crew.passenger, M.people);
+  shell.add(passenger);
+  const gunner = buildGunner(shell, passenger, M, opts.lite);
+  inks.push(...gunner.inks);
   const glass = new THREE.Mesh(G.glass, M.glass);
   glass.renderOrder = 2;
   shell.add(glass);
@@ -847,6 +975,8 @@ export function buildPoliceJeep(opts = {}) {
     kind: 'jeep',
     root,
     body,
+    shell,
+    gunner,
     wheels,
     steer,
     rearWheels,
@@ -1017,19 +1147,25 @@ function bikeGeometry() {
   const wb = new GeoBuilder();
   bikeWheel(wb);
   const tyreShell = new THREE.CylinderGeometry(BIKE_WHEEL_R, BIKE_WHEEL_R, 0.1, 18).rotateZ(Math.PI / 2);
-  const rider = seatedPeople(1);
-  helmet(rider, rider.addPerson({
+  const pose = {
     ...OFFICER,
-    x: 0,
-    z: -0.2,
-    seatY: 0.82,
-    lean: 0.24,
+    x: RIDER.x,
+    z: RIDER.z,
+    seatY: RIDER.seatY,
+    lean: RIDER.lean,
     arms: 'bar',
-    hands: [[0.3, 1.13, 0.41], [-0.3, 1.13, 0.41]],
+    hands: [[0.3, 1.13, 0.41], RIDER.grip.toArray()],
     knees: [[0.2, 0.84, 0.12], [-0.2, 0.84, 0.12]],
     feet: [[0.2, 0.36, 0.02], [-0.2, 0.36, 0.02]],
-  }));
-  bikeGeo = { rider: rider.geometry(), riderInk: rider.ink(), body: b.toGeometry(), lamps: lamps.toGeometry(), head: head.toGeometry(), tail: tail.toGeometry(), ink: outlineGeometry(mergeGeometries(ink)), red, blue, wheel: { geo: wb.toGeometry(), ink: outlineGeometry(tyreShell) } };
+  };
+  const rider = seatedPeople(1);
+  helmet(rider, rider.addPerson(pose));
+  // the same rider with his right arm left off, and that arm on its own: the one that raises the pistol (buildRiderGun)
+  const oneArm = seatedPeople(1);
+  helmet(oneArm, oneArm.addPerson({ ...pose, noArm: -1 }));
+  const arm = seatedPeople(1);
+  arm.addArm({ shirt: OFFICER.shirt, skinTone: OFFICER.skinTone, length: riderShoulder().distanceTo(RIDER.grip), sx: -1 });
+  bikeGeo = { rider: rider.geometry(), riderInk: rider.ink(), oneArm: oneArm.geometry(), oneArmInk: oneArm.ink(), arm: arm.geometry(), armInk: arm.ink(), body: b.toGeometry(), lamps: lamps.toGeometry(), head: head.toGeometry(), tail: tail.toGeometry(), ink: outlineGeometry(mergeGeometries(ink)), red, blue, wheel: { geo: wb.toGeometry(), ink: outlineGeometry(tyreShell) } };
   return bikeGeo;
 }
 
@@ -1049,6 +1185,114 @@ function bikeWheel(b) {
     const t = between(V(s * 0.035, Math.sin(a + 0.25) * 0.05, Math.cos(a + 0.25) * 0.05), V(0, Math.sin(a) * hubR, Math.cos(a) * hubR));
     plain(new THREE.CylinderGeometry(0.0035, 0.0035, t.len, 3), CHROME, t.m);
   }
+}
+
+/**
+ * Where the motorbike's rider sits (the bike's frame: +x its left, +z its nose):
+ * his hip over the seat, leaning into the bars, his right hand on its grip.
+ */
+const RIDER = { x: 0, z: -0.2, seatY: 0.82, lean: 0.24, grip: V(-0.3, 1.13, 0.41) };
+/** How far round he can point the pistol: from back over his right shoulder to a little left of dead ahead (yaw, +: left). */
+const RIDER_ARC = [-2.1, 0.5];
+const Z_AXIS = V(0, 0, 1);
+
+/** His right shoulder, as seatedPeople puts it (the torso leant over the hip). */
+function riderShoulder() {
+  return V(-0.172, 0.4, -0.005)
+    .applyAxisAngle(V(1, 0, 0), RIDER.lean)
+    .add(V(RIDER.x, RIDER.seatY + 0.06, RIDER.z));
+}
+
+/**
+ * A motorbike's rider shooting (the user's call: not from guns on the bike while
+ * he sits there, but his hand raised with a pistol in it). Driven as the jeep's
+ * gunner is (weapons/Combat.js): want 0..1 (hand on the bars, or up), aimAt(point,
+ * unit) points it (inArc: whether he can, from the saddle), muzzle(). His right
+ * arm comes off the grip and swings up to point the pistol; while it's off, the
+ * one-armed rider stands in for the one with both hands on the bars.
+ */
+function buildRiderGun(body, riderBars, G, M, { inks, casters, lite }) {
+  const S = riderShoulder();
+  const riderArm = new THREE.Group();
+  riderArm.visible = false;
+  body.add(riderArm);
+  const oneArm = new THREE.Mesh(G.oneArm, M.people);
+  oneArm.castShadow = !lite;
+  casters.push(oneArm);
+  riderArm.add(oneArm);
+  const swing = new THREE.Group(); // at the shoulder: +z the way the arm points
+  swing.position.copy(S);
+  riderArm.add(swing);
+  const arm = new THREE.Mesh(G.arm, M.people);
+  arm.castShadow = !lite;
+  casters.push(arm);
+  swing.add(arm);
+  if (!lite) {
+    for (const [geo, at] of [[G.oneArmInk, riderArm], [G.armInk, swing]]) {
+      const ink = new THREE.Mesh(geo, M.inkThin);
+      inks.push(ink);
+      at.add(ink);
+    }
+  }
+  const reach = S.distanceTo(RIDER.grip);
+  const pistol = weaponMesh('pistol', { lite });
+  pistol.position.set(0, 0.006, reach); // (its grip in his fist)
+  swing.add(pistol);
+  const tip = new THREE.Object3D();
+  tip.position.copy(MUZZLE.pistol);
+  pistol.add(tip);
+  const rest = new THREE.Quaternion().setFromUnitVectors(Z_AXIS, RIDER.grip.clone().sub(S).normalize());
+  const aimQ = new THREE.Quaternion();
+  const _p = new THREE.Vector3();
+  const rig = {
+    group: riderArm,
+    weapon: 'pistol',
+    out: 0,
+    want: 0,
+    side: 0,
+    cool: 0,
+    kick: 0,
+    firing: false,
+    inArc: false,
+    aim: V(0, 0, 1), // the way he points it, in the bike's frame
+    /** Point at `point` (world), from `unit`'s frame (as far round as he can). */
+    aimAt(point, unit) {
+      const h = unit.renderHeading ?? unit.heading;
+      const c = Math.cos(h);
+      const s = Math.sin(h);
+      const p = unit.renderPos || unit.pos;
+      const dx = point.x - (p.x + S.x * c + S.z * s);
+      const dz = point.z - (p.z - S.x * s + S.z * c);
+      const dy = point.y + 0.9 - (p.y + S.y);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      const yaw = Math.atan2(lx, lz);
+      rig.inArc = yaw > RIDER_ARC[0] && yaw < RIDER_ARC[1];
+      const y = THREE.MathUtils.clamp(yaw, RIDER_ARC[0], RIDER_ARC[1]);
+      const pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(lx, lz)), -0.35, 0.3);
+      rig.aim.set(Math.sin(y) * Math.cos(pitch), Math.sin(pitch), Math.cos(y) * Math.cos(pitch));
+    },
+    update(dt) {
+      rig.out += (rig.want - rig.out) * Math.min(1, dt * (rig.want > rig.out ? 5 : 6));
+      if (rig.out < 0.01 && !rig.want) rig.out = 0;
+      const up = rig.out > 0.02;
+      riderArm.visible = up;
+      riderBars.visible = !up;
+      if (!up) return;
+      // off the grip and up to point it, easing: the pistol bucks with each round
+      const k = rig.out * rig.out * (3 - 2 * rig.out);
+      aimQ.setFromUnitVectors(Z_AXIS, rig.aim);
+      swing.quaternion.slerpQuaternions(rest, aimQ, k);
+      rig.kick = Math.max(0, rig.kick - dt * 12);
+      pistol.rotation.x = -0.3 * rig.kick;
+    },
+    /** Where the pistol's muzzle is in the world (as of the last frame drawn). */
+    muzzle(out) {
+      tip.updateWorldMatrix(true, false);
+      return tip.getWorldPosition(out || _p);
+    },
+  };
+  return rig;
 }
 
 let bikePaintMap = null;
@@ -1076,13 +1320,18 @@ export function buildPoliceBike(opts = {}) {
   const ink = new THREE.Mesh(G.ink, M.inkThin);
   inks.push(ink);
   body.add(ink);
+  // the rider with both hands on the bars; while he has the pistol up, the one-armed
+  // rider and his arm (buildRiderGun) take his place
+  const riderBars = new THREE.Group();
+  body.add(riderBars);
   const people = new THREE.Mesh(G.rider, M.people);
   people.castShadow = true;
   casters.push(people);
-  body.add(people);
+  riderBars.add(people);
   const pInk = new THREE.Mesh(G.riderInk, M.inkThin);
   inks.push(pInk);
-  body.add(pInk);
+  riderBars.add(pInk);
+  const gunner = buildRiderGun(body, riderBars, G, M, { inks, casters, lite: opts.lite });
   body.add(new THREE.Mesh(G.lamps, M.lamps));
   body.add(new THREE.Mesh(G.head, M.head));
   const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.08, 0.05).multiplyScalar(1.6) });
@@ -1130,6 +1379,7 @@ export function buildPoliceBike(opts = {}) {
     pool: roadPool(root, opts.poolMaterial, 8),
     blob: blobShadow(root, opts.shadowMaterial, 0.9, 2.3),
     exhaustPos: V(-0.2, 0.32, -0.84),
+    gunner,
     detail: { inks, casters, halos: [...headGlows, ...tailGlows], level: 0 },
   };
 }

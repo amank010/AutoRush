@@ -7,6 +7,18 @@ export const STATS = [
   { key: 'accel', label: 'ACCEL', part: 'EXHAUST' },
   { key: 'handling', label: 'GRIP', part: 'TYRES' },
 ];
+/**
+ * The two for a fight (weapons/arsenal.js): GUNS, how hard the guns hit (damage
+ * x the stat); ARMOUR, how little a hit takes off the auto's health (damage
+ * / the stat). The same on every auto, from 1 to MAX at the top level.
+ */
+export const COMBAT = [
+  { key: 'gun', label: 'GUNS', part: 'GUN POWER' },
+  { key: 'armour', label: 'ARMOUR', part: 'BODY' },
+];
+export const COMBAT_MAX = { gun: 1.6, armour: 1.75 };
+/** Everything an auto can be upgraded in (the garage's two tabs). */
+export const UPGRADES = [...STATS, ...COMBAT];
 export const MAX_LEVEL = 5;
 /** Daily login bonus, by day of the streak (day 7 and beyond pay the jackpot). */
 export const DAILY = [100, 150, 200, 300, 400, 500, 1000];
@@ -24,6 +36,16 @@ const counter = (value) => {
   const n = Math.floor(Number(value));
   return Number.isSafeInteger(n) && n >= 0 ? n : 0;
 };
+
+/**
+ * The first level's price of an upgrade: a livery's own (liveries.js), or for
+ * the guns and armour, from its driving upgrades' (dearer autos, dearer guns).
+ */
+function upgradeBase(lv, key) {
+  if (lv.upgrade[key]) return lv.upgrade[key];
+  const avg = (lv.upgrade.topSpeed + lv.upgrade.accel + lv.upgrade.handling) / 3;
+  return Math.round((avg * (key === 'gun' ? 1.15 : 1.05)) / 10) * 10;
+}
 
 /** Local calendar day as a day number (so "yesterday" is exactly n - 1). */
 export function dayNumber(date = new Date()) {
@@ -45,7 +67,7 @@ export class Profile {
     this.owned = new Set(Array.isArray(d.owned) ? d.owned.filter(id => typeof id === 'string') : []);
     for (const lv of LIVERIES) if (!lv.price) this.owned.add(lv.id);
     this.levels = Object.fromEntries(LIVERIES.map(lv => [lv.id, Object.fromEntries(
-      STATS.map(({ key }) => [key, Math.min(MAX_LEVEL, counter(d.levels?.[lv.id]?.[key]))])
+      UPGRADES.map(({ key }) => [key, Math.min(MAX_LEVEL, counter(d.levels?.[lv.id]?.[key]))])
     )]));
     this.winStreak = counter(d.winStreak);
     this.bestStreak = counter(d.bestStreak);
@@ -213,8 +235,8 @@ export class Profile {
   upgradeCost(id, key) {
     const lv = byId.get(id);
     const n = this.level(id, key);
-    if (!lv || !STATS.some(s => s.key === key) || n >= MAX_LEVEL) return null;
-    return Math.round((lv.upgrade[key] * lv.upgrade.growth ** n) / 10) * 10;
+    if (!lv || !UPGRADES.some(s => s.key === key) || n >= MAX_LEVEL) return null;
+    return Math.round((upgradeBase(lv, key) * lv.upgrade.growth ** n) / 10) * 10;
   }
 
   upgrade(id, key) {
@@ -229,20 +251,22 @@ export class Profile {
   /** A stat value at a given upgrade level (defaults to the current one). */
   statAt(id, key, n = this.level(id, key)) {
     const lv = byId.get(id);
-    return lv.stats[key] + ((lv.maxStats[key] - lv.stats[key]) * n) / MAX_LEVEL;
+    const base = lv.stats[key] ?? 1;
+    const top = lv.maxStats[key] ?? COMBAT_MAX[key] ?? base;
+    return base + ((top - base) * n) / MAX_LEVEL;
   }
 
-  /** The player's tuned stats for an auto. */
+  /** The player's tuned stats for an auto (the guns and armour too). */
   statsFor(id) {
     const out = {};
-    for (const { key } of STATS) out[key] = this.statAt(id, key);
+    for (const { key } of UPGRADES) out[key] = this.statAt(id, key);
     return out;
   }
 
   /** Stats the player can afford to upgrade on an auto they own. */
   affordableUpgrades(id) {
     if (!this.owns(id)) return [];
-    return STATS.filter(({ key }) => {
+    return UPGRADES.filter(({ key }) => {
       const c = this.upgradeCost(id, key);
       return c != null && c <= this.points;
     }).map((s) => s.key);
@@ -265,7 +289,7 @@ export class Profile {
     ].sort((a, b) => a.cost - b.cost);
     if (unlocks.length) return unlocks[0];
     let best = null;
-    for (const { key, label } of STATS) {
+    for (const { key, label } of UPGRADES) {
       const cost = this.upgradeCost(id, key);
       if (cost != null && (!best || cost < best.cost)) best = { kind: 'upgrade', name: `${label} LV ${this.level(id, key) + 1}`, cost, key };
     }
