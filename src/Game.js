@@ -274,7 +274,10 @@ export class Game {
     loadText.textContent = 'Loading your progress…'; // (only seen while the SDK is slow)
     await sdk; // saves live in the SDK's data module
     // the portal can ask for silence (its own mute button / settings)
-    CG.onSettings((st) => this.audio.setPlatformMuted(!!st.muteAudio));
+    CG.onSettings((st) => this._platformSettings(st));
+    // (on CrazyGames the platform says what the device is, and so whether it gets the touch controls)
+    const device = CG.deviceType;
+    if (device) document.body.classList.toggle('touch', device !== 'desktop');
     // the garage shows the track raced last (a race then picks one at random),
     // in the city picked last; ?track= / ?city= pin them (testing)
     const saved = normalizeSettings(store('settings'), this.params);
@@ -1608,10 +1611,10 @@ export class Game {
    */
   _adaptQuality(raw) {
     if (this.qDone) return;
-    // a takedown's cut scene is the heaviest moment of a race and says
-    // nothing about the rest of it; and a new tier recompiles shaders, which
+    // a takedown's cut scene (or the wreck's) is the heaviest moment of a race and
+    // says nothing about the rest of it; and a new tier recompiles shaders, which
     // on a slow laptop is seconds of a frozen frame in the middle of the scene
-    if (this.crashes?.cine) {
+    if (this.crashes?.cine || this.crashes?.wreckCine.active) {
       this.qSum = this.qN = 0;
       return;
     }
@@ -1664,7 +1667,7 @@ export class Game {
     if (!showroom && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
     if (showroom) this.updateMenu(dt);
     else if (this.state === 'garage') this.updateGarage(dt);
-    else this.updateRace(dt * this.crashes.timeScale, dt); // slow motion in a takedown
+    else this.updateRace(dt * this.crashes.timeScale, dt); // slow motion in a takedown, or the player's wreck
     this.audio.ambience(dt, this.state === 'race');
   }
 
@@ -1749,7 +1752,7 @@ export class Game {
     const onHorn = (v) => this._rivalHorn(v);
     const traffic = this.police.traffic; // (the autos, and any police: everyone steers round them)
     // (no leaning on anyone while the cut scene plays or the player is being arrested)
-    const calm = !!this.crashes.cine || this.state === 'busted' || this.state === 'wrecked' || this.state === 'countdown';
+    const calm = !!this.crashes.cine || this.crashes.wreckCine.active || this.state === 'busted' || this.state === 'wrecked' || this.state === 'countdown';
     for (const ai of this.ai.values()) {
       ai.calm = calm;
       ai.update(dt, traffic, p, onHorn, this.pickups, this.weaponPickups);
@@ -1834,7 +1837,8 @@ export class Game {
         this.particles.burst(ev.pos, new THREE.Color(0.3, 1.6, 2.2), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
     }
-    for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time)) {
+    this._noUse ||= (v, it) => this.ai.get(v)?._worth(it) === 0; // (a rival leaves what it has no use for)
+    for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time, this._noUse)) {
       if (ev.vehicle.remote) continue; // (a friend's: their game hands it over)
       this.combat.pickup(ev.vehicle, ev.kind);
       if (ev.vehicle === p) {
@@ -2027,7 +2031,7 @@ export class Game {
       this.camera.position.set(rp.x + Math.sin(a) * 7, rp.y + 2.4, rp.z + Math.cos(a) * 7);
       this.camera.lookAt(rp.x, rp.y + 1.0, rp.z);
     } else {
-      this.chase.lookBack = this.state === 'race' && input.lookBack && !p.crash && !this.crashes.cine;
+      this.chase.lookBack = this.state === 'race' && input.lookBack && !p.crash && !this.crashes.cine && !this.crashes.wreckCine.active;
       this.chase.setTail(this._tailgater(p), realDt);
       this.chase.update(realDt, p, speedRatio, p.nitroActive);
     }
@@ -2120,8 +2124,8 @@ export class Game {
       if (this.net) this._backToStart();
       else this._showResults();
     }
-    // wrecked: the same, with the auto burning on its roof
-    if (this.state === 'wrecked' && (this.wreckT += realDt) > WRECK_VIEW) {
+    // wrecked: the same, with the auto burning on its roof (single player: once its slow-motion shot is over)
+    if (this.state === 'wrecked' && (this.wreckT += realDt) > WRECK_VIEW && !this.crashes.wreckCine.active) {
       if (this.net) this._backToStart('wreck');
       else this._showResults();
     }
@@ -2328,14 +2332,16 @@ export class Game {
     this.autopilot = null;
     this.race.wrecked = { by: by && !by.police ? by.name : by?.police ? 'the police' : null, how };
     this.hud.root.classList.add('over'); // (no speed or pedals over the wreck)
-    this.hud.countdown('WRECKED!', false, 'wreck');
+    // single player: the wreck in one slow-motion shot, its own WRECKED! at the end of it
+    // (online, or a game too slow for it: watched from behind and above)
+    if (!this.crashes.wreck(this.player)) this.hud.countdown('WRECKED!', false, 'wreck');
     this.hud.signalCue(null);
     this.audio.explosion(1.25, 1, 0); // (the tank going up: the recorded blast, not a synth sting)
     this.haptics.pulse(1, 1, 650);
     this.chase.addShake(0.6);
     const pp = this.post.params;
     pp.flashColor.setRGB(1, 0.55, 0.3);
-    pp.flash = 0.4;
+    pp.flash = Math.max(pp.flash, 0.4); // (the shot's blast is brighter)
   }
 
   /**
@@ -2425,6 +2431,7 @@ export class Game {
 
   _showResults() {
     if (this.state === 'results') return;
+    this.crashes.wreckCine.end(); // (the wreck's shot skipped: time back to normal, the camera drifting on behind)
     CG.gameplayStop();
     this.state = 'results';
     this.comms?.setMode(this.net ? 'results' : 'off');
@@ -2675,8 +2682,10 @@ export class Game {
   /** The daily bonus pop-up, once per calendar day. */
   _maybeDaily() {
     const offer = this.profile.dailyOffer();
-    // nothing between a player and the room their friends are waiting in
-    if (!offer || this.params.get('view') || this.params.get('nodaily') || this.pendingRoom || this.instantRoom) return;
+    // nothing between a player and the room their friends are waiting in; nor between a new
+    // player and their first race (one click to a race: CrazyGames asks for that), their
+    // first bonus waits for the menu after it
+    if (!offer || !this.profile.races || this.params.get('view') || this.params.get('nodaily') || this.pendingRoom || this.instantRoom) return;
     const days = $('dailyDays');
     days.innerHTML = DAILY.map((pts, i) => {
       const d = i + 1;
@@ -3044,6 +3053,18 @@ export class Game {
 
   // --------------------------------------------------------- online races
   /**
+   * The portal's settings, now and whenever they change (CrazyGames): its own
+   * mute (muteAudio), and chat switched off (disableChat: a younger player, or
+   * their own choice there), which takes every kind of chat away, voice too
+   * (CommsUI.setAllowed).
+   */
+  _platformSettings(st) {
+    this.audio.setPlatformMuted(!!st.muteAudio);
+    this.chatAllowed = !st.disableChat;
+    this.comms?.setAllowed(this.chatAllowed);
+  }
+
+  /**
    * Racing friends over the network (see src/net/ and server/). In a room
    * the game has a 'lobby' state (the showroom behind the room screen); a
    * race runs through the usual countdown → race → finished → results
@@ -3083,6 +3104,7 @@ export class Game {
       autoOf: (pid) => this.net?.byPid.get(pid) || null,
       flash: (text) => this.lobby.flash(text, 'warn'),
     });
+    this.comms.setAllowed(this.chatAllowed !== false); // (the portal's word on chat, if it has given one)
     // on CrazyGames, rooms show the player's username (friends recognise it)
     this.accountReady = CG.username().then((name) => name && this.lobby.setAccountName(name));
     // a friend's invite accepted while the game is already open: that room

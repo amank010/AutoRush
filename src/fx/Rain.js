@@ -85,6 +85,11 @@ const splashFrag = /* glsl */ `
   }
 `;
 
+// a streak is a drop's fall over the shutter: this long, this thin, this bright at normal speed
+const LEN = 0.75;
+const WIDTH = 0.022;
+const OPACITY = 0.6;
+
 function instancedQuad(corners, seeds, seedSize) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('corner', new THREE.Float32BufferAttribute(corners, 2));
@@ -100,19 +105,20 @@ export class Rain {
     this.amount = 0; // 0..1, eased towards target
     this.target = 0;
     this.time = 0;
+    this.timeScale = 1; // (slow motion: see setTimeScale)
 
     const ds = new Float32Array(drops * 4);
     for (let i = 0; i < ds.length; i++) ds[i] = Math.random();
     this.streakU = {
       uTime: { value: 0 },
       uAmount: { value: 0 },
-      uLen: { value: 0.75 },
-      uWidth: { value: 0.022 },
+      uLen: { value: LEN },
+      uWidth: { value: WIDTH },
       uCenter: { value: new THREE.Vector3() },
       uBox: { value: new THREE.Vector3(56, 34, 56) },
       uVel: { value: new THREE.Vector3(1.6, -17, 0.8) },
       uColor: { value: new THREE.Color(0.78, 0.82, 0.9) },
-      uOpacity: { value: 0.6 },
+      uOpacity: { value: OPACITY },
     };
     this.streaks = new THREE.Mesh(
       instancedQuad([-0.5, 0, 0.5, 0, 0.5, 1, -0.5, 1], ds, 4),
@@ -171,6 +177,21 @@ export class Rain {
   setNight(night) {
     this.streakU.uColor.value.setRGB(...(night ? [0.5, 0.56, 0.72] : [0.8, 0.84, 0.92]));
     this.splashU.uColor.value.setRGB(...(night ? [0.55, 0.6, 0.75] : [0.82, 0.86, 0.94]));
+  }
+
+  /**
+   * Slow motion (k: game seconds to a real one; the drops already fall on
+   * game time): a fast shutter catches each drop as a short bright bead, not
+   * a long streak.
+   */
+  setTimeScale(k) {
+    const s = THREE.MathUtils.clamp(k, 0.12, 1);
+    if (s === this.timeScale) return;
+    this.timeScale = s;
+    const u = this.streakU;
+    u.uLen.value = LEN * s;
+    u.uWidth.value = WIDTH * (1 + 0.45 * (1 - s));
+    u.uOpacity.value = OPACITY * (1 + 0.35 * (1 - s));
   }
 
   setRaining(on, instant = false) {

@@ -506,6 +506,225 @@ function roundMirrors(slots) {
   slots.chrome = mergeGeometries(add.chrome);
 }
 
+// ---------------------------------------------------------------------------
+// The wiper
+// ---------------------------------------------------------------------------
+/**
+ * The windscreen's outside, z at (x, y) in the chassis frame: fitted to
+ * auto-rickshaw.glb's glass (raycast every 3 cm across, 1.5 cm up: 3.6 mm out
+ * on average, 12 at the far top corners). It bows back to its sides and curves
+ * over harder near the top, so nothing flat would do: the wiper rides on this.
+ */
+const SCREEN = [0.77959, -0.3991, -0.35329, -0.08947, -0.62598, 0.7242, 1.44708, 0.09185];
+const SCREEN_TOP = 1.6; // m: the glass's top edge, in the middle (the frame above it)
+export function screenZ(x, y) {
+  const X = x * x;
+  const Y = y - 1.35;
+  const c = SCREEN;
+  return c[0] + Y * (c[1] + Y * (c[2] + Y * c[3])) + X * (c[4] + Y * (c[5] + Y * c[6]) + X * c[7]);
+}
+/** Sweeps across the glass and back, a second or so each (a monsoon's fast setting). */
+const WIPE_RATE = 0.9;
+/** It's raining: every auto's wiper going (World.applyPreset). */
+const WIPERS = { on: false };
+export function setAutoWipers(on) {
+  WIPERS.on = !!on;
+}
+
+/**
+ * The wiper: an auto has the one, pivoted at the middle of the windscreen's
+ * foot, its arm and blade lying across the glass. The model has it parked
+ * there (up and over to the left). Its pieces (the arm, the blade, the clip
+ * between them: the dark parts standing just proud of the glass, every corner
+ * of them) are cut out of the chassis here, so they can sweep the glass in the
+ * rain (makeWiper). Returns null if the model has none.
+ */
+function cutWiper(slots) {
+  const g = slots.dark;
+  const pos = g.attributes.position;
+  const idx = g.index.array;
+  // the dark parts' pieces: triangles that share a corner (welded by position)
+  const weld = new Map();
+  const vid = new Int32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 2000)},${Math.round(pos.getY(i) * 2000)},${Math.round(pos.getZ(i) * 2000)}`;
+    if (!weld.has(k)) weld.set(k, weld.size);
+    vid[i] = weld.get(k);
+  }
+  const up = new Int32Array(weld.size).map((_, i) => i);
+  const find = (a) => {
+    while (up[a] !== a) a = up[a] = up[up[a]];
+    return a;
+  };
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = find(vid[idx[t]]);
+    up[find(vid[idx[t + 1]])] = a;
+    up[find(vid[idx[t + 2]])] = a;
+  }
+  // (a corner anywhere else, behind the glass or below its foot, and it's the frame, the panel)
+  const proud = (i) => {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const h = pos.getZ(i) - screenZ(x, y);
+    return Math.abs(x) < 0.6 && y > 1.04 && y < SCREEN_TOP + 0.02 && h > -0.006 && h < 0.08;
+  };
+  const not = new Set();
+  for (let t = 0; t < idx.length; t++) if (!proud(idx[t])) not.add(find(vid[idx[t]]));
+  const keep = [];
+  const cut = [];
+  for (let t = 0; t < idx.length; t += 3) (not.has(find(vid[idx[t]])) ? keep : cut).push(idx[t], idx[t + 1], idx[t + 2]);
+  if (cut.length < 60) return null; // (no wiper there: leave the chassis be)
+  g.setIndex(keep);
+  // its own geometry: just the corners it uses
+  const map = new Map();
+  const P = [];
+  const N = [];
+  const nrm = g.attributes.normal;
+  const index = cut.map((i) => {
+    if (!map.has(i)) {
+      map.set(i, map.size);
+      P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    }
+    return map.get(i);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  geo.setIndex(index);
+  // where it pivots: the boss at the foot of the arm (its lowest couple of centimetres)
+  let low = Infinity;
+  for (let i = 1; i < P.length; i += 3) low = Math.min(low, P[i]);
+  const pivot = new THREE.Vector3();
+  let n = 0;
+  for (let i = 0; i < P.length; i += 3) {
+    if (P[i + 1] > low + 0.025) continue;
+    pivot.x += P[i];
+    pivot.y += P[i + 1];
+    pivot.z += P[i + 2];
+    n++;
+  }
+  pivot.divideScalar(n);
+  // it turns about the glass's normal at the middle of the band it wipes
+  const e = 1e-3;
+  const yMid = pivot.y + 0.26;
+  const axis = new THREE.Vector3((screenZ(e, yMid) - screenZ(-e, yMid)) / (-2 * e), (screenZ(0, yMid + e) - screenZ(0, yMid - e)) / (-2 * e), 1).normalize();
+  // up the glass, in its plane, and across it (+x, the auto's left)
+  const along = UP.clone().addScaledVector(axis, -axis.y).normalize();
+  const across = new THREE.Vector3().crossVectors(along, axis);
+  // how far it reaches, and at what angle it's parked (from straight up the glass, + toward +x)
+  let reach = 0;
+  let park = 0;
+  const d = new THREE.Vector3();
+  for (let i = 0; i < P.length; i += 3) {
+    d.set(P[i] - pivot.x, P[i + 1] - pivot.y, P[i + 2] - pivot.z);
+    const a = d.dot(across);
+    const b = d.dot(along);
+    if (Math.hypot(a, b) > reach) {
+      reach = Math.hypot(a, b);
+      park = Math.atan2(a, b);
+    }
+  }
+  // (upright, the model's would reach past the top of the glass onto its frame:
+  // it's drawn in a little toward the pivot there, more the nearer upright)
+  const top = (SCREEN_TOP - pivot.y) / along.y - 0.015;
+  return { geo, pivot, axis, park, reach, squeeze: Math.max(0, 1 - top / reach) };
+}
+
+/**
+ * Each corner of the wiper as built (pos, nrm) and its height off the glass
+ * (h): wherever it sweeps, it stays that far off, lying on the glass's curve.
+ */
+function wiperBase(geo) {
+  const pos = geo.attributes.position.array.slice();
+  const nrm = geo.attributes.normal.array.slice();
+  const h = new Float32Array(pos.length / 3);
+  for (let i = 0; i < h.length; i++) h[i] = pos[i * 3 + 2] - screenZ(pos[i * 3], pos[i * 3 + 1]);
+  return { pos, nrm, h };
+}
+
+const _wq = new THREE.Quaternion();
+const _wd = new THREE.Vector3();
+const _wn = new THREE.Vector3();
+/**
+ * The wiper swung `phi` radians from where it's parked (toward -x, the auto's
+ * right): turned about its pivot, in toward it a little when upright, every
+ * corner set back down at its own height off the glass. geo gets the result.
+ */
+function poseWiper(W, geo, base, phi) {
+  const ax = W.axis;
+  const P = W.pivot;
+  _wq.setFromAxisAngle(ax, phi);
+  const c = Math.cos(W.park - phi);
+  const c0 = Math.cos(W.park) ** 2;
+  const s = 1 - W.squeeze * Math.max(0, (c * c - c0) / (1 - c0));
+  const pos = geo.attributes.position.array;
+  const nrm = geo.attributes.normal.array;
+  const { pos: bp, nrm: bn, h } = base;
+  for (let i = 0, k = 0; i < h.length; i++, k += 3) {
+    _wd.set(bp[k] - P.x, bp[k + 1] - P.y, bp[k + 2] - P.z).applyQuaternion(_wq);
+    if (s < 1) {
+      const out = _wd.dot(ax);
+      _wd.addScaledVector(ax, -out).multiplyScalar(s).addScaledVector(ax, out);
+    }
+    const x = P.x + _wd.x;
+    const y = P.y + _wd.y;
+    pos[k] = x;
+    pos[k + 1] = y;
+    pos[k + 2] = screenZ(x, y) + h[i];
+    _wn.set(bn[k], bn[k + 1], bn[k + 2]).applyQuaternion(_wq);
+    nrm[k] = _wn.x;
+    nrm[k + 1] = _wn.y;
+    nrm[k + 2] = _wn.z;
+  }
+  geo.attributes.position.needsUpdate = true;
+  geo.attributes.normal.needsUpdate = true;
+}
+
+/**
+ * One auto's wiper (W: the template's), painted as its other dark parts are.
+ * No ink: the outline sits a little behind what it outlines, which here is
+ * behind the glass, and a thin dark arm reads as a line of ink anyway.
+ * update(dt) every frame: while it rains it sweeps across the glass and back,
+ * each auto in its own time; when the rain stops it finishes its sweep and
+ * parks where the model has it.
+ */
+function makeWiper(W, paint) {
+  const geo = W.geo.clone();
+  geo.boundingSphere = new THREE.Sphere(W.pivot.clone(), W.reach + 0.1);
+  const mesh = new THREE.Mesh(geo, paint);
+  mesh.name = 'wiper';
+  const rate = WIPE_RATE * (0.9 + Math.random() * 0.2);
+  const w = {
+    mesh,
+    phase: 0, // 0..1 through a sweep there and back (0: parked)
+    k: 0,
+    wait: Math.random() / rate, // (before its first sweep: no two autos wiping in step)
+    update(dt) {
+      if (w.phase > 0 || (WIPERS.on && (w.wait -= dt) <= 0)) {
+        w.phase += dt * rate;
+        if (w.phase >= 1) {
+          if (WIPERS.on) w.phase -= Math.floor(w.phase);
+          else {
+            w.phase = 0; // (the rain's over: parked)
+            w.wait = Math.random() / rate;
+          }
+        }
+      }
+      const k = (1 - Math.cos(w.phase * Math.PI * 2)) / 2;
+      // (moved only while it can be seen: one that was out of sight catches up as it comes back;
+      // and parked, it's put exactly where it parks)
+      if (k === w.k || (k > 0 && Math.abs(k - w.k) < 1e-4) || !mesh.visible) return;
+      w.k = k;
+      poseWiper(W, geo, W.base, k * W.sweep);
+    },
+    dispose() {
+      geo.dispose();
+    },
+  };
+  return w;
+}
+
 function prepareTemplate(gltf) {
   const meta = gltf.scene.userData.meta;
   const parts = {};
@@ -521,6 +740,12 @@ function prepareTemplate(gltf) {
     part.slots[o.material.name] = g;
   });
   roundMirrors(parts.chassis.slots);
+  // (out of the chassis, and so out of its ink, before that is made)
+  const wiper = cutWiper(parts.chassis.slots);
+  if (wiper) {
+    tag(wiper.geo, 'dark', parts.chassis.pivot);
+    Object.assign(wiper, { base: wiperBase(wiper.geo), sweep: 2 * wiper.park });
+  }
   const V = (a) => new THREE.Vector3(...a);
   const centre = (b) => V(b.min).add(V(b.max)).multiplyScalar(0.5);
 
@@ -620,6 +845,7 @@ function prepareTemplate(gltf) {
     handlePivot: parts.handle.pivot.clone(),
     decalGeo,
     lights: { tailL, tailR, headL, headR },
+    wiper,
   };
 }
 
@@ -912,8 +1138,10 @@ export function seatedPeople(seed = 0, lod = 0) {
    * 'lap'. knees, feet: [+x, -x] where a seat wants them other than an auto's;
    * shoes: their colour, for chappals' bare feet; plain: no checks or stripes;
    * noArm: +1 or -1, that side's arm left off (it's a rig of its own: addArm).
+   * part: 'upper' (no legs) or 'legs' (only them), for a body built in two
+   * pieces that move apart (an officer leaning out of a window: his legs stay in).
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0 }) => {
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all' }) => {
     const pattern = rnd();
     variant = plain ? 0.9 : pattern;
     const skin = col(skinTone);
@@ -924,95 +1152,97 @@ export function seatedPeople(seed = 0, lod = 0) {
     const T = (lx, ly, lz) => V3(lx, ly, lz).applyMatrix4(body);
     const shirtHi = shirt.clone().multiplyScalar(1.12);
 
-    // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
-    add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
-    for (const sx of [-1, 1]) add(sphere, place(body, sx * 0.168, 0.405, -0.005, 0, 0, 0, 0.072, 0.066, 0.07), shirt, KIND.shirt, true);
-    if (female) {
-      // kurta falls over the lap
-      add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, fine ? 16 : 8, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
-    } else {
-      add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
-      if (fine) {
-        add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
-        // placket buttons and a breast pocket with a pen, as every auto-wallah has
-        for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
-        add(cube, place(body, -0.075, 0.305, torsoFront(0.305) - 0.004, 0.08, 0.28, 0, 0.068, 0.072, 0.014), shirtHi, KIND.shirt);
-        add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 6), place(body, -0.058, 0.335, torsoFront(0.335) + 0.008), col('#1f4fb8'), KIND.plain);
-      }
-    }
-    // collar: band round the neck plus two points folded onto the chest
-    add(new THREE.TorusGeometry(0.058, 0.017, fine ? 6 : 4, fine ? 16 : 8), place(body, 0, 0.49, 0.008, Math.PI / 2 - 0.25, 0, 0, 1.05, 1, 1), shirtHi, KIND.shirt, true);
-    if (!female && fine) {
-      for (const sx of [-1, 1]) add(cube, place(body, sx * 0.038, 0.452, 0.067, -0.55, sx * -0.35, sx * 0.55, 0.06, 0.012, 0.05), shirtHi, KIND.shirt);
-    }
-
-    // ---- neck and head (kept upright, not leaning with the body)
-    const neckBase = T(0, 0.47, 0.01);
     const H = T(0, 0.665, 0.03);
     H.z += lean * 0.06;
-    cone(0.046, 0.042, neckBase, V3(H.x, H.y - 0.06, H.z - 0.01), skin, KIND.skin, true);
-    const head = new THREE.Matrix4().makeTranslation(H.x, H.y, H.z);
-    add(sphere, place(head, 0, 0, 0, 0, 0, 0, 0.092, 0.108, 0.1), skin, KIND.skin, true);
-    add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
-    for (const sx of [-1, 1]) {
-      add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
-      if (fine) {
-        add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
-        add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
-        add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
-      }
-    }
-    if (fine) {
-      add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
-      if (!female) {
-        // the mustache: bushy, drooping at the ends
-        const mu = hairCol.clone().multiplyScalar(0.9);
-        capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
-        for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
-      } else {
-        add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
-      }
-      add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
-    }
-
-    // hair (or cap): a cap of hair tilted back to show the forehead
-    if (cap) {
-      const capCol = col(capColor);
-      add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
-      add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
-      add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
-    } else {
-      add(hairGeo, place(head, 0, 0.012, -0.01, -0.8, 0, 0, 0.1, 0.113, 0.108), hairCol, KIND.hair, true);
-      if (fine) {
-        // side parting sweep and sideburns
-        add(sphere, place(head, -0.035, 0.07, 0.035, 0.3, 0, 0.4, 0.055, 0.03, 0.06), hairCol, KIND.hair);
-        for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
-      }
+    if (part !== 'legs') {
+      // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
+      add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
+      for (const sx of [-1, 1]) add(sphere, place(body, sx * 0.168, 0.405, -0.005, 0, 0, 0, 0.072, 0.066, 0.07), shirt, KIND.shirt, true);
       if (female) {
-        add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
-        // long hair pulled back over the ears
-        add(sphere, place(head, 0, 0.012, -0.022, -0.15, 0, 0, 0.1, 0.1, 0.104), hairCol, KIND.hair);
-      }
-    }
-
-    // ---- arms: short sleeves, bare forearms, fists
-    for (const sx of [-1, 1]) {
-      if (sx === noArm) continue;
-      const S = T(sx * 0.172, 0.4, -0.005);
-      let hand;
-      let E;
-      if (arms === 'bar') {
-        hand = hands ? V3(...hands[sx > 0 ? 0 : 1]) : V3(sx * 0.29, 1.08, 0.56);
-        E = S.clone().lerp(hand, 0.48).add(V3(sx * 0.075, -0.1, -0.05));
+        // kurta falls over the lap
+        add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, fine ? 16 : 8, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
       } else {
-        hand = V3(x + sx * 0.11, seatY + 0.15, z + 0.3);
-        E = S.clone().lerp(hand, 0.5).add(V3(sx * 0.07, -0.02, -0.08));
+        add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
+        if (fine) {
+          add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
+          // placket buttons and a breast pocket with a pen, as every auto-wallah has
+          for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
+          add(cube, place(body, -0.075, 0.305, torsoFront(0.305) - 0.004, 0.08, 0.28, 0, 0.068, 0.072, 0.014), shirtHi, KIND.shirt);
+          add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.07, 6), place(body, -0.058, 0.335, torsoFront(0.335) + 0.008), col('#1f4fb8'), KIND.plain);
+        }
       }
-      limb(S, E, hand, sx, shirt, shirtHi, skin);
+      // collar: band round the neck plus two points folded onto the chest
+      add(new THREE.TorusGeometry(0.058, 0.017, fine ? 6 : 4, fine ? 16 : 8), place(body, 0, 0.49, 0.008, Math.PI / 2 - 0.25, 0, 0, 1.05, 1, 1), shirtHi, KIND.shirt, true);
+      if (!female && fine) {
+        for (const sx of [-1, 1]) add(cube, place(body, sx * 0.038, 0.452, 0.067, -0.55, sx * -0.35, sx * 0.55, 0.06, 0.012, 0.05), shirtHi, KIND.shirt);
+      }
+
+      // ---- neck and head (kept upright, not leaning with the body)
+      const neckBase = T(0, 0.47, 0.01);
+      cone(0.046, 0.042, neckBase, V3(H.x, H.y - 0.06, H.z - 0.01), skin, KIND.skin, true);
+      const head = new THREE.Matrix4().makeTranslation(H.x, H.y, H.z);
+      add(sphere, place(head, 0, 0, 0, 0, 0, 0, 0.092, 0.108, 0.1), skin, KIND.skin, true);
+      add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
+      for (const sx of [-1, 1]) {
+        add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
+        if (fine) {
+          add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
+          add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
+          add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
+        }
+      }
+      if (fine) {
+        add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
+        if (!female) {
+          // the mustache: bushy, drooping at the ends
+          const mu = hairCol.clone().multiplyScalar(0.9);
+          capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
+          for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
+        } else {
+          add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
+        }
+        add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
+      }
+
+      // hair (or cap): a cap of hair tilted back to show the forehead
+      if (cap) {
+        const capCol = col(capColor);
+        add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
+        add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
+        add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
+      } else {
+        add(hairGeo, place(head, 0, 0.012, -0.01, -0.8, 0, 0, 0.1, 0.113, 0.108), hairCol, KIND.hair, true);
+        if (fine) {
+          // side parting sweep and sideburns
+          add(sphere, place(head, -0.035, 0.07, 0.035, 0.3, 0, 0.4, 0.055, 0.03, 0.06), hairCol, KIND.hair);
+          for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
+        }
+        if (female) {
+          add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
+          // long hair pulled back over the ears
+          add(sphere, place(head, 0, 0.012, -0.022, -0.15, 0, 0, 0.1, 0.1, 0.104), hairCol, KIND.hair);
+        }
+      }
+
+      // ---- arms: short sleeves, bare forearms, fists
+      for (const sx of [-1, 1]) {
+        if (sx === noArm) continue;
+        const S = T(sx * 0.172, 0.4, -0.005);
+        let hand;
+        let E;
+        if (arms === 'bar') {
+          hand = hands ? V3(...hands[sx > 0 ? 0 : 1]) : V3(sx * 0.29, 1.08, 0.56);
+          E = S.clone().lerp(hand, 0.48).add(V3(sx * 0.075, -0.1, -0.05));
+        } else {
+          hand = V3(x + sx * 0.11, seatY + 0.15, z + 0.3);
+          E = S.clone().lerp(hand, 0.5).add(V3(sx * 0.07, -0.02, -0.08));
+        }
+        limb(S, E, hand, sx, shirt, shirtHi, skin);
+      }
     }
 
     // ---- legs: trousers, bare ankles, chappals (or shoes)
-    for (const sx of [-1, 1]) {
+    for (const sx of part === 'upper' ? [] : [-1, 1]) {
       const at = sx > 0 ? 0 : 1;
       const Hp = V3(x + sx * 0.085, seatY + 0.07, z);
       const K = knees ? V3(...knees[at]) : V3(x + sx * 0.12, seatY + 0.12, z + 0.37);
@@ -1137,6 +1367,12 @@ export function buildAuto(livery, opts = {}) {
   glass.renderOrder = 2;
   chassis.add(glass);
   chassis.add(new THREE.Mesh(T.head, mats.head));
+  // the windscreen's wiper (it sweeps in the rain: setAutoWipers)
+  const wiper = T.wiper ? makeWiper(T.wiper, paint) : null;
+  if (wiper) {
+    chassis.add(wiper.mesh);
+    small.push(wiper.mesh);
+  }
 
   // tail lights (own material so brake lights can flare)
   const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.08, 0.05).multiplyScalar(1.6) });
@@ -1253,6 +1489,7 @@ export function buildAuto(livery, opts = {}) {
     frontWheel,
     rearWheels,
     handle,
+    wiper,
     tailMat,
     tailGlows,
     blob,
@@ -1270,6 +1507,7 @@ export function buildAuto(livery, opts = {}) {
       people.geo.dispose();
       people.far.dispose();
       people.ink.dispose();
+      wiper?.dispose();
     },
   };
 }

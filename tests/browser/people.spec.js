@@ -44,6 +44,58 @@ test.describe('people', () => {
     expect(r.near).toBeGreaterThan(0);
   });
 
+  test("who's out: nobody in the rain, fewer at night (but those at work), and everybody back when it clears", async ({ page }) => {
+    await boot(page, 'police=off&quality=full&dpr=0.5');
+    await raceOn(page, 'sansad'); // (the protest at Jantar Mantar: hundreds of people, its constables, the stalls)
+    const r = await page.evaluate(() => {
+      const g = window.__game;
+      const crowds = g.world.crowds;
+      const all = crowds.reduce((a, c) => a + c.items.length, 0);
+      const work = crowds.reduce((a, c) => a + c.items.filter((i) => i.work).length, 0);
+      const spots = g.world.people.length;
+      // drawn as the camera over the protest would see them
+      const C = crowds.slice().sort((a, b) => b.items.length - a.items.length)[0];
+      const it = C.items[Math.floor(C.items.length / 2)];
+      const look = () => {
+        g.camera.position.set(it.x + 10, 5, it.z + 10);
+        g.camera.lookAt(it.x, 1, it.z);
+        g.camera.updateMatrixWorld(true);
+        let drawn = 0;
+        for (const c of crowds) {
+          c.pick(g.camera);
+          for (const m of Object.values(c.meshes || {}).flat()) drawn += m.visible ? m.count : 0;
+        }
+        return drawn;
+      };
+      const out = {};
+      for (const [k, time, rain] of [['evening', 'sunset', false], ['morning', 'morning', false], ['night', 'night', false], ['rain', 'sunset', true], ['nightRain', 'night', true], ['clear', 'sunset', false]]) {
+        g._applyLook(time, rain);
+        out[k] = {
+          out: crowds.reduce((a, c) => a + c.items.filter((i) => c.out(i)).length, 0),
+          working: crowds.reduce((a, c) => a + c.items.filter((i) => i.work && c.out(i)).length, 0),
+          drawn: look(),
+        };
+      }
+      return { all, work, out, spots, spotsAfter: g.world.people.length, police: crowds.flatMap((c) => c.items).filter((i) => i.body === 'police').every((i) => i.work) };
+    });
+    expect(r.all).toBeGreaterThan(100);
+    expect(r.work).toBeGreaterThan(5);
+    expect(r.police, 'the police are at work').toBe(true);
+    for (const k of ['evening', 'morning', 'clear']) expect(r.out[k].out, k).toBe(r.all);
+    expect(r.out.evening.drawn).toBeGreaterThan(20);
+    // at night, fewer: everyone at work still there, a share of the rest
+    expect(r.out.night.working).toBe(r.work);
+    expect(r.out.night.out).toBeLessThan(r.all * 0.55);
+    expect(r.out.night.out).toBeGreaterThan(r.work);
+    expect(r.out.night.drawn).toBeLessThan(r.out.evening.drawn);
+    expect(r.out.night.drawn).toBeGreaterThan(0);
+    // in the rain, nobody at all
+    for (const k of ['rain', 'nightRain']) expect(r.out[k], k).toEqual({ out: 0, working: 0, drawn: 0 });
+    expect(r.out.clear.drawn).toBe(r.out.evening.drawn);
+    // (only who's drawn changes: everyone keeps their place, so the street is built the same)
+    expect(r.spotsAfter).toBe(r.spots);
+  });
+
   test('every track has people about, and the autos carry drivers', async ({ page }) => {
     await boot(page, 'police=off&quality=full&dpr=0.5');
     await raceOn(page, 'cyber');

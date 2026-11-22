@@ -218,7 +218,7 @@ export function buildStreetProps(world) {
     spots.push([at.x, at.z]);
     // the fruit seller beside the cart, someone picking over the fruit
     const [sx, sz] = L.W(-1.45, -0.1);
-    person(sx, FOOT, sz, ry + 0.9, 0.98, { clip: pdice() < 0.5 ? 'folded' : 'talk' });
+    person(sx, FOOT, sz, ry + 0.9, 0.98, { clip: pdice() < 0.5 ? 'folded' : 'talk', work: true });
     const buyers = busy ? 2 : 1 + Math.floor(pdice() * 2);
     for (let k = 0; k < buyers; k++) {
       const [bx, bz] = L.W(0.55 - k * 1.1 + (pdice() - 0.5) * 0.25, 1.05 + pdice() * 0.2);
@@ -250,7 +250,7 @@ export function buildStreetProps(world) {
     // the seller on the footpath side, looking out; customers round the far end
     const bx = at.x - Math.sin(road) * 1.15;
     const bz = at.z - Math.cos(road) * 1.15;
-    person(bx, FOOT, bz, road, 0.98, { clip: pdice() < 0.5 ? 'talk' : 'idle', body: pdice() < 0.5 ? 'man_kurta' : 'man_shirt' });
+    person(bx, FOOT, bz, road, 0.98, { clip: pdice() < 0.5 ? 'talk' : 'idle', body: pdice() < 0.5 ? 'man_kurta' : 'man_shirt', work: true });
     const eaters = busy ? 3 : 2;
     for (let k = 0; k < eaters; k++) {
       const a = road + Math.PI * 0.5 + (k - 1) * 0.55 + (pdice() - 0.5) * 0.3;
@@ -362,7 +362,7 @@ export function buildStreetProps(world) {
     spots.push([at.x, at.z]);
     // the seller behind the counter, looking out; customers round the front
     const [bx, bz] = L.W(0.2 - sdice() * 0.4, -hz - 0.42);
-    person(bx, FOOT, bz, ry, 0.98, { clip: pdice() < 0.5 ? 'talk' : 'idle' });
+    person(bx, FOOT, bz, ry, 0.98, { clip: pdice() < 0.5 ? 'talk' : 'idle', work: true });
     const round = busy ? 3 + Math.floor(pdice() * 2) : 2 + Math.floor(pdice() * 2);
     const taken = [];
     for (let k = 0, tries = 0; k < round && tries < 12; tries++) {

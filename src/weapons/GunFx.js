@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { makeCanvas } from '../world/textures.js';
+import { RAMP_HARD } from '../world/materials.js';
+import { ROUND_SPEED } from './arsenal.js';
 
 /**
  * Gunfire you can see: muzzle flashes (a starburst facing the camera and a
@@ -10,9 +12,15 @@ import { makeCanvas } from '../world/textures.js';
  */
 
 const MAX_QUADS = 384;
-const TRACER_SPEED = 330; // m/s the streak flies at (a real round is faster: this reads on screen)
+const TRACER_SPEED = ROUND_SPEED; // m/s the streak flies at, with its round
 const TRACER_LEN = 6; // m
 const FLASH_LIFE = 0.05; // s
+// in slow motion, the round itself: a bullet (drawn a few times its size: a few metres off, still a
+// bullet), a hot tracer glow at its base, and the long thin trail it leaves
+const SLOW_TRAIL = 2.6; // m
+const SLUG_LEN = 0.16; // m, base to nose
+const SLUG_R = 0.022; // m
+const MAX_SLUGS = 128;
 // atlas cells: [u0, v0, u1, v1]
 const STAR = [0, 0, 0.5, 1];
 const STREAK = [0.5, 0, 1, 1];
@@ -98,6 +106,25 @@ const frag = /* glsl */ `
   }
 `;
 
+/**
+ * A bullet: a flat base, the straight jacket, an ogive drawn to a point.
+ * Along +y from its base (0) to its nose (SLUG_LEN).
+ */
+function slugGeometry() {
+  const pts = [new THREE.Vector2(0, 0), new THREE.Vector2(0.86, 0), new THREE.Vector2(1, 0.06), new THREE.Vector2(1, 0.45)];
+  for (let i = 1; i <= 8; i++) {
+    const s = i / 8;
+    pts.push(new THREE.Vector2(1 - Math.pow(s, 1.8), 0.45 + 0.55 * s));
+  }
+  const g = new THREE.LatheGeometry(pts, 12);
+  g.scale(SLUG_R, SLUG_LEN, SLUG_R);
+  return g;
+}
+
+const Y = new THREE.Vector3(0, 1, 0);
+const _q = new THREE.Quaternion();
+const _mx = new THREE.Matrix4();
+const _sc = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -109,6 +136,7 @@ const _p0 = new THREE.Vector3();
 const _p1 = new THREE.Vector3();
 const _p2 = new THREE.Vector3();
 const _p3 = new THREE.Vector3();
+const _g = new THREE.Vector3();
 
 export class GunFx {
   constructor(scene) {
@@ -141,9 +169,32 @@ export class GunFx {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
     scene.add(this.mesh);
+    // the rounds themselves, in slow motion: brass, in the autos' comic bands; drawn after the
+    // fire and the glows (a round going into a burning wreck is still there to see)
+    this.slugs = new THREE.InstancedMesh(
+      slugGeometry(),
+      new THREE.MeshToonMaterial({ color: 0xc8913f, emissive: 0x3a2208, gradientMap: RAMP_HARD, transparent: true }),
+      MAX_SLUGS
+    );
+    this.slugs.count = 0;
+    this.slugs.frustumCulled = false;
+    this.slugs.renderOrder = 7;
+    scene.add(this.slugs);
     this.flashes = [];
     this.tracers = [];
     this.n = 0;
+    this.len = TRACER_LEN; // (in slow motion, the trail behind the bullet: setTimeScale)
+    this.slow = 0; // 0: rounds are streaks; 1: slow motion, each a bullet with its trail
+  }
+
+  /**
+   * Slow motion (k: game seconds to a real one; the rounds already fly on game
+   * time): a round is seen for what it is, a bullet, its hot trail behind it.
+   */
+  setTimeScale(k) {
+    const s = THREE.MathUtils.clamp(k, 0.02, 1);
+    this.slow = THREE.MathUtils.clamp((0.9 - s) / 0.5, 0, 1);
+    this.len = THREE.MathUtils.lerp(TRACER_LEN, SLOW_TRAIL, this.slow);
   }
 
   /**
@@ -158,14 +209,16 @@ export class GunFx {
   /**
    * A tracer from `from` to `to`. target/local: the vehicle it hits and where
    * on it (its frame): the streak homes on that point as the vehicle moves.
-   * onArrive(at): called when it gets there (the hit lands then).
+   * onArrive(at): called when it gets there (the hit lands then); it may
+   * return metres for the round to fly on past that point (clean through a
+   * wreck's tin), as `through` does.
    */
-  tracer(from, to, { target = null, local = null, onArrive = null, width = 0.07, color = 1 } = {}) {
+  tracer(from, to, { target = null, local = null, onArrive = null, width = 0.07, color = 1, through = 0 } = {}) {
     if (this.tracers.length > 96) {
       const old = this.tracers.shift();
-      old.onArrive?.(old.to);
+      if (!old.done) old.onArrive?.(old.to);
     }
-    this.tracers.push({ from: from.clone(), to: to.clone(), target, local, onArrive, width, color, t: 0, done: false });
+    this.tracers.push({ from: from.clone(), to: to.clone(), target, local, onArrive, width, color, through, t: 0, done: false });
   }
 
   /** Where a tracer's target point is now (it rides on the body it hits). */
@@ -180,10 +233,11 @@ export class GunFx {
   }
 
   clear() {
-    for (const tr of this.tracers) tr.onArrive?.(tr.to);
+    for (const tr of this.tracers) if (!tr.done) tr.onArrive?.(tr.to);
     this.tracers.length = 0;
     this.flashes.length = 0;
     this.geo.setDrawRange(0, 0);
+    this.slugs.count = 0;
   }
 
   update(dt, camera) {
@@ -206,6 +260,8 @@ export class GunFx {
       this._ribbon(_a, _b, f.size * 0.42, STREAK, 1.7, 1.1, 0.55, k, cam);
     }
     // ---- tracers
+    const slow = this.slow;
+    let slugs = 0;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.t += dt;
@@ -213,21 +269,36 @@ export class GunFx {
       _d.subVectors(end, tr.from);
       const dist = _d.length();
       const flown = tr.t * TRACER_SPEED;
-      if (flown >= dist + TRACER_LEN * 0.5) {
-        if (!tr.done) tr.onArrive?.(end);
+      if (!tr.done && flown >= dist) {
+        tr.done = true;
+        const more = tr.onArrive?.(end);
+        if (more > tr.through) tr.through = more; // (it went clean through)
+      }
+      const reach = dist + tr.through;
+      if (flown >= reach + this.len * 0.5) {
         this.tracers.splice(i, 1);
         continue;
       }
-      if (!tr.done && flown >= dist) {
-        tr.done = true;
-        tr.onArrive?.(end);
-      }
       _d.divideScalar(dist || 1);
-      _b.copy(tr.from).addScaledVector(_d, Math.min(dist, flown));
-      _a.copy(tr.from).addScaledVector(_d, Math.max(0, Math.min(dist, flown) - TRACER_LEN));
+      const at = Math.min(reach, flown);
+      // in slow motion: the bullet, its nose where the round is (none once it's in what it hit)
+      const base = slow > 0 && flown < reach ? at - SLUG_LEN * slow : at;
+      if (slow > 0 && flown < reach && slugs < MAX_SLUGS) {
+        _q.setFromUnitVectors(Y, _d);
+        _mx.compose(_a.copy(tr.from).addScaledVector(_d, base), _q, _sc.setScalar(slow));
+        this.slugs.setMatrixAt(slugs++, _mx);
+      }
+      // the trail behind it (a streak, at full speed): long, thin and hot in slow motion
+      _b.copy(tr.from).addScaledVector(_d, base);
+      _a.copy(tr.from).addScaledVector(_d, Math.max(0, base - this.len));
       const c = tr.color;
-      this._ribbon(_a, _b, tr.width, STREAK, 1.8 * c, 1.25 * c, 0.6 * c, 1, cam);
+      _g.copy(_b); // (where its base is: _ribbon and _billboard have the rest)
+      this._ribbon(_a, _b, tr.width * (1 - 0.45 * slow), STREAK, (1.8 - 0.2 * slow) * c, (1.25 - 0.35 * slow) * c, (0.6 - 0.25 * slow) * c, 1, cam);
+      // (and the tracer burning at its base: a small hot glow, not a ball)
+      if (slow > 0 && flown < reach) this._billboard(_g, 0.11 * slow, tr.t * 40, STAR, 1.7 * c, 0.85 * c, 0.35 * c, slow);
     }
+    this.slugs.count = slugs;
+    if (slugs) this.slugs.instanceMatrix.needsUpdate = true;
     this.geo.setDrawRange(0, this.n * 6);
     if (this.n) {
       this.posAttr.needsUpdate = true;

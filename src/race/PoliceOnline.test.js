@@ -340,6 +340,28 @@ test('the pool keeps two jeeps and two bikes for the player\'s own chase; friend
   assert.ok(police.pool.filter((u) => u.inUse && u.ghost).length <= 5);
 });
 
+test("firing on a friend's police is a case of the player's own: said once, not a round at a time, and opening up again in it is a level", () => {
+  const sim = onlineGame();
+  const { police, p, track, clock, game } = sim;
+  const toasts = [];
+  game.hud = new Proxy({ toast: (t) => toasts.push(t) }, { get: (o, k) => o[k] || (() => {}) });
+  police.onNet('p2', copsMsg(clock.now, [unitRec(track, 0, 'jeep', p.proj.s + 25, 0, 0)]));
+  const ghost = police.drawn.find((u) => u.ghost);
+  assert.ok(ghost, "the friend's jeep is here");
+  // a two-second burst at it, its rounds landing ten a second
+  for (let k = 0; k < 20; k++) {
+    police.t += 0.1;
+    police.firedOn(ghost);
+  }
+  assert.equal(police.active, true, "a chase of the player's own");
+  assert.equal(police.level, 1);
+  assert.deepEqual(toasts, ['SHOTS FIRED AT POLICE!']);
+  // a breather, then opening up on them again, in the chase: a level up
+  police.t += 6;
+  police.firedOn(ghost);
+  assert.equal(police.level, 2);
+});
+
 test('driving into a friend\'s police in their chase is a case of the player\'s own; one driving into the player is not', () => {
   // the player runs into the back of a friend's jeep, lights on
   const sim = onlineGame();

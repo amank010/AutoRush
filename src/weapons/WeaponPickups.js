@@ -129,8 +129,12 @@ export class WeaponPickups {
     }
   }
 
-  /** Spin them, and hand one to anyone driving through it. Returns [{ vehicle, kind, pos }]. */
-  update(dt, vehicles, time) {
+  /**
+   * Spin them, and hand one to anyone driving through it. Returns [{ vehicle, kind, pos }].
+   * noUse(vehicle, item): true for a rival with no use for it, where it is in the race
+   * (AIDriver._worth): it drives over it and leaves it.
+   */
+  update(dt, vehicles, time, noUse = null) {
     const events = [];
     for (const it of this.items) {
       if (!it.active) {
@@ -152,8 +156,10 @@ export class WeaponPickups {
         if (v.absent || v.crash || v.wrecked || Math.abs(v.pos.y - it.y) > 2.5) continue;
         const ds = Math.abs(this.track.deltaS(v.proj.s, it.s));
         if (ds < 2 && Math.abs(v.proj.d - it.d) < 1.8) {
-          // a rival leaves one while it already has a weapon of its own
-          if (!v.isPlayer && !v.remote && v.arms && v.arms.weapon !== 'mg') continue;
+          // a rival leaves one while it already has a weapon of its own, or one it has no use for:
+          // in front of the player a gun fires the wrong way, behind it a grenade does (the
+          // user's rule: in front, a rival is after nitro; behind, a weapon to hit the player with)
+          if (!v.isPlayer && !v.remote && v.arms && (v.arms.weapon !== 'mg' || noUse?.(v, it))) continue;
           it.active = false;
           it.timer = RESPAWN;
           it.root.visible = false;

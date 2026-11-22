@@ -1,4 +1,4 @@
-import { test, expect, boot, capture, reachable, hudClashes, SCREEN_SIZES as SIZES } from './helpers.js';
+import { test, expect, boot, capture, reachable, hudClashes, SCREEN_SIZES as SIZES, PORTAL_SIZES } from './helpers.js';
 
 /** A screen at every size: every control reachable; a picture of each of the small ones. */
 async function everySize(page, info, screen, root, sizes = SIZES) {
@@ -83,6 +83,26 @@ for (const touch of [false, true]) {
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.locator('#pauseBtn').click();
       await everySize(page, info, `${kind}-pause`, '#pause');
+    });
+
+    test(`${kind}: CrazyGames' frame sizes: the menu, a race with a chase and the results`, async ({ page }, info) => {
+      await boot(page);
+      await everySize(page, info, `${kind}-portal-menu`, '#menu', PORTAL_SIZES);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.locator('#setupBtn').click();
+      await page.locator('[data-opt="laps"] [data-v="1"]').click();
+      await page.locator('#setupDone').click();
+      await page.locator('#startBtn').click();
+      await page.waitForFunction(() => window.__game.state === 'race');
+      await page.evaluate(() => window.__game.police.redLight());
+      await expect(page.locator('#police')).toBeVisible();
+      await hudEverySize(page, info, `${kind}-portal-chase`, PORTAL_SIZES);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.length + 1; });
+      await expect(page.locator('#results')).toBeVisible();
+      await expect(page.locator('#upPop')).toBeVisible();
+      await page.locator('#upPopLater').click();
+      await everySize(page, info, `${kind}-portal-results`, '#results', PORTAL_SIZES);
     });
 
     test(`${kind}: the results fit every screen, finished or busted`, async ({ page }, info) => {

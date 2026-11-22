@@ -29,7 +29,7 @@ import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
 import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
-import { setAutoSelfLight } from '../vehicles/autoModel.js';
+import { setAutoSelfLight, setAutoWipers } from '../vehicles/autoModel.js';
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 /** FogExp2 has covered 99.6% of a surface at this many 1/density of view depth. */
@@ -412,6 +412,16 @@ export class World {
     this.applyPreset(this.presetName || 'sunset');
   }
 
+  /**
+   * Who's out on the street (people/Crowd.js setMood): nobody in the rain, fewer
+   * at night than in the morning or the evening, but the sellers at their stalls
+   * and the traffic police.
+   */
+  _streetMood() {
+    const mood = { rain: this.raining, night: this.presetName === 'night' };
+    for (const c of this.crowds || []) c.setMood(mood);
+  }
+
   applyPreset(name) {
     const base = PRESETS[name] || PRESETS.sunset;
     const p = this.raining ? { ...base, ...RAIN[name] } : base;
@@ -454,6 +464,8 @@ export class World {
       gm.size = gm.userData.baseSize * (p.glowSize ?? 1);
     }
     setAutoSelfLight(p.autoSelfLight ?? 0.06);
+    setAutoWipers(this.raining); // (every auto's wiper going in the rain)
+    this._streetMood();
     // daylight realism (morning): smooth shading, softer and longer shadows,
     // neutral asphalt; dusk and night keep the painted look
     setWorldLight(!!p.smoothLight, p.paint ?? 1);

@@ -14,6 +14,7 @@ export const ordinal = (n) => {
  * CSS media queries of the same name in styles.css.
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
+const HP_JOLT_MS = 240; // (the health bar's jolt for a hit: .cl-hp.hit, 0.22 s)
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
 const SAY_TIME = 3200; // ms a chat bubble stays over a friend's auto
 const POP_TIME = 0.9; // s: a centre pop's animation (.countdown.pop)
@@ -831,7 +832,11 @@ export class HUD {
       el.hpFill.style.setProperty('--hp', hk);
       el.hp.classList.toggle('mid', hp < 0.5 && hp >= 0.25);
       el.hp.classList.toggle('low', hp < 0.25);
-      if (hp < this._hp - 0.004) {
+      // (a jolt for a hit; under a stream of them, each jolt plays out before the next: restarted
+      // every round, it would judder)
+      const now = performance.now();
+      if (hp < this._hp - 0.004 && !(now - this._hpHitAt < HP_JOLT_MS)) {
+        this._hpHitAt = now;
         el.hp.classList.remove('hit');
         void el.hp.offsetWidth;
         el.hp.classList.add('hit');

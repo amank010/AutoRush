@@ -65,6 +65,101 @@ const puffFrag = /* glsl */ `
   }
 `;
 
+/**
+ * Fire: each point a tongue of flame, round at its root and drawn up to a
+ * ragged tip, torn about by turbulence rising through it (a scrolling noise),
+ * hottest low down and while young: pale yellow, orange, red, cooling as it
+ * rises and ages to soot. Laid over what's behind it (premultiplied), never
+ * added on: however many tongues pile up they're never brighter than the
+ * hottest flame's own colour (a soft bloom), so what's in or behind the fire
+ * (a round going in) is still there to see.
+ */
+const fireVert = /* glsl */ `
+  attribute float size;
+  attribute vec4 rgba;
+  varying vec4 vData;
+  uniform float scale;
+  void main() {
+    vData = rgba;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    float z = max(0.1, -mv.z);
+    gl_PointSize = size * scale / z;
+    // (a flame drifting into the lens fades rather than fill the screen)
+    vData.w *= smoothstep(0.6, 2.4, z - size * 0.4);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const fireFrag = /* glsl */ `
+  uniform sampler2D noiseMap;
+  uniform float time;
+  uniform float glow;
+  uniform float light;
+  varying vec4 vData; // the heat it started with, a seed, its age (0..1), how opaque
+  void main() {
+    vec2 c = gl_PointCoord - 0.5;
+    c.y = -c.y;
+    float seed = vData.y * 61.7;
+    vec2 uv = c * 0.8 + vec2(seed * 0.37, seed * 0.11);
+    float n = texture2D(noiseMap, uv + vec2(0.0, -time * 0.6)).r * 0.62
+            + texture2D(noiseMap, uv * 2.2 + vec2(seed * 0.5, -time * 1.5)).r * 0.38;
+    vec2 q = c * 2.0;
+    q.x *= 1.0 + max(0.0, q.y) * 0.75;
+    float d = length(q - vec2(0.0, -0.1)) + (n - 0.5) * 1.0;
+    float body = 1.0 - smoothstep(0.25, 0.95, d);
+    float a = body * vData.w;
+    if (a < 0.004) discard;
+    // (hottest low in it and young; cooler up its tongue, at its ragged edge, and in pockets of
+    // the turbulence, where it's soot already)
+    float heat = vData.x * (1.0 - vData.z * 1.05) * (0.7 + 0.5 * smoothstep(0.9, -0.6, q.y)) * (0.3 + 0.95 * n) * (0.4 + 0.6 * body);
+    heat = clamp(heat, 0.0, 1.2);
+    vec3 col = mix(vec3(0.05, 0.04, 0.035), vec3(0.55, 0.1, 0.03), smoothstep(0.05, 0.32, heat));
+    col = mix(col, vec3(1.0, 0.4, 0.07), smoothstep(0.3, 0.66, heat));
+    col = mix(col, vec3(1.0, 0.74, 0.36), smoothstep(0.66, 1.08, heat));
+    // its own light (flame), or soot, lit by the day
+    float lit = smoothstep(0.12, 0.42, heat);
+    col *= mix(light, glow * (0.6 + 0.7 * heat), lit);
+    gl_FragColor = vec4(col * a, a * 0.85);
+  }
+`;
+
+/** A tiling value noise (three octaves), for the fire's turbulence. */
+function noiseTexture(size = 64) {
+  let seed = 1234567;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) & 0xffffff) / 0xffffff;
+  const lattice = (n) => Float32Array.from({ length: n * n }, rnd);
+  const octave = (g, n, x, y) => {
+    const fx = (x / size) * n;
+    const fy = (y / size) * n;
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const sx = (fx - x0) * (fx - x0) * (3 - 2 * (fx - x0));
+    const sy = (fy - y0) * (fy - y0) * (3 - 2 * (fy - y0));
+    const at = (i, j) => g[(j % n) * n + (i % n)];
+    const a = at(x0, y0);
+    const b = at(x0 + 1, y0);
+    const c = at(x0, y0 + 1);
+    const d = at(x0 + 1, y0 + 1);
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+  };
+  const g1 = lattice(8);
+  const g2 = lattice(16);
+  const g3 = lattice(32);
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const v = octave(g1, 8, x, y) * 0.55 + octave(g2, 16, x, y) * 0.3 + octave(g3, 32, x, y) * 0.15;
+      const i = (y * size + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = Math.round(v * 255);
+      data[i + 3] = 255;
+    }
+  }
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
 class Pool {
   constructor(scene, max, additive, softness, shader = null) {
     this.max = max;
@@ -85,19 +180,22 @@ class Pool {
     this.geo.setAttribute('position', this.posAttr);
     this.geo.setAttribute('size', this.sizeAttr);
     this.geo.setAttribute('rgba', this.colAttr);
+    // (age: its colour's blue is how far through its life it is, for a shader that colours by that: fire)
+    this.age = !!shader?.age;
     this.mat = new THREE.ShaderMaterial({
       // light: how lit the scene is (smoke and dust are unlit sprites; at
       // night they would glow): 1 by day, low at night. Glows stay at 1.
-      uniforms: { scale: { value: 400 }, softness: { value: softness }, light: { value: 1 }, nearFade: { value: additive ? 0 : 1 } },
+      uniforms: { scale: { value: 400 }, softness: { value: softness }, light: { value: 1 }, nearFade: { value: additive ? 0 : 1 }, ...shader?.uniforms },
       vertexShader: shader ? shader.vert : vert,
       fragmentShader: shader ? shader.frag : frag,
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      ...shader?.blend,
     });
     this.points = new THREE.Points(this.geo, this.mat);
     this.points.frustumCulled = false;
-    this.points.renderOrder = additive ? 5 : 4;
+    this.points.renderOrder = shader?.order ?? (additive ? 5 : 4);
     scene.add(this.points);
   }
 
@@ -148,7 +246,7 @@ class Pool {
       S[i] = this.size0[i] + (this.size1[i] - this.size0[i]) * t;
       Cc[i * 4] = this.col[i * 4];
       Cc[i * 4 + 1] = this.col[i * 4 + 1];
-      Cc[i * 4 + 2] = this.col[i * 4 + 2];
+      Cc[i * 4 + 2] = this.age ? t : this.col[i * 4 + 2];
       Cc[i * 4 + 3] = this.col[i * 4 + 3] * (1 - t) * Math.min(1, t * 8);
     }
     this.geo.setDrawRange(0, n);
@@ -180,14 +278,37 @@ class Pool {
 export class Particles {
   constructor(scene) {
     this.smoke = new Pool(scene, 700, false, 0.05);
-    this.glow = new Pool(scene, 900, true, 0.0);
+    this.glow = new Pool(scene, 700, true, 0.0); // sparks, nitro, bursts: small and quick
     this.puffs = new Pool(scene, 700, false, 0, { vert: puffVert, frag: puffFrag }); // crash smoke and dust
+    // fire (wrecks burning, fireballs): laid over the smoke, under the glows
+    this.fire = new Pool(scene, 900, false, 0, {
+      vert: fireVert,
+      frag: fireFrag,
+      age: true,
+      order: 4.5,
+      uniforms: { noiseMap: { value: noiseTexture() }, time: { value: 0 }, glow: { value: 1 } },
+      blend: {
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendSrcAlpha: THREE.OneFactor,
+        blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+      },
+    });
   }
 
-  /** How lit smoke and dust look (the time of day's `particleLight`). */
+  /** How lit smoke and dust (and a fire's soot) look (the time of day's `particleLight`). */
   setLight(k) {
     this.smoke.mat.uniforms.light.value = k;
     this.puffs.mat.uniforms.light.value = k;
+    this.fire.mat.uniforms.light.value = k;
+  }
+
+  /** How bright glows and flames are (1; a slow-motion shot close to a fire exposes for it: less). */
+  setGlow(k) {
+    this.glow.mat.uniforms.light.value = k;
+    this.fire.mat.uniforms.glow.value = k;
   }
 
   setViewport(heightPx, fovDeg) {
@@ -195,6 +316,7 @@ export class Particles {
     this.smoke.mat.uniforms.scale.value = scale;
     this.glow.mat.uniforms.scale.value = scale;
     this.puffs.mat.uniforms.scale.value = scale;
+    this.fire.mat.uniforms.scale.value = scale;
   }
 
   /** Two-stroke exhaust puff. */
@@ -286,26 +408,32 @@ export class Particles {
   /**
    * Fire licking up off a wreck (k: how big, 0..1): tongues of flame, white-hot
    * at the root, orange then red as they rise and shrink, flickering about.
+   * vel: the burning thing's own velocity (a wreck tumbling down the road):
+   * the flames go with it, trailing a little, not left hanging in the air.
+   * size: the tongues' size (smaller for a camera right up close).
    */
-  flame(p, k = 1) {
+  flame(p, k = 1, vel = null, size = 1) {
     const r = Math.random;
+    const cx = vel ? vel.x * 0.85 : 0;
+    const cy = vel ? vel.y * 0.6 : 0;
+    const cz = vel ? vel.z * 0.85 : 0;
     for (let i = 0; i < 3; i++) {
-      const hot = r() < 0.3;
       const w = 0.7 * k;
-      this.glow.spawn(
+      const s0 = (0.9 + r() * 0.8) * (0.55 + 0.45 * k) * size;
+      this.fire.spawn(
         p.x + (r() - 0.5) * w,
         p.y + r() * 0.15,
         p.z + (r() - 0.5) * w,
-        (r() - 0.5) * 0.7,
-        1.4 + r() * 1.6 * k,
-        (r() - 0.5) * 0.7,
-        0.35 + r() * 0.4,
-        (0.9 + r() * 0.8) * (0.55 + 0.45 * k),
-        0.12,
-        hot ? 2.1 : 1.85,
-        hot ? 1.45 : 0.62 + r() * 0.2,
-        hot ? 0.5 : 0.1,
-        0.9,
+        cx + (r() - 0.5) * 0.6,
+        cy + 1.3 + r() * 1.5 * k,
+        cz + (r() - 0.5) * 0.6,
+        0.4 + r() * 0.45,
+        s0,
+        s0 * 0.45, // (thinning as it rises)
+        0.85 + r() * 0.35, // (how hot it starts)
+        r(), // (its own turbulence)
+        0,
+        0.85,
         1.4,
         -2.2
       );
@@ -323,26 +451,52 @@ export class Particles {
     }
   }
 
-  /** The flash of the impact: a hot fireball, sparks and a gout of black smoke. */
+  /**
+   * The blast: a ball of fire rolling out from it, slowing fast and going up,
+   * cooling as it goes to black smoke; sparks, and a gout of black smoke.
+   */
   fireball(p, vel, power = 1) {
     const r = Math.random;
-    for (let k = 0; k < 10 * power; k++) {
-      const hot = r() < 0.3;
-      this.glow.spawn(p.x + (r() - 0.5) * 0.6, p.y + r() * 0.5, p.z + (r() - 0.5) * 0.6, vel.x * 0.4 + (r() - 0.5) * 5, 1 + r() * 3, vel.z * 0.4 + (r() - 0.5) * 5, 0.18 + r() * 0.22, 0.9 + r() * 0.8, 0.2, hot ? 1.8 : 1.6, hot ? 1.1 : 0.55, hot ? 0.35 : 0.12, 0.9, 3.5, -1);
+    const n = Math.round(14 * power);
+    const grow = Math.sqrt(power);
+    for (let k = 0; k < n; k++) {
+      const a = r() * Math.PI * 2;
+      const e = r() * 0.9 - 0.15; // (out, and mostly up)
+      const sp = 2.5 + r() * 3.5;
+      this.fire.spawn(
+        p.x + (r() - 0.5) * 0.5,
+        p.y + r() * 0.4,
+        p.z + (r() - 0.5) * 0.5,
+        vel.x * 0.45 + Math.cos(a) * Math.cos(e) * sp,
+        0.8 + Math.sin(e) * sp,
+        vel.z * 0.45 + Math.sin(a) * Math.cos(e) * sp,
+        0.55 + r() * 0.5,
+        0.5 + r() * 0.3,
+        (1.5 + r() * 0.9) * grow, // (swelling as it rolls out)
+        0.95 + r() * 0.2,
+        r(),
+        0,
+        0.95,
+        3.2,
+        -1.6
+      );
     }
     for (let k = 0; k < 14 * power; k++) this.smokePuff(p, vel, true);
-    this.sparks(p, Math.round(26 * power));
+    this.sparks(p, Math.round(20 * power));
   }
 
   update(dt) {
     this.smoke.update(dt);
     this.glow.update(dt);
     this.puffs.update(dt);
+    this.fire.update(dt);
+    this.fire.mat.uniforms.time.value = (this.fire.mat.uniforms.time.value + dt) % 1000;
   }
 
   clear() {
     this.smoke.clear();
     this.glow.clear();
     this.puffs.clear();
+    this.fire.clear();
   }
 }

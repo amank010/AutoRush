@@ -95,6 +95,7 @@ export class CommsUI {
     this.mode = 'off';
     this.open = false;
     this.typing = false;
+    this.allowed = true; // (the portal may switch chat off: setAllowed)
     this.root = $('chat');
     this.log = $('chatLog');
     this.input = $('chatInput');
@@ -107,11 +108,34 @@ export class CommsUI {
   }
 
   get chatOn() {
-    return !!this.mp.inRoom && this.mp.supports('chat');
+    return this.allowed && !!this.mp.inRoom && this.mp.supports('chat');
   }
 
   get voiceOn() {
-    return !!this.mp.inRoom && this.mp.supports('voice') && this.voice.supported;
+    return this.allowed && !!this.mp.inRoom && this.mp.supports('voice') && this.voice.supported;
+  }
+
+  /**
+   * The portal can switch chat off (CrazyGames' disableChat: a younger player,
+   * or the player's own setting there). Then there's no chat of any kind:
+   * no messages typed, tapped or shown (nor bubbles over friends' autos), and
+   * no voice; whatever was on screen goes.
+   */
+  setAllowed(on) {
+    on = !!on;
+    if (on === this.allowed) return;
+    this.allowed = on;
+    if (!on) {
+      this.open = false;
+      this.typing = false;
+      this.input.value = '';
+      if (this.voice.on || this.voice.joining) this.voice.leave();
+      this.log.replaceChildren();
+      this.feed.replaceChildren();
+    }
+    this.layout();
+    this.renderVoice();
+    if (on) this.renderLog();
   }
 
   get docked() {
@@ -303,6 +327,7 @@ export class CommsUI {
 
   /** The server's `chat` message. */
   onChat(m) {
+    if (!this.allowed) return; // (chat switched off: nothing said is shown)
     const item = this.chat.receive(m, this.mp.me);
     if (item) this._added(item);
     else this.renderLog(); // (a receipt for ours: "sending" goes)
@@ -315,6 +340,7 @@ export class CommsUI {
       this.chat.reset(m.room?.pin);
       this.voice.mutedPids.clear(); // (player numbers are the room's own)
     }
+    if (!this.allowed) return; // (chat switched off: none of what was said comes in)
     const { added, resend } = this.chat.history(m.chat, this.mp.me);
     for (const msg of resend) this.mp.chat(msg);
     if (!fresh && !this.visible) this.chat.unread += added.filter((it) => !it.mine && !this._muted(it.pid)).length;

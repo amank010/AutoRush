@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CrashBody } from '../vehicles/CrashBody.js';
 import { mulberry32 } from '../world/textures.js';
+import { GLASS } from '../fx/Debris.js';
 import {
   WEAPONS,
   TOUGH,
@@ -11,12 +12,16 @@ import {
   POLICE_MG,
   POLICE_RIFLE,
   POLICE_PISTOL,
+  ROADBLOCK_GRENADES,
+  LOB,
+  lobAt,
   onlinePoliceGuns,
   hitChance,
   damageOf,
   blastAt,
   cool,
   heatUp,
+  ROUND_SPEED,
 } from './arsenal.js';
 import { UFLAG } from '../race/Police.js';
 
@@ -51,10 +56,15 @@ const NET_EVERY = 0.1; // s: online, the shots fired are sent this often (in one
 const NET_HP_EVERY = 0.25; // s: … and the player's own health, when it changes
 const MAX_SHOTS = 3; // shots one gun can fire in a single frame (a slow frame)
 const WRECK_CREDIT = 3; // s: online, a friend's health gone this soon after the player hit them is the player's doing
+const CEASE = [0.5, 0.85]; // s (game time) the guns on the player keep firing into its wreck before they let up
+const PLAYER_CEASE = [0.35, 0.55]; // s (game time) the player's own keep firing into a rival's wreck, in its shot
+const GRENADE_SEEN = 0.35; // s (game time): a rival this close to driving onto the player's grenade, and its shot begins
+const THROUGH = [2.5, 5.5]; // m: in the wreck's slow-motion shot a round flies on this far out the far side of it
 const BOOM_SHAKE = 22; // m: an explosion this close shakes the camera
 // online message kinds (the first two numbers of a `gun` message are [time, kind])
 export const NET = { fire: 1, hit: 2, hp: 3, proj: 4, boom: 5 };
 const W_ID = { mg: 0, rifle: 1, shotgun: 2, grenade: 3, rocket: 4, police: 5, gunner: 6 };
+const HIT_FADE = 4; // 1/s: how fast the screen's red edges fade after a hit (half gone in 0.17 s)
 const W_NAME = Object.fromEntries(Object.entries(W_ID).map(([k, v]) => [v, k]));
 
 const _v = new THREE.Vector3();
@@ -103,6 +113,8 @@ export class Combat {
     this.sentHp = AUTO_HP;
     this.hitFlash = 0;
     this.lastHit = -99;
+    this.ceaseT = 0; // s the guns go on firing into the player's wreck
+    this.wrecker = null; // { v, weapon, target }: whoever shot a wreck to pieces (the player, or a rival in its shot), with what
     this.shotAt = new Map(); // online: when the player last hit each friend (their wreck is ours if it follows)
   }
 
@@ -110,11 +122,14 @@ export class Combat {
   arm(v) {
     const gun = v.model?.gunner;
     if (gun) Object.assign(gun, { want: 0, out: 0, firing: false, cool: 0 });
+    if (gun?.throwNow) Object.assign(gun, { throwT: -1, released: false }); // (no grenade half thrown)
+    gun?.reset?.(); // (a jeep's officer back in his seat, its windows wound up)
     v.hpMax = toughOf(v).hp;
     v.hp = v.hpMax;
     v.hpShowT = 0;
     v.wrecked = 0; // s left lying burning (0: not wrecked)
     v.mending = false;
+    v.pending = 0; // damage the player's rounds on their way to it will do (one that will finish it: WreckCine.follow)
     // (sight: s a rival has had the player in its sights; react: s it takes to open fire; lost: s since it lost them)
     v.arms = { weapon: 'mg', ammo: Infinity, cool: 0, heat: 0, hot: false, side: 0, trigger: false, hold: 0, target: null, burst: 0, rest: rand(1, 3), sight: 0, react: 0, lost: 0 };
   }
@@ -149,27 +164,86 @@ export class Combat {
     if (!g.player) return;
     this._refresh();
     const racing = g.state === 'race';
+    const shot = g.crashes?.wreckCine?.active; // (a wreck's slow-motion shot: the player's own, or a rival's)
     this.lock = null;
-    if (racing && !g.crashes?.cine) {
+    if (racing && !g.crashes?.cine && !shot) {
       this._playerGuns(dt);
       if (!g.net) this._rivalGuns(dt);
       this._policeGuns(dt);
+      if (!g.net) this._roadblockGrenades(dt);
       if (g.net) this._ghostGuns(dt);
-    } else {
-      // (between races, behind a cut scene: nobody's finger on a trigger)
-      for (const v of g.vehicles) if (v.arms) v.arms.trigger = false;
-    }
+    } else if (this.ceaseT > 0 && (g.state === 'wrecked' || shot)) {
+      // just wrecked: whoever had it in their sights fires on into the wreck a moment
+      // longer before letting up (the player's own: everybody who was; a rival's, in its
+      // shot: the player alone)
+      this.ceaseT -= dt;
+      this._fireOn(dt, g.state === 'wrecked');
+    } else this._holdFire();
     for (const v of this.targets) if (v.arms) this._fire(v, dt);
     this._stepProjectiles(dt);
     this._burn(dt);
+    // (the guns, the officers and the rounds in the air keep to game time: in slow motion, slowly)
     for (const v of this.targets) {
       if (v.hpShowT > 0) v.hpShowT -= realDt;
-      v.guns?.update(realDt);
-      v.model?.gunner?.update(realDt); // (a jeep's officer, leaning out or ducking back in)
+      v.guns?.update(dt);
+      const gunner = v.model?.gunner;
+      if (!gunner) continue;
+      gunner.update(dt); // (a jeep's officer, leaning out or ducking back in)
+      // (a roadblock officer's grenade, out of his hand)
+      if (gunner.released) {
+        gunner.released = false;
+        this._lob(v, gunner);
+      }
     }
-    this.hitFlash = Math.max(0, this.hitFlash - realDt * 2.2);
-    this.fx?.update(realDt, g.camera);
+    // (fading away, not straight down: a stream of rounds keeps the edges red, rather than strobing them)
+    this.hitFlash *= Math.exp(-realDt * HIT_FADE);
+    if (this.hitFlash < 0.004) this.hitFlash = 0;
+    this.fx?.update(dt, g.camera);
     if (g.net) this._netTick(dt);
+  }
+
+  /**
+   * Between races, behind a cut scene, after a wreck, at an arrest: nobody's
+   * finger on a trigger (an officer leaning out stays out, his rifle quiet).
+   * keep: the one still firing into a wreck (_fireOn) is kept in mind.
+   */
+  _holdFire(keep = false) {
+    const g = this.game;
+    if (!keep) this.wrecker = null;
+    for (const v of g.vehicles) if (v.arms) v.arms.trigger = false;
+    for (const u of g.police?.units || []) {
+      if (u.arms) u.arms.trigger = false;
+      if (u.model?.gunner) u.model.gunner.firing = false;
+    }
+  }
+
+  /**
+   * A moment after a wreck: whoever shot it to pieces still at it (between
+   * two bursts or not). all (the player's own): every other trigger as it
+   * was too, an officer's rifle still going; else (a rival's, in its shot)
+   * nobody else fires: the player's own auto is driving itself meanwhile.
+   */
+  _fireOn(dt, all) {
+    const g = this.game;
+    if (!all) this._holdFire(true);
+    const w = this.wrecker;
+    const u = w?.v;
+    if (u?.arms && !u.wrecked && !u.crash && !u.absent) {
+      if (w.weapon === 'gunner') {
+        const gun = u.model?.gunner;
+        if (gun && gun.out > 0.5 && !(gun.throwT >= 0)) gun.firing = true;
+      } else if (['mg', 'police', 'rifle', 'shotgun'].includes(w.weapon) && u.arms.weapon === w.weapon) {
+        u.arms.trigger = true;
+        u.arms.target = w.target || g.player;
+      }
+    }
+    const police = g.police;
+    if (!all || !police?.units?.length) return;
+    const cfg = police.online ? onlinePoliceGuns(police.level) : POLICE_GUNS[this.difficulty] || POLICE_GUNS.normal;
+    for (const u of police.units) {
+      const gun = u.model?.gunner;
+      if (gun?.firing && !u.wrecked && u.arms) this._gunner(u, gun, dt, cfg);
+    }
   }
 
   // ------------------------------------------------------------ triggers
@@ -185,8 +259,9 @@ export class Combat {
     a.target = live ? this._aim(p, w.cone ?? 0.25, w.range ?? 80) : null;
     if (a.weapon === 'grenade') a.target = null; // (thrown back: no lock ahead)
     this.lock = a.target;
-    // shooting at the police is an offence of its own (Police.firedOn): a chase, if there wasn't one
-    if (a.trigger && a.target?.police && !a.target.ghost) g.police?.firedOn(a.target);
+    // shooting at the police is an offence of its own (Police.firedOn): a chase, if there wasn't
+    // one; in one, opening fire takes it up a level. (Online, somebody else's police too.)
+    if (a.trigger && a.target?.police) g.police?.firedOn(a.target);
   }
 
   /**
@@ -301,6 +376,12 @@ export class Combat {
       a.weapon = 'police';
       a.trigger = false;
       a.target = null;
+      // (a roadblock officer in the middle of throwing a grenade: his rifle's down, and
+      // he stays out of that window until it's gone: _roadblockGrenades has him)
+      if (gun?.throwT >= 0) {
+        gun.firing = false;
+        continue;
+      }
       if (!able) {
         if (gun) gun.want = gun.firing = 0;
         continue;
@@ -415,6 +496,123 @@ export class Combat {
       this._round(u, from, p, { weapon: 'gunner', damage: W.damage * cfg.damage, acc: cfg.acc * W.acc, range: W.range, flash: gun.weapon === 'pistol' ? 0.26 : 0.32, width: 0.05 });
       gun.kick = 1;
     }
+  }
+
+  /**
+   * A roadblock's officers throwing grenades at the player (the user's rule): as
+   * the player comes up to the block, and as it gets away past it, the nearest of
+   * its jeeps (ROADBLOCK_GRENADES.throwers) send an officer out of the window on
+   * the player's side to lob one at where the player will be when it comes down,
+   * every few seconds. Rushing past them through the gap sets them all off again
+   * at once. The grenades are for the player alone (_lob). Online has no roadblocks.
+   */
+  _roadblockGrenades(dt) {
+    const g = this.game;
+    const police = g.police;
+    const rb = police?.roadblock;
+    const p = g.player;
+    if (!rb || !p?.proj) return;
+    const cfg = ROADBLOCK_GRENADES[this.difficulty] || ROADBLOCK_GRENADES.normal;
+    const armed = police.active && !police.caught && !p.crash && !p.wrecked && !p.finished && !p.absent;
+    // (through the gap: each of them turns and throws after the player, soon)
+    const past = g.track.deltaS(rb.s, p.proj.s) > 0;
+    const rushed = past && !rb.passed;
+    rb.passed = past;
+    const list = (this._throwers ||= []);
+    list.length = 0;
+    for (const u of rb.units) {
+      const gun = u.model?.gunner;
+      const a = u.arms;
+      if (!gun?.throwNow || !a || !u.inUse || u.mode !== 'block' || u.wrecked || u.spinT > 0) continue;
+      if (rushed) a.throwIn = Math.min(a.throwIn ?? 9, rand(0.1, 0.45));
+      a.throwIn = (a.throwIn ?? rand(0.3, 1.2)) - dt;
+      if (gun.throwT >= 0) {
+        // (one on its way: out of that window until it's gone)
+        gun.want = 1;
+        gun.side = gun.shown;
+        list.push([u, -1]);
+      } else if (armed) {
+        const d = u.pos.distanceTo(p.pos);
+        // (the player still well out of reach: no need to lean out yet)
+        if (d < cfg.reach + 40 && Math.abs(u.pos.y - p.pos.y) < TARGET_DY) list.push([u, d]);
+      }
+    }
+    list.sort((x, y) => x[1] - y[1]);
+    let n = 0;
+    for (const [u, d] of list) {
+      if (n++ >= cfg.throwers || d < 0) continue;
+      const gun = u.model.gunner;
+      const a = u.arms;
+      // out of the window on the player's side, facing them
+      const h = u.heading;
+      const left = (p.pos.x - u.pos.x) * Math.cos(h) - (p.pos.z - u.pos.z) * Math.sin(h);
+      gun.side = left >= 0 ? 0 : 1;
+      gun.want = 1;
+      gun.aimAt(p.renderPos, u);
+      if (a.throwIn > 0 || gun.out < 0.9 || gun.shown !== gun.side) continue;
+      // coming up to the block, it has to reach where they'll be (not yet: look again in a
+      // moment); getting away past it, it goes after them anyway while they're near, short or not
+      if (!lobAt(gun.hand(_v), (t, o) => this._ahead(t, o), cfg.reach, _w) && !(past && d < cfg.reach)) {
+        a.throwIn = 0.2;
+        continue;
+      }
+      gun.firing = false;
+      gun.throwNow();
+      a.throwIn = rand(cfg.every[0], cfg.every[1]);
+      if (!rb.told) {
+        rb.told = true;
+        g.hud?.toast('GRENADES!', 'cop');
+      }
+    }
+  }
+
+  /**
+   * A roadblock officer's grenade, as it leaves his hand: lobbed to come down where
+   * the player will be (lobAt), a little off the mark (ROADBLOCK_GRENADES.miss),
+   * going off a moment after it lands. It's the player's alone: nobody else sets it
+   * off going by, and it hurts nobody else when it goes (_explode).
+   */
+  _lob(u, gun) {
+    const g = this.game;
+    const p = g.player;
+    // (he's ducked back in, or it's all over: it goes no further than his hand)
+    if (!p || g.state !== 'race' || !u.inUse || u.mode !== 'block' || gun.out < 0.5) return;
+    const cfg = ROADBLOCK_GRENADES[this.difficulty] || ROADBLOCK_GRENADES.normal;
+    const from = gun.hand(new THREE.Vector3());
+    const at = new THREE.Vector3();
+    let t = lobAt(from, (s, o) => this._ahead(s, o), cfg.reach, at);
+    if (!t) {
+      // (the player got away out of reach while he wound up: it falls short, after them)
+      const dx = at.x - from.x;
+      const dz = at.z - from.z;
+      const k = Math.min(1, cfg.reach / (Math.hypot(dx, dz) || 1));
+      at.x = from.x + dx * k;
+      at.z = from.z + dz * k;
+      t = clamp(LOB.s0 + Math.hypot(dx, dz) * k / LOB.perS, LOB.min, LOB.max);
+    }
+    const miss = cfg.miss * Math.sqrt(Math.random());
+    const ang = Math.random() * Math.PI * 2;
+    at.x += Math.cos(ang) * miss;
+    at.z += Math.sin(ang) * miss;
+    const vel = new THREE.Vector3((at.x - from.x) / t, (at.y + 0.15 - from.y) / t + 0.5 * 9.81 * t, (at.z - from.z) / t);
+    this.projectiles.push({ kind: 'grenade', pos: from, vel, shooter: u, target: null, t: 0, mesh: this._projectileMesh('grenade'), spin: rand(-12, 12), remote: false, only: p, fuse: t + LOB.late, roll: LOB.roll, blast: cfg.blast });
+    this._sound('throw', from);
+  }
+
+  /**
+   * Where the player will be in t seconds, as an officer leads them: on along the
+   * road at the speed they're going down it, round its bends, drifting across it
+   * as they are (not off into the buildings in a straight line). out gets it.
+   */
+  _ahead(t, out) {
+    const g = this.game;
+    const p = g.player;
+    const tr = g.track;
+    const fr = tr.frameAt(p.proj.s, (this._fa ||= {}));
+    const along = p.vx * fr.tx + p.vz * fr.tz;
+    const across = p.vx * fr.rx + p.vz * fr.rz;
+    const d = clamp(p.proj.d + across * t * 0.5, -tr.halfWidth + 1, tr.halfWidth - 1);
+    return tr.pointAt(p.proj.s + along * t, d, out);
   }
 
   /** The nearest vehicle right behind `v` within `range` metres (a grenade's target). */
@@ -584,18 +782,38 @@ export class Combat {
     const shooter = v;
     const victim = target;
     const fromC = from.clone();
+    const dirC = hit ? dir.clone() : null;
+    // the player's round that will finish a rival off (what those already on their way
+    // to it will do counted first): its slow-motion shot rides in behind it from here
+    let owed = 0;
+    let last = false;
+    if (hit && shooter === g.player && !g.net && this._rival(victim)) {
+      owed = this._dmgOf(victim, damage, shooter);
+      const left = victim.hp - (victim.pending || 0);
+      victim.pending = (victim.pending || 0) + owed;
+      last = left > 0 && left - owed <= 0;
+    }
     if (flash) this.fx?.flash(from, dir, flash);
     this.fx?.tracer(from, to, {
       target: hit ? victim : null,
       local,
       width,
       onArrive: (at) => {
+        if (owed) victim.pending = Math.max(0, (victim.pending || 0) - owed);
         if (hit) this._hit(victim, damage, shooter, weapon, at, fromC);
         else this._miss(at);
+        // into the wreck a slow-motion shot is of (the round that wrecked it among
+        // them): clean through the tin, and on
+        const cine = g.crashes?.wreckCine;
+        if (!dirC || !victim.wrecked || !cine?.active || cine.s.v !== victim) return 0;
+        const on = rand(THROUGH[0], THROUGH[1]);
+        this._through(at, dirC, on);
+        return on;
       },
     });
     this._sound(weapon, from);
     if (g.net && shooter === g.player) this._netShot(weapon, to);
+    if (last) g.crashes?.wreckCine?.follow?.(victim, this._roundHandle(fromC, victim, local));
   }
 
   /** Something in the way of a round fired straight ahead: { v, d } or null. */
@@ -694,6 +912,10 @@ export class Combat {
     this.projectiles.push(pr);
     this._sound(kind === 'rocket' ? 'rocketLaunch' : 'throw', pos);
     if (g.net && v === g.player && !net) this._send(NET.proj, [W_ID[kind], ...this._r3(pos), ...this._r3(vel)]);
+    // the player's rocket, locked on a rival it will finish: its slow-motion shot rides in behind it
+    if (kind === 'rocket' && v === g.player && !net && !g.net && this._rival(target) && target.hp - (target.pending || 0) <= this._dmgOf(target, WEAPONS.rocket.damage, v)) {
+      g.crashes?.wreckCine?.follow?.(target, this._projHandle(pr, target));
+    }
   }
 
   /**
@@ -757,7 +979,10 @@ export class Combat {
         // a grenade: thrown, falling, bouncing down the road
         p.vel.y -= 9.81 * dt;
         p.pos.addScaledVector(p.vel, dt);
-        if (p.t > WEAPONS.grenade.fuse) boom = p.pos;
+        if (p.t > (p.fuse ?? WEAPONS.grenade.fuse)) boom = p.pos;
+        // the player's, with a rival about to drive onto it that it will finish: its
+        // slow-motion shot from here, the camera on it as the rival comes
+        if (!p.watched && p.shooter === g.player && !p.remote && !p.only && !g.net) this._watch(p);
       }
       // the road under it, the kerb walls beside it
       const pj = (p.pj ||= { index: 0, s: 0, d: 0, y: 0 });
@@ -769,8 +994,8 @@ export class Combat {
         else {
           p.pos.y = groundY + 0.12;
           p.vel.y = Math.abs(p.vel.y) * 0.38;
-          p.vel.x *= 0.72;
-          p.vel.z *= 0.72;
+          p.vel.x *= p.roll ?? 0.72;
+          p.vel.z *= p.roll ?? 0.72;
           if (Math.abs(p.vel.y) > 1) this._sound('bounce', p.pos);
         }
       }
@@ -790,7 +1015,7 @@ export class Combat {
       // touching a vehicle (not the one it came from, at first)
       if (!boom && p.t > (p.kind === 'rocket' ? 0.06 : 0.2)) {
         for (const o of this.targets) {
-          if ((o === p.shooter && p.t < 0.6) || o.wrecked) continue;
+          if ((o === p.shooter && p.t < 0.6) || o.wrecked || (p.only && o !== p.only)) continue; // (one meant for the player: nobody else sets it off)
           const dx = o.pos.x - p.pos.x;
           const dz = o.pos.z - p.pos.z;
           const dy = p.pos.y - o.pos.y;
@@ -812,14 +1037,18 @@ export class Combat {
         this._dropProjectile(p);
         this.projectiles.splice(i, 1);
         // (a friend's rocket online: theirs is the one that counts, our copy just goes off)
-        if (!p.remote) this._explode(p.pos.clone(), p.kind, p.shooter, p.direct);
+        if (!p.remote) this._explode(p.pos.clone(), p.kind, p.shooter, p.direct, p);
         else this._boomFx(p.pos.clone(), p.kind);
       }
     }
   }
 
-  /** A rocket or grenade going off: everyone near it hurt (the one it hit most), and the fireball. */
-  _explode(at, kind, shooter, direct = null) {
+  /**
+   * A rocket or grenade going off: everyone near it hurt (the one it hit most), and
+   * the fireball. pr: the projectile, if it was meant for one vehicle alone (only: a
+   * roadblock's grenade, for the player) and hits as hard as its blast says.
+   */
+  _explode(at, kind, shooter, direct = null, pr = null) {
     const g = this.game;
     const w = WEAPONS[kind];
     this._boomFx(at, kind);
@@ -827,9 +1056,10 @@ export class Combat {
     // (a CPU rival's rocket or grenade hits as hard as the difficulty says its guns do,
     // and only the player: the rivals' guns are all turned on the player, never on each other)
     const rival = !!shooter && !shooter.isPlayer && !shooter.police && !shooter.remote;
-    const scale = rival ? (RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal).blast : 1;
+    const only = pr?.only || null;
+    const scale = only ? pr.blast ?? 1 : rival ? (RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal).blast : 1;
     for (const o of this.targets) {
-      if (o.wrecked || (rival && o !== shooter && !o.isPlayer && !o.police && this.game.ai?.has(o))) continue;
+      if (o.wrecked || (only && o !== only) || (rival && o !== shooter && !o.isPlayer && !o.police && this.game.ai?.has(o))) continue;
       const d = Math.max(0, o.pos.distanceTo(at) - 0.8);
       let dmg = blastAt(w.splash ?? w.damage, w.radius, d);
       if (o === direct) dmg = Math.max(dmg, w.damage);
@@ -873,32 +1103,145 @@ export class Combat {
   /** A round (or a blast) landed on `o`. */
   _hit(o, amount, shooter, weapon, at, from, blast = false) {
     const g = this.game;
-    if (!o || o.wrecked || o.hp <= 0) return;
+    if (!o) return;
+    if (o.wrecked || o.hp <= 0) {
+      // (a round into a wreck: sparks off the tin, nothing left to take)
+      if (!blast && at) this._ricochet(o, at);
+      return;
+    }
     if (!blast) {
       g.particles?.sparks(at, o.police ? 3 : 4);
       const near = g.crashes?._near?.(at);
       if (near?.vol > 0.08) g.audio?.bulletHit?.(o.police ? 'heavy' : 'tin', near.vol, near.pan);
     }
     o.hpShowT = SHOW_HP;
-    // the player's shots arm the police (they shoot back from now on)
-    if (o.police && !o.ghost && shooter === g.player) g.police?.firedOn(o);
+    // the player firing on the police: an offence (Police.firedOn; online, a friend's police
+    // too: a case of the player's own)
+    if (o.police && shooter === g.player) g.police?.firedOn(o);
     // somebody else's: their browser keeps their health; we pass the hit on
     if (o.remote) {
       if (shooter === g.player) this._netHit(o, amount, weapon, at);
       return;
     }
-    if (o.ghost) {
-      // a friend's police (online): in their browser, not ours. Shooting at them is a case of your own
-      if (shooter === g.player) g.police?.obstruct?.(o);
-      return;
-    }
-    const tough = toughOf(o);
-    const gun = shooter?.stats?.gun ?? 1;
-    const armour = o.stats?.armour ?? 1;
-    const dmg = damageOf(amount, { gun: shooter?.isPlayer ? gun : 1, armour: o.isPlayer ? armour : 1, taken: tough.taken });
+    if (o.ghost) return; // (a friend's police: in their browser, not ours)
+    const dmg = this._dmgOf(o, amount, shooter);
     o.hp = Math.max(0, o.hp - dmg);
     if (o === g.player) this._playerHit(dmg, shooter, at);
-    if (o.hp <= 0) this._wreck(o, shooter, at, from);
+    if (o.hp <= 0) this._wreck(o, shooter, at, from, weapon);
+  }
+
+  /**
+   * The player's grenade `p` in the road: a rival about to drive onto it (in
+   * GRENADE_SEEN s) that it will finish? Then its slow-motion shot begins, the
+   * camera on the grenade as the rival comes (WreckCine.follow).
+   */
+  _watch(p) {
+    const g = this.game;
+    if (g.crashes?.wreckCine?.active) return;
+    for (const o of this.targets) {
+      if (!this._rival(o)) continue;
+      if (this._grenadeContact(p, o) > GRENADE_SEEN) continue;
+      if (o.hp - (o.pending || 0) > this._dmgOf(o, WEAPONS.grenade.damage, p.shooter)) continue;
+      p.watched = true;
+      g.crashes?.wreckCine?.follow?.(o, this._projHandle(p, o));
+      return;
+    }
+  }
+
+  /** What `amount` takes off `o`'s health, fired by `shooter` (its gun upgrade, the player's armour, the police's toughness). */
+  _dmgOf(o, amount, shooter) {
+    const gun = shooter?.stats?.gun ?? 1;
+    const armour = o.stats?.armour ?? 1;
+    return damageOf(amount, { gun: shooter?.isPlayer ? gun : 1, armour: o.isPlayer ? armour : 1, taken: toughOf(o).taken });
+  }
+
+  /** A CPU rival, up and racing (single player: anything not the player's, a friend's or the police). */
+  _rival(o) {
+    return !!o && !o.isPlayer && !o.police && !o.remote && !o.ghost && !o.wrecked && !o.crash && o.hp > 0;
+  }
+
+  /**
+   * The player's round on its way from `from` to its mark `local` on `target`
+   * (it lands as its tracer gets there: ROUND_SPEED): where it is now, which
+   * way it's going, game seconds left. A slow-motion shot rides in behind it.
+   */
+  _roundHandle(from, target, local) {
+    const t0 = this.t;
+    const mark = new THREE.Vector3();
+    const way = new THREE.Vector3();
+    const where = () => this._worldOf(target, local, mark);
+    const flown = () => (this.t - t0) * ROUND_SPEED;
+    return {
+      kind: 'round',
+      pos: (out) => {
+        const d = way.subVectors(where(), from);
+        const dist = d.length() || 1;
+        return out.copy(from).addScaledVector(d, Math.min(dist + 6, flown()) / dist);
+      },
+      dir: (out) => out.subVectors(where(), from).normalize(),
+      left: () => Math.max(0, (where().distanceTo(from) - flown()) / ROUND_SPEED),
+      get gone() {
+        return false; // (a round always gets there: left() says when)
+      },
+    };
+  }
+
+  /** The same, for a rocket in flight at `target`, or a grenade `target` is about to drive onto. */
+  _projHandle(pr, target) {
+    const self = this;
+    return {
+      kind: pr.kind,
+      pos: (out) => out.copy(pr.pos),
+      // (a rocket along its flight; a grenade lying in the road: toward the rival coming at it)
+      dir: (out) => (pr.kind === 'rocket' ? out.copy(pr.vel) : out.set(target.pos.x - pr.pos.x, 0, target.pos.z - pr.pos.z)).normalize(),
+      left: () => {
+        if (!self.projectiles.includes(pr)) return 0;
+        const tp = target.renderPos || target.pos;
+        if (pr.kind === 'rocket') return Math.max(0, tp.distanceTo(pr.pos) - 1.2) / Math.max(10, pr.vel.length());
+        return self._grenadeContact(pr, target);
+      },
+      get gone() {
+        return !self.projectiles.includes(pr);
+      },
+    };
+  }
+
+  /**
+   * Game seconds till `o` drives onto grenade `pr` (Infinity: it won't, not on
+   * the way it's going, or not before the grenade goes off by itself).
+   */
+  _grenadeContact(pr, o) {
+    const rx = pr.pos.x - o.pos.x;
+    const rz = pr.pos.z - o.pos.z;
+    const wx = o.vx - pr.vel.x;
+    const wz = o.vz - pr.vel.z;
+    const w = Math.hypot(wx, wz);
+    if (w < 2) return Infinity;
+    const along = (rx * wx + rz * wz) / w; // (how far it has to go to get level with it)
+    const miss = Math.abs(rx * wz - rz * wx) / w; // (and how far to one side it would pass)
+    const reach = (o.circleOffset ?? 0.6) + (o.radius ?? 0.7) * 0.9;
+    if (along <= 0 || miss > (o.halfW ?? 0.7) + 0.3) return Infinity;
+    const t = Math.max(0, along - reach) / w;
+    return t < (pr.fuse ?? WEAPONS.grenade.fuse) - pr.t ? t : Infinity;
+  }
+
+  /** A round striking a wreck: sparks, and the clank, if anyone's near enough to hear it. */
+  _ricochet(o, at) {
+    const g = this.game;
+    g.particles?.sparks(at, o.police ? 3 : 5);
+    const near = g.crashes?._near?.(at);
+    if (near?.vol > 0.08) g.audio?.bulletHit?.(o.police ? 'heavy' : 'tin', near.vol, near.pan);
+  }
+
+  /**
+   * A round gone clean through the player's wreck (its slow-motion shot):
+   * out of the far side of the tin, a spit of sparks and glass.
+   */
+  _through(at, dir, metres) {
+    const g = this.game;
+    const out = _w.copy(at).addScaledVector(dir, Math.min(1.5, metres));
+    g.particles?.sparks(out, 3);
+    g.crashes?.debris?.scatter(g.track, 'glass', out, _v.copy(dir).multiplyScalar(9), 3, [GLASS], { spread: 1.6, up: 1.5, size: 0.9, along: 1 });
   }
 
   /** The player took a hit: the screen and the pad say so. */
@@ -921,7 +1264,7 @@ export class Combat {
    * after a while and races on; the player's race is over (online: back to the
    * start). A police unit spins out, smoking, and drops out of the chase.
    */
-  _wreck(o, shooter, at, from) {
+  _wreck(o, shooter, at, from, weapon = null) {
     const g = this.game;
     o.hp = 0;
     o.wrecked = WRECK_BURN;
@@ -955,12 +1298,19 @@ export class Combat {
       if (near?.vol > 0.04) g.audio?.explosion?.(1, near.vol, near.pan);
     }
     if (o === g.player) {
+      this.ceaseT = rand(CEASE[0], CEASE[1]);
+      this.wrecker = shooter ? { v: shooter, weapon, target: o } : null; // (still firing a moment: _fireOn)
       g.crashes.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
       g.onWrecked?.(shooter);
     } else if (shooter === g.player) {
       g.rewards?.wrecked?.(o);
       g.police?.takedown(); // (as flipping one: the police come for you)
-      g.hud?.toast(`${(o.name || 'RIVAL').toUpperCase()} WRECKED!`, 'gun');
+      if (g.crashes?.shotDown?.(o)) {
+        // the first of the race: its slow-motion shot, the player's guns going on into it a
+        // moment (and nobody else's), the rival's name in the shot's own words
+        this.ceaseT = rand(PLAYER_CEASE[0], PLAYER_CEASE[1]);
+        this.wrecker = { v: shooter, weapon, target: o };
+      } else g.hud?.toast(`${(o.name || 'RIVAL').toUpperCase()} WRECKED!`, 'gun');
     }
   }
 
@@ -983,6 +1333,8 @@ export class Combat {
     if (v.hp > 0) return;
     v.wrecked = WRECK_BURN;
     v.arms.trigger = false;
+    this.ceaseT = rand(CEASE[0], CEASE[1]);
+    this.wrecker = null; // (no gun did this: whoever was firing fires on as they were)
     if (v.crash) v.crash.hold = true;
     g.particles?.fireball(_v.copy(v.pos).add(_w.set(0, 0.9, 0)), _w.set(v.vx, 0, v.vz), 1.2);
     if (g.crashes && !g.crashes.crashCam) g.crashes.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
@@ -1017,11 +1369,19 @@ export class Combat {
       const at = this._engine(v, _v);
       if (cam && at.distanceToSquared(cam) < 120 * 120) {
         // the whole thing alight: the engine bay worst, the cab too, black smoke pouring off
+        // (a wreck still flying or tumbling down the road carries its fire with it, trailing smoke)
         const lite = g.lite ? 0.55 : 1;
         const fade = Math.min(1, v.wrecked / 1.2); // (dying down at the end)
-        if (Math.random() < Math.min(1, dt * 55 * lite)) g.particles?.flame?.(at, fade);
-        if (Math.random() < dt * 30 * lite * fade) g.particles?.flame?.(this._cab(v, _q), 0.7 * fade);
-        if (Math.random() < dt * 16 * lite) g.particles?.smokePuff(_w.copy(at).add(UP), _f.set(0, 0, 0), true);
+        const moving = v.crash ? v.crash.vel : null;
+        // (the wreck a slow-motion shot is of, filmed from a few metres: fewer, smaller
+        // tongues of flame and more smoke, or the fire is all there is to see)
+        const shot = g.crashes?.wreckCine;
+        const close = shot?.active && shot.s.v === v;
+        const fire = close ? 0.5 : 1;
+        const size = close ? 0.62 : 1;
+        if (Math.random() < Math.min(1, dt * 55 * lite * fire)) g.particles?.flame?.(at, fade, moving, size);
+        if (Math.random() < dt * 30 * lite * fade * fire) g.particles?.flame?.(this._cab(v, _q), 0.7 * fade, moving, size);
+        if (Math.random() < dt * 16 * lite * (close ? 1.6 : 1)) g.particles?.smokePuff(_w.copy(at).add(UP), moving ? _f.copy(moving) : _f.set(0, 0, 0), true);
       }
       if (v.police) {
         v.wrecked = Math.max(0, v.wrecked - dt);

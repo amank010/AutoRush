@@ -631,6 +631,14 @@ function protest(ctx, cfg) {
             L.box('plain', 0.27, 2.2, 0, 0.03, 0.7, 0.03, C('#8a6a3a'));
             L.sign('signBoard', atlas.get('placard_' + placard), 0.27, 2.55, 0.03, 0.85, 0, true);
           }
+          // the pole on down to the pavement, its foot resting there: with nobody holding it (in the
+          // rain nobody's out, at night fewer: people/Crowd.js setMood) it stands planted, not in the
+          // air. (Built quiet: nothing more for an auto to hit, nor a tree to keep clear of.)
+          const foot = flag ? 1.7 : 1.85;
+          const w = flag ? 0.04 : 0.03;
+          const low = () => L.box('plain', 0.27, (0.22 + foot) / 2, 0, w, foot - 0.22, w, C('#8a6a3a'));
+          if (world.solids) world.solids.quiet(low);
+          else low();
         }
       }
     }

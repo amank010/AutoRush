@@ -203,6 +203,16 @@ export const CG = {
     }
   },
 
+  /**
+   * The player's device as the platform sees it: 'desktop', 'tablet' or
+   * 'mobile' (null off it). CrazyGames asks games to show touch controls by
+   * this, not by sniffing for a touch screen.
+   */
+  get deviceType() {
+    const type = call((s) => s.user?.systemInfo?.device?.type, null);
+    return ['desktop', 'tablet', 'mobile'].includes(type) ? type : null;
+  },
+
   // --------------------------------------------------------------- settings
   /** fn(settings) now and whenever the platform changes them ({ muteAudio, disableChat }). */
   onSettings(fn) {

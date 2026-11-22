@@ -187,3 +187,14 @@ test('online, a police unit flipping the player goes out to the room as their ow
   assert.equal(old.v.crash, null);
   assert.equal(old.sent.length, 0);
 });
+
+test('after the takedown scene the picture keeps this time of day’s grade, not the one the game started with', () => {
+  const { game, v, rival, crashes } = cineGame();
+  game.frameTime = 1 / 60;
+  const pp = game.post.params;
+  Object.assign(pp, { vignette: 0.16, saturation: 1.04, contrast: 1.1, warm: 0.02 }); // (the race's time of day, set after the game started)
+  crashes.takedown(rival, v, 12);
+  assert.ok(crashes.cine);
+  for (let wall = 0; crashes.cine && wall < 20; wall += 1 / 60) crashes.update(crashes.timeScale / 60, 1 / 60);
+  assert.deepEqual({ vignette: pp.vignette, saturation: pp.saturation, contrast: pp.contrast, warm: pp.warm }, { vignette: 0.16, saturation: 1.04, contrast: 1.1, warm: 0.02 });
+});

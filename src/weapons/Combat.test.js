@@ -8,9 +8,10 @@ import { LIVERIES } from '../vehicles/liveries.js';
 import { Crashes } from '../race/Crashes.js';
 import { CrashBody } from '../vehicles/CrashBody.js';
 import { Combat, NET } from './Combat.js';
-import { WEAPONS, TOUGH, AUTO_HP, PICKUPS, FLIP_DAMAGE, RIVAL_GUNS, hitChance, damageOf, blastAt, cool, heatUp, onlinePoliceGuns, POLICE_GUNS } from './arsenal.js';
+import { WEAPONS, TOUGH, AUTO_HP, PICKUPS, FLIP_DAMAGE, RIVAL_GUNS, ROADBLOCK_GRENADES, LOB, lobAt, hitChance, damageOf, blastAt, cool, heatUp, onlinePoliceGuns, POLICE_GUNS } from './arsenal.js';
 import { Profile, UPGRADES, MAX_LEVEL } from '../progress/Profile.js';
 import { RaceRewards } from '../progress/RaceRewards.js';
+import { mulberry32 } from '../world/textures.js';
 
 const sink = new Proxy({}, { get: () => () => {} });
 
@@ -311,6 +312,134 @@ test('only the nearest few police units fire at once; the rest of the squad driv
   }
 });
 
+test('a lobbed grenade comes down where the player will be by then; a fast auto getting away outruns it', () => {
+  const at = new THREE.Vector3();
+  const from = new THREE.Vector3(0, 1.7, 0);
+  // (a target going straight at a steady speed: where it is in t s)
+  const going = (z, vz) => (t, out) => out.set(0, 0, z + vz * t);
+  // coming up the road at 20 m/s, 60 m out
+  const t = lobAt(from, going(60, -20), 40, at);
+  assert.ok(t >= LOB.min && t <= LOB.max, `${t} s`);
+  assert.ok(Math.abs(at.z - (60 - 20 * t)) < 1e-9, 'where it will be');
+  assert.ok(Math.abs(t - (LOB.s0 + at.z / LOB.perS)) < 1e-4, 'longer throws hang longer: a lob');
+  assert.equal(lobAt(from, going(130, -20), 40, at), 0, 'out of reach');
+  // getting away: slowly, within reach; flat out, gone
+  assert.ok(lobAt(from, going(6, 12), 44, at) > 0);
+  assert.equal(lobAt(from, going(12, 45), 44, at), 0);
+  // round a bend: wherever the road takes them is where it comes down
+  const bend = (t, out) => out.set(30 * Math.cos(1 - t * 0.6), 0, 30 * Math.sin(1 - t * 0.6));
+  const tb = lobAt(from, bend, 44, at);
+  assert.ok(tb > 0 && at.distanceTo(bend(tb, new THREE.Vector3())) < 1e-9);
+});
+
+test('an officer leads the player along the road, round its bends, not off it in a straight line', () => {
+  const { game, p, combat } = fakeGame();
+  const tr = game.track;
+  // somewhere the road bends
+  let s = 0;
+  for (let k = 0; k < tr.N && Math.abs(tr.curv[k]) < 1 / 60; k++) s = (k + 1) * tr.ds;
+  p.place(s - 10, 1.5);
+  const v = 20;
+  p.vx = Math.sin(p.heading) * v;
+  p.vz = Math.cos(p.heading) * v;
+  p.snapRender();
+  const there = combat._ahead(1.5, new THREE.Vector3());
+  const road = tr.pointAt(p.proj.s + v * 1.5, p.proj.d, new THREE.Vector3());
+  assert.ok(there.distanceTo(road) < 0.6, `on the road where they'll be (${there.distanceTo(road).toFixed(2)} m off)`);
+  const straight = p.pos.clone().add(new THREE.Vector3(p.vx * 1.5, 0, p.vz * 1.5));
+  assert.ok(straight.distanceTo(road) > 2, 'which a straight line would miss');
+});
+
+test('a roadblock lobs grenades at the player coming up to it and getting away past it; they hurt the player alone', () => {
+  const random = Math.random;
+  try {
+    for (const diff of ['normal', 'hard']) for (const seed of [11, 23, 37]) drive(diff, seed);
+  } finally {
+    Math.random = random;
+  }
+  function drive(diff, seed) {
+    Math.random = mulberry32(seed); // (where each one lands, a little off the mark: the same every run)
+    const { game, p, a, b, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    for (const v of [a, b]) game.ai.get(v).calm = true; // (the rivals' own guns quiet: this is about the grenades)
+    const tr = game.track;
+    const S = 520; // the roadblock
+    // a jeep broadside across the road, an officer at its window (a stand-in for the model's
+    // rig: out of the window as soon as he's wanted, the grenade leaving his hand half a second in)
+    const jeep = new Vehicle({ track: tr, livery: LIVERIES[3], model: {} });
+    const rig = {
+      throwT: -1,
+      released: false,
+      out: 0,
+      want: 0,
+      side: 0,
+      shown: 0,
+      throwNow() {
+        if (this.throwT >= 0) return false;
+        this.throwT = 0;
+        return true;
+      },
+      aimAt() {},
+      hand: (out) => out.copy(jeep.pos).add(new THREE.Vector3(0, 1.7, 0)),
+      update(dt) {
+        this.shown = this.side;
+        this.out = this.want;
+        if (this.throwT < 0) return;
+        const t0 = this.throwT;
+        this.throwT += dt;
+        if (t0 < 0.5 && this.throwT >= 0.5) this.released = true;
+        if (this.throwT >= 1) this.throwT = -1;
+      },
+    };
+    Object.assign(jeep, { police: true, kind: 'jeep', mode: 'block', inUse: true, spinT: 0, parked: true, fixed: true, syncModel() {}, guns: null, model: { gunner: rig } });
+    jeep.place(S, 3);
+    jeep.heading += Math.PI / 2;
+    jeep.snapRender();
+    combat.arm(jeep);
+    Object.assign(game.police, { units: [], drawn: [jeep], active: true, caught: false, online: false, level: 3, roadblock: { s: S, units: [jeep] } });
+    // what each throw was, and who took what from them
+    const thrown = { before: 0, after: 0, forOthers: 0 };
+    const lob = combat._lob.bind(combat);
+    combat._lob = (...args) => {
+      const n = combat.projectiles.length;
+      lob(...args);
+      if (combat.projectiles.length === n) return;
+      thrown[tr.deltaS(S, p.proj.s) > 0 ? 'after' : 'before']++;
+      if (combat.projectiles.at(-1).only !== p) thrown.forOthers++;
+    };
+    const hits = [];
+    const hit = combat._hit.bind(combat);
+    combat._hit = (o, amount, shooter, ...rest) => {
+      if (shooter === jeep) hits.push([o, amount]);
+      hit(o, amount, shooter, ...rest);
+    };
+    // the player through the gap at 18 m/s, a rival right alongside it all the way, another waiting by the block
+    const v = 18;
+    b.place(S - 12, -4);
+    b.snapRender();
+    for (let s = S - 130; s < S + 70; s += v / 60) {
+      p.place(s, -1);
+      a.place(s, 1.6);
+      for (const o of [p, a]) {
+        o.vx = Math.sin(o.heading) * v;
+        o.vz = Math.cos(o.heading) * v;
+        o.speed = v;
+        o.snapRender();
+      }
+      combat.update(1 / 60);
+    }
+    for (let k = 0; k < 180; k++) combat.update(1 / 60); // (the last ones come down)
+    const most = WEAPONS.grenade.damage * ROADBLOCK_GRENADES[diff].blast;
+    assert.ok(thrown.before >= 2, `${diff}/${seed}: thrown as the player came up (${thrown.before})`);
+    assert.ok(thrown.after >= 1, `${diff}/${seed}: and after it as it got away (${thrown.after})`);
+    assert.equal(thrown.forOthers, 0);
+    assert.ok(hits.length >= 1 && hits.every(([o]) => o === p), `${diff}/${seed}: the player, and nobody else, caught in them`);
+    assert.ok(hits.every(([, d]) => d <= most + 1e-9), `${diff}: no harder than the difficulty's blast`);
+    assert.ok(p.hp < AUTO_HP && p.hp > AUTO_HP - most * (thrown.before + thrown.after) - 1e-9);
+    for (const o of [a, b, jeep]) assert.equal(o.hp, o.hpMax, `${diff}: ${o === jeep ? 'the jeep' : 'a rival'} untouched`);
+  }
+});
+
 test('a rival opens fire whenever the player is in front of it: sooner, and more of it, the harder the race', () => {
   const fired = {};
   for (const diff of ['easy', 'normal', 'hard']) {
@@ -528,4 +657,103 @@ test('wrecked out of a race: what it earned is kept, without the finishing bonus
   assert.equal(sum.total, 120);
   assert.ok(sum.lines.some((l) => l.kind === 'wreck'));
   assert.ok(sum.lines.some((l) => l.lost && l.points === 0), 'and says there is no finishing bonus');
+});
+
+// ---- the player's own wreck (its slow-motion shot: race/WreckCine.js)
+/** A police jeep `back` m behind the player, its guns on the player (as _policeGuns leaves them). */
+function jeepBehind(game, combat, back = 20) {
+  const u = new Vehicle({ track: game.track, livery: LIVERIES[3], model: {} });
+  Object.assign(u, { police: true, kind: 'jeep', mode: 'pursue', spinT: 0, parked: false, syncModel() {}, guns: { muzzles: [new THREE.Vector3(0.9, 1.2, 1.8), new THREE.Vector3(-0.9, 1.2, 1.8)], kick() {}, update() {} } });
+  u.place(300 - back, 0);
+  u.snapRender();
+  combat.arm(u);
+  Object.assign(game.police, { units: [u], drawn: [u], active: true, online: false, level: 2, _sees: () => true });
+  Object.assign(u.arms, { weapon: 'police', target: game.player });
+  return u;
+}
+
+/** Shots fired, as the tracers they leave: { t, from, o }. */
+function tracers(combat) {
+  const out = [];
+  combat.fx = { tracer: (from, to, o) => out.push({ t: combat.t, from: from.clone(), o }), flash() {}, update() {}, clear() {} };
+  return out;
+}
+
+test('wrecked: the guns on the player fire on into the wreck a moment, the one that did it too, then everyone stops, the police too', () => {
+  for (let run = 0; run < 6; run++) {
+    const { game, p, b, combat } = fakeGame();
+    const u = jeepBehind(game, combat);
+    game.onWrecked = () => (game.state = 'wrecked');
+    // (the jeep between two bursts when its round lands; a rival alongside mid-burst)
+    u.arms.trigger = false;
+    Object.assign(b.arms, { trigger: true, target: p });
+    const shots = tracers(combat);
+    p.hp = 1;
+    combat._hit(p, 50, u, 'police', p.pos.clone().add(new THREE.Vector3(0, 1, 0)), u.pos.clone());
+    assert.equal(game.state, 'wrecked');
+    const at = combat.t;
+    for (let i = 0; i < 150; i++) combat.update(1 / 60);
+    const after = shots.filter((s) => s.t > at);
+    const last = Math.max(...after.map((s) => s.t)) - at;
+    assert.ok(after.some((s) => s.from.distanceTo(u.pos) < 3), 'the jeep that did it, still at it');
+    assert.ok(after.some((s) => s.from.distanceTo(b.pos) < 3), 'the rival, as it was');
+    assert.ok(last <= 0.86, `then they let up: the last round ${last.toFixed(2)} s after`);
+    assert.equal(u.arms.trigger, false, 'the police too');
+    assert.equal(b.arms.trigger, false);
+  }
+});
+
+test('at an arrest, or behind a takedown’s cut scene, nobody fires, the police included', () => {
+  for (const setup of [(g) => (g.state = 'busted'), (g) => (g.crashes.cine = { victim: null })]) {
+    const { game, p, combat } = fakeGame();
+    const u = jeepBehind(game, combat);
+    u.arms.trigger = true;
+    const shots = tracers(combat);
+    setup(game);
+    for (let i = 0; i < 60; i++) combat.update(1 / 60);
+    game.crashes.cine = null;
+    assert.equal(shots.length, 0);
+    assert.equal(p.hp, p.hpMax, 'not a scratch on the auto');
+  }
+});
+
+test('a round into a wreck sparks off the tin and takes nothing more', () => {
+  const { game, a, combat } = fakeGame();
+  const sparks = [];
+  game.particles = new Proxy({}, { get: (t, k) => (k === 'sparks' ? (at, n) => sparks.push(n) : () => {}) });
+  a.hp = 0;
+  a.wrecked = 3;
+  combat._hit(a, 10, game.player, 'mg', a.pos.clone().add(new THREE.Vector3(0, 1, 0)), game.player.pos.clone());
+  assert.equal(a.hp, 0);
+  assert.equal(sparks.length, 1);
+  combat._hit(a, 10, game.player, 'grenade', a.pos.clone(), a.pos.clone(), true);
+  assert.equal(sparks.length, 1, 'a blast: no ricochet');
+});
+
+test('in the wreck’s slow-motion shot a round goes clean through it, the round that wrecked it too; otherwise a round stops where it hits', () => {
+  const el = () => ({ classList: { add() {}, remove() {} }, textContent: '', offsetWidth: 0, className: '' });
+  globalThis.document ??= { body: el(), getElementById: () => el() };
+  const { game, p, a, combat } = fakeGame();
+  const u = jeepBehind(game, combat);
+  game.onWrecked = () => {
+    game.state = 'wrecked';
+    game.crashes.wreck(p);
+  };
+  const shots = tracers(combat);
+  const fire = (at) => {
+    shots.length = 0;
+    while (!shots.some((s) => s.o.target === at)) combat._round(u, u.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), at, { weapon: 'police', damage: 50, acc: 1, range: 70 });
+    return shots.find((s) => s.o.target === at).o;
+  };
+  const near = (v) => v.pos.clone().add(new THREE.Vector3(0, 1, 0));
+  // a hit on a rival: it stops there
+  assert.equal(fire(a).onArrive(near(a)), 0);
+  // the round that wrecks the player
+  p.hp = 1;
+  const kill = fire(p);
+  assert.equal(game.crashes.wreckCine.active, false);
+  const on = kill.onArrive(near(p));
+  assert.equal(game.crashes.wreckCine.active, true, 'the shot has started');
+  assert.ok(on >= 2.5, `on through the tin: ${on.toFixed(1)} m`);
+  assert.ok(fire(p).onArrive(near(p)) >= 2.5, 'and every round into it after');
 });

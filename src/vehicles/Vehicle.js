@@ -671,6 +671,7 @@ export class Vehicle {
     const braking = this.controls.brake > 0 && this.speed > 0.5;
     m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(braking ? 5 : 1.6);
     for (const g of m.tailGlows) g.material.opacity = braking ? 1 : 0.5;
+    m.wiper?.update(dt); // (sweeping the windscreen while it rains)
   }
 
   /** The tumbling body's pose; its shadow stays flat on the road below. */
@@ -689,6 +690,7 @@ export class Vehicle {
     this.visualSteer = Math.sin(c.t * 11) * 0.45 * Math.max(0, 1 - c.t / 3);
     m.front.rotation.y = this.visualSteer;
     m.handle.rotation.y = this.visualSteer * 0.9;
+    m.wiper?.update(dt);
     m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(1.6);
     const blob = m.blob;
     if (blob) {

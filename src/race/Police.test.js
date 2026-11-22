@@ -10,7 +10,8 @@ import { PoliceUnit, UNITS } from '../vehicles/PoliceUnit.js';
 import { Signals, LAMP } from '../world/signals.js';
 import { RaceRewards } from '../progress/RaceRewards.js';
 import { Profile } from '../progress/Profile.js';
-import { Police, POLICE, BUST_TIME, TACTICS } from './Police.js';
+import { Police, POLICE, BUST_TIME, TACTICS, planRoadblock, jeepAcross } from './Police.js';
+import { buildCorridor } from '../world/corridor.js';
 
 /** A unit's model without the drawing (the lettering needs a DOM canvas). */
 const fakeModel = (kind) => ({
@@ -52,7 +53,8 @@ function fakeGame({ difficulty = 'normal', net = null, track = new Track(TRACKS[
     audio: sink,
     haptics: sink,
     particles: sink,
-    crashes: { _near: () => ({ vol: 0, pan: 0 }) },
+    // (a unit's run at the player's back flips nobody here: the tests about flips say so themselves)
+    crashes: { _near: () => ({ vol: 0, pan: 0 }), flipBy: () => false },
     rewards: { escape: (level) => (escaped.push(level), 150 * (1 + level)) },
     onBusted: (fine, level) => busted.push({ fine, level }),
     notify() {},
@@ -86,14 +88,14 @@ test('a red light or a takedown starts a chase at once; smashing up the street o
   b.redLight();
   assert.equal(b.active, true);
   assert.equal(b.level, 1);
-  // in a chase, the next offences push the heat up: two red lights, a level
-  b.t += 3;
+  // in a chase, the law broken again takes the case up a level each time (the user's rule): a red light…
+  b.t += 1;
   b.redLight();
-  assert.equal(b.level, 1);
+  assert.equal(b.level, 1, 'both heads of one junction are the one red light');
   b.t += 3;
   b.redLight();
   assert.equal(b.level, 2);
-  // a takedown in a chase always takes the case up a level (the user's rule), however it was done
+  // … or a takedown, however it was done
   b.takedown();
   assert.equal(b.level, 3);
   b.heat = 3.9; // (nearly at the next level anyway: still just the one level)
@@ -213,13 +215,45 @@ test('a chase sends units from out of sight behind the player, up to their speed
   assert.ok(police.traffic.includes(u), 'in the collisions and steered round');
 });
 
+test('in a chase, opening fire on the police takes the case up a level; firing on builds heat as it goes', () => {
+  const { police, p } = fakeGame({ difficulty: 'hard' });
+  police.redLight();
+  assert.equal(police.level, 1);
+  police._place('jeep', p.proj.s - 20, 0, 0);
+  const u = police.units[0];
+  police.t += 1;
+  police.firedOn(u);
+  assert.equal(police.level, 2, 'opening fire: up a level');
+  // keeping the trigger down on them: a little more heat now and then, not a level a shot
+  const heat = police.heat;
+  for (let k = 0; k < 60; k++) {
+    police.t += 1 / 30;
+    police.firedOn(u);
+  }
+  assert.equal(police.level, 2);
+  assert.ok(police.heat > heat && police.heat < heat + 0.7, `${heat} -> ${police.heat}`);
+  // a breather, then opening up on them again: another level
+  police.t += 6;
+  police.firedOn(u);
+  assert.equal(police.level, 3);
+  // as far as the top level and no further
+  for (let k = 0; k < 4; k++) {
+    police.t += 6;
+    police.firedOn(u);
+  }
+  assert.equal(police.level, POLICE.hard.heat);
+  // and a unit that isn't theirs, or none, is nobody's business
+  const before = police.heat;
+  police.t += 6;
+  police.firedOn({ police: true });
+  assert.equal(police.heat, before);
+});
+
 test('stopped with the police on you for BUST_TIME: caught, and fined by the heat level', () => {
   const { police, p, busted } = fakeGame();
   police.redLight();
   police.t += 3;
-  police.redLight();
-  police.t += 3;
-  police.redLight(); // heat 2
+  police.redLight(); // a red light in the chase: level 2
   police.cfg = { ...police.cfg, units: 0 }; // (just the one placed below)
   police._place('jeep', p.proj.s - 4.5, 0.5, 0);
   run(police, BUST_TIME * 0.6);
@@ -334,6 +368,94 @@ test('a roadblock leaves a gap across the road, rivals and units make for it, an
   police.update(1 / 60);
   assert.equal(police.roadblock, null);
   assert.equal(track.blockade, null);
+});
+
+test('a roadblock plan: every jeep between the walls, one gap at least as wide as asked, no way round at a wall', () => {
+  const AUTO = 1.55; // m: an auto's width
+  let planned = 0;
+  let none = 0;
+  for (let L = 4.8; L <= 10.2; L += 0.07) {
+    for (const R of [L, L - 0.6, L + 0.9]) {
+      for (const n of [2, 3]) {
+        for (const gap of [2.8, 3.2, 3.4, 3.8]) {
+          let seed = Math.round(L * 1000 + R * 37 + n * 5 + gap * 11);
+          const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+          const plan = planRoadblock(L, R, n, gap, rnd);
+          if (!plan) {
+            none++;
+            // (it only gives up where two jeeps and the gap can't fit at any angle)
+            assert.ok(L + R < 4 * jeepAcross(0.3) + gap + 1e-6, `room for two at ${L.toFixed(2)}/${R.toFixed(2)}`);
+            continue;
+          }
+          planned++;
+          const half = jeepAcross(plan.angle);
+          const g0 = plan.gc - plan.gw / 2;
+          const g1 = plan.gc + plan.gw / 2;
+          assert.ok(plan.jeeps.length >= 2 && plan.jeeps.length <= n);
+          assert.ok(plan.gw >= gap - 1e-9, 'the gap is as wide as asked');
+          assert.ok(plan.jeeps.some((j) => j.side < 0) && plan.jeeps.some((j) => j.side > 0), 'a jeep either side of it');
+          for (const j of plan.jeeps) {
+            assert.ok(j.c - half >= -L - 1e-9 && j.c + half <= R + 1e-9, `inside the walls: ${j.c.toFixed(2)} ±${half.toFixed(2)} in -${L.toFixed(2)}..${R.toFixed(2)}`);
+            if (j.side < 0) assert.ok(j.c + half <= g0 + 1e-9, 'not in the gap');
+            else assert.ok(j.c - half >= g1 - 1e-9, 'not in the gap');
+          }
+          // what's left at either wall is too narrow for an auto
+          const left = Math.min(...plan.jeeps.map((j) => j.c - half)) + L;
+          const right = R - Math.max(...plan.jeeps.map((j) => j.c + half));
+          assert.ok(left < AUTO && right < AUTO, `no way round: ${left.toFixed(2)}, ${right.toFixed(2)}`);
+        }
+      }
+    }
+  }
+  assert.ok(planned > 1000 && none > 0);
+  // the widest roads (19 m between the walls) take three, the narrowest (Marine Drive's 11 m) two, angled in
+  const wide = planRoadblock(9.55, 9.55, 3, 3.4, () => 0.5);
+  assert.equal(wide.jeeps.length, 3);
+  const narrow = planRoadblock(5.45, 5.45, 3, 3.4, () => 0.5);
+  assert.equal(narrow.jeeps.length, 2);
+  assert.ok(narrow.angle < 0.5);
+});
+
+test('a roadblock on every track: each jeep, corner to corner, stands on the road between its kerbs', () => {
+  for (const layout of TRACKS) {
+    const track = new Track(layout);
+    // (the walls as buildCorridor lays them, with no flyovers or medians: the browser suite has the real ones)
+    track.exD.fill(0);
+    track.elevated = new Uint8Array(track.N);
+    track.sunk = new Uint8Array(track.N);
+    track.divided = new Uint8Array(track.N);
+    track.mouth = new Uint8Array(track.N);
+    buildCorridor(track);
+    const { police, game } = fakeGame({ track });
+    police.redLight();
+    police.level = 3;
+    const pj = { index: 0, s: 0, d: 0, y: 0 };
+    let blocks = 0;
+    for (const lite of [false, true]) {
+      game.lite = lite;
+      for (let s = 50; s < track.length; s += track.length / 12) {
+        if (!police._roadblockSpot(s)) continue;
+        const plan = police._planRoadblock(s);
+        if (!plan) continue;
+        assert.ok(police._putRoadblock(s, plan), layout.id);
+        blocks++;
+        for (const u of police.roadblock.units) {
+          const f = [Math.sin(u.heading), Math.cos(u.heading)];
+          const r = [Math.cos(u.heading), -Math.sin(u.heading)];
+          for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            const x = u.pos.x + f[0] * a * 2.23 + r[0] * b * 1.0;
+            const z = u.pos.z + f[1] * a * 2.23 + r[1] * b * 1.0;
+            track.project(x, z, -1, pj);
+            const wall = (pj.d < 0 ? track.wallL : track.wallR)[pj.index];
+            assert.ok(Math.abs(pj.d) <= wall + 0.02, `${layout.id} at ${s.toFixed(0)}: a corner ${Math.abs(pj.d).toFixed(2)} m out, the wall at ${wall.toFixed(2)}`);
+          }
+        }
+        for (const u of [...police.roadblock.units]) police._release(u);
+        police._clearRoadblock();
+      }
+    }
+    assert.ok(blocks > 0, `${layout.id}: somewhere for a roadblock`);
+  }
 });
 
 test('a rival jammed at a roadblock comes out the far side of the gap, its lap count intact', () => {

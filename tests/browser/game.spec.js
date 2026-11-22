@@ -88,8 +88,16 @@ test('city and auto purchases, upgrades and saved ownership work through the UI'
   })).toEqual([true, true, 1, balance]);
 });
 
-test('daily bonus pays once and corrupt saved data recovers on reload', async ({ page }) => {
+test('daily bonus pays once (not before a new player’s first race) and corrupt saved data recovers on reload', async ({ page }) => {
+  // a new player goes straight to the menu, one click from a race
   await boot(page, '', { daily: true });
+  await expect(page.locator('#daily')).toBeHidden();
+  await expect(page.locator('#startBtn')).toBeVisible();
+  // once they've raced, the bonus is there to claim
+  await page.evaluate(() => window.__game.profile.recordRace(4));
+  await page.reload();
+  await page.waitForFunction(() => window.__game?.booted);
+  await checkpointRendering(page);
   await expect(page.locator('#daily')).toBeVisible();
   await page.locator('#dailyClaim').click();
   await expect(page.locator('#daily')).toBeHidden();

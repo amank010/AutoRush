@@ -32,6 +32,11 @@ export const WEAPONS = {
   grenade: { label: 'GRENADE', kind: 'lob', rate: 1, damage: 45, radius: 7, fuse: 1.5, ammo: 3 },
   rocket: { label: 'ROCKET', kind: 'missile', rate: 0.8, damage: 55, splash: 30, radius: 4.5, speed: 80, turn: 1.6, life: 3, range: 60, cone: 0.4, arc: 0.75, ammo: 2 },
 };
+/**
+ * m/s a round flies at, its tracer drawn with it (a real one is faster: this
+ * reads on screen), and the hit landing when it gets there (GunFx, Combat).
+ */
+export const ROUND_SPEED = 330;
 /** The pickups laid along the road (WeaponPickups), in the order they come round. */
 export const PICKUPS = ['rifle', 'grenade', 'shotgun', 'rocket', 'rifle', 'shotgun'];
 export const HEAT_COOL = 0.45; // heat lost a second (the guns cooling)
@@ -100,6 +105,55 @@ export const POLICE_GUNS = {
   normal: { burst: [2.5, 4], rest: [0.4, 0.8], acc: 0.9, damage: 0.038, range: 62, shooters: 2 },
   hard: { burst: [3, 5], rest: [0.3, 0.6], acc: 0.95, damage: 0.1, range: 70, shooters: 2 },
 };
+/**
+ * A roadblock's grenades (the user's rule): its officers lean out of their
+ * jeeps and lob grenades at the player, and only the player, as it comes up to
+ * the block and as it gets away past it. every: s between one officer's
+ * throws; throwers: how many throw at once (the nearest); reach: m out they can
+ * land one; blast: x a grenade's damage (WEAPONS.grenade), the player's alone
+ * (a rival or a unit beside it feels nothing); miss: m off the mark one may land.
+ * Easy has no roadblocks (POLICE.easy.roadblock), nor does online.
+ */
+export const ROADBLOCK_GRENADES = {
+  easy: { every: [2.8, 3.6], throwers: 1, reach: 34, blast: 0.06, miss: 3.5 },
+  normal: { every: [2.2, 3], throwers: 1, reach: 40, blast: 0.08, miss: 3 },
+  hard: { every: [1.5, 2.2], throwers: 2, reach: 44, blast: 0.13, miss: 2.4 },
+};
+/**
+ * How a grenade is lobbed: its flight is s0 + metres / perS long, between min and
+ * max s, and no faster than speed m/s across the ground; it goes off late s after
+ * coming down, and thuds down rather than skidding on (roll: what it keeps of its
+ * speed at a bounce; a grenade thrown back over the shoulder keeps more, 0.72).
+ */
+export const LOB = { s0: 0.5, perS: 30, min: 0.65, max: 1.8, late: 0.06, speed: 31, roll: 0.35 };
+
+/**
+ * Where a grenade lobbed from `from` comes down on a target, and how long it's in the
+ * air (longer throws go higher: a lob, never a line drive). where(t, out): where the
+ * target will be in t s (Combat: on along the road, round its bends). out gets the
+ * spot; returns the flight time, or 0 if it's further than `reach` or the throw would
+ * have to be harder than LOB.speed (a fast auto getting away outruns it).
+ */
+export function lobAt(from, where, reach, out) {
+  // its flight takes s0 + how far it goes / perS, to where the target is by then: the t
+  // where that comes out even (g falls as t grows, while the target is slower than perS)
+  const g = (t) => LOB.s0 + Math.hypot(where(t, out).x - from.x, out.z - from.z) / LOB.perS - t;
+  let lo = LOB.min;
+  let hi = LOB.max;
+  let t = lo;
+  if (g(hi) >= 0) t = hi;
+  else if (g(lo) > 0) {
+    for (let k = 0; k < 24; k++) {
+      t = (lo + hi) / 2;
+      if (g(t) > 0) lo = t;
+      else hi = t;
+    }
+  }
+  where(t, out);
+  const d = Math.hypot(out.x - from.x, out.z - from.z);
+  return d <= reach && d / t <= LOB.speed ? t : 0;
+}
+
 export const POLICE_MG = { rate: 6, damage: 1.6, cone: 0.28 };
 /** A jeep officer's rifle, out of the window; acc: x the difficulty's aim. */
 export const POLICE_RIFLE = { rate: 4.5, damage: 1.8, range: 42, acc: 0.9 };

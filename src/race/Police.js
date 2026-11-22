@@ -6,6 +6,7 @@ import { PHYS } from '../vehicles/Vehicle.js';
 import { LAMP, GRACE_S } from '../world/signals.js';
 import { SLAM_SPEED, SLAM_HEAD } from '../world/solids.js';
 import { wrapAngle } from '../track/Track.js';
+import { ROADSIDE } from '../world/corridor.js';
 import { RemoteDriver } from '../net/RemoteDriver.js';
 
 /**
@@ -124,18 +125,22 @@ const CLOSE = 160; // m: one further off than this gets every other message (the
 const GHOST_STALE = 3000; // ms without word of a unit: it has gone
 const GHOST_SHOWN = 450; // m: everybody else's police further off than this aren't drawn (no model spent on them)
 
-/** Heat each offence adds; a whole level brings the police. */
+/**
+ * Heat each offence adds; a whole level brings the police. Already in a chase,
+ * breaking the law again (a red light jumped, a rival taken down, opening fire on
+ * them) takes the case straight up a level, as far as the top one (the user's
+ * rule): Police._levelUp.
+ */
 export const HEAT = {
   redLight: 1, // (these three always start a chase)
   takedown: 1,
   obstruct: 1, // online: driving into somebody else's police in their chase
-  redLightAgain: 0.5, // (and in one, push it up)
-  takedownAgain: 0.75, // (at least: in a chase a takedown always takes the case up a level, Police.takedown)
+  again: 0.75, // (in one: up a level, and never less heat than this, however near the next level it was)
   obstructAgain: 0.5,
   ram: 0.25, // a hard shunt into a rival
   hitPolice: 0.35, // ramming a police unit
   shoot: 1, // firing on the police (always starts a chase; they shoot in every chase anyway)
-  shootAgain: 0.3, // … and again, in one (no more than every SHOT_EVERY s)
+  shootAgain: 0.3, // … and keeping on firing at them, in one (no more than every SHOT_EVERY s)
   knockOut: 0.6, // shooting a unit out of the chase
   spinPolice: 0.6, // … hard enough to spin it out
   smash: { signal: 0.6, hoarding: 0.5, lamp: 0.35, cart: 0.35, other: 0.15 },
@@ -150,6 +155,7 @@ export const BUST_TIME = 3; // s stopped with police on you: caught
  */
 const LURE = { easy: 0.45, normal: 0.65, hard: 0.8, at: [2.8, 5] };
 const SHOT_EVERY = 1.5; // s: firing on them goes on counting as an offence, this often
+const OPEN_FIRE = 5; // s without a shot at them: firing again is opening fire again (a level up, in a chase)
 const CAUSE = { 'RED LIGHT JUMPED!': 'red_light', 'TAKEDOWN!': 'takedown', 'RAMMED THE POLICE!': 'obstruct' }; // (for the analytics)
 const STOPPED = 3; // m/s: as good as stopped
 const BOX_FROM = 7; // m/s: slower than this the units close in round the player (until 9 again)
@@ -159,6 +165,54 @@ const MIN_SHOVE = 1.5; // m/s: a unit touching the player softer than this just 
 const RED_GRACE = 0.5; // s: a light that has only just gone red doesn't count yet (no stopping in time)
 const ROLES = ['ram', 'flank', 'cut', 'flank', 'ram'];
 const LEN = { jeep: 2.15, bike: 1.1 }; // half lengths
+// a roadblock (planRoadblock): a parked jeep's half length and half width at bumper height
+// (policeModel.js: the nose's bumper, the spare wheel on the tail door, the steps between the
+// wheels); the angles it can stand at to the road (broadside in a shallow V, or angled in, on a
+// road too narrow for that); m across between two side by side (staggered along the road, they
+// may overlap a little); m kept off a wall; m of room left at a wall that's narrower than an auto
+// (1.55 m), so no way through; m either way along the road the jeeps take turns at
+const JEEP_HALF = { len: 2.23, wide: 1.0 };
+const BLOCK_ANGLES = [Math.PI / 2 - 0.22, 0.45, 0.3];
+const BLOCK_SPACING = 2 * LEN.jeep;
+const BLOCK_WALL = 0.05;
+const BLOCK_SLIVER = 0.8;
+const BLOCK_STAGGER = 0.8;
+const BLOCK_REACH = BLOCK_STAGGER + JEEP_HALF.len + 0.5; // m along the road a roadblock's jeeps take up, from its middle
+
+/** How far a parked jeep at angle a to the road reaches across it from its middle (m). */
+export const jeepAcross = (a) => JEEP_HALF.len * Math.abs(Math.sin(a)) + JEEP_HALF.wide * Math.abs(Math.cos(a));
+
+/**
+ * Where a roadblock's jeeps stand across a road whose walls are L to the left
+ * and R to the right of its centre line (m, less what a jeep keeps off them):
+ * up to n jeeps, two at least, with one gap `gap` wide or more between them.
+ * They're packed in from the walls, so none can stand past one; the room left
+ * over goes first to a sliver at each wall too narrow for an auto, the rest to
+ * the gap. Each side of the gap gets one jeep at least (rnd picks how many).
+ * Returns { jeeps: [{ c, side }], angle, gc, gw } (c: a jeep's middle across the
+ * road; side: -1 left of the gap, +1 right; angle: to the road; gc, gw: the
+ * gap's middle and width), or null if there's no room for two.
+ */
+export function planRoadblock(L, R, n, gap, rnd = Math.random) {
+  for (const angle of BLOCK_ANGLES) {
+    const half = jeepAcross(angle);
+    for (let m = n; m >= 2; m--) {
+      const spare = L + R - (4 * half + (m - 2) * BLOCK_SPACING) - gap;
+      if (spare < 0) continue;
+      const k = 1 + Math.floor(rnd() * (m - 1)); // (jeeps left of the gap)
+      const slivers = Math.min(spare, 2 * BLOCK_SLIVER);
+      const sl = Math.min(BLOCK_SLIVER, slivers * (0.2 + 0.6 * rnd()));
+      const sr = Math.min(BLOCK_SLIVER, slivers - sl);
+      const jeeps = [];
+      for (let j = 0; j < k; j++) jeeps.push({ c: -L + sl + half + j * BLOCK_SPACING, side: -1 });
+      for (let j = 0; j < m - k; j++) jeeps.push({ c: R - sr - half - j * BLOCK_SPACING, side: 1 });
+      const g0 = -L + sl + 2 * half + (k - 1) * BLOCK_SPACING;
+      const g1 = R - sr - 2 * half - (m - k - 1) * BLOCK_SPACING;
+      return { jeeps, angle, gc: (g0 + g1) / 2, gw: g1 - g0 };
+    }
+  }
+  return null;
+}
 const CONE_BITS = [new THREE.Color('#f0661c'), new THREE.Color('#f1eee6')];
 const HALF_AUTO = 1.45;
 const HOLD_MAX = 9; // s a rolling block may hold the player at a crawl: either it stops them or they get to run
@@ -286,6 +340,7 @@ export class Police {
     this.t = 0;
     this.prevS = null;
     this.lastRed = -99;
+    this.lastShot = -99; // (when the player last fired on them: opening fire again, see firedOn)
     this.cooldown = new Map(); // offences that mustn't count twice in a moment
     this.lastSeen = { s: 0, d: 0 };
     this.cue = null; // the signal ahead the HUD warns about
@@ -333,22 +388,30 @@ export class Police {
   }
 
   // ------------------------------------------------------------- offences
-  /** The player ran a red light. */
+  /** The player ran a red light: a chase, or in one, the case up a level (the user's rule). */
   redLight() {
     if (this.t - this.lastRed < 2) return; // (both heads of one junction)
     this.lastRed = this.t;
-    this._offence(this.active ? HEAT.redLightAgain : HEAT.redLight, 'RED LIGHT JUMPED!', true);
+    if (this.active) this._levelUp('RED LIGHT JUMPED!');
+    else this._offence(HEAT.redLight, 'RED LIGHT JUMPED!', true);
   }
 
-  /** The player flipped a rival (online: a friend). */
   /**
    * The player took a rival down, any way at all (flipped it, shot it to pieces,
-   * blew it up). Not in a chase: one starts. In one: the case goes up a level
-   * (the user's rule), whatever heat it had built to, as far as the top level.
+   * blew it up; online, flipped a friend). Not in a chase: one starts. In one:
+   * the case goes up a level (the user's rule).
    */
   takedown() {
-    if (!this.active) return this._offence(HEAT.takedown, 'TAKEDOWN!', true);
-    this._offence(Math.max(HEAT.takedownAgain, Math.floor(this.heat) + 1 - this.heat), 'TAKEDOWN!', true);
+    if (this.active) this._levelUp('TAKEDOWN!');
+    else this._offence(HEAT.takedown, 'TAKEDOWN!', true);
+  }
+
+  /**
+   * In a chase, the law broken again: the case goes up a whole level, whatever heat
+   * it had built to, as far as the top level (the user's rule).
+   */
+  _levelUp(why) {
+    this._offence(Math.max(HEAT.again, Math.floor(this.heat) + 1 - this.heat), why, true);
   }
 
   /**
@@ -363,13 +426,21 @@ export class Police {
   }
 
   /**
-   * The player opened fire on one of their units (u): an offence, a chase at
-   * once if there wasn't one, more heat if there was. (They shoot in any chase,
-   * whoever fired first: weapons/Combat.js, the user's rule.)
+   * The player fired on a police unit (u: one of theirs or, online, somebody
+   * else's): an offence, a chase at once if there wasn't one. In one, opening
+   * fire on them (after OPEN_FIRE s without a shot at them) takes the case up a
+   * level (the user's rule); keeping on firing builds the heat as it goes. (They
+   * shoot in any chase, whoever fired first: weapons/Combat.js, the user's rule.)
    */
   firedOn(u) {
     const g = this.game;
-    if (!this.enabled || this.caught || g.state !== 'race' || g.player?.finished || !this.units.includes(u)) return;
+    if (!this.enabled || this.caught || g.state !== 'race' || g.player?.finished || !(this.units.includes(u) || u?.ghost)) return;
+    const opening = this.t - this.lastShot > OPEN_FIRE;
+    this.lastShot = this.t;
+    if (this.active && opening) {
+      this.cooldown.set('shot', this.t);
+      return this._levelUp('SHOTS FIRED AT POLICE!');
+    }
     if (this._cooling('shot', SHOT_EVERY)) return;
     this._offence(this.active ? HEAT.shootAgain : HEAT.shoot, this.active ? null : 'SHOTS FIRED AT POLICE!', true);
   }
@@ -572,7 +643,7 @@ export class Police {
 
     if (this.active && racing) {
       // (once a visit: what to do about it; not behind a takedown's cut scene)
-      if (!this.told && !g.crashes.cine) {
+      if (!this.told && !g.crashes.cine && !g.crashes.wreckCine?.active) {
         this.told = true;
         g.notify({ icon: 'siren', cls: 'cop', title: 'POLICE CHASE!', text: 'They shoot on sight — keep moving; stop and you’re caught', duration: 4.5 });
       }
@@ -844,43 +915,75 @@ export class Police {
   }
 
   /**
-   * Jeeps parked broadside across the road some way ahead, round a bend or
-   * past the fog if possible, with one gap (cfg.gap wide) to get through,
-   * or the footpath. Returns true if one went up.
+   * Jeeps parked across the road some way ahead, round a bend or past the fog
+   * if possible, with one gap (cfg.gap wide, or a little more) to get through.
+   * Every jeep stands on the road, between its walls (planRoadblock). Returns
+   * true if one went up.
    */
   _roadblock(p) {
     const g = this.game;
     const tr = g.track;
     this._viewFrustum();
-    const max = g.lite ? 2 : 3;
     const free = this.pool.filter((u) => !u.inUse && u.kind === 'jeep').length;
     if (free < 2) return false;
     for (let ahead = 300; ahead <= 440; ahead += 20) {
       const s = tr.wrapS(p.proj.s + ahead);
       if (!this._roadblockSpot(s) || this._inView(tr.pointAt(s, 0, this._v), 200)) continue;
-      const hw = tr.halfWidth;
-      const gap = this.cfg.gap + (g.lite ? 0.4 : 0);
-      const gc = (this.rnd() - 0.5) * 2 * (hw - gap / 2 - 1.2); // the way through
-      const units = [];
-      const W = 2 * LEN.jeep; // a jeep broadside is this wide across the road
-      for (const side of [-1, 1]) {
-        for (let c = gc + side * (gap / 2 + W / 2); Math.abs(c) - W / 2 < hw && units.length < Math.min(max, free); c += side * W) {
-          const u = this._place('jeep', s + (units.length % 2 ? 0.8 : -0.8), c, 0);
-          if (!u) break;
-          u.parked = u.fixed = true;
-          u.mode = 'block';
-          u.heading = wrapAngle(u.heading + side * (Math.PI / 2 - 0.22)); // broadside, in a shallow V
-          u.snapRender();
-          units.push(u);
-        }
-      }
-      if (!units.length) return false;
-      this.roadblock = { s, units, t: 0, warned: false };
-      tr.blockade = { s, d: gc }; // (rivals and the other units make for the gap: see AIDriver)
-      this._setCones(s, gc, gap);
-      return true;
+      const plan = this._planRoadblock(s, free);
+      if (plan && this._putRoadblock(s, plan)) return true;
     }
     return false;
+  }
+
+  /** Where a roadblock's jeeps would stand at s (planRoadblock): as many as the road has room for, up to `free`. */
+  _planRoadblock(s, free = 3) {
+    const g = this.game;
+    const { L, R } = this._blockEdges(s);
+    return planRoadblock(L, R, Math.min(g.lite ? 2 : 3, free), this.cfg.gap + (g.lite ? 0.4 : 0), this.rnd);
+  }
+
+  /**
+   * How far the road's walls are either side of the centre line round s (m),
+   * less what a parked jeep keeps off them: the race road's own kerbs (not over
+   * a median to the far carriageway), and the parapets on a flyover's deck.
+   */
+  _blockEdges(s) {
+    const tr = this.game.track;
+    const kerb = tr.halfWidth + ROADSIDE;
+    let L = kerb;
+    let R = kerb;
+    if (tr.wallL) {
+      // (from one end of the jeeps' footprint along the road to the other)
+      for (let ds = -BLOCK_REACH; ds <= BLOCK_REACH; ds += tr.ds / 2) {
+        const i = tr.indexAt(s + ds);
+        L = Math.min(L, tr.wallL[i]);
+        R = Math.min(R, tr.wallR[i]);
+      }
+    }
+    return { L: L - BLOCK_WALL, R: R - BLOCK_WALL };
+  }
+
+  /** Park a plan's jeeps across the road at s. Returns whether the roadblock went up. */
+  _putRoadblock(s, plan) {
+    const tr = this.game.track;
+    const units = [];
+    for (const j of plan.jeeps) {
+      const u = this._place('jeep', s + (units.length % 2 ? BLOCK_STAGGER : -BLOCK_STAGGER), j.c, 0);
+      if (!u) break;
+      u.parked = u.fixed = true;
+      u.mode = 'block';
+      u.heading = wrapAngle(u.heading + j.side * plan.angle); // (broadside, in a shallow V: angled in on a narrow road)
+      u.snapRender();
+      units.push(u);
+    }
+    if (units.length < plan.jeeps.length) {
+      for (const u of units) this._release(u);
+      return false;
+    }
+    this.roadblock = { s, units, t: 0, warned: false };
+    tr.blockade = { s, d: plan.gc }; // (rivals and the other units make for the gap: see AIDriver)
+    this._setCones(s, plan.gc, plan.gw);
+    return true;
   }
 
   /** Straight enough, at street level, clear of side streets, lanes and signals. */

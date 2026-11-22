@@ -12,6 +12,9 @@ const REPICK = 4; // m the camera moves before the people in view are chosen aga
 const REPICK_TURN = 0.985; // (the cosine of how far it turns first)
 const TURN_SLACK = Math.sqrt(1 - REPICK_TURN * REPICK_TURN) * 1.15;
 const LITE_SHARE = 0.55; // of the people a phone draws
+// at night fewer people are out than in the morning or the evening (the user's call), all but
+// those at work (a stall's seller, a traffic constable); in the rain nobody is (setMood)
+const NIGHT_SHARE = 0.35;
 
 const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34', '#94603f', '#c08a62'].map((c) => new THREE.Color(c));
 const HAIRS = ['#15110f', '#15110f', '#2a1c14', '#15110f', '#1d1512', '#5e5a56'].map((c) => new THREE.Color(c));
@@ -46,11 +49,34 @@ export class Crowd {
     this.lite = lite;
     this.rnd = mulberry32(seed);
     this.thin = mulberry32(seed + 1);
+    this.share = 1; // of the people not at work, how many are out (setMood)
+    this.atWork = true; // and whether those at work are
+  }
+
+  /**
+   * Who's out, by the time of day and the weather (World._streetMood): in the
+   * rain nobody, they've all taken shelter (the user's call); at night only some
+   * (NIGHT_SHARE), though whoever is at work stays on. Only who's drawn changes:
+   * everyone still has their place (spots), so the street is built the same.
+   */
+  setMood({ rain = false, night = false } = {}) {
+    const share = rain ? 0 : night ? NIGHT_SHARE : 1;
+    const atWork = !rain;
+    if (share === this.share && atWork === this.atWork) return;
+    this.share = share;
+    this.atWork = atWork;
+    this.lastCam?.set(1e9, 0, 0); // (who's in view is chosen again next frame)
+  }
+
+  /** Is this person out now (setMood)? Their own dice say who stays home at night. */
+  out(it) {
+    return it.work ? this.atWork : it.seed < this.share;
   }
 
   /**
    * opts: body (a key), clip (name), color (their clothes), bottom, trim, skin, hair,
-   * face (atlas cell), speed (x the clip's own). The rest picked at random.
+   * face (atlas cell), speed (x the clip's own); work: they're at work there (a
+   * stall's seller; the police always are), out at night too. The rest picked at random.
    * Returns the person, or null if a phone leaves this one out.
    */
   add(x, y, z, ry, s, opts) {
@@ -77,6 +103,7 @@ export class Crowd {
       seed: rnd(),
       phase: rnd(),
       speed: (opts.speed ?? 1) * (0.85 + rnd() * 0.3),
+      work: police || !!opts.work,
     });
     return this.items[this.items.length - 1];
   }
@@ -139,6 +166,7 @@ export class Crowd {
     world.crowds.push(this);
     this.world = world;
     this.lastCam = new THREE.Vector3(1e9, 0, 0);
+    this.setMood({ rain: !!world.raining, night: world.presetName === 'night' });
     this.lastFwd = new THREE.Vector3();
     world.animated.push({
       update: (dt, t, camera) => {
@@ -194,6 +222,7 @@ export class Crowd {
     const used = {};
     for (const key of Object.keys(this.meshes)) used[key] = [0, 0, 0];
     this.items.forEach((it, k) => {
+      if (!this.out(it)) return; // (sheltering from the rain, or home for the night)
       const dx = it.x - cam.x, dz = it.z - cam.z;
       const d2 = dx * dx + dz * dz;
       if (d2 > f2 * f2) return;

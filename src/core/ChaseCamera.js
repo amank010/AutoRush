@@ -77,6 +77,7 @@ export class ChaseCamera {
   snap(vehicle) {
     this.initialized = false;
     this.tail = 0;
+    this.shake = 0; // (a new race starts still, whatever the last one ended in)
     this.lookBack = this._wasBack = false;
     this.update(0, vehicle, 0, false);
   }

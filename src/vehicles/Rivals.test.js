@@ -188,3 +188,87 @@ test('the player\'s autopilot (and the cut scene\'s pilot) never drift or lean o
   race([ai], [p], 40, () => (drifted ||= p.controls.drift));
   assert.equal(drifted, false);
 });
+
+/** On NH-48's long straight (1355 to 2048 m), both doing 30 m/s: a rival `gap` m in front of the player. */
+function straightPair(difficulty, gap, { nitro = 0.6, seed = 3, flee, at = 1500 } = {}) {
+  const p = auto(LIVERIES[0], at - gap, 3, { player: true });
+  const v = auto(LIVERIES[1], at, -2);
+  v.isPlayer = false;
+  for (const x of [p, v]) {
+    x.vx = Math.sin(x.heading) * 30;
+    x.vz = Math.cos(x.heading) * 30;
+  }
+  v.nitro = nitro;
+  // (round the race as far as round the lap: place() counts the second half of a lap as before the line)
+  p.progress = p.proj.s;
+  v.progress = v.proj.s;
+  const ai = rival(v, difficulty, seed, { aggression: 0.6 });
+  if (flee) ai.cfg = { ...ai.cfg, flee: { ...ai.cfg.flee, ...flee } };
+  const pilot = new AIDriver(p, track, data, mulberry32(seed + 9), 'normal'); // (the player keeps coming)
+  return { p, v, ai, pilot };
+}
+
+test('in front of the player, with it coming up behind, a rival hits the nitro to get away: quicker the harder the race', () => {
+  const when = {};
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { p, v, ai, pilot } = straightPair(diff, 30);
+    let at = null;
+    let burning = false;
+    race([ai, pilot], [p, v], 4, (t) => {
+      if (at === null && ai.fleeing) at = t;
+      if (ai.fleeing && v.nitroActive) burning = true;
+    });
+    assert.ok(at !== null && burning, `${diff}: on the nitro to get away`);
+    assert.ok(ai.vsPlayer === 1 && ai.playerBack > 0, 'in front of the player');
+    when[diff] = at;
+  }
+  assert.ok(when.hard < when.normal && when.normal < when.easy, `it reacts sooner on Hard (${when.hard.toFixed(2)} s) than Normal (${when.normal.toFixed(2)}) than Easy (${when.easy.toFixed(2)})`);
+  assert.ok(when.hard < 0.5, 'on Hard all but at once');
+});
+
+test('and it gets away: the gap to the player grows far more than without the nitro', () => {
+  const pulled = (flee) => {
+    const { p, v, ai, pilot } = straightPair('normal', 25, { flee });
+    race([ai, pilot], [p, v], 5);
+    return v.progress - p.progress;
+  };
+  const off = pulled({ near: 0 }); // (never thinks to)
+  const on = pulled();
+  assert.ok(on > off + 25, `${on.toFixed(1)} m in front with the nitro, ${off.toFixed(1)} m without`);
+});
+
+test('with the player further back, Normal and Hard rivals hold some nitro for when it comes; Easy spends it on the straights as before', () => {
+  const left = (diff) => {
+    const { p, v, ai, pilot } = straightPair(diff, 300);
+    race([ai, pilot], [p, v], 8);
+    assert.equal(ai.fleeing, false, `${diff}: nobody after it yet`);
+    return v.nitro;
+  };
+  assert.ok(left('easy') < 0.6, 'Easy: burnt some on the straight');
+  assert.equal(left('normal'), 0.6, 'Normal: kept it');
+  assert.equal(left('hard'), 0.6, 'Hard: kept it');
+  // near the finish it spends what it has, player or no player
+  const { p, v, ai, pilot } = straightPair('hard', 300, { nitro: 0.9 });
+  ai.laps = 1;
+  v.progress = track.length - 400;
+  p.progress = v.progress - 300;
+  race([ai, pilot], [p, v], 6);
+  assert.ok(v.nitro < 0.9, `near the finish: spent (${v.nitro.toFixed(2)} left)`);
+});
+
+test('the nitro goes on only where there is road to use it: never into a corner, nor while braking', () => {
+  // chased up to the end of the straight, a full tank: it lets go of the nitro for the bend
+  // (at 2140 to 2200 m) and takes it at the bend's speed
+  const { p, v: w, ai: a2, pilot } = straightPair('hard', 30, { nitro: 1, at: 1900 });
+  let braking = 0;
+  let inBend = 0;
+  race([a2, pilot], [p, w], 13, () => {
+    if (w.controls.brake > 0 && w.nitroActive) braking++;
+    if (w.proj.s > 2140 && w.proj.s < 2200 && w.nitroActive) inBend++;
+  });
+  assert.equal(braking, 0, 'never on the nitro with its foot on the brake');
+  assert.equal(inBend, 0, 'none through the bend');
+  assert.equal(w.crash, null, 'still on its wheels');
+  assert.ok(w.proj.s > 2220, `through it (${w.proj.s.toFixed(0)} m)`);
+  assert.ok(w.progress - p.progress > 60, `and away (${(w.progress - p.progress).toFixed(0)} m in front)`);
+});

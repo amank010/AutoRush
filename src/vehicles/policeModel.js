@@ -439,6 +439,47 @@ function jeepMap(p, n) {
   return p.z > 0.75 ? JEEP_MAP.hood(p.x, p.z) : JEEP_MAP.roof(p.x, p.z);
 }
 
+/** The windows an officer leans out of (JEEP_WINDOWS): the front door's on the left, the rear door's on the right. */
+const GUNNER_PANES = [2, 1];
+const REVEAL = 0.075; // m: how thick the door is round a window (its frame's rubber, its sill)
+const RUBBER = col('#121419');
+/**
+ * Round a window's hole in the side (sx: which side; hole: its corners [z, y],
+ * round the way JEEP_WINDOWS gives them), the door's thickness: each edge of
+ * the hole goes REVEAL in from the skin, facing into the hole. Seen through the
+ * glass it's the frame's rubber; with the glass wound down, the sill.
+ */
+function windowReveal(b, sx, hole) {
+  const cz = hole.reduce((a, p) => a + p[0], 0) / hole.length;
+  const cy = hole.reduce((a, p) => a + p[1], 0) / hole.length;
+  for (let k = 0; k < hole.length; k++) {
+    const [z0, y0] = hole[k];
+    const [z1, y1] = hole[(k + 1) % hole.length];
+    if (Math.hypot(z1 - z0, y1 - y0) < 1e-4) continue;
+    const out0 = [sx * upperX(y0), y0, z0];
+    const out1 = [sx * upperX(y1), y1, z1];
+    const in0 = [sx * (upperX(y0) - REVEAL), y0, z0];
+    const in1 = [sx * (upperX(y1) - REVEAL), y1, z1];
+    // (facing into the hole: towards its middle, square to the edge)
+    const ez = z1 - z0;
+    const ey = y1 - y0;
+    const len = Math.hypot(ez, ey);
+    let nz = -ey / len;
+    let ny = ez / len;
+    if (nz * (cz - (z0 + z1) / 2) + ny * (cy - (y0 + y1) / 2) < 0) {
+      nz = -nz;
+      ny = -ny;
+    }
+    // the winding that faces that way
+    const ax = out1[0] - out0[0], ay = out1[1] - out0[1], az = out1[2] - out0[2];
+    const bx = in0[0] - out0[0], by = in0[1] - out0[1], bz = in0[2] - out0[2];
+    const gy = az * bx - ax * bz;
+    const gz = ax * by - ay * bx;
+    if (gy * ny + gz * nz >= 0) b.quad(out0, out1, in1, in0, W_UV, RUBBER, [0, ny, nz]);
+    else b.quad(out1, out0, in0, in1, W_UV, RUBBER, [0, ny, nz]);
+  }
+}
+
 const jeepCache = new Map();
 /** The jeep's parts, one set of geometry per livery (its colours are in its vertices). */
 function jeepGeometry(L) {
@@ -447,6 +488,7 @@ function jeepGeometry(L) {
   const head = new GeoBuilder(); // the bulbs
   const tail = new GeoBuilder(); // the tail lamps' red
   const glass = new GeoBuilder();
+  const panes = [new GeoBuilder(), new GeoBuilder()]; // (the windows the officer winds down: GUNNER_PANES)
   const ink = [];
   const plain = (g, c, m = ID) => addMapped(b, g, () => null, SIZE_JEEP, c, m);
   const painted = (g, m = ID) => addMapped(b, g, jeepMap, SIZE_JEEP, WHITE, m);
@@ -487,12 +529,16 @@ function jeepGeometry(L) {
       cornerPts.push([sx * (JX - CORNER) * k, y, tailEnd]);
     }
     painted(rounded(cornerPts, 0.8));
-    // ---- the window glass, set just inside
+    // ---- the window glass, set just inside (the two the officer leans out of are panes of their
+    // own, that wind down into the door: GUNNER_AT); and round each window, the door's thickness:
+    // its frame's rubber, and the sill an open window shows
     for (const w of JEEP_WINDOWS) {
+      const pane = sx > 0 && w === JEEP_WINDOWS[GUNNER_PANES[0]] ? panes[0] : sx < 0 && w === JEEP_WINDOWS[GUNNER_PANES[1]] ? panes[1] : glass;
       const at = (z, y) => [sx * (upperX(y) - 0.012), y, z];
       const q = [at(w.z0, WIN_Y0), at(w.z1, WIN_Y0), at(w.z2, WIN_Y1), at(w.z3, WIN_Y1)];
-      if (sx > 0) glass.quad(q[1], q[0], q[3], q[2], undefined, WHITE, [1, 0.1, 0]);
-      else glass.quad(q[0], q[1], q[2], q[3], undefined, WHITE, [-1, 0.1, 0]);
+      if (sx > 0) pane.quad(q[1], q[0], q[3], q[2], undefined, WHITE, [1, 0.1, 0]);
+      else pane.quad(q[0], q[1], q[2], q[3], undefined, WHITE, [-1, 0.1, 0]);
+      windowReveal(b, sx, [[w.z0, WIN_Y0], [w.z1, WIN_Y0], [w.z2, WIN_Y1], [w.z3, WIN_Y1]]);
     }
     // ---- the wheel arches' flares: a rounded lip of black or grey plastic round each
     for (const cz of [ARCH_Z, -ARCH_Z]) {
@@ -665,8 +711,12 @@ function jeepGeometry(L) {
   wall([ix, 0.9, COWL], [-ix, 0.9, COWL], [-ix, BELT, COWL], [ix, BELT, COWL], [0, 0, -1]);
   wall([-ix, GUTTER, TAIL], [ix, GUTTER, TAIL], [ix, GUTTER, HEADER], [-ix, GUTTER, HEADER], [0, -1, 0]);
   wall([-ix, 0.92, COWL], [ix, 0.92, COWL], [ix, 0.92, TAIL], [-ix, 0.92, TAIL], [0, 1, 0]);
-  wall([ix, 0.9, TAIL], [ix, 0.9, COWL], [ix, GUTTER, COWL], [ix, GUTTER, TAIL], [-1, 0, 0]);
-  wall([-ix, 0.9, COWL], [-ix, 0.9, TAIL], [-ix, GUTTER, TAIL], [-ix, GUTTER, COWL], [1, 0, 0]);
+  // (the sides: up to the screen's foot, then back along its slope to the roof; square to the top,
+  // they'd stand out in front of the screen either side, above the bonnet)
+  wall([ix, 0.9, TAIL], [ix, 0.9, COWL], [ix, BELT, COWL], [ix, BELT, TAIL], [-1, 0, 0]);
+  wall([ix, BELT, TAIL], [ix, BELT, COWL - 0.02], [ix, GUTTER, HEADER - 0.02], [ix, GUTTER, TAIL], [-1, 0, 0]);
+  wall([-ix, 0.9, COWL], [-ix, 0.9, TAIL], [-ix, BELT, TAIL], [-ix, BELT, COWL], [1, 0, 0]);
+  wall([-ix, BELT, COWL - 0.02], [-ix, BELT, TAIL], [-ix, GUTTER, TAIL], [-ix, GUTTER, HEADER - 0.02], [1, 0, 0]);
   for (const sx of [1, -1]) {
     pill(sx * 0.38, 1.06, 0.02, 0.5, 0.26, 0.5, SEAT, 0.05);
     pill(sx * 0.38, 1.42, -0.2, 0.48, 0.64, 0.12, SEAT, 0.05);
@@ -724,6 +774,7 @@ function jeepGeometry(L) {
   const G = {
     body: b.toGeometry(),
     glass: glass.toGeometry(),
+    panes: panes.map((p) => p.toGeometry()),
     head: head.toGeometry(),
     tail: tail.toGeometry(),
     ink: outlineGeometry(mergeGeometries(ink)),
@@ -749,75 +800,224 @@ function crewGeometry() {
   return crewGeo;
 }
 
+/** The officer leaning out of a window, from the waist up: built facing +z, his hip over the origin. */
+const GUNNER_POSE = {
+  ...OFFICER,
+  x: 0,
+  z: 0,
+  seatY: 0,
+  lean: 0.06,
+  cap: true,
+  capColor: NAVY_CAP,
+  arms: 'bar',
+  hands: [[-0.07, 0.54, 0.6], [-0.12, 0.49, 0.27]],
+  part: 'upper',
+};
+/**
+ * …and his legs, which stay in the jeep: sat on the window's sill, his thighs
+ * go in over the door and his shins hang down inside by the seat. Built facing
+ * +z (turned to face into the jeep: GUNNER_AT.legs); they don't turn with him
+ * as he aims.
+ */
+const GUNNER_LEGS = {
+  ...OFFICER,
+  x: 0,
+  z: 0,
+  seatY: 0,
+  lean: 0,
+  part: 'legs',
+  knees: [[0.1, -0.06, 0.4], [-0.1, -0.06, 0.4]],
+  feet: [[0.13, -0.5, 0.47], [-0.13, -0.5, 0.43]],
+};
+
+/** …climbing out of the window, his hands held in to his chest (they'd go through the door, out in front). */
+const CLIMB_HANDS = [[0.1, 0.42, 0.21], [-0.1, 0.4, 0.21]];
+
 let gunnerGeo = null;
 /**
- * An officer with a rifle at the shoulder, for leaning out of a window: built
- * facing +z, hip at the origin, the legs folded down inside (out of sight
- * behind the door). The rifle's butt is in his right shoulder, his right hand
- * on its grip and his left out on the handguard.
+ * An officer with a rifle at the shoulder, for leaning out of a window, built
+ * in two: his upper body, that turns and leans out, and his legs, that stay in
+ * (out of sight behind the door). The rifle's butt is in his right shoulder,
+ * his right hand on its grip and his left out on the handguard. And the same
+ * officer about to throw a grenade (a roadblock's, weapons/Combat.js): his
+ * right arm left off, a rig of its own (the arm that throws), his left held
+ * out toward where it's going.
  */
 function gunnerGeometry() {
   if (gunnerGeo) return gunnerGeo;
   const crew = seatedPeople(2);
-  crew.addPerson({
-    ...OFFICER,
-    x: 0,
-    z: 0,
-    seatY: 0,
-    lean: 0.06,
-    cap: true,
-    capColor: NAVY_CAP,
-    arms: 'bar',
-    hands: [[-0.07, 0.54, 0.6], [-0.12, 0.49, 0.27]],
-    // (straight down from the hip: turning him to aim leaves them where they are, and his lean out of
-    // the window tips them in, inside the door)
-    knees: [[0.09, -0.34, 0.03], [-0.09, -0.34, 0.03]],
-    feet: [[0.1, -0.7, 0.05], [-0.1, -0.7, 0.05]],
-  });
-  gunnerGeo = { body: crew.geometry(), ink: crew.ink() };
+  crew.addPerson(GUNNER_POSE);
+  const thrower = seatedPeople(2);
+  thrower.addPerson({ ...GUNNER_POSE, noArm: -1, hands: [[0.12, 0.6, 0.48], [0, 0, 0]] });
+  const arm = seatedPeople(2);
+  arm.addArm({ shirt: OFFICER.shirt, skinTone: OFFICER.skinTone, length: THROW_ARM, sx: -1 });
+  const legs = seatedPeople(2);
+  legs.addPerson(GUNNER_LEGS);
+  const climb = seatedPeople(2);
+  climb.addPerson({ ...GUNNER_POSE, hands: CLIMB_HANDS });
+  gunnerGeo = {
+    body: crew.geometry(),
+    ink: crew.ink(),
+    climb: climb.geometry(),
+    climbInk: climb.ink(),
+    thrower: thrower.geometry(),
+    throwerInk: thrower.ink(),
+    arm: arm.geometry(),
+    armInk: arm.ink(),
+    legs: legs.geometry(),
+    legsInk: legs.ink(),
+  };
   return gunnerGeo;
 }
 
-// the gunner's hip inside (sitting) and out on the sill, each side's window: 0 the front passenger's (left), 1 the rear right one
+/**
+ * A grenade thrown (a roadblock's, weapons/Combat.js): the way his throwing arm
+ * points (from his right shoulder, in his frame: +z where he faces, +x his left),
+ * s into the throw, and how far his shoulders turn with it.
+ */
+const THROW_ARM = 0.5; // m: his shoulder to his fist
+const THROW_KEYS = [
+  [0, V(-0.2, -0.5, 0.84), 0], // the grenade in his hand, ready
+  [0.34, V(-0.32, 0.6, -0.73), -0.4], // wound up, back over his shoulder
+  [0.5, V(-0.06, 0.62, 0.78), 0.1], // let go: forward and up
+  [0.62, V(0.18, -0.25, 0.95), 0.25], // and on through
+  [1, V(-0.2, -0.5, 0.84), 0],
+].map(([t, d, twist]) => ({ t, q: new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d.normalize()), twist }));
+const THROW_RELEASE = 0.5; // s into a throw that the grenade leaves his hand
+/** His right shoulder in his own frame (as seatedPeople puts it: the torso leant over the hip). */
+const THROW_SHOULDER = V(-0.172, 0.4, -0.005)
+  .applyAxisAngle(V(1, 0, 0), GUNNER_POSE.lean)
+  .add(V(GUNNER_POSE.x, GUNNER_POSE.seatY + 0.06, GUNNER_POSE.z));
+
+/**
+ * Each window he leans out of (0: the front passenger's, on the left; 1: the
+ * rear one on the right): his hip on its seat (in) and sat on its sill (out);
+ * how far he leans out over the sill (rad, about the jeep's length); the way
+ * he faces to sit there (his legs, in over the door); how far round he can
+ * turn to aim (from ahead, round through outward, to behind).
+ */
 const GUNNER_AT = [
-  { in: new THREE.Vector3(0.38, 0.87, 0.03), out: new THREE.Vector3(0.86, 1.2, 0.22), lean: -0.58, yaw: [0.25, 2.8] },
-  { in: new THREE.Vector3(-0.36, 0.86, -0.62), out: new THREE.Vector3(-0.86, 1.2, -0.6), lean: 0.58, yaw: [-2.8, -0.25] },
+  { in: new THREE.Vector3(0.38, 0.87, 0.18), out: new THREE.Vector3(0.8, 1.31, 0.24), lean: -0.58, legs: -Math.PI / 2, yaw: [0.25, 2.8] },
+  { in: new THREE.Vector3(-0.36, 0.86, -0.66), out: new THREE.Vector3(-0.8, 1.31, -0.6), lean: 0.58, legs: Math.PI / 2, yaw: [-2.8, -0.25] },
 ];
 const RIFLE_AT = new THREE.Vector3(-0.11, 0.57, 0.36);
+/** How far out he is (0..1) when his rifle comes up, and when he turns from the window to aim. */
+const GUNNER_STAGE = { rifle: 0.9, turn: 0.86 };
+/**
+ * His way out of the window, as he goes (k 0..1): [k, how far over to the sill
+ * (0 his seat .. 1 sat on it), how far up, how far he's leaning out], eased
+ * from each to the next. His head and shoulders go out through the window as
+ * he rises, so neither goes through the roof, nor his body through the door.
+ */
+const GUNNER_PATH = [
+  [0, 0, 0, 0],
+  [0.37, 0.04, 0.035, 0.035],
+  [0.536, 0.49, 0.283, 0.525],
+  [0.76, 0.572, 1.1, 1.36],
+  [1, 1, 1, 1],
+];
+const _path = [0, 0, 0];
+function gunnerPath(k) {
+  const P = GUNNER_PATH;
+  let i = 0;
+  while (i < P.length - 2 && k > P[i + 1][0]) i++;
+  const a = P[i];
+  const b = P[i + 1];
+  let f = THREE.MathUtils.clamp((k - a[0]) / (b[0] - a[0]), 0, 1);
+  f = f * f * (3 - 2 * f);
+  for (let j = 0; j < 3; j++) _path[j] = a[j + 1] + (b[j + 1] - a[j + 1]) * f;
+  return _path;
+}
+// the window: s to wind it down before he leans out, s to wind it back up, s it stays down once he's
+// back in (he may well be out again in a moment), m it goes down (into the door, under its sill)
+const WINDOW_DOWN = 0.32;
+const WINDOW_UP = 0.7;
+const WINDOW_HOLD = 2.5;
+const WINDOW_DROP = WIN_Y1 - WIN_Y0 + 0.04;
 
 /**
  * The officer who leans out of a window to shoot (weapons/Combat.js drives
  * him): want 0..1 (stay in, or lean out), side (which window), aimAt(point,
- * unit) turns him to face it; he eases out and in, and the seated passenger
- * is hidden while he's out of the front window.
+ * unit) turns him to face it. The window winds down first, then he rises off
+ * the seat onto its sill and leans out, his legs staying in; back in, it winds
+ * up again a little later. The seated passenger is hidden while he's out of
+ * the front window. At a roadblock he throws grenades too (throwNow): the
+ * rifle goes down while he does. panes: the two windows' glass (GUNNER_PANES).
  */
-function buildGunner(shell, passenger, M, lite) {
+function buildGunner(shell, passenger, M, lite, panes = []) {
   const G = gunnerGeometry();
   const group = new THREE.Group();
   group.name = 'gunner';
-  const aim = new THREE.Group();
-  group.add(aim);
-  const person = new THREE.Mesh(G.body, M.people);
-  person.castShadow = !lite;
-  aim.add(person);
   const inks = [];
-  if (!lite) {
-    const ink = new THREE.Mesh(G.ink, M.inkThin);
-    aim.add(ink);
-    inks.push(ink);
-  }
+  const part = (into, geo, inkGeo) => {
+    const m = new THREE.Mesh(geo, M.people);
+    m.castShadow = !lite;
+    into.add(m);
+    if (!lite) {
+      const ink = new THREE.Mesh(inkGeo, M.inkThin);
+      into.add(ink);
+      inks.push(ink);
+    }
+    return m;
+  };
+  // his legs, for each window: in over the door, facing into the jeep
+  const legs = GUNNER_AT.map((at) => {
+    const g = new THREE.Group();
+    g.rotation.y = at.legs;
+    part(g, G.legs, G.legsInk);
+    group.add(g);
+    return g;
+  });
+  // from the waist up: leaning out over the sill, and turning to aim
+  const lean = new THREE.Group();
+  group.add(lean);
+  const aim = new THREE.Group();
+  lean.add(aim);
+  // climbing out, his hands in to his chest
+  const climbing = new THREE.Group();
+  aim.add(climbing);
+  part(climbing, G.climb, G.climbInk);
+  // with his rifle up
+  const armed = new THREE.Group();
+  aim.add(armed);
+  part(armed, G.body, G.ink);
   const rifle = weaponMesh('rifle', { lite });
   rifle.position.copy(RIFLE_AT);
-  aim.add(rifle);
+  armed.add(rifle);
   const tip = new THREE.Object3D();
   tip.position.copy(MUZZLE.rifle);
   rifle.add(tip);
+  // throwing: one-armed, and the arm that throws, at his shoulder (+z the way it points)
+  const throwing = new THREE.Group();
+  throwing.visible = false;
+  aim.add(throwing);
+  part(throwing, G.thrower, G.throwerInk);
+  const swing = new THREE.Group();
+  swing.position.copy(THROW_SHOULDER);
+  swing.quaternion.copy(THROW_KEYS[0].q);
+  throwing.add(swing);
+  part(swing, G.arm, G.armInk);
+  const fist = new THREE.Object3D();
+  fist.position.set(0, 0.01, THROW_ARM + 0.03);
+  swing.add(fist);
+  const grenade = weaponMesh('grenade', { scale: 1.3, lite });
+  fist.add(grenade);
   group.visible = false;
   shell.add(group);
   const _p = new THREE.Vector3();
+  const smooth = (t) => t * t * (3 - 2 * t);
+  const setPane = (i) => {
+    const pane = panes[i];
+    if (!pane) return;
+    pane.position.y = -WINDOW_DROP * smooth(rig.win[i]);
+    pane.visible = rig.win[i] < 0.999; // (all the way down: in the door, under its sill)
+  };
   const rig = {
     group,
     inks,
+    poses: GUNNER_AT,
+    path: GUNNER_PATH,
+    stage: GUNNER_STAGE,
     out: 0,
     want: 0,
     side: 0,
@@ -827,6 +1027,33 @@ function buildGunner(shell, passenger, M, lite) {
     cool: 0,
     kick: 0,
     firing: false,
+    throwT: -1, // s into a throw (-1: not throwing)
+    released: false, // the grenade has just left his hand (Combat lobs it, and clears this)
+    win: [0, 0], // each window: 0 up .. 1 wound right down
+    openT: [0, 0], // s each stays down for yet, nobody wanting it
+    /** In his seat, both windows up (a unit back from the pool). */
+    reset() {
+      Object.assign(rig, { out: 0, want: 0, firing: false, throwT: -1, released: false });
+      for (let i = 0; i < 2; i++) {
+        rig.win[i] = rig.openT[i] = 0;
+        setPane(i);
+      }
+      group.visible = false;
+      passenger.visible = true;
+    },
+    /** Throw a grenade (he's out of the window, facing where it's to go): false if he's busy throwing one. */
+    throwNow() {
+      if (rig.throwT >= 0) return false;
+      rig.throwT = 0;
+      rig.released = false;
+      grenade.visible = true;
+      return true;
+    },
+    /** Where the grenade in his hand is in the world, now. */
+    hand(out) {
+      fist.updateWorldMatrix(true, false);
+      return fist.getWorldPosition(out || _p);
+    },
     /** Face `point` (world), from `unit`'s frame. */
     aimAt(point, unit) {
       const at = GUNNER_AT[rig.shown];
@@ -841,9 +1068,43 @@ function buildGunner(shell, passenger, M, lite) {
       rig.aimYaw = THREE.MathUtils.clamp(Math.atan2(lx, lz), at.yaw[0], at.yaw[1]);
     },
     update(dt) {
+      // a throw: his arm back over his shoulder and through, the grenade gone as it comes forward
+      let twist = 0;
+      if (rig.throwT >= 0) {
+        const t0 = rig.throwT;
+        rig.throwT += dt;
+        if (t0 < THROW_RELEASE && rig.throwT >= THROW_RELEASE) {
+          rig.released = true;
+          grenade.visible = false;
+        }
+        if (rig.throwT >= THROW_KEYS[THROW_KEYS.length - 1].t) rig.throwT = -1;
+        else {
+          let i = 0;
+          while (rig.throwT > THROW_KEYS[i + 1].t) i++;
+          const a = THROW_KEYS[i];
+          const b = THROW_KEYS[i + 1];
+          let f = (rig.throwT - a.t) / (b.t - a.t);
+          f = f * f * (3 - 2 * f);
+          swing.quaternion.slerpQuaternions(a.q, b.q, f);
+          twist = a.twist + (b.twist - a.twist) * f;
+        }
+      }
+      // (his rifle comes up once he's out: on the way, in to his chest, it would go through the door)
+      armed.visible = rig.throwT < 0 && rig.out > GUNNER_STAGE.rifle;
+      climbing.visible = rig.throwT < 0 && !armed.visible;
+      throwing.visible = rig.throwT >= 0;
       // (going round to the other window: in first, then out of that one)
       if (rig.side !== rig.shown && rig.out < 0.05) rig.shown = rig.side;
-      const want = rig.side === rig.shown ? rig.want : 0;
+      // the window he's going out of winds down first (the other one while he comes back in for it);
+      // it stays down a while once he's in again, then winds back up
+      for (let i = 0; i < 2; i++) {
+        if ((rig.want > 0 && rig.side === i) || (rig.shown === i && rig.out > 0)) rig.openT[i] = WINDOW_HOLD;
+        else rig.openT[i] = Math.max(0, rig.openT[i] - dt);
+        const was = rig.win[i];
+        rig.win[i] = rig.openT[i] > 0 ? Math.min(1, was + dt / WINDOW_DOWN) : Math.max(0, was - dt / WINDOW_UP);
+        if (rig.win[i] !== was) setPane(i);
+      }
+      const want = rig.side === rig.shown && rig.win[rig.shown] >= 0.92 ? rig.want : 0;
       rig.out += (want - rig.out) * Math.min(1, dt * (want > rig.out ? 4.5 : 6));
       if (rig.out < 0.01 && !want) rig.out = 0;
       const k = rig.out * rig.out * (3 - 2 * rig.out);
@@ -851,10 +1112,20 @@ function buildGunner(shell, passenger, M, lite) {
       group.visible = rig.out > 0.02;
       passenger.visible = !(rig.shown === 0 && group.visible);
       if (!group.visible) return;
-      group.position.lerpVectors(at.in, at.out, k);
-      group.rotation.z = at.lean * k;
+      // up off the seat and over onto the sill, leaning out as he goes (GUNNER_PATH)
+      const [over, up, out] = gunnerPath(rig.out);
+      group.position.set(
+        THREE.MathUtils.lerp(at.in.x, at.out.x, over),
+        THREE.MathUtils.lerp(at.in.y, at.out.y, up),
+        THREE.MathUtils.lerp(at.in.z, at.out.z, k)
+      );
+      legs[0].visible = rig.shown === 0;
+      legs[1].visible = rig.shown === 1;
+      lean.rotation.z = at.lean * out;
       rig.yaw += (rig.aimYaw - rig.yaw) * Math.min(1, dt * 8);
-      aim.rotation.y = THREE.MathUtils.lerp(rig.shown ? -0.2 : 0.2, rig.yaw, k);
+      // (facing the window as he climbs out, his arms out through it; turning to aim once he's up on the sill)
+      const turn = smooth(THREE.MathUtils.clamp((rig.out - GUNNER_STAGE.turn) / (1 - GUNNER_STAGE.turn), 0, 1));
+      aim.rotation.y = THREE.MathUtils.lerp(rig.shown ? -Math.PI / 2 : Math.PI / 2, rig.yaw, turn) + twist * k;
       // the rifle bucks with each round, and comes back
       rig.kick = Math.max(0, rig.kick - dt * 14);
       rifle.position.z = RIFLE_AT.z - 0.035 * rig.kick;
@@ -934,11 +1205,18 @@ export function buildPoliceJeep(opts = {}) {
   shell.add(new THREE.Mesh(crew.driver, M.people));
   const passenger = new THREE.Mesh(crew.passenger, M.people);
   shell.add(passenger);
-  const gunner = buildGunner(shell, passenger, M, opts.lite);
-  inks.push(...gunner.inks);
+  // the glass: the windows the officer winds down are panes of their own
   const glass = new THREE.Mesh(G.glass, M.glass);
   glass.renderOrder = 2;
   shell.add(glass);
+  const panes = G.panes.map((geo) => {
+    const m = new THREE.Mesh(geo, M.glass);
+    m.renderOrder = 2;
+    shell.add(m);
+    return m;
+  });
+  const gunner = buildGunner(shell, passenger, M, opts.lite, panes);
+  inks.push(...gunner.inks);
   shell.add(new THREE.Mesh(G.head, M.head));
   const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.08, 0.05).multiplyScalar(1.6) });
   shell.add(new THREE.Mesh(G.tail, tailMat));

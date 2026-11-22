@@ -66,6 +66,55 @@ test('a chase: the siren pill, the police on the road and the minimap, then a ge
   expect(await page.evaluate(() => document.body.classList.contains('chase'))).toBe(false);
 });
 
+test("a roadblock: its officers lob grenades at the player coming up to it and getting away past it, and nobody else is hurt", async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'the same police on every browser');
+  await raceOn(page);
+  const r = await page.evaluate(() => {
+    const g = window.__game;
+    const po = g.police;
+    // a chase at the heat roadblocks go up at on Normal, and one ahead at once
+    po._offence(3.2, 'RED LIGHT JUMPED!', true);
+    po.roadblockT = 0;
+    for (let k = 0; k < 200 && !po.roadblock; k++) window.__step(0.1);
+    const rb = po.roadblock;
+    if (!rb) return { roadblock: false };
+    const S = rb.s;
+    const thrown = { before: 0, after: 0, notForPlayer: 0 };
+    const lob = g.combat._lob.bind(g.combat);
+    g.combat._lob = (...args) => {
+      const n = g.combat.projectiles.length;
+      lob(...args);
+      if (g.combat.projectiles.length === n) return;
+      thrown[g.track.deltaS(S, g.player.proj.s) > 0 ? 'after' : 'before']++;
+      if (g.combat.projectiles.at(-1).only !== g.player) thrown.notForPlayer++;
+    };
+    const hurt = { player: 0, others: 0 };
+    const hit = g.combat._hit.bind(g.combat);
+    g.combat._hit = (o, amount, shooter, weapon, ...rest) => {
+      if (shooter?.police && weapon === 'grenade') hurt[o === g.player ? 'player' : 'others']++;
+      hit(o, amount, shooter, weapon, ...rest);
+    };
+    let threw = 0;
+    // through it and away (the test keeps the arrest off: this is about the grenades)
+    for (let k = 0; k < 600 && g.state === 'race'; k++) {
+      po.bust = 0;
+      window.__step(0.05);
+      threw = Math.max(threw, rb.units.filter((u) => u.model.gunner.throwT >= 0).length);
+      if (g.track.deltaS(S, g.player.proj.s) > 70) break;
+    }
+    window.__step(2.5); // (the last ones come down)
+    return { roadblock: true, jeeps: rb.units.length, thrown, hurt, threw, told: rb.told === true, state: g.state };
+  });
+  expect(r.roadblock).toBe(true);
+  expect(r.thrown.before, 'as the player came up').toBeGreaterThanOrEqual(1);
+  expect(r.thrown.after, 'and after it as it got away').toBeGreaterThanOrEqual(1);
+  expect(r.thrown.notForPlayer).toBe(0);
+  expect(r.threw, 'an officer out of his window, throwing').toBeGreaterThanOrEqual(1);
+  expect(r.hurt.others, 'a grenade for the player hurts nobody else').toBe(0);
+  expect(r.told, 'GRENADES! said').toBe(true);
+  await capture(page, info, 'roadblock-grenades');
+});
+
 test('caught: stopped with police on you for 3 seconds ends the race, last, with a fine', async ({ page }, info) => {
   await raceOn(page);
   const out = await page.evaluate(() => {
@@ -332,4 +381,212 @@ test('a two-way road: over the median to the far side and back, but never off th
   expect(out.back).toBeLessThan(out.hw);
   expect(out.left).toBeGreaterThanOrEqual(-out.hw - 0.2);
   expect(out.wallR).toBeGreaterThan(out.hw * 3);
+});
+
+/** A jeep behind the player and the player down to its last: the next round in wrecks it (or, failing that, this one). */
+function wreckUnderFire(page) {
+  return page.evaluate(() => {
+    const g = window.__game;
+    const p = g.player;
+    const po = g.police;
+    g.rawDt = g.frameTime = 1 / 60; // (the game stepped by hand: a smooth one)
+    po.redLight();
+    const u = po._place('jeep', p.proj.s - 20, p.proj.d, Math.max(0, p.speed) + 3);
+    u.mode = 'pursue';
+    window.__step(1.5);
+    p.hp = 1;
+    for (let n = 0; g.state === 'race' && n < 600; n++) g.update(1 / 60);
+    if (g.state === 'race') g.combat._hit(p, 99, u, 'police', p.pos.clone().setY(p.pos.y + 1), u.pos.clone());
+    return { state: g.state, cine: document.body.classList.contains('cine'), bars: !document.getElementById('cine').classList.contains('hidden'), k: g.crashes.timeScale, banner: document.getElementById('countdown').textContent };
+  });
+}
+
+test('wrecked under police fire: one unbroken slow-motion shot of the auto going up and coming down, then WRECKED! and the results', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium' && info.project.name !== 'phone', 'game logic, and the phone for the words');
+  await raceOn(page, 'weather=rain');
+  const start = await wreckUnderFire(page);
+  expect(start.state).toBe('wrecked');
+  expect(start.cine).toBe(true);
+  expect(start.bars).toBe(true);
+  expect(start.k).toBeLessThan(0.05);
+  expect(start.banner).not.toBe('WRECKED!'); // (the shot has its own, at the end of it)
+  // the shot, frame by frame, to its WRECKED!
+  const run = () => page.evaluate(() => {
+    const g = window.__game;
+    const p = g.player;
+    const cam = g.crashes.wreckCine.s.pos; // (the camera's path, under the shake of the blast and the landing)
+    const s = (window.__shot ||= { frames: 0, jump: 0, lift: 0, slowest: 1, hidden: 0, tracers: 0, drops: 1, last: cam.clone() });
+    const word = document.getElementById('cineWord');
+    while (g.state === 'wrecked' && s.frames < 60 * 14) {
+      g.update(1 / 60);
+      s.frames++;
+      s.jump = Math.max(s.jump, cam.distanceTo(s.last));
+      s.last.copy(cam);
+      const c = p.crash;
+      s.lift = Math.max(s.lift, c.pos.y - c.groundY(c.pos.x, c.pos.z));
+      s.slowest = Math.min(s.slowest, g.crashes.timeScale);
+      if (!p.model.root.visible) s.hidden++;
+      s.tracers = Math.max(s.tracers, g.combat.fx.tracers.length);
+      s.drops = Math.min(s.drops, g.world.rainFx.streakU.uLen.value / 0.75);
+      if (word.classList.contains('wreck') && !s.word) {
+        s.word = word.textContent;
+        break; // (a look at it on this screen)
+      }
+    }
+    return { ...s, last: null, state: g.state };
+  });
+  const mid = await run();
+  expect(mid.word).toBe('WRECKED!');
+  await page.evaluate(() => window.__game._qaDraw?.(window.__game.scene, window.__game.camera, 1 / 60));
+  await page.waitForTimeout(300); // (its pop)
+  await expectInViewport(page, '#cineWord');
+  await capture(page, info, 'wrecked-shot');
+  const out = await run();
+  expect(out.lift, 'thrown up into the air').toBeGreaterThan(2.4);
+  expect(out.slowest).toBeLessThan(0.05);
+  expect(out.frames / 60, 'seconds of it').toBeGreaterThan(7);
+  expect(out.frames / 60).toBeLessThan(11.5);
+  expect(out.jump * 60, 'm/s at the fastest: never a cut').toBeLessThan(20);
+  expect(out.hidden, 'the auto always in the picture').toBe(0);
+  expect(out.tracers, 'rounds still flying into it').toBeGreaterThan(0);
+  expect(out.drops, 'the rain as drops, not streaks').toBeLessThan(0.4);
+  expect(out.state).toBe('results');
+  const end = await page.evaluate(() => ({ k: window.__game.crashes.timeScale, cine: document.body.classList.contains('cine'), bars: !document.getElementById('cine').classList.contains('hidden'), rain: window.__game.world.rainFx.streakU.uLen.value }));
+  expect(end).toEqual({ k: 1, cine: false, bars: false, rain: 0.75 });
+  await expect(page.locator('#resultTitle')).toHaveText('WRECKED!');
+  await expect(page.locator('#resultSub')).toContainText('Shot to pieces'); // (by the police, or a rival's round got there first)
+});
+
+test('a tap skips the wreck’s shot: the results at once, time back to normal, the camera still on the wreck behind them', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'game logic');
+  await raceOn(page);
+  expect((await wreckUnderFire(page)).cine).toBe(true);
+  await page.evaluate(() => {
+    for (let i = 0; i < 90; i++) window.__game.update(1 / 60);
+  });
+  await page.mouse.click(720, 450);
+  await expect(page.locator('#results')).toBeVisible();
+  const out = await page.evaluate(() => {
+    const g = window.__game;
+    const cam = g.crashes.wreckCine.s.pos;
+    const last = cam.clone();
+    let jump = 0;
+    let onIt = 0;
+    for (let i = 0; i < 90; i++) {
+      g.update(1 / 60);
+      jump = Math.max(jump, cam.distanceTo(last));
+      last.copy(cam);
+      onIt = Math.max(onIt, cam.distanceTo(g.player.crash.renderPos));
+    }
+    return { state: g.state, k: g.crashes.timeScale, cine: document.body.classList.contains('cine'), over: g.crashes.wreckCine.s?.over, jump, onIt };
+  });
+  expect(out.state).toBe('results');
+  expect(out.k).toBe(1);
+  expect(out.cine).toBe(false);
+  expect(out.over).toBe(true);
+  // (time back to normal: the wreck, still flying, goes on at its speed, and the camera with it, no cut)
+  expect(out.jump * 60, 'm/s at the fastest').toBeLessThan(30);
+  expect(out.onIt, 'still on the wreck').toBeLessThan(14);
+  if (await page.locator('#upPopLater').isVisible()) await page.locator('#upPopLater').click();
+  await page.locator('#againBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'countdown');
+  expect(await page.evaluate(() => window.__game.crashes.wreckCine.s)).toBe(null);
+});
+
+/** A rival put 22 m up the road in the player's lane, at one hit from wrecked, and a round from the player's gun into it. */
+function shootRivalDown(page) {
+  return page.evaluate(() => {
+    const g = window.__game;
+    const p = g.player;
+    g.rawDt = g.frameTime = 1 / 60; // (the game stepped by hand: a smooth one)
+    const r = g.vehicles.find((v) => v !== p && !v.crash && !v.wrecked);
+    r.place(p.proj.s + 22, p.proj.d);
+    r.vx = p.vx;
+    r.vz = p.vz;
+    r.snapRender();
+    r.hp = 1;
+    const said = (window.__said ||= []);
+    if (!g.hud.__spied) {
+      const toast = g.hud.toast.bind(g.hud);
+      g.hud.toast = (text, cls) => (said.push(text), toast(text, cls));
+      g.hud.__spied = true;
+    }
+    // (the autopilot drives the player's auto, and never fires: this round is the player's)
+    for (let k = 0; k < 50 && !g.combat.fx.tracers.some((t) => t.target === r); k++) {
+      g.combat._round(p, g.combat.muzzle(p, k % 2, p.pos.clone()), r, { weapon: 'mg', damage: 50, acc: 1, range: 70 });
+    }
+    const cine = g.crashes.wreckCine;
+    // (the round that will finish it: slow motion from the trigger, riding in behind it)
+    const fired = { stage: cine.s?.stage || null, k: g.crashes.timeScale };
+    for (let n = 0; n < 60 * 4 && !r.crash; n++) g.update(1 / 60);
+    return { name: r.name, fired, crashed: !!r.crash, shot: cine.active, kind: cine.s?.kind, pilot: !!g.crashes.pilot, bars: !document.getElementById('cine').classList.contains('hidden') };
+  });
+}
+
+test('the first rival shot to pieces: slow motion from the round that does it, the camera riding in behind it, down under the wreck, and back into the player’s view; the next one, none', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium' && info.project.name !== 'phone', 'game logic, and the phone for the words');
+  await raceOn(page, 'police=off');
+  const first = await shootRivalDown(page);
+  expect(first.fired.stage, 'slow motion from the round that does it, the camera riding in behind it').toBe('follow');
+  expect(first.fired.k).toBeLessThan(0.02);
+  expect(first.crashed).toBe(true);
+  expect(first).toMatchObject({ shot: true, kind: 'rival', pilot: true, bars: true });
+  const run = () => page.evaluate(() => {
+    const g = window.__game;
+    const cine = g.crashes.wreckCine;
+    const s0 = cine.s;
+    const wreck = s0.v;
+    const pos = [];
+    const r = (window.__rs ||= { frames: 0, low: 99, nearest: 99, slowest: 1 });
+    const word = document.getElementById('cineWord');
+    while (cine.active && r.frames < 60 * 12) {
+      g.update(1 / 60);
+      r.frames++;
+      const cam = g.camera.position;
+      // (the camera's path under the shake of the blast and the smash)
+      pos.push((cine.s ? cine.s.pos : cam).clone());
+      r.slowest = Math.min(r.slowest, g.crashes.timeScale);
+      const c = wreck.crash;
+      if (c) r.low = Math.min(r.low, cam.y - c.groundY(cam.x, cam.z));
+      if (c && cine.s && !cine.s.out) r.nearest = Math.min(r.nearest, cam.distanceTo(c.renderPos));
+      if (word.classList.contains('named') && !r.word) {
+        r.word = word.textContent;
+        break; // (a look at it on this screen)
+      }
+    }
+    // and on, after it: the race's own camera
+    for (let i = 0; i < 20 && !cine.active; i++) {
+      g.update(1 / 60);
+      pos.push(g.camera.position.clone());
+    }
+    r.jolt = Math.max(r.jolt || 0, ...pos.slice(2).map((p, i) => p.clone().sub(pos[i + 1]).sub(pos[i + 1].clone().sub(pos[i])).length()));
+    return { ...r, on: cine.active, state: g.state };
+  });
+  const mid = await run();
+  expect(mid.word).toBe(`${first.name.toUpperCase()} WRECKED!`);
+  await page.evaluate(() => window.__game._qaDraw?.(window.__game.scene, window.__game.camera, 1 / 60));
+  await page.waitForTimeout(250); // (its pop)
+  await expectInViewport(page, '#cineWord');
+  await capture(page, info, 'rival-shot');
+  const out = await run();
+  expect(out.on).toBe(false);
+  expect(out.slowest).toBeLessThan(0.05);
+  expect(out.frames / 60, 'seconds of it').toBeGreaterThan(4);
+  expect(out.frames / 60).toBeLessThan(9);
+  expect(out.low, 'down on the road under it').toBeLessThan(0.5);
+  expect(out.nearest, 'in close to the wreck, never into it').toBeGreaterThan(2.3);
+  expect(out.nearest).toBeLessThan(7);
+  expect(out.jolt, 'm a frame: one smooth move, into the player’s own view without a cut').toBeLessThan(0.25);
+  const after = await page.evaluate(() => {
+    const g = window.__game;
+    return { state: g.state, k: g.crashes.timeScale, pilot: !!g.crashes.pilot, cine: document.body.classList.contains('cine'), bars: !document.getElementById('cine').classList.contains('hidden'), ring: g.speedRing.mesh.visible, said: window.__said.slice() };
+  });
+  expect(after).toMatchObject({ state: 'race', k: 1, pilot: false, cine: false, bars: false, ring: true });
+  expect(after.said, 'its name was in the shot, not a toast under it').not.toContain(`${first.name.toUpperCase()} WRECKED!`);
+  // the next one: just the wreck, and the toast
+  const second = await shootRivalDown(page);
+  expect(second.fired.stage, 'the next one: no slow motion').toBe(null);
+  expect(second.crashed).toBe(true);
+  expect(second.shot).toBe(false);
+  expect(await page.evaluate(() => window.__said.slice())).toContain(`${second.name.toUpperCase()} WRECKED!`);
 });

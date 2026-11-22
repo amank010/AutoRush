@@ -4,6 +4,7 @@ import { AIDriver } from '../vehicles/AIDriver.js';
 import { Debris } from '../fx/Debris.js';
 import { mulberry32 } from '../world/textures.js';
 import { wrapAngle } from '../track/Track.js';
+import { WreckCine } from './WreckCine.js';
 
 /**
  * Takedowns: ram an auto from behind fast enough and it flips — tumbling
@@ -17,6 +18,9 @@ import { wrapAngle } from '../track/Track.js';
  * takedowns are the crash alone, so the cut scene never gets old. Online
  * there is no slow motion (nobody else's race can pause): the crash is sent
  * to the room and every browser plays the same flip.
+ *
+ * The player's own wreck (out of health) in single player is a slow-motion
+ * shot of its own: see WreckCine.
  */
 
 const STEP = 1 / 120;
@@ -54,8 +58,9 @@ export class Crashes {
     this.scrapeLevel = 0;
     this.trail = new Map(); // auto → seconds of smoke left once it is back up
     this.crashCam = null; // online: the player's own auto was flipped
+    this.wreckCine = new WreckCine(this); // single player: the player's own wreck, in slow motion
     const pp = game.post.params;
-    this.grade = { vignette: pp.vignette, saturation: pp.saturation, contrast: pp.contrast, warm: pp.warm };
+    this.grade = { vignette: pp.vignette, saturation: pp.saturation, contrast: pp.contrast, warm: pp.warm }; // (retaken as a scene starts)
     this._v = new THREE.Vector3();
     this._w = new THREE.Vector3();
     this._fr = {};
@@ -64,6 +69,9 @@ export class Crashes {
   /** New race, back to the menu…: no wrecks, no cut scene, normal time. */
   reset() {
     this._endCine(true);
+    this.wreckCine.reset();
+    this.game.world?.rainFx?.setTimeScale(1);
+    this.game.combat?.fx?.setTimeScale(1);
     this.cineUsed = false;
     this.debris.clear();
     this.trail.clear();
@@ -121,7 +129,7 @@ export class Crashes {
     }
     const init = CrashBody.launch(victim, striker, closing, Math.random);
     const left = g.laps * g.track.length - g.player.progress;
-    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !(g.frameTime > SLOWEST);
+    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !this.wreckCine.active && !(g.frameTime > SLOWEST);
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);
     if (striker === g.player) {
@@ -163,7 +171,7 @@ export class Crashes {
    */
   flipBy(victim, striker, closing) {
     const g = this.game;
-    if (g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine) return false;
+    if (g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine || this.wreckCine.active) return false;
     if (g.net) {
       if (victim !== g.player || !g.mp.supports('wreck')) return false;
       const init = CrashBody.launch(victim, striker, closing, mulberry32((Math.random() * 0x7fffffff) | 0));
@@ -176,6 +184,23 @@ export class Crashes {
       g.rewards?.scratch();
     }
     return true;
+  }
+
+  /**
+   * The player's own auto out of health and going over (Game.onWrecked): in
+   * single player, the slow-motion shot of it. Returns whether that plays (if
+   * not, the plain view does).
+   */
+  wreck(v) {
+    return this.wreckCine.start(v);
+  }
+
+  /**
+   * The player has shot rival `v` to pieces (Combat._wreck): the first time in
+   * a race, the slow-motion shot of it. Returns whether that plays.
+   */
+  shotDown(v) {
+    return this.wreckCine.shotDown(v);
   }
 
   _pidOf(v) {
@@ -270,6 +295,7 @@ export class Crashes {
         continue;
       }
       const near = this._near(c.renderPos);
+      if (c.fxImpact > 0) this.wreckCine.touched(v, c.fxImpact); // (the player's wreck, back down: its shot's beat)
       // landings: dust, sparks, a few more bits, a thud
       if (c.fxImpact > 2.2) {
         const k = THREE.MathUtils.clamp(c.fxImpact / 6, 0.3, 1.2);
@@ -320,6 +346,10 @@ export class Crashes {
     this.scrapeLevel = scrape;
     this.debris.update(dt, g.track, g.camera.position);
     if (this.cine) this._updateCine(this._wallDt(realDt));
+    this.wreckCine.update(this._wallDt(realDt));
+    // (in slow motion a fast shutter catches the rain as drops, a round as a short bolt)
+    g.world?.rainFx?.setTimeScale(this.timeScale);
+    g.combat?.fx?.setTimeScale(this.timeScale);
   }
 
   /**
@@ -338,6 +368,9 @@ export class Crashes {
     const g = this.game;
     const p = g.player;
     this.cineUsed = true;
+    // (the grade to go back to: this time of day's, not the one the game started with)
+    const pp = g.post.params;
+    this.grade = { vignette: pp.vignette, saturation: pp.saturation, contrast: pp.contrast, warm: pp.warm };
     this.cine = {
       victim,
       t: 0,
@@ -453,6 +486,7 @@ export class Crashes {
     const g = this.game;
     const cam = g.camera;
     if (this.cine) return this._cineCamera(this._wallDt(dt));
+    if (this.wreckCine.s) return this.wreckCine.camera(this._wallDt(dt)); // (and behind the results after it)
     const p = g.player;
     const cc = this.crashCam;
     if (!cc || !p) return;
@@ -594,6 +628,7 @@ export class Crashes {
     const g = this.game;
     const pp = g.post.params;
     if (pp.flash <= 0.001 && pp.flashColor.r !== 1) pp.flashColor.setRGB(1, 1, 1);
+    this.wreckCine.afterPost();
     const c = this.cine;
     if (!c) return;
     const w = c.phase === 'exit' ? 1 - smooth(c.phaseT / EXIT) : smooth(c.t / 0.3);

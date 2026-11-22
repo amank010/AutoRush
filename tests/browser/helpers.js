@@ -57,6 +57,8 @@ export async function expectInViewport(page, selector) {
 
 // phones either way up, small tablets, tablets, laptops, a big desktop
 export const SCREEN_SIZES = [[320, 568], [360, 640], [390, 844], [412, 915], [568, 320], [640, 360], [844, 390], [932, 430], [768, 1024], [1024, 768], [1280, 720], [1366, 768], [1920, 1080]];
+// the frames CrazyGames shows a game in (docs.crazygames.com/requirements/gameplay: desktop, then fullscreen, mobile, tablet)
+export const PORTAL_SIZES = [[907, 510], [1216, 684], [1077, 606], [821, 462], [1366, 768], [1536, 864], [800, 450], [1080, 607]];
 
 /**
  * Every control under root, as a player would have to reach it: on the screen

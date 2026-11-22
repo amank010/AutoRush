@@ -17,7 +17,7 @@ const KINDS = {
   glass: { max: 150, outline: 0, life: [3.5, 5] },
 };
 const G = 9.81;
-const GLASS = new THREE.Color(0.85, 1.05, 1.25).multiplyScalar(1.5); // glints bloom a little
+export const GLASS = new THREE.Color(0.85, 1.05, 1.25).multiplyScalar(1.5); // glints bloom a little
 const CHUNK = ['#1d1d25', '#34343e', '#4a3b30', '#2a2a33', '#9aa0aa'].map((c) => new THREE.Color(c));
 
 /** A jagged, slightly bent sliver of sheet metal about 0.2 m long. */

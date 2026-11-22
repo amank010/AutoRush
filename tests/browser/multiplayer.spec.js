@@ -1,4 +1,5 @@
 import { test, expect, boot, capture, reachable, hudClashes, SCREEN_SIZES } from './helpers.js';
+import { MP_MUSIC_DEFAULT } from '../../src/core/settingsData.js';
 
 test('two racers create, join, sync, reconnect, finish and return to their room', async ({ page, browser }, info) => {
   test.skip(!['chromium', 'webkit'].includes(info.project.name), 'two desktop browser engines exercise the real relay');
@@ -438,6 +439,38 @@ test('a phone joins a desktop host: every online screen fits, look-back, both si
   }
 });
 
+test('the portal switching chat off (CrazyGames disableChat) leaves no chat or voice of any kind, and nothing said shows', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'the same UI on every browser');
+  const guest = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+  await guest.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  await boot(page);
+  await boot(guest);
+  await page.locator('#mpBtn').click();
+  await page.locator('#mpName').fill('Host');
+  await page.locator('#mpCreate').click();
+  await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+  await guest.locator('#mpBtn').click();
+  await guest.locator('#mpName').fill('Guest');
+  await guest.locator('#mpPin').fill(await page.evaluate(() => window.__game.mp.room.pin));
+  await expect(page.locator('#roomCount')).toHaveText('2/8');
+  await expect(page.locator('#chat.as-dock')).toBeVisible();
+  await expect(page.locator('#voiceCtl')).toBeVisible();
+  // the platform says no chat (as the SDK's settings would)
+  await page.evaluate(() => window.__game._platformSettings({ muteAudio: false, disableChat: true }));
+  for (const sel of ['#chat', '#chatPill', '#mpChatBtn', '#voiceCtl']) await expect(page.locator(sel), sel).toBeHidden();
+  await guest.locator('#chatInput').fill('hello host');
+  await guest.locator('#chatInput').press('Enter');
+  await expect(guest.locator('#chatLog')).toContainText('hello host');
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => window.__game.chat.items.some((it) => /hello host/.test(it.text)))).toBe(false);
+  await expect(page.locator('#chatLog')).not.toContainText('hello host');
+  // and back on, when the platform allows it again
+  await page.evaluate(() => window.__game._platformSettings({ muteAudio: false, disableChat: false }));
+  await expect(page.locator('#chat.as-dock')).toBeVisible();
+  await expect(page.locator('#voiceCtl')).toBeVisible();
+  await guest.close();
+});
+
 test('chat, quick chat with a thumb on the gas, the filter, and voice straight between the players', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'Chrome’s fake microphone drives the voice');
   test.setTimeout(240_000);
@@ -462,8 +495,8 @@ test('chat, quick chat with a thumb on the gas, the filter, and voice straight b
     await phone.locator('#mpName').fill('Phone racer');
     await phone.locator('#mpPin').fill(await host.evaluate(() => window.__game.mp.room.pin));
     await expect(phone.locator('#roomCount')).toHaveText('2/8');
-    // multiplayer music is quieter (2 bars), for voice chat; each racer has a colour of their own
-    expect(await host.evaluate(() => window.__game.audio.volume.music)).toBe(2);
+    // multiplayer music is quieter (MP_MUSIC_DEFAULT: 3 bars, 30%), for voice chat; each racer has a colour of their own
+    expect(await host.evaluate(() => window.__game.audio.volume.music)).toBe(MP_MUSIC_DEFAULT);
     const nameColors = await host.locator('#roomPlayers .pl-name').evaluateAll((els) => els.map((e) => e.style.color));
     expect(new Set(nameColors).size).toBe(2);
     // wide: docked beside the room; phone: a pill, and a bubble when a message comes

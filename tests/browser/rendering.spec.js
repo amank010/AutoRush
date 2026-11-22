@@ -132,6 +132,52 @@ test('continuous WebGL renderer survives driving, rain and resize', async ({ pag
   await capture(page, info, 'continuous-rain');
 });
 
+test('in the rain every auto wipes its windscreen: the wiper sweeps the glass side to side, and parks once the rain stops', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one model, every browser');
+  await boot(page, 'weather=rain&police=off', { renderContinuously: true });
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  // each auto's wiper now: how far through its sweep, and where the end of its blade is
+  // (the corner furthest from the foot of the arm, at the middle of the windscreen's foot)
+  const wipers = () =>
+    page.evaluate(() =>
+      window.__game.vehicles.map((v) => {
+        const w = v.model.wiper;
+        const p = w.mesh.geometry.attributes.position.array;
+        let tip = null;
+        let far = -1;
+        for (let i = 0; i < p.length; i += 3) {
+          const d = p[i] * p[i] + (p[i + 1] - 1.07) ** 2;
+          if (d > far) [far, tip] = [d, [p[i], p[i + 1], p[i + 2]]];
+        }
+        return { phase: w.phase, tip, shown: w.mesh.visible, player: v === window.__game.player };
+      })
+    );
+  const seen = [];
+  for (let k = 0; k < 30; k++) {
+    seen.push(await wipers());
+    await page.waitForTimeout(80);
+  }
+  const mine = seen.map((s) => s.find((w) => w.player).tip);
+  const xs = mine.map((t) => t[0]);
+  expect(Math.max(...xs), 'over to one side').toBeGreaterThan(0.25);
+  expect(Math.min(...xs), 'and right across to the other').toBeLessThan(-0.25);
+  expect(Math.max(...mine.map((t) => t[1])), 'never up past the top of the glass').toBeLessThan(1.61);
+  const autos = seen[0].length;
+  for (let i = 0; i < autos; i++) expect(seen.some((s) => s[i].phase > 0), `auto ${i} wiping`).toBe(true);
+  // the rain stops: each finishes its sweep and parks, every one of them the same, over to the left
+  await page.evaluate(() => window.__game.setWeather(false));
+  await page.waitForTimeout(2600);
+  const after = await wipers();
+  expect(after.every((w) => w.phase === 0)).toBe(true);
+  const parked = after.filter((w) => w.shown).map((w) => w.tip);
+  expect(parked.length).toBeGreaterThan(0);
+  expect(after.find((w) => w.player).shown).toBe(true);
+  for (const t of parked) for (let k = 0; k < 3; k++) expect(t[k]).toBeCloseTo(parked[0][k], 3);
+  expect(parked[0][0], 'parked over to the left').toBeGreaterThan(0.25);
+  await capture(page, info, 'wipers');
+});
+
 test('nitro pickups, audio, particles, skid marks and takedown recovery operate in the real scene', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'rendered systems integration');
   await boot(page);
