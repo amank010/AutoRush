@@ -6,7 +6,7 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * stops, and stops for good on a date, so nothing has to be taken down later:
  * a new announcement is a new NEWS entry (a new id shows again to everyone).
  */
-export const NEWS = { id: 'mumbai-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
+export const NEWS = { id: 'online-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
 const KEY = 'autorush.news';
 const IST = 5.5 * 3600e3;
 

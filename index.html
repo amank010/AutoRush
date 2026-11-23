@@ -76,7 +76,7 @@
         "name": "Auto Rush: Gurugram Grand Prix",
         "url": "https://autorush.autos/",
         "image": "https://autorush.autos/og.jpg",
-        "description": "A browser racing game. Drive an Indian auto-rickshaw against seven CPU rivals, or race up to seven friends online with a 4-digit room PIN, on real roads in Gurugram (Cyber City, MG Road under the Yellow Line, the IFFCO Chowk flyover, NH-48, Mahipalpur) and Delhi (Jantar Mantar to Parliament, Connaught Place and New Delhi station, Kartavya Path and India Gate, the Red Fort).",
+        "description": "A browser racing game. Drive an Indian auto-rickshaw against seven CPU rivals, race players online, or race up to seven friends with a 4-digit room PIN, on real roads in Gurugram (Cyber City, MG Road under the Yellow Line, the IFFCO Chowk flyover, NH-48, Mahipalpur) and Delhi (Jantar Mantar to Parliament, Connaught Place and New Delhi station, Kartavya Path and India Gate, the Red Fort).",
         "genre": ["Racing", "Arcade"],
         "applicationCategory": "Game",
         "gamePlatform": "Web browser",
@@ -218,6 +218,10 @@
         <path d="M4.2 14.5V12a7.8 7.8 0 0 1 15.6 0v2.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
         <rect x="2.6" y="13" width="5.2" height="8.2" rx="2.2" fill="currentColor" />
         <rect x="16.2" y="13" width="5.2" height="8.2" rx="2.2" fill="currentColor" />
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.4" fill="currentColor" />
+        <path d="M2.8 12h18.4M4.6 7.3h14.8M4.6 16.7h14.8M12 2.6c2.6 2.6 3.9 5.8 3.9 9.4s-1.3 6.8-3.9 9.4M12 2.6c-2.6 2.6-3.9 5.8-3.9 9.4s1.3 6.8 3.9 9.4" fill="none" stroke="#1b1233" stroke-width="1.5" />
       </symbol>
       <symbol id="i-chat" viewBox="0 0 24 24">
         <path d="M4.2 3.8h15.6a2.2 2.2 0 0 1 2.2 2.2v9.2a2.2 2.2 0 0 1-2.2 2.2h-9.1l-4.9 3.9v-3.9H4.2A2.2 2.2 0 0 1 2 15.2V6a2.2 2.2 0 0 1 2.2-2.2z" fill="currentColor" />
@@ -363,7 +367,7 @@
         </div>
         <div class="home-row">
           <button class="btn sec-btn setup-btn" id="setupBtn" aria-haspopup="dialog" aria-controls="setup" aria-expanded="false"><svg><use href="#i-gear" /></svg><span class="secondary-label"><span>Race setup</span><small id="setupSummary">3 laps · Normal</small></span></button>
-          <button class="btn sec-btn mp-btn hidden" id="mpBtn"><svg><use href="#i-friends" /></svg><span>Friends</span></button>
+          <button class="btn sec-btn mp-btn hidden" id="mpBtn" aria-label="Online: race players online, or friends with a PIN"><svg><use href="#i-friends" /></svg><span>Online</span><i class="mp-dot" aria-hidden="true"></i></button>
         </div>
         <div class="best" id="bestLap"></div>
 
@@ -466,12 +470,12 @@
 
     <!-- "New update" on the home screen, for a few seconds (ui/news.js) -->
     <aside id="news" class="news hidden" role="status" aria-live="polite" aria-labelledby="newsTitle">
-      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-sea"><svg><use href="#i-sea" /></svg></i><i class="news-ico ni-2"><svg><use href="#i-friends" /></svg></i></span>
+      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-sea"><svg><use href="#i-globe" /></svg></i><i class="news-ico ni-2"><svg><use href="#i-friends" /></svg></i></span>
       <div class="news-head">
-        <div class="news-kicker"><b class="news-new">NEW</b>CITY</div>
-        <div class="news-title" id="newsTitle">MUMBAI</div>
+        <div class="news-kicker"><b class="news-new">NEW</b>MODE</div>
+        <div class="news-title" id="newsTitle">PLAY ONLINE</div>
       </div>
-      <p class="news-text">Race Marine Drive by the sea. Online with friends too.</p>
+      <p class="news-text">Race players anywhere. Tap Online, then FIND RACE.</p>
       <div class="news-foot"><a class="news-support" id="newsSupport" href="support.html">Support Auto Rush<i class="support-dot" aria-hidden="true"></i></a></div>
       <button class="news-x" id="newsClose" aria-label="Close">×</button>
       <i class="news-timer" id="newsTimer" aria-hidden="true"></i>
@@ -483,32 +487,56 @@
         <div class="lobby-head">
           <button class="btn back" id="lobbyBack" data-pad-back aria-label="Back to the menu"><span class="bk-arrow" aria-hidden="true">‹</span><span class="bk-word" id="lobbyBackWord"> Back</span></button>
           <div class="lobby-title">
-            <div class="gar-kicker">PLAY WITH FRIENDS</div>
-            <div class="lobby-name">MULTIPLAYER</div>
+            <div class="gar-kicker" id="lobbyKicker">PLAY ONLINE · WITH FRIENDS</div>
+            <div class="lobby-name" id="lobbyTitle">MULTIPLAYER</div>
           </div>
           <!-- phones: the room chat opens as a sheet (ui/comms.js); wide screens have it docked -->
           <button class="pill-btn chat-pill hidden" id="chatPill" aria-label="Open the room chat"><svg><use href="#i-chat" /></svg><span>CHAT</span><b class="badge hidden" id="chatPillBadge"></b></button>
           <div class="chat-peek hidden" id="chatPeek" role="status"></div>
         </div>
 
+        <!-- the two ways to play online, a card each (the user's pick): Play Online
+             (strangers searching for the same race: ui/lobby.js _find) and with friends (a PIN) -->
         <div class="lobby-view" id="lobbyEntry">
+          <div class="entry-col">
           <label class="field">
             <span class="opt-label" id="mpNameLabel">Your name</span>
             <input class="text-in" id="mpName" maxlength="20" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" />
           </label>
-          <button class="big-btn" id="mpCreate">CREATE A ROOM</button>
-          <div class="or"><span>or join a friend</span></div>
-          <form class="join-row" id="mpJoinForm" autocomplete="off">
-            <input class="text-in pin-in" id="mpPin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN" aria-label="Room PIN" enterkeyhint="go" />
-            <button class="big-btn" id="mpJoin" type="submit">JOIN</button>
-          </form>
+          <section class="po-card mode-card" id="poCard" aria-labelledby="poTitle">
+            <div class="mode-head"><svg class="mode-ico" aria-hidden="true"><use href="#i-globe" /></svg><h2 class="po-title" id="poTitle">PLAY ONLINE</h2></div>
+            <p class="mode-sub">Race players anywhere. No PIN, no sign-up.</p>
+            <div class="po-row">
+              <span class="opt-label">Racers</span>
+              <div class="seg po-size" id="poSize" role="group" aria-label="How many racers"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button><button data-v="6">6</button><button data-v="7">7</button><button data-v="8">8</button></div>
+            </div>
+            <button class="big-btn po-find" id="poFind">FIND RACE <svg class="go-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg></button>
+          </section>
+          </div>
+          <div class="entry-col">
+          <section class="po-card mode-card friends-card" id="friendsCard" aria-labelledby="friendsTitle">
+            <div class="mode-head"><svg class="mode-ico" aria-hidden="true"><use href="#i-friends" /></svg><h2 class="po-title" id="friendsTitle">PLAY WITH FRIENDS</h2></div>
+            <p class="mode-sub">Make a room and share its 4-digit PIN.</p>
+            <button class="big-btn" id="mpCreate">CREATE A ROOM</button>
+            <div class="or"><span>or join a friend</span></div>
+            <form class="join-row" id="mpJoinForm" autocomplete="off">
+              <input class="text-in pin-in" id="mpPin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN" aria-label="Room PIN" enterkeyhint="go" />
+              <button class="big-btn" id="mpJoin" type="submit">JOIN</button>
+            </form>
+            <p class="lobby-help">Friends type the PIN here, on their own phone or computer. Up to 8 racers.</p>
+          </section>
           <div class="lobby-msg" id="mpMsg" role="status"></div>
-          <div class="lobby-help">Create a room and share its 4-digit PIN. Friends type it here, on their own phone or computer — up to 8 racers, no sign-up.</div>
           <a class="privacy-link" href="privacy.html" target="_blank" rel="noopener">How your name, chat and IP are used online</a>
+          </div>
         </div>
 
         <div class="lobby-view hidden" id="lobbyRoom">
           <div class="room-col">
+          <!-- Play Online: the seats filling, and when the race starts (instead of the PIN) -->
+          <div class="po-wait hidden" id="poWait" role="status">
+            <div class="po-wait-text"><div class="po-wait-label" id="poWaitLabel">FINDING RACERS</div><div class="po-wait-sub" id="poWaitSub"></div></div>
+            <div class="po-clock" id="poClock">0:25</div>
+          </div>
           <div class="pin-card">
             <div class="pin-box">
               <div class="pin-label">ROOM PIN</div>

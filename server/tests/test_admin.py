@@ -57,7 +57,8 @@ def test_it_shows_what_is_said_but_not_the_pin(client, monkeypatch):
         r = client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN})
     assert r.status_code == 200
     d = r.json()
-    assert d["stats"] == {"rooms": 1, "players": 1, "online": 1, "racing": 0, "voice": 0, "turn": False}
+    assert d["stats"] == {"rooms": 1, "players": 1, "online": 1, "racing": 0, "voice": 0, "turn": False, "publicRooms": 0, "publicPeople": 0, "bots": 0, "publicMax": 0}
+    assert d["public"] == []
     [room] = d["rooms"]
     assert [(m["name"], m["k"], m.get("x"), m.get("i")) for m in room["chat"]] == [("Aman", "t", "race me", None), ("Aman", "q", None, 0)]
     assert pin not in r.text and "testclient" not in r.text  # (no PIN, no address)

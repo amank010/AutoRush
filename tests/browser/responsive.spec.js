@@ -61,11 +61,37 @@ for (const touch of [false, true]) {
       await page.locator('#mpBtn').click();
       await everySize(page, info, `${kind}-lobby`, '#lobby');
       // the room itself: every option's words whole at every size (the time's "Night" was cut off)
+      // (short desktop windows, a 125% zoom among them: the whole screen without scrolling)
+      if (!touch) {
+        const tall = [];
+        for (const [width, height] of [[1382, 700], [1280, 720], [1152, 620], [1366, 768], [1024, 600], [1536, 864], [1440, 900], [960, 600]]) {
+          await page.setViewportSize({ width, height });
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          const over = await page.evaluate(() => {
+            const p = document.querySelector('#lobby .lobby-panel');
+            return p.scrollHeight - p.clientHeight;
+          });
+          if (over > 1) tall.push(`${width}x${height}: ${over}px to scroll`);
+        }
+        expect(tall, 'the Multiplayer screen fits').toEqual([]);
+      }
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.locator('#mpName').fill('Tez Tara');
       await page.locator('#mpCreate').click();
       await page.locator('#lobbyRoom').waitFor();
       await everySize(page, info, `${kind}-room`, '#lobby');
+      // (short laptop and portal frames, where the chat docks beside the room's two columns)
+      await everySize(page, info, `${kind}-room-portal`, '#lobby', [...PORTAL_SIZES, [1024, 600]]);
+      // Play Online's seats filling (8 racers: they take longest, so it is still filling throughout)
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.locator('#lobbyBack').click();
+      await page.locator('#mpBtn').click();
+      await page.locator('#poSize [data-v="8"]').click();
+      await page.locator('#poFind').click();
+      await page.locator('#poWait').waitFor();
+      await everySize(page, info, `${kind}-play-online`, '#lobby');
+      await everySize(page, info, `${kind}-play-online-portal`, '#lobby', [...PORTAL_SIZES, [1024, 600]]);
+      expect(await page.evaluate(() => window.__game.mp.room.phase)).toBe('lobby');
     });
 
     test(`${kind}: the race, pause and a chase's police pill fit every screen`, async ({ page }, info) => {

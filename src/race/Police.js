@@ -8,6 +8,7 @@ import { SLAM_SPEED, SLAM_HEAD } from '../world/solids.js';
 import { wrapAngle } from '../track/Track.js';
 import { ROADSIDE } from '../world/corridor.js';
 import { RemoteDriver } from '../net/RemoteDriver.js';
+import { personaOf } from '../net/personas.js';
 
 /**
  * Police chases (single player, and online: see ONLINE_UNITS). Heat builds with what the
@@ -91,6 +92,11 @@ export const TACTICS = [
  */
 export const ONLINE_UNITS = [[], ['jeep'], ['jeep', 'bike'], ['jeep', 'bike', 'jeep'], ['jeep', 'bike', 'jeep'], ['jeep', 'bike', 'jeep', 'bike']];
 const ONLINE_MAX = { jeep: 2, bike: 2 }; // (of each, after any one racer: ONLINE_UNITS at its biggest)
+// Play Online: a bot's case has at most this many units (from the pool the player's own
+// chase can't need), and one browser runs at most this many bots' cases at once
+const BOT_UNITS = 2;
+const BOT_CASES = 2;
+const BOT_CASE_MAX = 40; // s: a bot's case not over by then, it got away (nobody's chased for ever)
 
 /**
  * The police online at heat `level` (1..5): { cfg, squad } as POLICE and SQUAD
@@ -243,22 +249,36 @@ export class Police {
    * stand-ins). cones: the roadblocks' traffic cones (buildPoliceCones).
    * report(event, params): for the analytics (core/gtag.js).
    */
-  constructor(game, { build, cones = null, report = null }) {
+  constructor(game, { build, cones = null, report = null, main = null, suspect = null, as = null, onBust = null }) {
     this.game = game;
     this.cones = cones;
     this.report = report;
+    // Play Online: a bot's own case (botOffence), run by the browser driving the
+    // bot: the same chase, after `suspect`, on units from the main pool, quietly
+    // (no siren pill, no toasts), its units sent to the room as the bot's (`as`);
+    // caught, onBust(bot). `chases`: the main instance's list of them, bot -> case
+    this.main = main;
+    this.suspectV = suspect;
+    this.as = as;
+    this.onBust = onBust;
+    this.chases = new Map();
     if (cones) game.scene.add(cones.mesh);
-    // every unit is built up front (no hitch when one is needed), hidden until then
-    // (online, ONLINE_MAX of each are kept for the player's own chase, the rest
-    // show everybody else's police nearest them: ghostRoom)
-    const kinds = game.lite ? ['jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike'] : ['jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike', 'bike'];
-    this.pool = kinds.map((kind, i) => {
-      const model = build(kind, i);
-      game.scene.add(model.root);
-      return new PoliceUnit({ track: game.track, model, seed: i });
-    });
-    const count = (kind) => kinds.filter((k) => k === kind).length;
-    this.ghostRoom = { jeep: count('jeep') - ONLINE_MAX.jeep, bike: count('bike') - ONLINE_MAX.bike };
+    if (main) {
+      this.pool = main.pool;
+      this.ghostRoom = main.ghostRoom;
+    } else {
+      // every unit is built up front (no hitch when one is needed), hidden until then
+      // (online, ONLINE_MAX of each are kept for the player's own chase, the rest
+      // show everybody else's police nearest them: ghostRoom)
+      const kinds = game.lite ? ['jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike'] : ['jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike', 'bike'];
+      this.pool = kinds.map((kind, i) => {
+        const model = build(kind, i);
+        game.scene.add(model.root);
+        return new PoliceUnit({ track: game.track, model, seed: i });
+      });
+      const count = (kind) => kinds.filter((k) => k === kind).length;
+      this.ghostRoom = { jeep: count('jeep') - ONLINE_MAX.jeep, bike: count('bike') - ONLINE_MAX.bike };
+    }
     this.units = []; // in use (the player's own chase)
     this.drivers = new Map();
     this.ghosts = new Map(); // online: everybody else's units, by `${pid}:${id}` (onNet)
@@ -276,8 +296,14 @@ export class Police {
     this.reset();
   }
 
+  /** Who this chase is after: the player, or (a bot's case) that bot. */
+  get suspect() {
+    return this.suspectV || this.game.player;
+  }
+
   /** A new race (or back to the menu): no police, no heat. */
   reset() {
+    this._dropBotChases();
     this._dropGhosts();
     const g = this.game;
     // online: only with a server that passes the units round the room (and then
@@ -285,8 +311,91 @@ export class Police {
     this.online = !!g.net && !!g.mp?.supports?.('police');
     this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off'; // (?police=off: testing)
     this._fresh();
-    this.traffic = g.vehicles ? [...g.vehicles] : [];
-    g.audio?.stopSirens?.();
+    this.traffic = this.main ? this.main.traffic : g.vehicles ? [...g.vehicles] : [];
+    if (!this.main) g.audio?.stopSirens?.();
+  }
+
+  // ------------------------------------------------- Play Online: the bots' cases
+  /**
+   * A bot this browser drives broke the law (kind: 'red', a red light it ran,
+   * or 'takedown', it flipped somebody): the police come after it as they would
+   * after anyone online, a case of its own (a second, quiet Police after it).
+   */
+  botOffence(bot, kind) {
+    const g = this.game;
+    if (this.main || !this.online || !this.enabled || !g.net || !bot?.netBot || bot.finished || bot.gone) return;
+    let c = this.chases.get(bot);
+    if (!c) {
+      if (this.chases.size >= BOT_CASES) return; // (no more than that at once on this browser)
+      const pid = g.crashes?._pidOf?.(bot);
+      if (!pid) return;
+      c = new Police(g, { main: this, suspect: bot, as: pid, onBust: (v) => g.botBusted?.(v) });
+      this.chases.set(bot, c);
+    }
+    if (kind === 'red') c.redLight();
+    else c.takedown();
+  }
+
+  /** The bot's case is closed (caught, or the race is over for it): its units go. */
+  dropBotChase(bot) {
+    const c = this.chases.get(bot);
+    if (!c) return;
+    c.dispose();
+    this.chases.delete(bot);
+  }
+
+  _dropBotChases() {
+    for (const c of this.chases.values()) c.dispose();
+    this.chases.clear();
+  }
+
+  /** (a bot's case) Its units released, the room told they've gone. */
+  dispose() {
+    if (this.online && this.streaming && this.game.net) this._sendCops([]);
+    this.streaming = false;
+    for (const u of [...this.units]) this._release(u);
+    if (this.suspectV) this.suspectV.policeHeld = false;
+  }
+
+  /** Each case going on, after its bot: one no longer this browser's, or over, goes. */
+  _botChases(dt, realDt) {
+    if (!this.chases.size) return;
+    for (const [v, c] of [...this.chases]) {
+      if (!v.netBot || v.gone || v.finished || (!c.active && !c.units.length)) {
+        c.dispose();
+        this.chases.delete(v);
+        continue;
+      }
+      c.update(dt, realDt);
+    }
+  }
+
+  /**
+   * A red light run by a bot this browser drives (they don't stop for them): the
+   * police make a case of it as often as its character says (personas.js red).
+   */
+  _botSignals() {
+    const g = this.game;
+    const sig = g.world?.signals;
+    if (!this.online || !sig?.lights.length || !g.ai?.size || g.state === 'countdown') return;
+    const tr = g.track;
+    for (const v of g.ai.keys()) {
+      if (!v.netBot || v.finished || v.crash || v.sc) {
+        v.redPrevS = null;
+        continue;
+      }
+      const prev = v.redPrevS;
+      v.redPrevS = v.proj.s;
+      if (prev == null || v.speed < 2) continue;
+      for (let k = 0; k < sig.lights.length; k++) {
+        const l = sig.lights[k];
+        const before = tr.deltaS(prev, l.s);
+        const after = tr.deltaS(v.proj.s, l.s);
+        if (before > 0 && after <= 0 && before < 30 && sig.state(k) === LAMP.red && sig.since[k] > RED_GRACE && !(v.lapsDone === 0 && l.lead < GRACE_S)) {
+          if (this.rnd() < (personaOf(v.persona).red ?? 0.15)) this.botOffence(v, 'red');
+        }
+      }
+    }
   }
 
   /**
@@ -367,22 +476,31 @@ export class Police {
    * own and (online) everybody else's drawn here (for collisions, steering round).
    */
   _roster() {
-    this.traffic = [...this.game.vehicles, ...this.units];
+    if (this.main) return this.main._roster(); // (a bot's case: one road, the main instance's list)
+    this.traffic = [...this.game.vehicles, ...this.local];
     for (const gh of this.ghosts.values()) if (gh.u) this.traffic.push(gh.u);
   }
 
-  /** The units on screen: the player's own, and (online) everybody else's near enough. */
-  get drawn() {
-    if (!this.ghosts.size) return this.units;
+  /** The units this browser moves: the player's own, and those of the bots' cases it runs. */
+  get local() {
+    if (!this.chases.size) return this.units;
     const out = [...this.units];
+    for (const c of this.chases.values()) out.push(...c.units);
+    return out;
+  }
+
+  /** The units on screen: the player's own, the bots' cases', and (online) everybody else's near enough. */
+  get drawn() {
+    if (!this.ghosts.size && !this.chases.size) return this.units;
+    const out = this.local === this.units ? [...this.units] : this.local;
     for (const gh of this.ghosts.values()) if (gh.u) out.push(gh.u);
     return out;
   }
 
   /** For the minimap: every unit with its lights on, near or far (anything with `pos` and `siren`). */
   get onMap() {
-    if (!this.ghosts.size) return this.units;
-    const out = [...this.units];
+    if (!this.ghosts.size && !this.chases.size) return this.units;
+    const out = this.local === this.units ? [...this.units] : this.local;
     for (const gh of this.ghosts.values()) out.push(gh.u && !gh.u.absent ? gh.u : gh);
     return out;
   }
@@ -481,10 +599,11 @@ export class Police {
   /** trigger: starts a chase whatever the heat was (a red light, a takedown). */
   _offence(amount, why = null, trigger = false) {
     const g = this.game;
-    if (!this.enabled || this.caught || g.state !== 'race' || g.player?.finished) return;
+    if (!this.enabled || this.caught || !['race', 'finished', 'results'].includes(g.state) || this.suspect?.finished) return;
+    if (!this.main && g.state !== 'race') return;
     const top = this.cfg.heat + 0.5;
     this.heat = Math.min(top, trigger ? Math.max(1, this.heat + amount) : this.heat + amount);
-    if (why) g.hud.toast(why, 'cop');
+    if (why && !this.main) g.hud.toast(why, 'cop');
     if (this.active) this.alert = Math.max(this.alert, this.cfg.alert * 0.6);
     if (!this.active) {
       if (this.heat >= 1) this._start(why);
@@ -499,6 +618,7 @@ export class Police {
     this.level = lv;
     this._tune();
     this.spawnT = Math.min(this.spawnT, 0.6);
+    if (this.main) return;
     g.policeHud.levelUp(lv);
     g.audio.sirenBlip(0.7);
   }
@@ -508,25 +628,27 @@ export class Police {
     const g = this.game;
     this.active = true;
     // (on a tuned auto, one burst of nitro would leave a lone unit standing: backup from the start)
-    this.heat = Math.max(this.heat, Math.round(1 + (paceOf(g.player) - 1) * this.cfg.tuned));
+    this.heat = Math.max(this.heat, Math.round(1 + (paceOf(this.suspect) - 1) * this.cfg.tuned));
     this.level = Math.max(1, Math.min(this.cfg.heat, Math.floor(this.heat)));
     this._tune();
     this.evade = 0;
     this.bust = 0;
     this.boxTold = false;
-    this.dir = this._along(g.player) < -TURN_SPEED ? -1 : 1;
+    this.dir = this._along(this.suspect) < -TURN_SPEED ? -1 : 1;
     this.turnT = 0;
     this.turnTold = false;
     this.alert = this.cfg.alert;
     this.spawnT = 0; // the first unit comes straight away
     this.roadblockT = 12;
+    this.caseT = 0;
     // units still pulling over from the last chase turn back round, the nearest first
-    const p = g.player;
+    const p = this.suspect;
     const left = this.units.filter((u) => u.mode === 'leave').sort((a, b) => a.pos.distanceToSquared(p.pos) - b.pos.distanceToSquared(p.pos));
     for (const u of left.slice(0, Math.min(this.level, this.cfg.units))) {
       u.mode = 'pursue';
       u.siren = true;
     }
+    if (this.main) return;
     this._report('police_chase', { cause: CAUSE[why] || 'heat' });
     g.policeHud.start(this.level, why);
     g.audio.sirenBlip(1);
@@ -549,20 +671,22 @@ export class Police {
   // ------------------------------------------------------------- per frame
   /** The units' physics (inside the race's fixed step). */
   physics(dt) {
-    for (const u of this.units) if (!u.parked) u.step(dt);
+    for (const u of this.local) if (!u.parked) u.step(dt);
   }
 
   /** After the physics: police in the race's collisions (hits: as collideVehicles reports them). */
   checkHits(hits) {
+    if (this.main) return this._botHits(hits);
+    for (const c of this.chases.values()) c.checkHits(hits);
     const p = this.game.player;
     for (const h of hits) {
       const u = h.a.police ? h.a : h.b.police ? h.b : null;
       if (!u) continue;
       const o = u === h.a ? h.b : h.a;
       if (o.police) continue;
-      // somebody else's police (online): nothing to do with this player, unless
-      // they drove into one (its own browser spins it out, or not)
-      if (u.ghost) {
+      // somebody else's police (online), or a bot's case this browser runs: nothing to
+      // do with this player, unless they drove into one (its own browser spins it out, or not)
+      if (u.ghost || this._botUnit(u)) {
         if (o === p && !p.crash && h.imp >= 6 && struck(p, u) && !this._cooling(u.ghost.key, 1.5)) this.obstruct(u);
         continue;
       }
@@ -593,10 +717,28 @@ export class Police {
    * one end of the auto knocks its nose off line (it steers back on). The
    * collision alone would only speed up an auto shunted from behind.
    */
+  /** One of the bots' cases' units (not the player's own, nor anybody else's): */
+  _botUnit(u) {
+    if (!this.chases.size) return false;
+    for (const c of this.chases.values()) if (c.units.includes(u)) return true;
+    return false;
+  }
+
+  /** (a bot's case) Its units driving into the bot: shoved about as the player would be. */
+  _botHits(hits) {
+    const p = this.suspect;
+    if (!this.active || p.crash) return;
+    for (const h of hits) {
+      const u = this.units.includes(h.a) ? h.a : this.units.includes(h.b) ? h.b : null;
+      if (!u || (u === h.a ? h.b : h.a) !== p) continue;
+      if (!struck(p, u)) this._shoved(u, h.imp);
+    }
+  }
+
   _shoved(u, imp) {
     if (imp < MIN_SHOVE || this._cooling(`shove${u.seed}`, 0.4)) return;
     const g = this.game;
-    const p = g.player;
+    const p = this.suspect;
     const sq = this.squad;
     const k = this.cfg.ram * Math.min(1, imp / 5);
     const fx = Math.sin(p.heading);
@@ -623,6 +765,7 @@ export class Police {
       const turn = (along >= 0 ? -1 : 1) * side;
       p.yawKick += turn * Math.min(3.4, 1.6 + (imp - sq.spinAt) * 0.25);
       p.upset = 1;
+      if (this.main) return; // (a bot's: nothing on the player's screen about it)
       g.hud.toast('SPUN OUT!', 'cop');
       g.chase?.addShake(0.6);
     }
@@ -631,11 +774,13 @@ export class Police {
   /** dt: game time; realDt: wall clock. */
   update(dt, realDt = dt) {
     const g = this.game;
-    const p = g.player;
+    const p = this.suspect;
     if (!p || !this.enabled) return;
     this.t += dt;
-    const racing = g.state === 'race' && !p.finished;
-    if (racing) this._signals(p);
+    const racing = (this.main ? ['race', 'finished', 'results'].includes(g.state) : g.state === 'race') && !p.finished;
+    if (racing && !this.main) this._signals(p);
+    if (!this.main) this._botSignals();
+    else this.traffic = this.main.traffic; // (a bot's case: the one road everyone is on)
     this.prevS = p.proj.s;
     if (!this.active && this.heat > 0 && racing) this.heat = Math.max(0, this.heat - HEAT_FADE * dt);
     // the race is over for them (the finish line): the chase is off
@@ -643,7 +788,7 @@ export class Police {
 
     if (this.active && racing) {
       // (once a visit: what to do about it; not behind a takedown's cut scene)
-      if (!this.told && !g.crashes.cine && !g.crashes.wreckCine?.active) {
+      if (!this.told && !this.main && !g.crashes.cine && !g.crashes.wreckCine?.active) {
         this.told = true;
         g.notify({ icon: 'siren', cls: 'cop', title: 'POLICE CHASE!', text: 'They shoot on sight — keep moving; stop and you’re caught', duration: 4.5 });
       }
@@ -673,6 +818,8 @@ export class Police {
       const placing2 = (this.cfg.bustNear + PLACING_REACH) ** 2;
       const near = this.units.some((u) => u.mode !== 'leave' && u.spinT <= 0 && u.pos.distanceToSquared(p.pos) < (u.mode === 'box' && this.drivers.get(u)?.placing ? placing2 : r2));
       this.hemmed = near && !p.crash && p.speedAbs < BOX_FROM && this._hemmed(p);
+      // (a bot with them on top of it doesn't wriggle out by magic: AIDriver keeps from its rescue)
+      if (this.main) p.policeHeld = near;
       // (wedged in: it can creep and steer, no more. Round bodies slide off one another,
       // so an auto at full throttle would squeeze round the corner of a jeep that's only
       // a little off its line before the arrest could count)
@@ -730,7 +877,15 @@ export class Police {
       }
       this._tidy(realDt);
     }
-    this._effects(dt, p);
+    if (this.main) {
+      // (a bot's case: long enough, and it got away; the main instance draws its units
+      // and sounds their sirens)
+      if (this.active && (this.caseT = (this.caseT || 0) + dt) > BOT_CASE_MAX) this._escaped();
+      if (this.online) this._stream();
+      return;
+    }
+    this._botChases(dt, realDt);
+    this._effects(dt, this.game.player);
     this._hud(p);
     if (this.online) this._stream();
   }
@@ -1003,16 +1158,22 @@ export class Police {
   _place(kind, s, d, speed, dir = 1) {
     const g = this.game;
     // (online only that kind, and never past two of them: the rest of the pool shows everybody else's)
-    const u = this.online
+    let u = this.online
       ? this.units.filter((x) => x.kind === kind).length < ONLINE_MAX[kind] && this.pool.find((x) => !x.inUse && x.kind === kind)
       : this.pool.find((x) => !x.inUse && x.kind === kind) || this.pool.find((x) => !x.inUse);
+    // (a bot's case: only units the player's own chase could never need, BOT_UNITS at most)
+    if (u && this.main) {
+      const free = this.pool.filter((x) => !x.inUse && x.kind === kind).length;
+      const keep = ONLINE_MAX[kind] - this.main.units.filter((x) => x.kind === kind).length;
+      if (this.units.length >= BOT_UNITS || free <= keep) u = null;
+    }
     if (!u) return null;
     const tr = g.track;
     u.track = tr;
     u.reset();
     u.remote = false;
     u.ghost = null;
-    u.tuneTo(g.player?.stats);
+    u.tuneTo(this.suspect?.stats);
     u.place(s, d);
     if (dir < 0) this._turnRound(u);
     const fr = tr.frameAt(s, this._fr);
@@ -1336,7 +1497,16 @@ export class Police {
     this.active = false;
     this.bust = BUST_TIME;
     for (const u of this.units) if (u.mode !== 'leave' && !u.parked) u.mode = 'box';
-    this._slots(g.player);
+    this._slots(this.suspect);
+    if (this.main) {
+      // (a bot's case: the room sees its units go and the bot back on the start line)
+      if (this.online) {
+        this._sendCops([]);
+        this.streaming = false;
+      }
+      this.onBust?.(this.suspect);
+      return;
+    }
     this._report('police_busted');
     // online: the units vanish from everybody else's road at once (the arrest is
     // this player's to watch), and they're told why the auto is off to the start
@@ -1378,7 +1548,7 @@ export class Police {
     const at = Math.round(now - (g.acc || 0) * 1000); // (the last physics step's poses)
     const d = [at, this.level + (this.caught ? CAUGHT : 0)];
     for (const u of list) d.push(...this._record(u, at));
-    g.mp.cops(d, to);
+    g.mp.cops(d, to, this.as);
   }
 
   /** One unit, as UNIT_FIELDS says (and RemoteDriver wants it at the other end). */
@@ -1403,10 +1573,12 @@ export class Police {
     const g = this.game;
     const out = [];
     const flat = (a, b) => (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+    const who = this.suspect;
     for (const [pid, v] of g.net.byPid) {
-      if (v === g.player) continue;
+      // (a bot's case: not to the bot, nor the player here: this browser has them)
+      if (v === g.player || v === who || v.netBot) continue;
       const r = (this.toward.has(pid) ? NEAR_OUT : NEAR_IN) ** 2;
-      const d2 = v.gone || v.absent ? Infinity : Math.min(flat(v.pos, g.player.pos), ...list.map((u) => flat(v.pos, u.pos)));
+      const d2 = v.gone || v.absent ? Infinity : Math.min(flat(v.pos, who.pos), ...list.map((u) => flat(v.pos, u.pos)));
       if (d2 < r) {
         this.toward.add(pid);
         if (!closeOnly || d2 < CLOSE * CLOSE) out.push(pid);
@@ -1561,6 +1733,11 @@ export class Police {
   _escaped() {
     const g = this.game;
     const level = this.level;
+    if (this.main) {
+      this._end();
+      this.heat = 0;
+      return;
+    }
     this._report('police_escape');
     const points = g.rewards?.escape(level) ?? 0;
     g.policeHud.escaped();
@@ -1584,11 +1761,12 @@ export class Police {
       u.parked = u.fixed = false;
     }
     this._clearRoadblock();
-    this.game.policeHud.end();
+    if (!this.main) this.game.policeHud.end();
   }
 
   _clearRoadblock() {
     this.roadblock = null;
+    if (this.main) return; // (a bot's case puts up none: the road's blockade is the player's chase's)
     if (this.game.track) this.game.track.blockade = null;
     this.cones?.clear();
     this.coneList = [];
@@ -1637,7 +1815,7 @@ export class Police {
   _tidy(dt) {
     const g = this.game;
     const tr = g.track;
-    const p = g.player;
+    const p = this.suspect;
     const cam = g.camera.position;
     this._viewFrustum();
     const rb = this.roadblock;

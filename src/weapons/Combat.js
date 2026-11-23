@@ -135,7 +135,8 @@ export class Combat {
   }
 
   get difficulty() {
-    return this.game.settings?.difficulty || 'normal';
+    // (online, the bots this browser drives for a Play Online room shoot as a Normal race's rivals do)
+    return this.game.net ? 'normal' : this.game.settings?.difficulty || 'normal';
   }
 
   /**
@@ -168,7 +169,8 @@ export class Combat {
     this.lock = null;
     if (racing && !g.crashes?.cine && !shot) {
       this._playerGuns(dt);
-      if (!g.net) this._rivalGuns(dt);
+      // (online: the Play Online bots this browser drives, g.ai, at the player as rivals are)
+      if (!g.net || g.ai?.size) this._rivalGuns(dt);
       this._policeGuns(dt);
       if (!g.net) this._roadblockGrenades(dt);
       if (g.net) this._ghostGuns(dt);
@@ -279,7 +281,9 @@ export class Combat {
     const p = g.player;
     const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent ? p : null;
     const ready = (this._ready ||= []); // (rivals with the player in their sights, ready to fire)
+    const aside = (this._aside ||= []); // (online bots firing on someone else: Play Online)
     ready.length = 0;
+    aside.length = 0;
     for (const [v, drv] of g.ai) {
       const a = v.arms;
       if (!a) continue;
@@ -291,8 +295,9 @@ export class Combat {
         continue;
       }
       const w = WEAPONS[a.weapon];
-      // (a hot-headed driver is a little quicker to it, and slower to let up)
-      const temper = 1.3 - 0.55 * drv.aggression;
+      // (a hot-headed driver is a little quicker to it, and slower to let up; a Play
+      // Online bot by its character too: a gunner far more, a noob far less)
+      const temper = (1.3 - 0.55 * drv.aggression) / (drv.gunMul || 1);
       if (a.weapon === 'grenade') {
         // a grenade goes back at the player, right behind it
         const behind = prey && this._behind(v, 24) === prey;
@@ -303,20 +308,31 @@ export class Combat {
       // (a rocket goes at the player anywhere well ahead, led at where it will be: it needn't be locked on)
       const arc = a.weapon === 'rocket' ? WEAPONS.rocket.arc : w.cone ?? 0.25;
       const onPlayer = prey && this._aim(v, arc, w.range ?? 80, (o) => o === prey);
-      if (onPlayer) {
+      // Play Online: with the player out of its sights, now and then another racer in
+      // them (they go at each other too, most of all at the player); its guns only, and
+      // never to finish anyone off (the operator's rule: they don't take each other down)
+      const other =
+        !onPlayer && g.net && v.netBot && (a.weapon === 'mg' || a.weapon === 'rifle')
+          ? this._aim(v, w.cone ?? 0.25, Math.min(55, w.range ?? 80), (o) => o !== prey && !o.police && !o.ghost && o.hp > (o.hpMax || AUTO_HP) * 0.35)
+          : null;
+      const target = onPlayer ? prey : other;
+      if (target) {
         a.hold = 0;
         a.lost = 0;
-        if (a.sight <= 0) {
-          // (just got the player in its sights: the first burst comes as soon as it has reacted)
-          a.react = rand(cfg.react[0], cfg.react[1]) * temper;
+        const switched = !!a.target && a.target !== target;
+        if (a.sight <= 0 || switched) {
+          // (just got them in its sights: the first burst comes as soon as it has reacted;
+          // someone other than the player takes it longer to bother with)
+          a.react = rand(cfg.react[0], cfg.react[1]) * temper * (onPlayer ? 1 : 2.5);
           a.rest = 0;
           a.burst = 0;
+          if (switched) a.sight = 0;
         }
         a.sight += dt;
-        a.target = prey;
+        a.target = target;
         a.trigger = false;
         a.temper = temper;
-        if (a.sight >= a.react) ready.push(v);
+        if (a.sight >= a.react) (onPlayer ? ready : aside).push(v);
         continue;
       }
       // the player out of its sights: it holds its fire (it shoots at the player and
@@ -331,6 +347,19 @@ export class Combat {
     // land (the user's call); but the pack shares RIVAL_GUNS.shooters rivals' worth
     // of damage among them: a whole pack behind a leader at full strength is a wall
     // of lead nobody could drive through
+    const burst = (v) => {
+      const a = v.arms;
+      const temper = a.temper;
+      if (a.burst > 0) {
+        a.burst -= dt;
+        if (a.burst <= 0) a.rest = rand(cfg.rest[0], cfg.rest[1]) * temper;
+      } else if ((a.rest -= dt) <= 0) a.burst = rand(cfg.burst[0], cfg.burst[1]) / temper;
+      a.trigger = a.burst > 0;
+    };
+    for (const v of aside) {
+      v.arms.share = 0.5; // (light: a scrap on the way past, not a kill)
+      burst(v);
+    }
     if (!ready.length) return;
     const share = Math.min(1, cfg.shooters / ready.length);
     ready.sort((x, y) => x.pos.distanceToSquared(prey.pos) - y.pos.distanceToSquared(prey.pos));
@@ -340,11 +369,7 @@ export class Combat {
       a.share = share;
       if (a.weapon === 'mg' || a.weapon === 'rifle') {
         // bursts and breathers, for as long as the player stays in front of it
-        if (a.burst > 0) {
-          a.burst -= dt;
-          if (a.burst <= 0) a.rest = rand(cfg.rest[0], cfg.rest[1]) * temper;
-        } else if ((a.rest -= dt) <= 0) a.burst = rand(cfg.burst[0], cfg.burst[1]) / temper;
-        a.trigger = a.burst > 0;
+        burst(v);
       } else {
         // a rocket, or the shotgun close up: spent on the player, sooner the harder the race
         const close = a.weapon !== 'shotgun' || prey.pos.distanceTo(v.pos) < WEAPONS.shotgun.close * 1.6;
@@ -812,7 +837,7 @@ export class Combat {
       },
     });
     this._sound(weapon, from);
-    if (g.net && shooter === g.player) this._netShot(weapon, to);
+    if (g.net && (shooter === g.player || shooter.netBot)) this._netShot(weapon, to, shooter);
     if (last) g.crashes?.wreckCine?.follow?.(victim, this._roundHandle(fromC, victim, local));
   }
 
@@ -911,7 +936,7 @@ export class Combat {
     const pr = { kind, pos, vel, shooter: v, target: kind === 'rocket' ? target : null, t: 0, mesh, spin: rand(-12, 12), remote: !!net };
     this.projectiles.push(pr);
     this._sound(kind === 'rocket' ? 'rocketLaunch' : 'throw', pos);
-    if (g.net && v === g.player && !net) this._send(NET.proj, [W_ID[kind], ...this._r3(pos), ...this._r3(vel)]);
+    if (g.net && !net && (v === g.player || v.netBot)) this._send(NET.proj, [W_ID[kind], ...this._r3(pos), ...this._r3(vel)], null, this._as(v));
     // the player's rocket, locked on a rival it will finish: its slow-motion shot rides in behind it
     if (kind === 'rocket' && v === g.player && !net && !g.net && this._rival(target) && target.hp - (target.pending || 0) <= this._dmgOf(target, WEAPONS.rocket.damage, v)) {
       g.crashes?.wreckCine?.follow?.(target, this._projHandle(pr, target));
@@ -1052,7 +1077,7 @@ export class Combat {
     const g = this.game;
     const w = WEAPONS[kind];
     this._boomFx(at, kind);
-    if (g.net && shooter === g.player) this._send(NET.boom, [W_ID[kind], ...this._r3(at)]);
+    if (g.net && (shooter === g.player || shooter?.netBot)) this._send(NET.boom, [W_ID[kind], ...this._r3(at)], null, this._as(shooter));
     // (a CPU rival's rocket or grenade hits as hard as the difficulty says its guns do,
     // and only the player: the rivals' guns are all turned on the player, never on each other)
     const rival = !!shooter && !shooter.isPlayer && !shooter.police && !shooter.remote;
@@ -1120,11 +1145,13 @@ export class Combat {
     if (o.police && shooter === g.player) g.police?.firedOn(o);
     // somebody else's: their browser keeps their health; we pass the hit on
     if (o.remote) {
-      if (shooter === g.player) this._netHit(o, amount, weapon, at);
+      if (shooter === g.player || shooter?.netBot) this._netHit(o, amount, weapon, at, shooter);
       return;
     }
     if (o.ghost) return; // (a friend's police: in their browser, not ours)
-    const dmg = this._dmgOf(o, amount, shooter);
+    let dmg = this._dmgOf(o, amount, shooter);
+    // (a Play Online bot's rounds on anyone but the player: a scrap, never the end of them)
+    if (shooter?.netBot && o !== g.player) dmg = Math.min(dmg, Math.max(0, o.hp - (o.hpMax || AUTO_HP) * 0.25));
     o.hp = Math.max(0, o.hp - dmg);
     if (o === g.player) this._playerHit(dmg, shooter, at);
     if (o.hp <= 0) this._wreck(o, shooter, at, from, weapon);
@@ -1284,12 +1311,14 @@ export class Combat {
     const striker = { heading: dir };
     const closing = 12 + Math.random() * 4;
     if (g.net) {
-      // our own auto (nobody else's is wrecked here): the whole room sees it go over
-      if (o !== g.player) return;
+      // our own auto, or a Play Online bot this browser drives (nobody else's is
+      // wrecked here): the whole room sees it go over
+      if (o !== g.player && !o.netBot) return;
       const init = CrashBody.launch(o, striker, closing, mulberry32((Math.random() * 0x7fffffff) | 0));
       g.crashes._start(o, init, { closing });
-      if (g.mp?.supports('wreck')) g.mp.crash(g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
-      this._hpDirty = true;
+      const as = this._as(o);
+      if (g.mp?.supports('wreck')) g.mp.crash(as || g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100], as);
+      if (o === g.player) this._hpDirty = true;
     } else g.crashes._start(o, CrashBody.launch(o, striker, closing, Math.random), { striker: null, closing });
     if (o.crash) o.crash.hold = true;
     g.particles?.fireball(_v.copy(o.pos).add(_w.set(0, 0.9, 0)), _w.set(o.vx, 0, o.vz), 1.2);
@@ -1297,6 +1326,7 @@ export class Combat {
       const near = g.crashes?._near?.(o.pos);
       if (near?.vol > 0.04) g.audio?.explosion?.(1, near.vol, near.pan);
     }
+    if (o.netBot) g.botSay?.(o, 'wrecked'); // (a Play Online bot: a word about it, now and then)
     if (o === g.player) {
       this.ceaseT = rand(CEASE[0], CEASE[1]);
       this.wrecker = shooter ? { v: shooter, weapon, target: o } : null; // (still firing a moment: _fireOn)
@@ -1461,44 +1491,60 @@ export class Combat {
     return [Math.round(v.x * 100) / 100, Math.round(v.y * 100) / 100, Math.round(v.z * 100) / 100];
   }
 
-  _send(kind, nums, to = null) {
+  _send(kind, nums, to = null, as = null) {
     const g = this.game;
     if (!g.mp?.supports('guns')) return;
-    g.mp.gun([Math.round(g.mp.serverNow()), kind, ...nums], to);
+    g.mp.gun([Math.round(g.mp.serverNow()), kind, ...nums], to, as);
   }
 
-  /** A round fired by the player: counted into the next message (the room sees our tracers from it). */
-  _netShot(weapon, to) {
-    const s = (this.netShots ||= { w: W_ID[weapon] ?? 0, n: 0, to: new THREE.Vector3() });
+  /** Who a message is sent as: null for the player, a Play Online bot's pid for one this browser drives. */
+  _as(v) {
+    return v && v !== this.game.player && v.netBot ? this.game.crashes?._pidOf?.(v) || null : null;
+  }
+
+  /** A round fired by the player (or a bot we drive): counted into the next message (the room sees the tracers from it). */
+  _netShot(weapon, to, v = this.game.player) {
+    const shots = (this.netShots ||= new Map());
     if (weapon === 'pellet') return;
+    let s = shots.get(v);
+    if (!s) shots.set(v, (s = { w: 0, n: 0, to: new THREE.Vector3() }));
     s.w = W_ID[weapon] ?? 0;
     s.n++;
     s.to.copy(to);
   }
 
-  /** A hit on a friend's auto: their browser takes it off their health. */
-  _netHit(o, amount, weapon, at) {
+  /** A hit on a friend's auto: their browser takes it off their health (shooter: the player, or a bot we drive). */
+  _netHit(o, amount, weapon, at, shooter = this.game.player) {
     const g = this.game;
     const pid = g.crashes?._pidOf?.(o);
     if (!pid) return;
-    this.shotAt.set(o, this.t);
-    const gun = g.player.stats?.gun ?? 1;
-    this._send(NET.hit, [Math.round(amount * gun * 10) / 10, W_ID[weapon] ?? 0, ...this._r3(at)], pid);
+    const mine = shooter === g.player;
+    if (mine) this.shotAt.set(o, this.t);
+    const gun = mine ? g.player.stats?.gun ?? 1 : 1;
+    this._send(NET.hit, [Math.round(amount * gun * 10) / 10, W_ID[weapon] ?? 0, ...this._r3(at)], pid, mine ? null : this._as(shooter));
   }
 
   _netTick(dt) {
     const g = this.game;
     if ((this.netT += dt) >= NET_EVERY) {
       this.netT = 0;
-      const s = this.netShots;
-      if (s?.n) this._send(NET.fire, [s.w, Math.min(9, s.n), ...this._r3(s.to)]);
+      for (const [v, s] of this.netShots || []) if (s.n) this._send(NET.fire, [s.w, Math.min(9, s.n), ...this._r3(s.to)], null, this._as(v));
       this.netShots = null;
     }
-    if ((this.netHpT += dt) >= NET_HP_EVERY && this._hpDirty) {
-      this.netHpT = 0;
-      this._hpDirty = false;
-      this.sentHp = g.player.hp;
-      this._send(NET.hp, [Math.round(g.player.hp * 10) / 10]);
+    if ((this.netHpT += dt) >= NET_HP_EVERY) {
+      if (this._hpDirty) {
+        this.netHpT = 0;
+        this._hpDirty = false;
+        this.sentHp = g.player.hp;
+        this._send(NET.hp, [Math.round(g.player.hp * 10) / 10]);
+      }
+      // (the Play Online bots this browser drives: their health as it changes, hit, wrecked or mended)
+      for (const [v] of g.ai || []) {
+        if (!v.netBot || v.hp === v.netHp) continue;
+        this.netHpT = 0;
+        v.netHp = v.hp;
+        this._send(NET.hp, [Math.round(v.hp * 10) / 10], null, this._as(v));
+      }
     }
   }
 
@@ -1532,8 +1578,10 @@ export class Combat {
         }, (k * NET_EVERY * 1000) / n);
       }
     } else if (kind === NET.hit) {
-      // a hit on us (only ever sent to its victim)
+      // a hit on us (only ever sent to its victim), or on a Play Online bot this browser drives
       const p = g.player;
+      const bot = to !== g.mp?.me ? net.byPid.get(to) : null;
+      if (bot?.netBot) return this._botHit(bot, v, d);
       if (to !== g.mp?.me || p.wrecked || g.state !== 'race') return;
       const amount = clamp(d[2], 0, 80);
       const at = new THREE.Vector3(d[4], d[5], d[6]);
@@ -1582,6 +1630,22 @@ export class Combat {
       }
       this._boomFx(at, w === 'grenade' ? 'grenade' : 'rocket');
     }
+  }
+
+  /** Online: somebody (`from`) hit a Play Online bot this browser drives: off its health, and over if that was the last of it. */
+  _botHit(o, from, d) {
+    const g = this.game;
+    if (o.wrecked || o.crash || o.hp <= 0 || o.gone || !['race', 'finished', 'results', 'busted', 'wrecked'].includes(g.state)) return;
+    const amount = clamp(d[2], 0, 80);
+    const at = new THREE.Vector3(d[4], d[5], d[6]);
+    if (at.distanceTo(o.pos) > 12) at.copy(o.pos).add(_w.set(0, 1, 0));
+    const dmg = damageOf(amount, { taken: toughOf(o).taken });
+    const near = g.crashes?._near?.(at);
+    g.particles?.sparks(at, 4);
+    if (near?.vol > 0.08) g.audio?.bulletHit?.('tin', near.vol, near.pan);
+    o.hp = Math.max(0, o.hp - dmg);
+    o.hpShowT = SHOW_HP;
+    if (o.hp <= 0) this._wreck(o, from, at, from.pos);
   }
 
   // ----------------------------------------------------------------- HUD

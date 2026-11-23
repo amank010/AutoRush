@@ -20,9 +20,9 @@ import random
 import secrets
 import time
 from collections import deque
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
-from . import chatfilter
+from . import bots, chatfilter
 
 PROTOCOL = 1
 PIN_DIGITS = 4
@@ -91,7 +91,43 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # the game offers it)
 # "guns": gunfire passed round the room (`gun`: [time, kind, numbers…], a hit
 # sent to its victim alone; each racer's browser keeps its own auto's health)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean")
+# what a client's build can take beyond the original protocol, that doesn't
+# change the race (so builds with and without it share one): "lean", poses
+# packed into one message (`S`) and thinned out by distance, see _relay_state
+WIRE_CAPS = frozenset({"lean"})
+# lean: how often an auto's poses go to someone, by how far apart they are
+# (every pose within NEAR_M: bumps and drafting need them all; every other one
+# out to FAR_M; one in six beyond, a dot on the minimap), and for an auto that
+# has finished (cruising home, nothing to race), one in ten
+NEAR_M = 40.0
+FAR_M = 250.0
+EVERY_MID = 2
+EVERY_FAR = 6
+EVERY_DONE = 10
+# lean: a pose for someone with more than one auto streaming to them waits this
+# long for the others, so they go together in one message (fewer packets)
+POSE_HOLD_S = 0.03
+# Play Online (Lobby.find): a public room, strangers matched by the number of
+# racers they asked for. It has no PIN anyone can type ("Q…"), no host and no
+# settings: the server fills it (people as they come, bots for the seats left,
+# bots.py), picks the race and starts it.
+PUBLIC_WAIT_MS = 25_000  # from the room opening to every seat being taken, at most
+PUBLIC_NEXT_MS = 20_000  # between one race's results and the next race's seats being full
+PUBLIC_FULL_MS = 2_500  # every seat taken: a moment to see who is in, then the race
+BOT_FIRST_MS = 4_000  # no bot sits down before this long into the wait (people first)
+BOT_LATE_MS = (250.0, 700.0)  # the wait over: the seats left fill this quickly, one by one
+BOT_LEAVE = 0.3  # after a race each bot may get up (as people do), at a random moment…
+BOT_LEAVE_MS = (2_000.0, 12_000.0)  # …this long after the results
+BOT_STALL_MS = 2_500  # the browser driving a bot silent this long mid-race: another takes over
+PUBLIC_OFFLINE_MS = 30_000  # a dropped seat in a public room is kept this long (not OFFLINE_GRACE_MS: nobody shares a PIN)
+PUBLIC_LAPS = 3
+PUBLIC_TIMES = (("sunset", 0.4), ("night", 0.3), ("morning", 0.3))
+PUBLIC_RAIN = 0.2
+MAX_FINDS = 20  # Play Online searches per address per minute
+# a timer for lean batching: (delay s, fn) -> None. main.py sets the event loop's
+# call_later; with none (tests), a held pose goes out at once
+schedule: Callable[[float, Callable[[], None]], Any] | None = None
 GUN_FIELDS = 12  # numbers in one `gun` message, at most
 GUN_BURST = 14.0  # `gun` messages a racer can send at once…
 GUN_REFILL_MS = 45.0  # …then one more each this often (shots go ~10 a second, in batches)
@@ -144,8 +180,30 @@ def clean_tracks(raw: Any) -> frozenset[str] | None:
 
 def clean_caps(raw: Any) -> frozenset[str]:
     """What a client's build can do (e.g. race Delhi); unknown words are kept out."""
-    known = {c for c in CITY_CAP.values() if c} | set(BUILD_CAPS) | set(TRACK_CAP.values())
+    known = {c for c in CITY_CAP.values() if c} | set(BUILD_CAPS) | set(TRACK_CAP.values()) | WIRE_CAPS
     return frozenset(c for c in raw if isinstance(c, str) and c in known) if isinstance(raw, list) else frozenset()
+
+
+def public_name(name: str) -> str:
+    """A name strangers will see: one with a word the chat filter hides becomes one of the game's own."""
+    return name if chatfilter.mask(name) == name else random.choice(bots.NAMES[:10])
+
+
+def _pick(weighted: tuple[tuple[str, float], ...]) -> str:
+    roll = random.random()
+    for value, share in weighted:
+        roll -= share
+        if roll < 0:
+            return value
+    return weighted[-1][0]
+
+
+def _valid_pose(d: Any) -> bool:
+    if not isinstance(d, list) or not 0 < len(d) <= STATE_FIELDS:
+        return False
+    if not all(type(x) in (int, float) for x in d):
+        return False
+    return not any(abs(x) > STATE_LIMIT for x in d[1:])  # nothing a real browser sends
 
 
 class Conn(Protocol):
@@ -203,6 +261,18 @@ class Player:
         self.chat_limit = Bucket(CHAT_BURST, CHAT_REFILL_MS, now)
         self.gun_limit = Bucket(GUN_BURST, GUN_REFILL_MS, now)
         self.voice_limit = Bucket(VOICE_BURST, VOICE_REFILL_MS, now)
+        # a bot (Play Online, bots.py): no connection, always "online"; the
+        # human whose browser drives it in a race, and how it drives
+        self.bot = False
+        self.owner = ""
+        self.skill = "normal"
+        self.persona = ""  # (a bot's character at the wheel: bots.PERSONAS)
+        self.leave_at = 0.0  # (a bot getting up after a race, see Room._after_race)
+        # lean (WIRE_CAPS): poses for this player packed into one message, held
+        # POSE_HOLD_S for the others; `flushing`: a send is already planned
+        self.lean = "lean" in caps
+        self.out: list[str] = []
+        self.flushing = False
         self.reset_race()
 
     def reset_race(self) -> None:
@@ -215,12 +285,26 @@ class Player:
         self.last_crash = -1e12
         self.last_cops = -1e12
         self.last_cops_note = -1e12
+        # the latest pose: where this auto is (x, z), how many have come, when the last did
+        self.pos: tuple[float, float] | None = None
+        self.seq = 0
+        self.last_pose = 0.0
 
     def send(self, text: str) -> None:
         if self.conn is not None and self.online:
             self.conn.send(text)
 
+    def flush(self) -> None:
+        """The poses held for this player (lean), in one message."""
+        self.flushing = False
+        if not self.out:
+            return
+        text = '{"t":"S","b":[' + ",".join(self.out) + "]}"
+        self.out = []
+        self.send(text)
+
     def public(self) -> dict:
+        # (a bot's is exactly like a person's: nothing in it says which it is)
         return {
             "pid": self.pid,
             "name": self.name,
@@ -253,7 +337,10 @@ class Room:
         self.chat_at: deque[float] = deque(maxlen=CHAT_KEEP)  # when each of those was said (now_ms)
         # (and each typed one as it was typed, before the filter: for /admin only, never sent to players)
         self.chat_said: deque[str | None] = deque(maxlen=CHAT_KEEP)
+        self.chat_bot: deque[bool] = deque(maxlen=CHAT_KEEP)  # (said by a bot: for /admin only)
         self.chat_seq = 0
+        # Play Online: what bots are about to say (quick chat): (at, pid, kind, number)
+        self.bot_chat: list[tuple[float, str, str, int]] = []
         self.serial = 0  # a number for the operator's chat view (Lobby.recent_chat), not the PIN
         # voice: TURN credentials for this room's players, when the server has a
         # TURN key (see ice.py): (good until, servers), and a fetch in flight
@@ -262,18 +349,47 @@ class Room:
         # this server being replaced (drain): until when it can stay, when this room closes
         self.update_by: float | None = None
         self.close_at: float | None = None
+        # Play Online (Lobby.find): open to strangers who asked for `size` racers
+        # with this build (`key`, their caps); the seats fill by `deadline`
+        # (people, then bots: next_bot), and once all are taken the race is
+        # prepared at `start_at`
+        self.public = False
+        self.size = MAX_PLAYERS
+        self.key: frozenset[str] = frozenset()
+        self.opened = now
+        self.deadline = 0.0
+        self.next_bot = 0.0
+        self.start_at = 0.0
+
+    @property
+    def seats(self) -> int:
+        return self.size if self.public else MAX_PLAYERS
+
+    def humans(self) -> list[Player]:
+        return [p for p in self.players.values() if not p.bot]
+
+    def bots(self) -> list[Player]:
+        return [p for p in self.players.values() if p.bot]
 
     # ------------------------------------------------------------ messaging
     def snapshot(self) -> dict:
-        return {
+        snap = {
             "pin": self.pin,
             "host": self.host,
             "phase": self.phase,
             "race": self.race_id,
             "settings": self.settings,
             "players": [p.public() for p in self.players.values()],
-            "max": MAX_PLAYERS,
+            "max": self.seats,
         }
+        if self.public:
+            # (the seat list's countdown, on the server clock: every seat taken
+            # by `deadline`, the race prepared at `startAt` once they are)
+            snap["public"] = True
+            snap["deadline"] = round(self.deadline, 1)
+            if self.start_at:
+                snap["startAt"] = round(self.start_at, 1)
+        return snap
 
     def broadcast(self, msg: dict, *, exclude: Player | None = None, racers_only: bool = False) -> None:
         text = dumps(msg)
@@ -286,9 +402,13 @@ class Room:
         self.broadcast({"t": "room", "room": self.snapshot()})
 
     # -------------------------------------------------------------- members
-    def add(self, name: str, livery: str, conn: Conn, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None) -> Player:
-        if len(self.players) >= MAX_PLAYERS:
-            raise GameError("full", f"Room {self.pin} is full ({MAX_PLAYERS}/{MAX_PLAYERS})")
+    def add(self, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None, bot: bool = False) -> Player:
+        if len(self.players) >= self.seats:
+            # (Play Online: a bot gets up to make room for a person, as if they had left)
+            spare = self._spare_bot() if self.public and not bot else None
+            if spare is None:
+                raise GameError("full", f"Room {self.pin} is full ({self.seats}/{self.seats})")
+            self.remove(spare, now)
         taken = {p.name.lower() for p in self.players.values()}
         base, n = name, 2
         while name.lower() in taken:
@@ -298,14 +418,46 @@ class Room:
         pid = f"p{self.next_pid}"
         self.next_pid += 1
         player = Player(pid, name, livery, conn, now, caps, tracks)
+        player.bot = bot
         # (the first colour nobody in the room has: everyone in it reads differently in the chat)
         taken_colors = {p.color for p in self.players.values()}
         player.color = next(c for c in range(MAX_PLAYERS) if c not in taken_colors)
         self.players[pid] = player
-        if not self.host:
+        if not self.host and not self.public:
             self.host = pid
         self.touched = now
         return player
+
+    def _spare_bot(self) -> Player | None:
+        """The bot to stand down for a person who wants the seat: the one who sat down last (none mid-race)."""
+        if self.phase != "lobby":
+            return None
+        spare = [p for p in self.players.values() if p.bot and not p.in_race]
+        return max(spare, key=lambda p: p.joined) if spare else None
+
+    def add_bot(self, now: float) -> Player:
+        """A bot sits down (Play Online): a name like a player's, any livery, a character of its own."""
+        name = bots.pick_name({p.name.lower() for p in self.players.values()})
+        bot = self.add(name, random.choice(LIVERIES), None, now, self.key, None, bot=True)
+        bot.persona = bots.pick_persona([b.persona for b in self.bots() if b is not bot])
+        bot.skill = bots.PERSONA_SKILL.get(bot.persona) or bots.pick_skill()
+        return bot
+
+    def bot_says(self, bot: Player, event: str, at: float) -> None:
+        """Maybe a quick-chat line from a bot, at `at` (bots.line: by event and persona)."""
+        said = bots.line(event, bot.persona)
+        if said:
+            self.bot_chat.append((at, bot.pid, said[0], said[1]))
+
+    def _bot_chat_tick(self, now: float) -> None:
+        due = [c for c in self.bot_chat if c[0] <= now]
+        if not due:
+            return
+        self.bot_chat = [c for c in self.bot_chat if c[0] > now]
+        for _, pid, kind, i in due:
+            bot = self.players.get(pid)
+            if bot is not None and bot.bot:
+                self._chat(bot, {"k": kind, "i": i}, now)
 
     def welcome(self, player: Player) -> None:
         msg = {"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot(), "features": list(FEATURES)}
@@ -332,6 +484,10 @@ class Room:
             old.close(4000)  # the half-dead socket this one replaces
         self.touched = now
         self.welcome(player)
+        if self.public and self.race and player.in_race:
+            # (its bots went to someone else while it was away: it must stop driving them)
+            self._own_bots(now)
+            self._tell_bots(player)
         self.broadcast_room()
 
     def remove(self, player: Player, now: float, reason: str = "left") -> None:
@@ -346,25 +502,51 @@ class Room:
             rest = sorted(self.players.values(), key=lambda p: (not p.online, p.joined))
             self.host = rest[0].pid if rest else ""
         self.broadcast({"t": "left", "p": player.pid, "reason": reason})
+        if self.public:
+            if not self.humans():
+                # nobody left to race with them: the bots go too (and the room with them)
+                for b in self.bots():
+                    self.players.pop(b.pid, None)
+                    if self.race and b.pid in self.race["racers"]:
+                        self.race["gone"][b.pid] = b
+            else:
+                if not player.bot:
+                    self._own_bots(now)  # (whatever this player was driving, someone else does now)
+                self._plan_bot(now)  # (a seat came free, whoever got up: someone sits down in time)
         self.broadcast_room()
         if self.race:
             self._check_race_over(now)
 
     # ------------------------------------------------------------- requests
+    def _actor(self, player: Player, msg: dict) -> Player | None:
+        """Who a race message speaks for: the sender, or with `as` one of the bots its browser drives."""
+        as_pid = msg.get("as")
+        if as_pid is None:
+            return player
+        bot = self.players.get(as_pid) if isinstance(as_pid, str) else None
+        return bot if bot is not None and bot.bot and bot.owner == player.pid else None
+
     def handle(self, player: Player, msg: dict, now: float) -> None:
         t = msg.get("t")
         self.touched = now
         if t == "s":
-            self._relay_state(player, msg.get("d"))
+            self._relay_state(player, msg.get("d"), msg.get("b"), now)
         elif t == "horn":
-            if player.in_race and self.phase == "racing":
-                self.broadcast({"t": "horn", "p": player.pid}, exclude=player, racers_only=True)
+            actor = self._actor(player, msg)
+            if actor is not None and actor.in_race and self.phase == "racing":
+                self.broadcast({"t": "horn", "p": actor.pid}, exclude=player, racers_only=True)
         elif t == "crash":
-            self._relay_crash(player, msg.get("p"), msg.get("d"), now)
+            actor = self._actor(player, msg)
+            if actor is not None:
+                self._relay_crash(actor, msg.get("p"), msg.get("d"), now, sender=player)
         elif t == "cops":
-            self._relay_cops(player, msg.get("d"), msg.get("to"), now)
+            actor = self._actor(player, msg)
+            if actor is not None:
+                self._relay_cops(actor, msg.get("d"), msg.get("to"), now, sender=player)
         elif t == "gun":
-            self._relay_gun(player, msg.get("d"), msg.get("to"), now)
+            actor = self._actor(player, msg)
+            if actor is not None:
+                self._relay_gun(actor, msg.get("d"), msg.get("to"), now, sender=player)
         elif t == "livery":
             player.livery = clean_livery(msg.get("livery"))
             self.broadcast_room()
@@ -379,13 +561,18 @@ class Room:
         elif t == "loaded":
             self._loaded(player, msg.get("race"), now)
         elif t == "finish":
-            self._finish(player, msg, now)
+            actor = self._actor(player, msg)
+            if actor is not None:
+                self._finish(actor, msg, now)
         elif t == "retire":
             self._retire(player, now)
         elif t == "kick":
             self._kick(player, msg.get("pid"), now)
         elif t == "chat":
-            self._chat(player, msg, now)
+            actor = self._actor(player, msg)
+            # (a bot's line, sent by the browser driving it: quick chat only, never typed)
+            if actor is not None and (actor is player or msg.get("k") in ("q", "e")):
+                self._chat(actor, msg, now)
         elif t == "voice":
             self._voice(player, msg, now)
         elif t == "rtc":
@@ -394,6 +581,8 @@ class Room:
             raise GameError("bad_request", f"Unknown message {t!r}")
 
     def _require_host(self, player: Player) -> None:
+        if self.public:
+            raise GameError("public", "Play Online races are set up by the server")
         if player.pid != self.host:
             raise GameError("not_host", "Only the host can do that")
 
@@ -510,7 +699,10 @@ class Room:
         self._check_build(racers)
         self._check_track(self.settings["track"], racers)
         random.shuffle(racers)  # the grid
-        track = self._pick_track(racers)
+        self._launch(racers, self._pick_track(racers), now)
+
+    def _launch(self, racers: list[Player], track: str, now: float) -> None:
+        """The race is on: everyone in `racers` (in grid order) builds `track`."""
         self.last_track = track
         self.race_id += 1
         for p in self.players.values():
@@ -531,6 +723,11 @@ class Room:
         }
         self.phase = "loading"
         self.last_results = None
+        self.start_at = self.deadline = 0.0
+        for p in racers:
+            if p.bot:
+                p.loaded = True  # (nothing to build: its driver's browser does that)
+                p.leave_at = 0.0
         self.broadcast(
             {
                 "t": "prepare",
@@ -544,7 +741,151 @@ class Room:
             },
             racers_only=True,
         )
+        if any(p.bot for p in racers):
+            self._own_bots(now)
         self.broadcast_room()
+
+    # ---------------------------------------------------------- Play Online
+    def _public_tick(self, now: float) -> None:
+        """Between races: seats fill (bots for those nobody takes in time), then the race."""
+        if self.phase != "lobby" or self.update_by is not None:
+            return
+        for b in self.bots():
+            if b.leave_at and now >= b.leave_at:
+                self.remove(b, now)
+        if not any(p.online for p in self.humans()):
+            return  # (seats held for people reconnecting: nobody here to race yet)
+        if len(self.players) >= self.size:
+            if not self.start_at:
+                self.start_at = now + PUBLIC_FULL_MS
+                self.broadcast_room()
+            elif now >= self.start_at:
+                self._start_public(now)
+            return
+        if self.start_at:
+            self.start_at = 0.0  # (somebody got up: wait for the seat to fill again)
+            self.broadcast_room()
+        if self.next_bot == math.inf:
+            self._plan_bot(now)  # (a free seat nobody planned for)
+        if now >= self.next_bot:
+            self.add_bot(now)
+            self._plan_bot(now)
+            self.check_full(now)
+            self.broadcast_room()
+
+    def check_full(self, now: float) -> None:
+        """Every seat taken: the race is prepared in a moment (PUBLIC_FULL_MS)."""
+        if self.public and self.phase == "lobby" and not self.start_at and len(self.players) >= self.size:
+            self.start_at = now + PUBLIC_FULL_MS
+
+    def _plan_bot(self, now: float) -> None:
+        """When the next bot sits down: the seats left spread out over the rest of
+        the wait (as people trickle in), all of them taken by the deadline."""
+        if not self.public:
+            return
+        free = self.size - len(self.players)
+        if free <= 0:
+            self.next_bot = math.inf
+            return
+        left = self.deadline - now
+        if left <= 0:
+            self.next_bot = now + random.uniform(*BOT_LATE_MS)
+            return
+        gap = left / (free + 0.5) * random.uniform(0.55, 1.35)
+        self.next_bot = max(now + gap, self.opened + BOT_FIRST_MS)
+
+    def _start_public(self, now: float) -> None:
+        racers = [p for p in self.players.values() if p.online]
+        if not any(not p.bot for p in racers):
+            return
+        random.shuffle(racers)  # the grid
+        # any track every person's build can race (in a friends' room, the host's
+        # own; here someone in the room is as good as bound to have it), each in
+        # turn before one comes round again; the city it is in, three laps, any
+        # time of day, now and then rain
+        humans = [p for p in racers if not p.bot]
+
+        def buildable(track: str) -> bool:
+            cap = CITY_CAP[next(c for c, ts in CITIES.items() if track in ts)]
+            return (not cap or all(cap in p.caps for p in humans)) and self._can_race(track, humans)
+
+        pool = [t for t in TRACKS if buildable(t)] or [CITIES["gurugram"][0]]
+        if frozenset(pool) != self.bag_pool:
+            self.track_bag, self.bag_pool = [], frozenset(pool)
+        if not self.track_bag:
+            bag = list(pool)
+            random.shuffle(bag)
+            if len(bag) > 1 and bag[0] == self.last_track:
+                bag[0], bag[1] = bag[1], bag[0]
+            self.track_bag = bag
+        track = self.track_bag.pop(0)
+        s = self.settings
+        s["city"] = next(c for c, ts in CITIES.items() if track in ts)
+        s["track"] = track
+        s["laps"] = PUBLIC_LAPS
+        s["time"] = _pick(PUBLIC_TIMES)
+        s["weather"] = "rain" if random.random() < PUBLIC_RAIN else "clear"
+        self._launch(racers, track, now)
+
+    def _drivers(self, now: float) -> list[Player]:
+        """The people whose browsers can drive bots: in the race, connected, and
+        streaming (once the lights are green, a pose in the last BOT_STALL_MS)."""
+        racing = self.phase == "racing" and now >= self.race["go_at"] if self.race else False
+        return [
+            p
+            for p in self.humans()
+            if p.in_race and p.online and p.status in ("racing", "finished") and (not racing or now - p.last_pose < BOT_STALL_MS)
+        ]
+
+    def _own_bots(self, now: float) -> None:
+        """Every bot in the race gets a driver (the browser that runs its AI and
+        streams it): its own if that one can still, else whoever drives fewest.
+        Each driver whose list changed is told (`bots`, to it alone)."""
+        if not self.race:
+            return
+        drivers = self._drivers(now)
+        load = {p.pid: 0 for p in drivers}
+        before = {b.pid: b.owner for b in self.bots()}
+        racing_bots = [b for b in self.bots() if b.in_race and b.status in ("racing", "finished")]
+        for b in racing_bots:
+            if b.owner in load:
+                load[b.owner] += 1
+        random.shuffle(racing_bots)
+        for b in racing_bots:
+            if b.owner in load:
+                continue
+            if not load:
+                b.owner = ""
+                continue
+            fewest = min(load.values())
+            b.owner = random.choice([pid for pid, n in load.items() if n == fewest])
+            load[b.owner] += 1
+        for b in self.bots():
+            if b not in racing_bots:
+                b.owner = ""
+        changed = {pid for b in self.bots() for pid in (before.get(b.pid, ""), b.owner) if before.get(b.pid, "") != b.owner}
+        for pid in changed:
+            p = self.players.get(pid)
+            if p is not None and not p.bot:
+                self._tell_bots(p)
+
+    def _tell_bots(self, p: Player) -> None:
+        """Which bots this person's browser drives now (maybe none)."""
+        own = [{"pid": b.pid, "skill": b.skill, "persona": b.persona} for b in self.bots() if b.owner == p.pid]
+        p.send(dumps({"t": "bots", "race": self.race_id, "own": own}))
+
+    def _after_race(self, now: float) -> None:
+        """Results are in (Play Online): the room stays together for the next race;
+        empty seats go to whoever searches, some bots get up as people do."""
+        self.deadline = now + PUBLIC_NEXT_MS
+        self.start_at = 0.0
+        self.opened = now - BOT_FIRST_MS  # (bots may sit down at once between races)
+        for b in self.bots():
+            b.owner = ""
+            self.bot_says(b, "after", now + random.uniform(1500.0, 9000.0))
+            if random.random() < BOT_LEAVE:
+                b.leave_at = now + random.uniform(*BOT_LEAVE_MS)
+        self._plan_bot(now)
 
     def _loaded(self, player: Player, race_id: Any, now: float) -> None:
         if self.phase != "loading" or race_id != self.race_id or not player.in_race:
@@ -558,20 +899,69 @@ class Room:
         self.phase = "racing"
         self.race["go_at"] = now + COUNTDOWN_MS
         self.broadcast({"t": "go", "race": self.race_id, "at": round(self.race["go_at"], 1)}, racers_only=True)
+        for b in self.bots():
+            if b.in_race:
+                self.bot_says(b, "start", self.race["go_at"] + random.uniform(-2500.0, 4000.0))
         self.broadcast_room()
 
-    def _relay_state(self, player: Player, d: Any) -> None:
+    def _relay_state(self, player: Player, d: Any, b: Any = None, now: float = 0.0) -> None:
+        """A racer's pose, `d`, and with `b` ([[pid, pose], …]) those of the bots
+        its browser drives: to every other racer. A lean one (WIRE_CAPS) gets
+        them packed into one message (`S`), held a moment for anyone else's,
+        and fewer of them the further off an auto is; anyone else, each in its
+        own `s`, every one of them, as before."""
         if not player.in_race or self.phase not in ("loading", "racing"):
             return
-        if not isinstance(d, list) or not 0 < len(d) <= STATE_FIELDS:
+        entries: list[tuple[Player, list]] = []
+        if _valid_pose(d):
+            entries.append((player, d))
+        if isinstance(b, list):
+            for item in b[: self.seats]:
+                if not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str):
+                    continue
+                bot = self.players.get(item[0])
+                if bot is not None and bot.bot and bot.owner == player.pid and bot.in_race and _valid_pose(item[1]):
+                    entries.append((bot, item[1]))
+        if not entries:
             return
-        if not all(type(x) in (int, float) for x in d):
-            return
-        if any(abs(x) > STATE_LIMIT for x in d[1:]):
-            return  # nothing a real browser sends: don't pass it on
-        if len(d) > 12:
-            player.progress = float(d[12])
-        self.broadcast({"t": "s", "p": player.pid, "d": d}, exclude=player, racers_only=True)
+        for who, pose in entries:
+            who.seq += 1
+            who.last_pose = now
+            if len(pose) > 3:
+                who.pos = (float(pose[1]), float(pose[3]))
+            if len(pose) > 12:
+                who.progress = float(pose[12])
+        player.last_pose = now  # (a driver streaming its bots is there, even while its own pose waits)
+        texts = [(who, dumps([who.pid, pose]), dumps({"t": "s", "p": who.pid, "d": pose})) for who, pose in entries]
+        sources = sum(1 for p in self.players.values() if p.in_race and not p.bot)
+        for r in self.players.values():
+            if r is player or r.bot or not r.in_race or not r.online:
+                continue
+            if not r.lean:
+                for _, _, old in texts:
+                    r.send(old)
+                continue
+            for who, text, _ in texts:
+                if self._due(who, r):
+                    r.out.append(text)
+            if not r.out or r.flushing:
+                continue
+            if sources <= 2 or schedule is None:
+                r.flush()  # (one auto streaming to them, or no timer: nothing to wait for)
+            else:
+                r.flushing = True
+                schedule(POSE_HOLD_S, r.flush)
+
+    @staticmethod
+    def _due(who: Player, to: Player) -> bool:
+        """Lean: does this pose of `who` go to `to`? All of them up close, fewer further off."""
+        every = 1
+        if who.pos is not None and to.pos is not None:
+            gap = math.hypot(who.pos[0] - to.pos[0], who.pos[1] - to.pos[1])
+            every = 1 if gap < NEAR_M else EVERY_MID if gap < FAR_M else EVERY_FAR
+        if who.status == "finished":
+            every = max(every, EVERY_DONE)
+        return who.seq % every == 0 or who.seq <= 1
 
     # ------------------------------------------------------- chat and voice
     def _chat(self, player: Player, msg: dict, now: float) -> None:
@@ -607,11 +997,12 @@ class Room:
         self.chat.append(out)
         self.chat_at.append(now)
         self.chat_said.append(said)
+        self.chat_bot.append(player.bot)
         self.broadcast(out)
 
     def _voice(self, player: Player, msg: dict, now: float) -> None:
         """Into or out of the room's voice chat, with the mic on or muted."""
-        on = msg.get("on") is True
+        on = msg.get("on") is True and not self.public  # (no voice between strangers)
         mic = on and msg.get("mic") is True
         if (on, mic) == (player.voice, player.mic):
             return
@@ -633,11 +1024,19 @@ class Room:
             return
         target.send(dumps({"t": "rtc", "p": player.pid, "d": d}))
 
-    def _relay_crash(self, player: Player, victim_pid: Any, d: Any, now: float) -> None:
+    def _driver_of(self, p: Player) -> Player | None:
+        """Who gets what is meant for `p`: p itself, or for a bot the browser driving it."""
+        if not p.bot:
+            return p
+        return self.players.get(p.owner) if p.owner else None
+
+    def _relay_crash(self, player: Player, victim_pid: Any, d: Any, now: float, sender: Player | None = None) -> None:
         """
         A racer rammed another's auto and flipped it, or wrecked their own on
-        something solid: every browser plays the same flip.
+        something solid: every browser plays the same flip. (`player` may be a
+        bot, its driver the `sender`: a bot's own wreck, sent as the bot.)
         """
+        sender = sender or player
         if not player.in_race or self.phase != "racing" or player.status != "racing":
             return
         victim = self.players.get(victim_pid) if isinstance(victim_pid, str) else None
@@ -650,14 +1049,16 @@ class Room:
         if now - player.last_crash < CRASH_EVERY_MS:
             return
         player.last_crash = now
-        self.broadcast({"t": "crash", "p": victim.pid, "by": player.pid, "d": d}, exclude=player, racers_only=True)
+        self.broadcast({"t": "crash", "p": victim.pid, "by": player.pid, "d": d}, exclude=sender, racers_only=True)
 
-    def _relay_gun(self, player: Player, d: Any, to: Any, now: float) -> None:
+    def _relay_gun(self, player: Player, d: Any, to: Any, now: float, sender: Player | None = None) -> None:
         """
         A racer's gunfire, for the others to see (shots, rockets, blasts, their
         own health) or, with `to`, a hit on that racer's auto, which only they
-        are sent (their browser takes it off their health).
+        are sent (their browser takes it off their health); a hit on a bot goes
+        to the browser driving it. (`player` may be a bot, `sender` its driver.)
         """
+        sender = sender or player
         if not player.in_race or self.phase != "racing" or player.status != "racing":
             return
         if not isinstance(d, list) or not 3 <= len(d) <= GUN_FIELDS:
@@ -670,11 +1071,13 @@ class Room:
             victim = self.players.get(to) if isinstance(to, str) else None
             if victim is None or victim is player or not victim.in_race:
                 return
-            victim.send(dumps({"t": "gun", "p": player.pid, "to": victim.pid, "d": d}))
+            target = self._driver_of(victim)
+            if target is not None and target is not sender:
+                target.send(dumps({"t": "gun", "p": player.pid, "to": victim.pid, "d": d}))
             return
-        self.broadcast({"t": "gun", "p": player.pid, "d": d}, exclude=player, racers_only=True)
+        self.broadcast({"t": "gun", "p": player.pid, "d": d}, exclude=sender, racers_only=True)
 
-    def _relay_cops(self, player: Player, d: Any, to: Any, now: float) -> None:
+    def _relay_cops(self, player: Player, d: Any, to: Any, now: float, sender: Player | None = None) -> None:
         """
         The police after this racer (their browser runs the chase, as it drives
         their auto), for the others to see: to the racers listed in `to` (the
@@ -704,7 +1107,8 @@ class Room:
             targets = {pid for pid in to[:MAX_PLAYERS] if isinstance(pid, str)}
         text = dumps({"t": "cops", "p": player.pid, "d": d})
         for p in self.players.values():
-            if p is player or not p.in_race or (targets is not None and p.pid not in targets):
+            # (a bot's police: from the browser driving it, which has them already)
+            if p is player or p is sender or not p.in_race or (targets is not None and p.pid not in targets):
                 continue
             p.send(text)
 
@@ -737,6 +1141,8 @@ class Room:
             {"t": "fin", "p": player.pid, "time": player.finish_time, "best": player.best_lap, "place": place},
             racers_only=True,
         )
+        if player.bot:
+            self.bot_says(player, "won" if place == 1 else "done", now + random.uniform(800.0, 2600.0))
         self._check_race_over(now)
         if self.race:
             self._send_results(final=False)
@@ -749,6 +1155,8 @@ class Room:
             player.status = "dnf"
         player.in_race = False
         self.broadcast({"t": "left", "p": player.pid, "reason": "retired"}, racers_only=True)
+        if self.public and self.race:
+            self._own_bots(now)  # (its bots race on, driven by someone still in it)
         self.broadcast_room()
         if self.race:
             self._check_race_over(now)
@@ -804,11 +1212,15 @@ class Room:
         if not race or self.phase == "lobby":
             return
         racers = self._racers()
-        # offline for a while mid-race: counts as out (the seat is still kept)
+        # offline for a while mid-race: counts as out (the seat is still kept);
+        # a bot is still racing only while somebody's browser drives it
         still = [
             p
             for p in racers
-            if p.status == "racing" and p.pid in self.players and (p.online or now - p.offline_since < RACE_OFFLINE_MS)
+            if p.status == "racing"
+            and p.pid in self.players
+            and (p.online or now - p.offline_since < RACE_OFFLINE_MS)
+            and (not p.bot or p.owner in self.players)
         ]
         timed_out = False
         if self.phase == "racing":
@@ -827,13 +1239,16 @@ class Room:
         for p in self.players.values():
             p.in_race = False
             p.loaded = False
+        if self.public:
+            self._after_race(now)
         self.broadcast_room()
 
     # ----------------------------------------------------------------- time
     def tick(self, now: float) -> bool:
         """Timeouts. Returns False once the room is empty and can be dropped."""
+        grace = PUBLIC_OFFLINE_MS if self.public else OFFLINE_GRACE_MS
         for p in list(self.players.values()):
-            if not p.online and now - p.offline_since > OFFLINE_GRACE_MS:
+            if not p.online and now - p.offline_since > grace:
                 self.remove(p, now, reason="timeout")
         host = self.players.get(self.host)
         if host is not None and not host.online and now - host.offline_since > HOST_AWAY_MS:
@@ -844,10 +1259,20 @@ class Room:
         if self.phase == "loading" and self.race and now > self.race["load_deadline"]:
             self._go(now)
         elif self.phase == "racing":
-            self._check_race_over(now)
+            if self.public:
+                # a bot's driver gone quiet (a phone put away, a tab in the
+                # background): someone else's browser takes the bot on
+                drivers = {p.pid for p in self._drivers(now)}
+                if any(b.owner not in drivers for b in self.bots() if b.in_race and b.status in ("racing", "finished")):
+                    self._own_bots(now)
+            if self.race:
+                self._check_race_over(now)
+        if self.public:
+            self._public_tick(now)
+            self._bot_chat_tick(now)
         if self.update_by is not None:
             self._drain_tick(now)
-        return bool(self.players)
+        return bool(self.humans())
 
     # --------------------------------------------------------------- update
     def drain(self, now: float, by: float) -> None:
@@ -905,8 +1330,75 @@ class Lobby:
         self.rooms: dict[str, Room] = {}
         self.fails: dict[str, deque] = {}
         self.creates: dict[str, deque] = {}
+        self.finds: dict[str, deque] = {}
         self.update_by: float | None = None  # being replaced by a new version: gone by then (drain)
         self.serials = 0
+        # Play Online: past this many people in public races at once, a search
+        # gets a room of its own (with bots), which the server carries nothing
+        # for. The operator's lid on the bandwidth bill (env PUBLIC_MAX, 0: none)
+        self.public_max = 0
+
+    def find(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
+        """Play Online: a seat in a public room for `size` racers with this build,
+        the one with most people already waiting (a bot stands down if need be),
+        or a new one. The rest of its seats fill as Room._public_tick says."""
+        self._check_open()
+        self._check_version(msg)
+        q = self.finds.setdefault(ip, deque())
+        while q and now - q[0] > self.FAIL_WINDOW_MS:
+            q.popleft()
+        if len(q) >= MAX_FINDS:
+            raise GameError("slow_down", "Too many searches from your network — wait a minute and try again")
+        size = msg.get("size")
+        if type(size) is not int or not MIN_PLAYERS <= size <= MAX_PLAYERS:
+            raise GameError("bad_request", f"Pick {MIN_PLAYERS} to {MAX_PLAYERS} racers")
+        q.append(now)
+        caps = clean_caps(msg.get("caps"))
+        room = self._open_public(size, caps)
+        if room is None:
+            if len(self.rooms) >= MAX_ROOMS:
+                raise GameError("busy", "The server is full right now — try again in a minute")
+            self.serials += 1
+            room = Room(f"Q{self.serials}", now)
+            room.serial = self.serials
+            room.owner_ip = ip
+            room.public = True
+            room.size = size
+            room.key = caps
+            room.opened = now
+            room.deadline = now + PUBLIC_WAIT_MS
+            room.settings = dict(DEFAULT_SETTINGS)
+            self.rooms[room.pin] = room
+        name = public_name(clean_name(msg.get("name")))
+        player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")))
+        room._plan_bot(now)
+        room.check_full(now)
+        if room.bots():
+            room.bot_says(random.choice(room.bots()), "hello", now + random.uniform(1500.0, 5000.0))
+        room.welcome(player)
+        room.broadcast_room()
+        return room, player
+
+    def _open_public(self, size: int, caps: frozenset[str]) -> Room | None:
+        """A public room taking searchers like this one: most people first, then the one closest to starting."""
+        if self.public_max and self.public_humans() >= self.public_max:
+            return None  # (over the lid: a room of its own, which costs nothing to carry)
+        def here(r: Room) -> int:
+            return sum(1 for h in r.humans() if h.online)
+
+        # (a room whose people have all dropped out, seats held for them, is nobody to race)
+        open_rooms = [
+            r
+            for r in self.rooms.values()
+            if r.public and r.size == size and r.key == caps and r.phase == "lobby" and r.update_by is None and here(r) and (len(r.players) < r.size or r._spare_bot() is not None)
+        ]
+        if not open_rooms:
+            return None
+        return max(open_rooms, key=lambda r: (here(r), -r.deadline))
+
+    def public_humans(self) -> int:
+        """People in public rooms with somebody else to race (a room of one person and bots carries nothing)."""
+        return sum(len(h) for r in self.rooms.values() if r.public for h in [r.humans()] if len(h) > 1)
 
     def _new_pin(self) -> str:
         lo, hi = 10 ** (PIN_DIGITS - 1), 10**PIN_DIGITS - 1
@@ -979,7 +1471,7 @@ class Lobby:
         self._throttle(ip, now)
         pin = msg.get("pin")
         room = self.rooms.get(pin) if isinstance(pin, str) else None
-        if room is None:
+        if room is None or room.public:  # (a public room is only ever found by searching)
             self._failed(ip, now)
             raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
         player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")))
@@ -998,6 +1490,7 @@ class Lobby:
             raise GameError("gone", "Your seat in that room has gone")
         if "caps" in msg:  # a refreshed page can resume with a newer build
             player.caps = clean_caps(msg.get("caps"))
+            player.lean = "lean" in player.caps
         if "tracks" in msg:  # (and has maybe bought a track since)
             player.tracks = clean_tracks(msg.get("tracks"))
         # a page reloaded into its seat is out of voice until it joins again;
@@ -1011,7 +1504,7 @@ class Lobby:
         for pin, room in list(self.rooms.items()):
             if not room.tick(now):
                 del self.rooms[pin]
-        for book in (self.fails, self.creates):
+        for book in (self.fails, self.creates, self.finds):
             for ip, q in list(book.items()):
                 while q and now - q[0] > self.FAIL_WINDOW_MS:
                     q.popleft()
@@ -1030,8 +1523,10 @@ class Lobby:
             if not room.chat:
                 continue
             msgs = []
-            for m, at, said in zip(room.chat, room.chat_at, room.chat_said):
+            for m, at, said, bot in zip(room.chat, room.chat_at, room.chat_said, room.chat_bot):
                 item = {"ago": round((now - at) / 1000.0), "name": m.get("name", ""), "k": m.get("k")}
+                if bot:
+                    item["bot"] = True
                 if m.get("k") == "t":
                     item["x"] = m.get("x", "")
                     if said and said != item["x"]:
@@ -1041,19 +1536,52 @@ class Lobby:
                 msgs.append(item)
             out.append({
                 "room": room.serial,
+                "public": room.public,
                 "phase": room.phase,
                 "track": room.settings.get("track"),
-                "players": len(room.players),
-                "online": sum(1 for p in room.players.values() if p.online),
+                "players": len(room.humans()),
+                "online": sum(1 for p in room.humans() if p.online),
                 "chat": msgs,
             })
         out.sort(key=lambda r: r["chat"][-1]["ago"])
         return out
 
+    def public_rooms(self, now: float) -> list[dict]:
+        """Play Online right now, for the operator (/admin): every public room
+        and who is in each seat, the bots marked (and whose browser drives each
+        in a race). Names only: no PIN, no address. Fullest rooms first."""
+        out = []
+        for room in self.rooms.values():
+            if not room.public:
+                continue
+            seats = []
+            for p in room.players.values():
+                seat = {"name": p.name, "bot": p.bot, "online": p.online, "status": p.status or ("waiting" if room.phase == "lobby" else "")}
+                if p.bot:
+                    seat["skill"] = p.skill
+                    driver = room.players.get(p.owner) if p.owner else None
+                    if driver is not None:
+                        seat["driver"] = driver.name
+                seats.append(seat)
+            waiting = room.start_at or room.deadline
+            out.append({
+                "room": room.serial,
+                "phase": room.phase,
+                "size": room.size,
+                "track": room.race["track"] if room.race else None,
+                "people": len(room.humans()),
+                "bots": len(room.bots()),
+                "startsIn": round(max(0.0, waiting - now) / 1000) if room.phase == "lobby" and waiting else None,
+                "seats": seats,
+            })
+        out.sort(key=lambda r: (-r["people"], r["room"]))
+        return out
+
     def stats(self) -> dict:
+        # (people only: the bots are in public_rooms, for the operator)
         return {
             "rooms": len(self.rooms),
-            "players": sum(len(r.players) for r in self.rooms.values()),
+            "players": sum(len(r.humans()) for r in self.rooms.values()),
             "racing": sum(1 for r in self.rooms.values() if r.phase != "lobby"),
             "voice": sum(1 for r in self.rooms.values() for p in r.players.values() if p.voice),
         }

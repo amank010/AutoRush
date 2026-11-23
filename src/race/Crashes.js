@@ -96,6 +96,29 @@ export class Crashes {
     }
   }
 
+  /**
+   * Online, Play Online: a bot this browser drives, on a run at the player's back
+   * (AIDriver ramT), hits it nose to tail hard enough: it takes the player down,
+   * as a person can (the operator's rule: bots may flip the player, never each
+   * other). Its own case with the police follows (Police.botOffence).
+   */
+  checkBotHits(hits) {
+    const g = this.game;
+    const p = g.player;
+    if (!g.net || g.state !== 'race' || !p || p.crash || p.finished || p.sc || p.remote) return;
+    for (const h of hits) {
+      const b = h.a === p ? h.b : h.b === p ? h.a : null;
+      if (!b?.netBot || b.crash || b.finished || b.sc || b.absent) continue;
+      const drv = g.ai?.get(b);
+      if (!(drv?.ramT > 0) || drv.ramWho !== p || !this._rearEnd(b, p, h.imp)) continue;
+      drv.ramT = 0;
+      this.takedown(p, b, h.imp);
+      g.police?.botOffence?.(b, 'takedown');
+      g.botSay?.(b, 'takedown');
+      return;
+    }
+  }
+
   /** Fast enough, and nose-to-tail with an auto going the same way. */
   _rearEnd(p, o, closing) {
     // the collision has already taken ~60% of the closing speed off the player
@@ -120,7 +143,13 @@ export class Crashes {
       const seed = (Math.random() * 0x7fffffff) | 0;
       const init = CrashBody.launch(victim, striker, closing, mulberry32(seed));
       this._start(victim, init, { striker, closing });
-      g.mp.crash(pid, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
+      // (a Play Online bot this browser drives did it: sent as that bot)
+      const as = striker?.netBot ? this._pidOf(striker) : null;
+      g.mp.crash(pid, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100], as);
+      if (victim === g.player) {
+        g.hud.toast(striker?.name ? `FLIPPED BY ${striker.name.toUpperCase()}!` : 'FLIPPED!');
+        this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };
+      }
       if (striker === g.player) {
         g.rewards?.takedown();
         g.police?.takedown(); // (a friend flipped: the police come for you, as for a rival)
@@ -151,10 +180,12 @@ export class Crashes {
     if (v.crash || v.remote || v.absent || v.sc || v.finished || g.state !== 'race') return;
     const n = v.slamN;
     if (g.net) {
-      if (v !== g.player || !g.mp.supports('wreck')) return;
+      // (ours, or a Play Online bot this browser drives: sent as that bot)
+      const pid = v === g.player ? g.mp.me : v.netBot ? this._pidOf(v) : null;
+      if (!pid || !g.mp.supports('wreck')) return;
       const init = CrashBody.slam(v, speed, n.x, n.y, mulberry32((Math.random() * 0x7fffffff) | 0));
       this._start(v, init, { closing: speed, front: true });
-      g.mp.crash(g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(speed * 100) / 100]);
+      g.mp.crash(pid, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(speed * 100) / 100], v === g.player ? null : pid);
     } else this._start(v, CrashBody.slam(v, speed, n.x, n.y, Math.random), { closing: speed, front: true });
     if (v !== g.player) return;
     // watch it go over from behind and above (as when a friend flips us)
@@ -173,10 +204,12 @@ export class Crashes {
     const g = this.game;
     if (g.state !== 'race' || victim.crash || victim.sc || victim.finished || victim.absent || this.cine || this.wreckCine.active) return false;
     if (g.net) {
-      if (victim !== g.player || !g.mp.supports('wreck')) return false;
+      // (ours, or a Play Online bot this browser drives, its police after it: sent as that bot)
+      const as = victim.netBot ? this._pidOf(victim) : null;
+      if ((victim !== g.player && !as) || !g.mp.supports('wreck')) return false;
       const init = CrashBody.launch(victim, striker, closing, mulberry32((Math.random() * 0x7fffffff) | 0));
       this._start(victim, init, { striker, closing });
-      g.mp.crash(g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100]);
+      g.mp.crash(as || g.mp.me, [Math.round(g.mp.serverNow()), ...CrashBody.pack(init), Math.round(closing * 100) / 100], as);
     } else this._start(victim, CrashBody.launch(victim, striker, closing, Math.random), { striker, closing });
     if (victim === g.player) {
       this.crashCam = { pos: g.camera.position.clone(), look: g.chase.look.clone(), out: 0 };

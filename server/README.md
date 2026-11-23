@@ -35,12 +35,13 @@ Protocol (JSON over one WebSocket, `/ws`):
 | Client → server | |
 | --- | --- |
 | `create` / `join {pin}` / `resume {pin, pid, token}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns) |
+| `find {size}` | Play Online: a seat in a public room of `size` (2-8) racers with people searching for the same, with the same build (`caps`); same fields as `create` |
 | `ping {c}` | clock sync / heartbeat (every 2 s) |
 | `livery`, `settings` (host), `start` (host), `kick` (host) | lobby |
 | `owned {tracks}` | the tracks I own changed (I bought one): as host, my Random races pick from them |
 | `loaded {race}` | track built; the lights wait for everyone (25 s max) |
-| `s {d: [...]}` | a pose, relayed as is |
-| `horn`, `finish {race, time, best}`, `retire`, `leave` | race |
+| `s {d: [...], b?}` | a pose, relayed as is; Play Online: `b` = [[pid, pose], …] for the bots this browser drives |
+| `horn`, `finish {race, time, best}`, `retire`, `leave` | race (`horn`, `finish`, `crash` and `gun` may carry `as`: a bot this browser drives, which the message is for) |
 | `crash {p, d}` | I flipped racer `p`'s auto: `d` = [server time, its starting state (13 numbers), closing speed]; one every 0.4 s at most |
 | `cops {d, to?}` | the police after me (my browser runs my chase): `d` = [server time, state (heat level 0-5, +8 when I was just caught), then 11 numbers a unit: id, look, x, y, z, heading, vx, vz, yaw rate, steer, flags]; ~10 a second while I have units, to the racers in `to` (the ones near enough to see them) or everyone; one with no units (chase over, caught) always goes to everyone |
 | `gun {d, to?}` | my gunfire (weapons/Combat.js): `d` = [server time, kind, numbers…] (1 rounds fired, 2 a hit, 3 my health, 4 a rocket or grenade launched, 5 one going off), at most 12 numbers; a hit goes only to its victim `to`, the rest to every other racer; a burst of 14, then one every 45 ms |
@@ -54,6 +55,8 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `pong {c, s}` | server clock |
 | `prepare {race, track, laps, time, weather, grid, players}` | build this track |
 | `go {race, at}` | green light at server time `at` |
+| `S {b: [[p, d], …]}` | lean builds (`caps` has `lean`): several poses in one message, fewer from autos far off (see below) |
+| `bots {race, own: [{pid, skill}]}` | Play Online: the bots this browser drives (its AI races them and streams them with its own pose); sent again when that changes |
 | `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer) |
 | `results {rows, final}`, `kicked` | after |
 | `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 |
@@ -63,6 +66,62 @@ Protocol (JSON over one WebSocket, `/ws`):
 
 The rules and limits are in `app/rooms.py`; the socket handling (send
 queues, rate limit, idle timeout) in `app/main.py`.
+
+### Play Online
+
+`find` puts a player in a **public room** with whoever is searching for the
+same number of racers on the same build: the one with most people waiting,
+or a new one. A public room has no PIN anyone can type (`Q…`; `join` refuses
+it), no host and no settings: the server picks the race (any track every
+racer's build has, 3 laps, any time of day, sometimes rain) and starts it.
+
+The seats fill within `PUBLIC_WAIT_MS` (25 s): people as they come, and for
+the rest, **bots**, one by one over the wait (none in the first 4 s). Bots
+look like people: a name like the ones players pick (`app/bots.py`), a
+livery, nothing in any message that marks them. A person searching when
+every seat is taken gets a bot's seat (it "leaves"). Once every seat is
+taken, the race is prepared `PUBLIC_FULL_MS` (2.5 s) later.
+
+The server runs no physics: each bot is driven by one of the people in the
+race (`bots`, sent to that browser alone), which runs the single-player AI
+for it and streams it in its own `s` (`b`), speaking for it with `as`. If that
+browser leaves, retires, or goes quiet for 2.5 s, another person's takes the
+bot on. A race whose people are all gone ends at once. After the results the
+room stays together: the next race starts by itself, empty seats going to new
+searchers, and some bots get up as people do.
+
+Each bot has a character (`bots.PERSONAS`: a fully upgraded pro, a noob, a
+bully, a nitro fiend, a gunner, a plain one, a hitter, a drifter, a reckless
+one; a room gets a spread), sent to its driver in `bots` with its skill; the
+browser turns it into how the AI races, how far its auto is upgraded and how
+it fires (`src/net/personas.js`). Bots go at each other a little and at the
+people most; they never take each other down, but one on a run at its
+driver's player may flip them (`crash` `as` the bot), and then the police come
+after it: its driver runs that case and streams its units (`cops` `as` the
+bot), caught it goes back to the start as anyone online. Bots say a word now
+and then in quick chat: the server at the start, the finish and after the
+results (`bots.LINES`), its driver after a takedown, a bump, a pass, a wreck
+or an arrest (`chat` `as` the bot: quick chat only).
+
+Strangers chat as friends do (typed messages through the filter) but have no
+voice and no kick; names with a word the chat filter hides are swapped for
+one of the game's own. `/admin` lists every public room,
+seat by seat, with the bots marked; `/health` counts people only.
+
+**A lid on the bill:** `PUBLIC_MAX` (env, default none) caps the people in
+public races together with others; past it, a search gets a room of its own
+with bots, which the server carries nothing for.
+
+### Lean poses
+
+A build listing `lean` in `caps` gets the poses packed into one `S` message,
+held up to 30 ms for the others when more than one person streams to it, and
+thinned by distance: every pose of an auto within 40 m, every other one out
+to 250 m, one in six beyond, one in ten from an auto that has finished. Other
+builds get every pose in its own `s`, as before. Measured on the room code
+with autos spread round a loop (bytes out per hour of racing, counting about
+78 bytes of packet overhead a message): 2 racers 26 → 16-18 MB, 4 racers
+155 → 43-49 MB, 8 racers 720 → 160-200 MB.
 
 ### Chat and voice chat
 

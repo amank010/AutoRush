@@ -418,10 +418,21 @@ rate, render resolution and draw calls in the corner (dev builds only).
 - **Buildings** get real geometry near the road (`dress`, `towerFrame`, `balconies` in
   `buildings.js`), and metro stations are built in layers (`stationBody` in `metro.js`).
 
-## Play with friends
+## Play online
 
-**PLAY WITH FRIENDS** on the main menu (shown when the build knows a race
-server) opens the multiplayer screen:
+**Online** on the main menu (shown when the build knows a race server) opens
+the multiplayer screen.
+
+**Play Online** (`LobbyUI._find`, the server's `Lobby.find`): pick how many
+racers (2-8) and **FIND RACE**. Players searching for the same race on the
+same build share a public room (no PIN, no host, no settings); the seats fill
+as racers come, within about 25 s, and the server picks the race and starts
+it. The room stays together for the next race. Strangers chat (quick, emoji
+and typed, filtered) but have no voice. How the seats are filled, the bots'
+characters, and the `PUBLIC_MAX` lid on the bandwidth are in
+`server/README.md` (Play Online).
+
+**With friends:**
 
 1. Type a name and **CREATE A ROOM**. You get a 4-digit PIN (and a link to
    copy or share).

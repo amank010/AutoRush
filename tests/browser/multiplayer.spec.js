@@ -200,6 +200,23 @@ test('guns online: a friend sees the shots, a hit comes off the victim’s own h
     const both = () => Promise.all([guest.evaluate(() => Math.round(window.__game.player.hp)), page.evaluate((id) => Math.round(window.__game.net.byPid.get(id).hp), me)]);
     await expect.poll(async () => { const [mine, seen] = await both(); return mine === seen; }, { timeout: 5_000 }).toBe(true);
     expect(await page.evaluate(() => window.__game.player.hp), 'the host was never hit').toBe(100);
+    // … on the guest's name tag, in the host's race: their health, where it can be seen (not under the tag)
+    const tag = await page.evaluate((id) => {
+      const g = window.__game;
+      const v = g.net.byPid.get(id);
+      const t = g.hud.tagEls.get(v);
+      const bar = t.tag.querySelector('.tag-hp');
+      const fill = bar.querySelector('i').getBoundingClientRect();
+      const box = bar.getBoundingClientRect();
+      const name = t.tag.getBoundingClientRect();
+      // (shown, on the tag, along its foot: below the name, within its sides)
+      const onTag = box.left >= name.left - 1 && box.right <= name.right + 1 && box.top > name.top + name.height / 2;
+      return { hp: v.hp / v.hpMax, shown: fill.width / box.width, onTag: onTag && bar.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && box.height >= 5, floating: document.querySelectorAll('.hp-tag').length };
+    }, me);
+    expect(tag.onTag, 'the health bar shows on the name tag').toBe(true);
+    expect(Math.abs(tag.shown - tag.hp)).toBeLessThan(0.06);
+    expect(tag.hp).toBeLessThan(0.95);
+    expect(tag.floating, 'no second bar hidden under the tag').toBe(0);
     // the guest shot to pieces: wrecked (the host sees it go over), then back on the start line, patched up
     await guest.evaluate((id) => {
       const g = window.__game;

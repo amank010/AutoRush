@@ -57,6 +57,7 @@ import { CommsUI } from './ui/comms.js';
 import { NewsCard } from './ui/news.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
+import { personaOf, tunedStats } from './net/personas.js';
 import { Profile, STATS, UPGRADES, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
@@ -104,6 +105,19 @@ function readableColor(lv) {
 const HORN_RANGE = 45; // metres: rivals further away than this are never heard honking
 const POSE_EVERY = 0.05; // s: online, each browser streams its auto's pose 20 times a second
 const POSE_EVERY_IDLE = 0.25; // … and 4 times a second while parked on the grid
+// Play Online: what a bot this browser drives may say, and when (botSay): quick chat by
+// number (net/chatlog.js: q = PHRASES, e = EMOJI), the chance at each (x its character's
+// chattiness), at most BOT_CHAT_MAX a race, BOT_CHAT_GAP ms apart
+const BOT_LINES = {
+  takedown: [['e', 0], ['e', 4], ['q', 7]], // 😂 😎 Catch me!
+  bumped: [['e', 0], ['q', 2], ['e', 3]], // 😂 Wait for me! 😮
+  passed: [['q', 7], ['e', 4], ['e', 1]], // Catch me! 😎 🔥
+  wrecked: [['e', 3], ['e', 5], ['q', 2]], // 😮 🙏 Wait for me!
+  busted: [['e', 5], ['e', 0]], // 🙏 😂
+};
+const BOT_SAY = { takedown: 0.6, bumped: 0.2, passed: 0.15, wrecked: 0.35, busted: 0.5 };
+const BOT_CHAT_GAP = 12000;
+const BOT_CHAT_MAX = 4;
 const BUST_VIEW_NET = 3; // s: online, the arrest on screen before the auto is back on the start line (no skipping it)
 
 const $ = (id) => document.getElementById(id);
@@ -614,8 +628,9 @@ export class Game {
     // online
     $('mpBtn').addEventListener('click', () => this.openLobby());
     $('mpRoomBtn').addEventListener('click', () => this.enterLobby());
-    $('mpQuitBtn').addEventListener('click', () => this.enterMenu());
+    $('mpQuitBtn').addEventListener('click', () => (this.mp?.isPublic ? this._quitPlayOnline() : this.enterMenu()));
     $('mpRetireBtn').addEventListener('click', () => {
+      if (this.mp?.isPublic) return this._quitPlayOnline();
       this.mp?.retire();
       this.enterLobby();
     });
@@ -1091,6 +1106,10 @@ export class Game {
   /** Leave whatever was on (a race, the garage…) for the showroom behind a menu. */
   _toShowroom(state) {
     CG.gameplayStop();
+    // (Play Online: out of a race still on while this browser drives bots: the
+    // server hands them to someone still in it at once, rather than once they stall)
+    const room = this.mp?.room;
+    if (this.net && room?.phase === 'racing' && room.race === this.net.id && [...this.net.byPid.values()].some((v) => v.netBot)) this.mp.retire();
     this._endNetRace();
     this.state = state;
     this.comms?.setMode(state === 'lobby' ? 'lobby' : 'off');
@@ -1254,6 +1273,8 @@ export class Game {
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
     this.comms?.setMode(this.net ? 'race' : 'off');
+    // (Play Online: quitting leaves it altogether, for the Multiplayer screen)
+    $('mpRetireBtn').textContent = this.mp?.isPublic ? 'Quit to Multiplayer' : 'Quit to the room';
     this.paused = false;
     this.netMenu = false;
     this.racesPlayed = (this.racesPlayed || 0) + 1;
@@ -1282,7 +1303,8 @@ export class Game {
     const song = this.audio.startMusic('race');
     const layout = TRACKS[this.trackIdx];
     this.clearNotes();
-    const friends = this.net ? ` — vs ${order.length - 1} friend${order.length > 2 ? 's' : ''}` : '';
+    const others = this.mp?.room?.public ? 'racer' : 'friend';
+    const friends = this.net ? ` — vs ${order.length - 1} ${others}${order.length > 2 ? 's' : ''}` : '';
     const cupRace = !this.net && this.cup ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
     this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
     if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
@@ -1749,7 +1771,10 @@ export class Game {
         this.haptics.pulse(0.4, 0.55, 150); // the kick, then a buzz while it burns (below)
       }
     } else p.controls.drift = false; // (the autopilot doesn't drift)
-    const onHorn = (v) => this._rivalHorn(v);
+    const onHorn = (v) => {
+      this._rivalHorn(v);
+      if (this.net && v.netBot) this.mp.horn(this.crashes._pidOf(v)); // (a Play Online bot: the room hears it)
+    };
     const traffic = this.police.traffic; // (the autos, and any police: everyone steers round them)
     // (no leaning on anyone while the cut scene plays or the player is being arrested)
     const calm = !!this.crashes.cine || this.crashes.wreckCine.active || this.state === 'busted' || this.state === 'wrecked' || this.state === 'countdown';
@@ -1782,8 +1807,9 @@ export class Game {
     // draw every auto part-way between its last two physics steps
     const alpha = this.acc / STEP;
     for (const v of this.vehicles) v.interpolate(alpha);
-    for (const u of this.police.units) u.interpolate(alpha);
+    for (const u of this.police.local) u.interpolate(alpha); // (the player's own, and any bot's case this browser runs)
     this.crashes.checkHits(hits);
+    this.crashes.checkBotHits(hits); // (Play Online: a bot this browser drives, on a run at the player)
     this.police.checkHits(hits);
     rivalHits(hits, this.ai); // (side bumps shove, and a bumped rival may come back at you)
     for (const v of this.vehicles) if (v.slam) this.crashes.slam(v); // (nose first into a pier or a tree)
@@ -1798,8 +1824,12 @@ export class Game {
         v.lapsDone++;
         const lapTime = race.time - v.lapStart;
         v.lapStart = race.time;
-        v.lapTimes.push(lapTime);
-        v.bestLap = Math.min(v.bestLap, lapTime);
+        // (a bot taken over part-way round a lap: that lap's time isn't known here)
+        if (!v.lapBlind) {
+          v.lapTimes.push(lapTime);
+          v.bestLap = Math.min(v.bestLap, lapTime);
+        }
+        v.lapBlind = false;
         if (v.lapsDone >= this.laps) {
           v.finished = true;
           v.finishTime = race.time;
@@ -1815,7 +1845,20 @@ export class Game {
       return b.progress - a.progress;
     });
 
-    if (this.net) this._sendPose();
+    if (this.net) {
+      // (Play Online: a bot we drive over the line, the room hears it from us)
+      for (const [pid, v] of this.net.byPid) {
+        if (!v.netBot) continue;
+        // (and one just past the player, close by: a word about it, now and then)
+        const ahead = v.progress > p.progress;
+        if (ahead && v.netAhead === false && v.progress - p.progress < 15 && this.state === 'race') this.botSay(v, 'passed');
+        v.netAhead = ahead;
+        if (!v.finished || v.netFinSent) continue;
+        v.netFinSent = true;
+        this.mp.finish(this.net.id, v.finishTime, v.bestLap, pid);
+      }
+      this._sendPose();
+    }
 
     // ---- rewards: overtakes, the full-throttle kilometre
     if (this.state === 'race') {
@@ -1858,6 +1901,7 @@ export class Game {
       if (h.a === p || h.b === p) {
         if (h.imp > 5) this.rewards.scratch();
         const other = h.a === p ? h.b : h.a;
+        if (other.netBot && h.imp > 6) this.botSay(other, 'bumped'); // (Play Online: a word from the bot)
         if (!other.police) this.police.ram(other, h.imp); // (the police see a shunt into a rival)
         this.audio.hit(h.imp); // (tin on tin)
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
@@ -2404,11 +2448,11 @@ export class Game {
       : { icon: 'siren', cls: 'cop', title: 'BACK TO THE START', text: 'Caught by the police — every lap to race again', duration: 3.2 });
   }
 
-  /** Online: a place on the grid for an auto sent back to the start, its own if nobody is on it. */
-  _startSpot() {
+  /** Online: a place on the grid for an auto sent back to the start (pid's: a bot's, or ours), its own if nobody is on it. */
+  _startSpot(pid = this.mp?.me, self = this.player) {
     const grid = this.net?.grid || [];
-    const mine = Math.max(0, grid.indexOf(this.mp?.me));
-    const others = this.police.traffic.filter((v) => v !== this.player && !v.absent);
+    const mine = Math.max(0, grid.indexOf(pid));
+    const others = this.police.traffic.filter((v) => v !== self && !v.absent);
     const at = new THREE.Vector3();
     for (const k of [mine, ...Array.from({ length: 8 }, (_, i) => i).filter((i) => i !== mine)]) {
       const spot = this._gridSpot(k);
@@ -2467,7 +2511,10 @@ export class Game {
     if (!busted && !wrecked) conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
-      this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : 'Your friends were quicker — rematch!';
+      const pub = !!this.mp.room?.public;
+      this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : pub ? 'Quicker ones out there — the next race starts soon' : 'Your friends were quicker — rematch!';
+      $('mpRoomBtn').textContent = pub ? 'NEXT RACE' : 'BACK TO ROOM';
+      $('mpQuitBtn').querySelector('span').textContent = pub ? 'Leave' : 'Leave room';
       this._renderNetResults();
       this._showRewards(pos);
       this.updates.raceOver();
@@ -3126,6 +3173,7 @@ export class Game {
         if (this.net?.id === m.race) this.net.goAt = m.at;
       })
       .on('state', (pid, d) => this.net?.drivers.get(pid)?.push(d, this.mp.serverNow()))
+      .on('bots', (m) => this._onNetBots(m))
       .on('horn', (pid) => {
         const v = this.net?.byPid.get(pid);
         if (v && !v.absent && this.state !== 'results') this._rivalHorn(v);
@@ -3239,7 +3287,10 @@ export class Game {
   }
 
   _onRoom(room) {
-    if (room) this.lastPin = room.pin; // to offer it again if the connection is lost
+    if (room) {
+      this.lastPin = room.pin; // to offer it again if the connection is lost
+      this.lastPublic = !!room.public; // (a Play Online room has no PIN to offer: search again)
+    }
     // into a room: the music goes to its multiplayer level (low, for voice chat); out of it, back
     if (!!room !== !!this.musicInRoom) {
       this.musicInRoom = !!room;
@@ -3253,9 +3304,10 @@ export class Game {
       this.comms.layout();
       this.comms.renderVoice();
     }
-    this._platformRoom(room);
+    // (a Play Online room: nothing to invite anyone into, nor to come back to by its address)
+    this._platformRoom(room?.public ? null : room);
     document.body.classList.toggle('mp', !!room);
-    this._roomUrl(room?.pin);
+    this._roomUrl(room && !room.public ? room.pin : null);
     if (this.lobby.visible) this.lobby.render();
     // the host's time of day and weather show in everyone's showroom
     if (room && this.state === 'lobby' && room.phase === 'lobby') this._applyLook(room.settings.time, room.settings.weather === 'rain');
@@ -3293,9 +3345,22 @@ export class Game {
     else if (this.player.finished) this.mp.finish(this.net.id, this.player.finishTime, this.player.bestLap);
   }
 
+  /**
+   * Out of Play Online (quit mid-race, or Leave after one): out of the room
+   * altogether, back on the Multiplayer screen (not the room: they're done with
+   * it), to search again or play with friends.
+   */
+  _quitPlayOnline() {
+    this.audio.click();
+    this.mp.leave();
+    this.enterLobby();
+    this.lobby.notice('');
+  }
+
   /** Kicked, or the connection could not be won back. */
   _netExit(text, toMenu = false) {
-    const pin = this.lastPin;
+    const pin = this.lastPublic ? '' : this.lastPin;
+    if (this.lastPublic && !toMenu) text = text.replace(/ — join again with the PIN$/, ' — tap FIND RACE to race again');
     if (toMenu) this.enterMenu();
     else {
       this.enterLobby();
@@ -3376,7 +3441,111 @@ export class Game {
     p.stats = this.profile.statsFor(p.livery.id); // with the player's upgrades
     p.skill = 1;
     p.gripMul = 1;
+    this.laps = m.laps;
+    // Play Online: the bots this browser drives for the room (told while the city was built)
+    if (this.netBots?.race === m.race) this._driveBots(this.netBots.own);
     this._startGrid(this.vehicles, m.laps, 'normal');
+  }
+
+  /**
+   * Play Online: the police caught a bot this browser drives: back on the start
+   * line with every lap to race again, as anyone online is (_backToStart), and
+   * the room is told it was busted (its police's last word, Police._caught).
+   */
+  botBusted(v) {
+    this.police.dropBotChase(v);
+    const race = this.race;
+    if (!this.net || !race || !v?.netBot) return;
+    if (v.crash) v.endCrash();
+    this.combat.mend(v);
+    const at = this._startSpot(this.crashes._pidOf(v), v);
+    v.place(at.s, at.d);
+    v.lapsDone = 0;
+    v.lapStart = race.time;
+    v.lapTimes = [];
+    v.lapBlind = false;
+    v.nitroActive = false;
+    v.wrongWay = 0;
+    v.policeHeld = false;
+    const drv = this.ai.get(v);
+    if (drv) Object.assign(drv, { ramT: 0, stuckTime: 0, backUp: 0, attack: null, nudgeT: 0 });
+    if (this.state === 'race') this.notify({ icon: 'siren', cls: 'cop', title: `${(v.name || 'A racer').toUpperCase()} BUSTED!`, text: 'Caught by the police — back to the start', duration: 2.6 });
+    this.botSay(v, 'busted');
+  }
+
+  /**
+   * Play Online: a bot this browser drives says something now and then (quick
+   * chat, never typed), as people do: after flipping the player, a hard bump,
+   * going past, being wrecked or busted. By its character, a few times a race
+   * at most; the server has it say a word at the start and the finish too.
+   */
+  botSay(v, event) {
+    if (!this.net || !v?.netBot || !this.mp?.supports('chat')) return;
+    const lines = BOT_LINES[event];
+    if (!lines) return;
+    const now = performance.now();
+    if (now - (v.netChatAt ?? -1e9) < BOT_CHAT_GAP || (v.netChats || 0) >= BOT_CHAT_MAX) return;
+    if (Math.random() > (BOT_SAY[event] ?? 0.2) * (personaOf(v.persona).chatty ?? 1)) return;
+    const [k, i] = lines[Math.floor(Math.random() * lines.length)];
+    v.netChatAt = now;
+    v.netChats = (v.netChats || 0) + 1;
+    const pid = this.crashes._pidOf(v);
+    const race = this.net.id;
+    setTimeout(() => {
+      if (this.net?.id === race && v.netBot) this.mp.chat({ t: 'chat', k, i, as: pid });
+    }, 400 + Math.random() * 1600);
+  }
+
+  /** Play Online: the server says which of the room's bots this browser drives (at the start, or taking over). */
+  _onNetBots(m) {
+    this.netBots = m;
+    if (this.net?.id === m.race && this.net.byPid.size) this._driveBots(m.own);
+  }
+
+  /**
+   * Drive these bots ([{ pid, skill }]) here: the single-player AI at the wheel,
+   * streamed to the room with our own pose (_sendPose); any we drove and no
+   * longer do go back to being drawn from the room's poses. They look like
+   * every other racer here too (name tags: v.netBot).
+   */
+  _driveBots(own) {
+    const net = this.net;
+    const mine = new Map((Array.isArray(own) ? own : []).map((b) => [b.pid, b]));
+    for (const [pid, v] of net.byPid) {
+      if (v === this.player) continue;
+      const bot = mine.get(pid);
+      if (bot && !v.netBot) {
+        v.netBot = true;
+        v.remote = false;
+        v.isPlayer = false; // (a rival's mind: AIDriver)
+        // (its character: how it races, and how far its auto has been upgraded)
+        const persona = personaOf(bot.persona);
+        v.persona = bot.persona || 'simple';
+        v.stats = tunedStats(v.livery, persona.tuned ?? 0);
+        v.absent = false;
+        v.netFinSent = !!v.finished; // (over the line already: the room knows)
+        const midRace = (this.race?.time || 0) > 0 && this.state !== 'countdown';
+        if (midRace) {
+          v.lapBlind = true; // (part-way round a lap: no time for it)
+          v.lapStart = this.race.time;
+        }
+        net.drivers.delete(pid);
+        const skill = ['easy', 'normal', 'hard'].includes(bot.skill) ? bot.skill : 'normal';
+        const drv = new AIDriver(v, this.track, this.racing, Math.random, skill);
+        drv.applyPersona({ ...persona, skill });
+        drv.laps = this.laps;
+        drv.t = Math.max(0, this.race?.time || 0);
+        this.ai.set(v, drv);
+      } else if (!bot && v.netBot) {
+        v.netBot = false;
+        v.remote = true;
+        v.isPlayer = true;
+        v.skill = 1;
+        v.gripMul = 1;
+        this.ai.delete(v);
+        if (!v.gone) net.drivers.set(pid, new RemoteDriver(v, this.track));
+      }
+    }
   }
 
   /** An auto of livery `idx` not in `taken` (a second one is built if needed). */
@@ -3407,7 +3576,7 @@ export class Game {
     this.race.countdown = (net.goAt - this.mp.serverNow()) / 1000 + 0.9;
   }
 
-  /** Stream the player's auto to the others (see RemoteDriver.POSE). */
+  /** Stream the player's auto to the others (see RemoteDriver.POSE), and the bots this browser drives. */
   _sendPose() {
     const net = this.net;
     const p = this.player;
@@ -3418,28 +3587,38 @@ export class Game {
     net.sentFrozen = p.frozen;
     // (the pose is the last physics step's, a little before this frame)
     const at = now - this.acc * 1000;
-    const dts = net.sentAt ? (at - net.sentAt) / 1000 : 0;
-    const yawRate = dts > 0.001 && dts < 1 ? wrapAngle(p.heading - net.sentHeading) / dts : 0;
-    net.sentAt = at;
-    net.sentHeading = p.heading;
+    let bots = null;
+    for (const [pid, v] of net.byPid) {
+      if (!v.netBot || v.gone) continue;
+      (bots ||= []).push([pid, this._poseOf(v, at)]);
+    }
+    this.mp.sendState(this._poseOf(p, at), bots);
+  }
+
+  /** One auto's pose at time `at` (RemoteDriver.POSE's numbers). */
+  _poseOf(v, at) {
+    const dts = v.netSentAt ? (at - v.netSentAt) / 1000 : 0;
+    const yawRate = dts > 0.001 && dts < 1 ? wrapAngle(v.heading - v.netSentHeading) / dts : 0;
+    v.netSentAt = at;
+    v.netSentHeading = v.heading;
     const r = (x, k = 100) => Math.round(x * k) / k;
-    const flags = (p.controls.throttle > 0 ? FLAG.throttle : 0) | (p.controls.brake > 0 ? FLAG.brake : 0) | (p.nitroActive ? FLAG.nitro : 0) | (p.driftAmt > 0.5 ? FLAG.drift : 0) | (p.air ? FLAG.air : 0);
-    this.mp.sendState([
+    const flags = (v.controls.throttle > 0 ? FLAG.throttle : 0) | (v.controls.brake > 0 ? FLAG.brake : 0) | (v.nitroActive ? FLAG.nitro : 0) | (v.driftAmt > 0.5 ? FLAG.drift : 0) | (v.air ? FLAG.air : 0);
+    return [
       Math.round(at),
-      r(p.pos.x),
-      r(p.pos.y),
-      r(p.pos.z),
-      r(p.heading, 1000),
-      r(p.vx),
-      r(p.vz),
-      r(p.speed),
+      r(v.pos.x),
+      r(v.pos.y),
+      r(v.pos.z),
+      r(v.heading, 1000),
+      r(v.vx),
+      r(v.vz),
+      r(v.speed),
       r(yawRate, 1000),
-      r(p.steerSmooth),
-      r(p.slip, 1000),
+      r(v.steerSmooth),
+      r(v.slip, 1000),
       flags,
-      r(p.progress, 10),
-      p.lapsDone,
-    ]);
+      r(v.progress, 10),
+      v.lapsDone,
+    ];
   }
 
   _onNetFinish(m) {
@@ -3529,10 +3708,16 @@ export class Game {
   _endNetRace() {
     if (!this.net) return;
     this.net = null;
+    this.netBots = null;
+    this.ai = new Map(); // (the bots this browser drove)
     for (const v of this._allAutos()) {
       v.remote = false;
       v.pid = null;
       v.gone = v.absent = v.dnf = false;
+      v.netBot = v.netFinSent = v.lapBlind = v.policeHeld = false;
+      v.netSentAt = 0;
+      v.netChats = 0;
+      v.netAhead = null;
     }
   }
 

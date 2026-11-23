@@ -8,6 +8,10 @@ const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
 /** A name to start from, so nobody has to type one before playing. */
 const FUN_NAMES = ['Auto Raja', 'Turbo Tiwari', 'Rapid Rani', 'Nitro Nair', 'Dhoom Dhillon', 'Jugaad Jha', 'Bullet Bansal', 'Speedy Sethi', 'Tez Tara', 'Pom Pom Pinky'];
 const WAKE_HINT_AFTER = 2500; // ms: a sleeping free-tier server takes a while
+const PO_SIZES = [2, 3, 4, 5, 6, 7, 8]; // Play Online: how many racers a player can ask for
+const PO_SIZE = 3; // (to start with; then the player's last pick)
+const PO_FULL_S = 2.5; // the server's PUBLIC_FULL_MS: every seat taken, then the race
+const JUST_IN_MS = 2600; // a racer who has just sat down is marked as new this long
 /**
  * A city or track button of the room's settings: its name, then a lock shown
  * while the host doesn't own it. (A real element: on touch screens a button's
@@ -27,9 +31,11 @@ function optionButton(value, name) {
 export const MAX_NAME = 20; // CrazyGames usernames are up to 20 characters
 
 /**
- * The multiplayer screens. First: your name, CREATE A ROOM, or a friend's
- * PIN. Then the room: the PIN to share, who is in, your auto, the host's
- * race settings and, for the host, START.
+ * The multiplayer screens. First: your name, then PLAY ONLINE (how many
+ * racers, FIND RACE: strangers searching for the same, the server filling the
+ * seats), or CREATE A ROOM / a friend's PIN. Then the room: the PIN to share,
+ * who is in, your auto, the host's race settings and, for the host, START;
+ * or for Play Online, the seats filling and when the race starts.
  *
  * Everything shown here is re-rendered from mp.room, the server's copy of
  * the room, whenever it changes.
@@ -50,8 +56,14 @@ export class LobbyUI {
     this.pin = $('mpPin');
     document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => optionButton(city.id, city.name)));
     this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
+    const size = Number(opts.store('poSize'));
+    this.poSize = PO_SIZES.includes(size) ? size : PO_SIZE;
+    this.seenAt = new Map(); // pid -> when this screen first saw them in the room (JUST IN)
     this._bind();
+    this._sizeButtons();
     window.addEventListener('resize', () => this.fitHead());
+    // (Play Online: the seat list's clock ticks on its own, the list itself only changes with the room)
+    setInterval(() => this._tickClock(), 250);
   }
 
   /**
@@ -124,8 +136,24 @@ export class LobbyUI {
   _bind() {
     $('lobbyBack').addEventListener('click', () => {
       this.o.audio.click();
+      // (Play Online: out of the search, back to this screen to pick again or play with friends)
+      if (this.mp.isPublic) {
+        this.mp.leave();
+        this._msg('');
+        this.render();
+        return;
+      }
       this.o.onBack();
     });
+    $('poSize').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.poSize = +b.dataset.v;
+      this.o.store('poSize', String(this.poSize));
+      this.o.audio.click();
+      this._sizeButtons();
+    });
+    $('poFind').addEventListener('click', () => this._find());
     $('mpCreate').addEventListener('click', () => this._create());
     $('mpJoinForm').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -195,6 +223,38 @@ export class LobbyUI {
     });
   }
 
+  /**
+   * Play Online: the clock over the seats (on the server's clock): until the
+   * race starts once they are all taken, or while they fill, until about when
+   * they will be.
+   */
+  _tickClock() {
+    const room = this.mp.room;
+    if (!room?.public || !this.visible) return;
+    const now = this.mp.serverNow();
+    const n = room.players.length;
+    let label;
+    let sub;
+    let secs = null;
+    if (room.phase !== 'lobby') {
+      label = 'RACE ON';
+      sub = 'You’ll be on the grid for the next one';
+    } else if (room.startAt) {
+      label = 'GET READY';
+      sub = `${n} racers · the race is on`;
+      secs = (room.startAt - now) / 1000;
+    } else {
+      label = room.race ? 'NEXT RACE' : 'FINDING RACERS';
+      sub = `${n} of ${room.max} racers`;
+      secs = (room.deadline - now) / 1000 + PO_FULL_S;
+    }
+    const text = secs == null ? '' : `0:${String(Math.max(0, Math.min(59, Math.ceil(secs)))).padStart(2, '0')}`;
+    if ($('poWaitLabel').textContent !== label) $('poWaitLabel').textContent = label;
+    if ($('poWaitSub').textContent !== sub) $('poWaitSub').textContent = sub;
+    if ($('poClock').textContent !== text) $('poClock').textContent = text;
+    $('poWait').classList.toggle('ready', !!room.startAt);
+  }
+
   /** A track (not Random) this player doesn't own: they can't host it. */
   _trackLocked(id) {
     return !!id && id !== 'random' && !!this.o.ownsTrack && !this.o.ownsTrack(id);
@@ -221,6 +281,24 @@ export class LobbyUI {
     if (!name) return this._needName();
     this.o.audio.click();
     await this._connect(() => this.mp.create(name, this.o.livery()), 'Creating a room…');
+  }
+
+  /** Play Online: a race of this.poSize racers with whoever is searching for the same. */
+  async _find() {
+    if (this.busy) return;
+    const name = this._playerName();
+    if (!name) return this._needName();
+    this.o.audio.click();
+    this.o.onFind?.(this.poSize);
+    await this._connect(() => this.mp.find(this.poSize, name, this.o.livery()), 'Finding a race…');
+  }
+
+  _sizeButtons() {
+    for (const b of $('poSize').querySelectorAll('button')) {
+      const on = +b.dataset.v === this.poSize;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
   }
 
   async _join() {
@@ -329,11 +407,17 @@ export class LobbyUI {
   // -------------------------------------------------------------- render
   render() {
     const room = this.mp.room;
+    const pub = !!room?.public;
     this.root.classList.toggle('in-room', !!room);
+    this.root.classList.toggle('po-room', pub);
     $('lobbyEntry').classList.toggle('hidden', !!room);
     $('lobbyRoom').classList.toggle('hidden', !room);
-    $('lobbyBackWord').textContent = room ? ' Leave' : ' Back';
-    $('lobbyBack').setAttribute('aria-label', room ? 'Leave the room' : 'Back to the menu');
+    // (Play Online before its first race: CANCEL the search; after one, LEAVE the group)
+    const cancel = pub && !room.race;
+    $('lobbyBackWord').textContent = !room ? ' Back' : cancel ? ' Cancel' : ' Leave';
+    $('lobbyBack').setAttribute('aria-label', !room ? 'Back to the menu' : cancel ? 'Stop searching' : 'Leave the room');
+    $('lobbyKicker').textContent = !room ? 'PLAY ONLINE · WITH FRIENDS' : pub ? `PLAY ONLINE · ${room.max} RACERS` : 'PLAY WITH FRIENDS';
+    $('lobbyTitle').textContent = pub ? 'PLAY ONLINE' : 'MULTIPLAYER';
     if (room) this._renderRoom(room);
     this.fitHead();
   }
@@ -341,8 +425,16 @@ export class LobbyUI {
   _renderRoom(room) {
     const mp = this.mp;
     const host = room.host === mp.me;
-    $('roomPin').textContent = room.pin;
+    const pub = !!room.public;
+    $('roomPin').textContent = pub ? '' : room.pin;
     $('roomCount').textContent = `${room.players.length}/${room.max}`;
+    // Play Online: no PIN to share, no settings, nobody to start it: the seats and the clock
+    $('poWait').classList.toggle('hidden', !pub);
+    this.root.querySelector('.pin-card').classList.toggle('hidden', pub);
+    $('roomOpts').classList.toggle('hidden', pub);
+    const now = performance.now();
+    for (const p of room.players) if (!this.seenAt.has(p.pid)) this.seenAt.set(p.pid, this.known?.pin === room.pin ? now : 0);
+    for (const pid of this.seenAt.keys()) if (!room.players.some((p) => p.pid === pid)) this.seenAt.delete(pid);
 
     const list = $('roomPlayers');
     list.classList.toggle('many', room.players.length > 4); // two columns
@@ -373,6 +465,7 @@ export class LobbyUI {
         if (p.pid === mp.me) tag('YOU', 'you');
         if (!p.online) tag('OFFLINE', 'off');
         else if (room.phase !== 'lobby' && p.inRace) tag('RACING', 'racing');
+        else if (pub && p.pid !== mp.me && now - (this.seenAt.get(p.pid) || 0) < JUST_IN_MS) tag('JUST IN', 'joined');
         const voice = this.o.voice;
         const muted = p.pid !== mp.me && !!voice?.mutedPids.has(p.pid);
         // (everything after the name and its tags sits at the row's right end)
@@ -413,8 +506,23 @@ export class LobbyUI {
           right.append(k);
         }
         return li;
-      })
+      }),
+      // (Play Online: the seats still free, waiting for whoever comes)
+      ...(pub
+        ? Array.from({ length: Math.max(0, room.max - room.players.length) }, () => {
+            const li = document.createElement('li');
+            li.className = 'seat-free';
+            li.innerHTML = '<span class="swatch"></span><span class="pl-name">searching<i>.</i><i>.</i><i>.</i></span>';
+            return li;
+          })
+        : [])
     );
+    list.classList.toggle('many', room.max > 4 && (room.players.length > 4 || pub));
+    if (pub) {
+      clearTimeout(this.justInTimer);
+      const fresh = room.players.some((p) => p.pid !== mp.me && now - (this.seenAt.get(p.pid) || 0) < JUST_IN_MS);
+      if (fresh) this.justInTimer = setTimeout(() => this.visible && this.render(), JUST_IN_MS + 50);
+    }
 
     $('mpAuto').textContent = (LIVERY.get(this.o.livery()) || LIVERIES[0]).name;
 
@@ -459,7 +567,11 @@ export class LobbyUI {
     const start = $('mpStart');
     let msg = '';
     let cls = '';
-    if (room.phase !== 'lobby') {
+    if (pub) {
+      start.classList.add('hidden');
+      msg = room.phase !== 'lobby' ? 'Race in progress — you’ll be on the grid for the next one' : '';
+      this._tickClock();
+    } else if (room.phase !== 'lobby') {
       const racing = room.players.filter((p) => p.inRace).length;
       start.classList.add('hidden');
       msg = `Race in progress (${racing} racing) — you’ll be on the grid for the next one`;

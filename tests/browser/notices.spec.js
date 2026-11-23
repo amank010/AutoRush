@@ -159,7 +159,7 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await boot(page, 'nodaily=1&news=1');
   const news = page.locator('#news');
   await expect(news).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('MUMBAI');
+  await expect(page.locator('#newsTitle')).toHaveText('PLAY ONLINE');
   await expect(page.locator('#newsSupport')).toHaveAttribute('href', 'support.html');
   await expect(page.locator('#news .support-dot')).toBeVisible();
   // it covers none of the home screen's buttons, chips or the sound hint

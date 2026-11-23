@@ -4264,6 +4264,179 @@ body.mp .sp-only {
   opacity: 0.85;
 }
 
+/* ---- Play Online (ui/lobby.js): the card on the first screen, the seats while they fill */
+.mp-btn .mp-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: -3px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--ink);
+  animation: dotPulse 1.6s ease-in-out infinite;
+}
+.entry-col {
+  display: contents; /* two columns only on phones held sideways */
+}
+.po-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 3px solid rgba(255, 244, 232, 0.9);
+  border-radius: 16px;
+  padding: 12px 14px 14px;
+  box-shadow: 6px 6px 0 rgba(255, 79, 139, 0.55);
+}
+.mode-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mode-ico {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -3px;
+  color: var(--pink);
+  filter: drop-shadow(2px 2px 0 var(--ink));
+}
+.po-title {
+  margin: 0;
+  font: 400 30px/1 var(--display);
+  letter-spacing: 0.05em;
+  color: var(--yellow);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--pink);
+}
+.mode-sub {
+  margin: -4px 0 0;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  opacity: 0.8;
+}
+/* the friends' card: the same card, its own colour (orange, not pink): two ways, plainly */
+.friends-card {
+  box-shadow: 6px 6px 0 rgba(255, 138, 61, 0.6);
+}
+.friends-card .mode-ico {
+  color: var(--orange);
+}
+.mode-card .lobby-help {
+  margin: 0;
+  font-size: 15px;
+}
+.po-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.po-row .opt-label {
+  flex: none;
+  width: auto;
+}
+.po-size button {
+  padding-left: 0;
+  padding-right: 0;
+  min-width: 0;
+}
+.po-find {
+  font-size: 34px;
+  padding: 11px 16px 8px;
+}
+.po-find .go-arrow {
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  margin-left: 0.15em;
+  fill: currentColor;
+  vertical-align: 0.02em;
+  filter: drop-shadow(2px 2px 0 var(--ink));
+}
+.po-wait {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--panel);
+  border: 3px solid rgba(255, 244, 232, 0.9);
+  border-radius: 16px;
+  padding: 10px 16px 8px 18px;
+  box-shadow: 6px 6px 0 rgba(255, 79, 139, 0.55);
+}
+.po-wait-text {
+  flex: 1;
+  min-width: 0;
+}
+.po-wait-label {
+  font: 400 34px/1 var(--display);
+  letter-spacing: 0.05em;
+  color: var(--yellow);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--pink);
+  white-space: nowrap;
+  /* (never into the clock: cut short instead, its shadow kept) */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 4px 3px 0;
+}
+.po-wait-sub {
+  font-size: 18px;
+  letter-spacing: 0.06em;
+  opacity: 0.8;
+  margin-top: 2px;
+}
+.po-clock {
+  flex: none;
+  font: 400 52px/1 var(--display);
+  letter-spacing: 0.04em;
+  color: var(--cream);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--pink);
+  font-variant-numeric: tabular-nums;
+}
+.po-wait.ready .po-clock {
+  color: var(--green);
+  animation: poPulse 1s ease-in-out infinite;
+}
+@keyframes poPulse {
+  50% {
+    transform: scale(1.12);
+  }
+}
+.po-wait.ready {
+  border-color: var(--green);
+}
+#lobby.po-room .players-head .voice-ctl {
+  display: none;
+}
+.players li.seat-free {
+  border-style: dashed;
+  background: rgba(0, 0, 0, 0.18);
+  opacity: 0.6;
+}
+.players li.seat-free .swatch {
+  border-style: dashed;
+  background: transparent;
+}
+.players li.seat-free .pl-name i {
+  font-style: normal;
+  animation: blink 1.2s infinite;
+}
+.players li.seat-free .pl-name i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.players li.seat-free .pl-name i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+.pl-tag.joined {
+  background: linear-gradient(90deg, #39e07c, #1fae8c);
+  animation: fadeIn 0.3s ease-out;
+}
+
 /* ---- the room */
 .room-col {
   display: contents; /* two columns only on phones held sideways */
@@ -4494,6 +4667,36 @@ body.mp .sp-only {
   white-space: nowrap;
   will-change: transform;
 }
+/* online: a racer's health along the bottom of their name tag (hud.js _updateTags) */
+.tag-hp {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: -6px;
+  height: 7px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  background: rgba(27, 18, 51, 0.8);
+  overflow: hidden;
+  text-decoration: none;
+}
+.tag-hp i {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hp, 1));
+  background: linear-gradient(180deg, #8dff8a, #2fd25a 55%, #1c9e44);
+  transition: transform 0.18s ease-out;
+}
+.tag-hp.mid i {
+  background: linear-gradient(180deg, #ffe08a, #ffb21f 55%, #e0730e);
+}
+.tag-hp.low i {
+  background: linear-gradient(180deg, #ff9a8a, #ff3b2f 55%, #c41e1e);
+}
+.tag-hp.hit {
+  box-shadow: 0 0 0 1.5px var(--cream), 0 0 8px rgba(255, 80, 60, 0.9);
+}
 .name-tag b {
   display: grid;
   place-items: center;
@@ -4531,6 +4734,44 @@ body.mp .sp-only {
   }
 }
 
+/* laptops and desktops not very tall (a 125% zoom, a small window): the Multiplayer
+   screen's two cards side by side, so the whole of it fits without scrolling; the
+   cards level with each other (one row, the same height), the link centred under both */
+@media (max-height: 880px) and (min-height: 521px) and (min-width: 801px) {
+  #lobby:not(.in-room) .lobby-panel {
+    width: min(920px, 94vw);
+  }
+  #lobbyEntry {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: 'name .' 'po friends' 'msg msg' 'link link';
+    align-items: stretch;
+    gap: 12px 20px;
+  }
+  .entry-col {
+    display: contents;
+  }
+  #lobbyEntry > .entry-col > .field {
+    grid-area: name;
+  }
+  #poCard {
+    grid-area: po;
+  }
+  #friendsCard {
+    grid-area: friends;
+  }
+  #mpMsg {
+    grid-area: msg;
+  }
+  #lobbyEntry .privacy-link {
+    grid-area: link;
+    justify-self: center;
+  }
+  #poFind {
+    margin-top: auto; /* (at the foot of its card, level with JOIN's row) */
+  }
+}
+
 /* phones held sideways */
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) {
   /* the room in two columns across the screen, so START stays in view */
@@ -4552,6 +4793,86 @@ body.mp .sp-only {
     gap: 7px;
     flex: 1;
     min-width: 0;
+  }
+  #lobby:not(.in-room) .lobby-panel {
+    width: min(820px, 100vw);
+    padding-right: 18px;
+  }
+  /* (the two cards level, one row; the link centred under both) */
+  #lobbyEntry {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: 'name .' 'po friends' 'msg msg' 'link link';
+    align-items: stretch;
+    gap: 7px 16px;
+  }
+  .entry-col {
+    display: contents;
+  }
+  #lobbyEntry > .entry-col > .field {
+    grid-area: name;
+  }
+  #poCard {
+    grid-area: po;
+  }
+  #friendsCard {
+    grid-area: friends;
+  }
+  #mpMsg {
+    grid-area: msg;
+  }
+  #lobbyEntry .privacy-link {
+    grid-area: link;
+    justify-self: center;
+  }
+  #poFind {
+    margin-top: auto;
+  }
+  .po-card {
+    gap: 6px;
+    padding: 7px 10px 9px;
+    border-width: 2px;
+    box-shadow: 4px 4px 0 rgba(255, 79, 139, 0.55);
+  }
+  .po-title {
+    font-size: 22px;
+  }
+  .mode-ico {
+    width: 22px;
+    height: 22px;
+  }
+  .mode-sub {
+    font-size: 12px;
+    margin-top: -2px;
+  }
+  .mode-card .lobby-help {
+    font-size: 11px;
+  }
+  .friends-card {
+    box-shadow: 4px 4px 0 rgba(255, 138, 61, 0.6);
+  }
+  .po-size button {
+    font-size: 17px;
+    padding: 6px 0 3px;
+  }
+  .po-find {
+    font-size: 24px;
+    padding: 7px 12px 5px;
+    border-width: 3px;
+  }
+  .po-wait {
+    padding: 5px 10px 4px 12px;
+    border-width: 2px;
+    box-shadow: 4px 4px 0 rgba(255, 79, 139, 0.55);
+  }
+  .po-wait-label {
+    font-size: 22px;
+  }
+  .po-wait-sub {
+    font-size: 13px;
+  }
+  .po-clock {
+    font-size: 34px;
   }
   .mp-btn {
     font-size: 17px;
@@ -4869,6 +5190,23 @@ body.mp .sp-only {
     width: min(900px, 80vw);
     gap: 12px;
     padding-top: 14px;
+  }
+  /* (the chat docked on the right: the room's two columns end short of it, or
+     its right column, your auto's arrows among it, sat under the chat) */
+  body.chat-docked #lobby.in-room .lobby-panel {
+    width: min(900px, 80vw, calc(100vw - clamp(330px, 28vw, 400px) - 56px));
+  }
+  /* Play Online has no settings column: one column (the seats in two), so the
+     seats and the clock keep their room */
+  #lobby.po-room.in-room .lobby-panel {
+    width: min(640px, 80vw);
+  }
+  body.chat-docked #lobby.po-room.in-room .lobby-panel {
+    width: min(640px, 80vw, calc(100vw - clamp(330px, 28vw, 400px) - 56px));
+  }
+  #lobby.po-room #lobbyRoom {
+    flex-direction: column;
+    align-items: stretch;
   }
   #lobbyRoom {
     flex-direction: row;
@@ -8564,6 +8902,9 @@ body.chat-docked #lobby {
 .hud-chat {
   right: 142px;
 }
+.hud-chat.solo {
+  right: 86px;
+}
 .hud-chat.on {
   background: var(--grad);
 }
@@ -8721,6 +9062,9 @@ body.chat-docked #lobby {
   }
   .hud-chat {
     right: 112px;
+  }
+  .hud-chat.solo {
+    right: 62px;
   }
   .hud-mic {
     right: 62px;

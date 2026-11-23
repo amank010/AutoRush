@@ -8,7 +8,8 @@
  *
  * Events (mp.on(name, fn)): status, room, prepare, go, state, horn, crash,
  * cops (a friend's police units), finish, results, left, kicked, lost,
- * error; and for chat and voice: welcome
+ * error; bots (Play Online: the racers this browser drives for the room,
+ * { race, own: [{ pid, skill }] }); and for chat and voice: welcome
  * (with the room's recent chat), chat, chatno (one of ours refused), rtc
  * (a friend's voice setup message), ice (STUN/TURN servers for voice).
  */
@@ -20,7 +21,8 @@ export const PROTOCOL = 1;
 // drive up onto, solid scenery), the real CP (cpc), police chases online
 // (police); the server keeps older builds apart
 // (guns: autos and police shoot; a build without them can't race one with them, see the server's BUILD_CAPS)
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns'];
+// (lean: poses come packed together, `S`, fewer of them from autos far off; it doesn't change the race)
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;
@@ -108,6 +110,11 @@ export class Multiplayer {
     return !!this.room && this.room.host === this.me;
   }
 
+  /** In a Play Online room (strangers, found by searching): no host, no PIN to share. */
+  get isPublic() {
+    return !!this.room?.public;
+  }
+
   player(pid) {
     return this.room?.players.find((p) => p.pid === pid) || null;
   }
@@ -126,6 +133,21 @@ export class Multiplayer {
   async join(pin, name, livery) {
     await this._open();
     return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+  }
+
+  /**
+   * Play Online: a seat in a race of `size` racers with people searching for
+   * the same (the server fills the rest). A server from before it answers
+   * that we aren't in a room: code 'no_public'.
+   */
+  async find(size, name, livery) {
+    await this._open();
+    try {
+      return await this._request({ t: 'find', size, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+    } catch (err) {
+      if (err.code === 'no_room') throw new MpError('no_public', 'Play Online isn’t on the race server yet — race friends with a PIN meanwhile');
+      throw err;
+    }
   }
 
   /** Take back a seat kept from before a page reload (see savedSeat). */
@@ -181,14 +203,18 @@ export class Multiplayer {
     this._send({ t: 'loaded', race });
   }
 
-  /** One pose of the local auto (dropped when the connection is congested). */
-  sendState(d) {
+  /**
+   * One pose of the local auto, and (bots: [[pid, pose], …]) of the autos this
+   * browser drives for the room (dropped when the connection is congested).
+   */
+  sendState(d, bots = null) {
     if (this.ws?.bufferedAmount > 32768) return;
-    this._send({ t: 's', d });
+    this._send(bots?.length ? { t: 's', d, b: bots } : { t: 's', d });
   }
 
-  horn() {
-    this._send({ t: 'horn' });
+  /** as: a bot we drive (its pid), for whose horn, crash, gunfire or finish this is. */
+  horn(as = null) {
+    this._send(as ? { t: 'horn', as } : { t: 'horn' });
   }
 
   /** Does the server relay `name` (e.g. 'crash')? Older servers answer unknown messages with an error. */
@@ -215,8 +241,8 @@ export class Multiplayer {
   }
 
   /** We flipped `pid`'s auto: d = [server time, …CrashBody.pack, closing speed]. */
-  crash(pid, d) {
-    if (this.supports('crash')) this._send({ t: 'crash', p: pid, d });
+  crash(pid, d, as = null) {
+    if (this.supports('crash')) this._send(as ? { t: 'crash', p: pid, d, as } : { t: 'crash', p: pid, d });
   }
 
   /**
@@ -225,23 +251,29 @@ export class Multiplayer {
    * null for everyone. Dropped when the connection is congested, as poses are,
    * unless it says the chase is over (no units in it).
    */
-  cops(d, to = null) {
+  cops(d, to = null, as = null) {
     if (!this.supports('police')) return;
     if (d.length > 2 && this.ws?.bufferedAmount > 32768) return;
-    this._send(to ? { t: 'cops', d, to } : { t: 'cops', d });
+    const msg = to ? { t: 'cops', d, to } : { t: 'cops', d };
+    if (as) msg.as = as; // (a Play Online bot's police, run by this browser)
+    this._send(msg);
   }
 
   /**
    * Gunfire (weapons/Combat.js): d [time, kind, ...numbers]; to: a victim's pid
    * (a hit goes to them alone). Only to a server that passes it on ('guns').
    */
-  gun(d, to = null) {
+  gun(d, to = null, as = null) {
     if (!this.supports('guns')) return;
-    this._send(to ? { t: 'gun', d, to } : { t: 'gun', d });
+    const msg = to ? { t: 'gun', d, to } : { t: 'gun', d };
+    if (as) msg.as = as;
+    this._send(msg);
   }
 
-  finish(race, time, best) {
-    this._send({ t: 'finish', race, time, best: isFinite(best) ? best : null });
+  finish(race, time, best, as = null) {
+    const msg = { t: 'finish', race, time, best: isFinite(best) ? best : null };
+    if (as) msg.as = as;
+    this._send(msg);
   }
 
   retire() {
@@ -427,6 +459,13 @@ export class Multiplayer {
     switch (m.t) {
       case 's':
         this._emit('state', m.p, m.d);
+        break;
+      case 'S':
+        // (lean: several autos' poses in one message)
+        if (Array.isArray(m.b)) for (const e of m.b) if (Array.isArray(e) && typeof e[0] === 'string') this._emit('state', e[0], e[1]);
+        break;
+      case 'bots':
+        this._emit('bots', m);
         break;
       case 'pong':
         this._pong(m);

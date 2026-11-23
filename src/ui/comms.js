@@ -112,7 +112,13 @@ export class CommsUI {
   }
 
   get voiceOn() {
-    return this.allowed && !!this.mp.inRoom && this.mp.supports('voice') && this.voice.supported;
+    // (Play Online: no voice between strangers; typed chat goes through the server's filter)
+    return this.allowed && !!this.mp.inRoom && !this.strangers && this.mp.supports('voice') && this.voice.supported;
+  }
+
+  /** Play Online: strangers in the room (no voice chat between them). */
+  get strangers() {
+    return !!this.mp.room?.public;
   }
 
   /**
@@ -526,6 +532,8 @@ export class CommsUI {
     // the race's mic button
     const hm = $('hudMic');
     hm.classList.toggle('hidden', !ok || this.mode !== 'race');
+    // (no mic button, as in Play Online: the chat button takes its place, next to pause)
+    $('hudChat').classList.toggle('solo', !ok);
     hm.classList.toggle('live', v.micLive);
     hm.classList.toggle('muted', v.on && !!v.track && !v.wantMic);
     hm.classList.toggle('ear', v.listenOnly);

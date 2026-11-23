@@ -233,6 +233,18 @@ export class AIDriver {
     this.defendT = 0; // s left covering the line of someone coming up to pass
     this.defendCool = 0;
     this.grudge = null; // { who, t }: bumped, out to get even
+    // ---- a Play Online bot's character (applyPersona; none: a single-player rival)
+    this.persona = null;
+    this.charge = 0; // per s: the chance of a run at a person's back, hard enough to flip them
+    this.chargeCool = 12; // s before the first (applyPersona: its own; no draw here, so a rival's dice stay as they were)
+    this.ramT = 0; // s left of one going on …
+    this.ramWho = null; // … at whom
+    this.mistakes = false; // a noob's: off the throttle, a wobble at the wheel
+    this.oops = 0; // s left of one
+    this.nitroHappy = false; // it burns its nitro whenever it can, and goes for every can
+    this.wantsWeapons = false; // a weapon is what it goes for in the road
+    this.gunMul = 1; // how readily and how long it fires (Combat._rivalGuns)
+    this.player = null; // the player it races (update): the one it may go for
     this.chase = null; // { who, t }: just passed, going after them
     this.ahead = new Map(); // who was ahead of it last frame (to notice being passed)
     this.leadT = 0; // s in front of the whole field
@@ -276,11 +288,39 @@ export class AIDriver {
    * 1: worth having; 0: no use to it. With no player to race, anything is worth having.
    */
   _worth(it) {
+    // (a Play Online bot's character: a gunner wants a weapon, a nitro fiend every can)
+    if (this.wantsWeapons && it.kind) return it.kind === 'grenade' ? 1 : 2;
+    if (this.nitroHappy && !it.kind) return 2;
     const vs = this.vsPlayer;
     if (!vs) return 1;
     if (!it.kind) return vs > 0 ? 2 : 1;
     if (it.kind === 'grenade') return vs > 0 ? 1 : 0;
     return vs > 0 ? 0 : 2;
+  }
+
+  /**
+   * Play Online: race as this bot's character (net/personas.js PERSONAS): its
+   * RIVAL settings, temper, drifting, nitro, what it goes for in the road, how it
+   * fires, takedown runs and a noob's mistakes.
+   */
+  applyPersona(P) {
+    const base = RIVAL[P.skill] || this.cfg;
+    const over = P.rival || {};
+    this.cfg = { ...base, ...over, seek: { ...base.seek, ...over.seek }, flee: { ...base.flee, ...over.flee } };
+    const pick = (r) => r[0] + this.rnd() * (r[1] - r[0]);
+    if (P.aggression) this.aggression = pick(P.aggression);
+    if (P.drift) this.driftSkill = pick(P.drift);
+    this.charge = P.charge || 0;
+    this.chargeCool = 8 + this.rnd() * 10;
+    this.mistakes = !!P.mistakes;
+    this.nitroHappy = !!P.nitro;
+    this.wantsWeapons = !!P.weapons;
+    this.gunMul = P.guns ?? 1;
+    this.persona = P;
+    if (P.mistakes) {
+      this.cornerSkill *= 0.94; // (brakes late, runs wide)
+      this.v.gripMul = this.cornerSkill;
+    }
   }
 
   /** It got hit by `who` (closing at imp m/s): it may come back at them. */
@@ -558,6 +598,30 @@ export class AIDriver {
         break;
       }
     }
+    // ---- (a Play Online bot with the stomach for it) a run at the player's back, flat out
+    // and on the nitro, hard enough to flip them (Crashes.checkBotHits): lined up behind them
+    // at speed, now and then (persona charge), never in the first seconds of the race
+    if (this.ramT > 0) {
+      const o = this.ramWho;
+      const gap = this._near(o) ? tr.deltaS(s, o.proj.s) : -1;
+      this.ramT -= dt;
+      if (this.ramT > 0 && gap > 0.4 && gap < 45) {
+        if (v.nitro > 0.1) this.nitroTimer = Math.max(this.nitroTimer, 0.3);
+        return out(o.proj.d, Math.max(0, o.speed) + 16);
+      }
+      this.ramT = 0;
+    }
+    if (this.charge > 0) this.chargeCool -= dt;
+    const prey = this.player;
+    if (fight && this.charge > 0 && this.chargeCool <= 0 && !this.calm && prey?.isPlayer && this._near(prey) && prey.speed > 15 && speed > 15) {
+      const gap = tr.deltaS(s, prey.proj.s);
+      if (gap > 5 && gap < 30 && Math.abs(prey.proj.d - v.proj.d) < 2.2 && rnd() < this.charge * lastK * dt * 10) {
+        this.ramT = 3.5;
+        this.ramWho = prey;
+        this.chargeCool = 20 + rnd() * 25;
+        if (rnd() < 0.4) this.honk = true;
+      }
+    }
     // ---- held up from right behind: a nudge
     if (this.nudgeT > 0) {
       const o = this.nudgeWho;
@@ -631,6 +695,7 @@ export class AIDriver {
       return;
     }
     if (this.mind) this.t += dt;
+    this.player = player;
     if (v.sc) return this._followLane(v.sc, c); // (the player's auto, finished in a shortcut)
     const s = v.proj.s;
     const speed = Math.max(0, v.speed);
@@ -690,7 +755,7 @@ export class AIDriver {
     const threading = toBlock > -4 && toBlock < 70 && !plan.onFar;
     const mind = this.mind && !this.calm;
     const foe = mind ? this._foe() : null;
-    const leaning = mind ? this.attack?.who || (this.nudgeT > 0 ? this.nudgeWho : null) : null; // (it means to touch them)
+    const leaning = mind ? this.attack?.who || (this.nudgeT > 0 ? this.nudgeWho : null) || (this.ramT > 0 ? this.ramWho : null) : null; // (it means to touch them)
     for (const o of vehicles) {
       const wreck = !!o.crash;
       if (o === v || o === leaning || o.absent || (threading && o.parked) || Math.abs(o.pos.y - v.pos.y) > (wreck ? 3 : 2)) continue;
@@ -816,12 +881,25 @@ export class AIDriver {
     else if (this.nitroTimer > 0 && !plan.cross && !c.brake && v.nitro > keep) c.nitro = true;
     else {
       c.nitro = false;
-      if (v.nitro > 0.3 + keep && speed > 20 && !plan.cross) {
-        const straight = data.speed[tr.indexAt(s + 60)] > 38 && data.speed[tr.indexAt(s + 120)] > 36;
+      // (a nitro fiend: on it at the first stretch fast enough, with whatever it has)
+      const happy = this.nitroHappy;
+      if (v.nitro > (happy ? 0.12 : 0.3 + keep) && speed > 20 && !plan.cross) {
+        const fast = happy ? 30 : 38;
+        const straight = data.speed[tr.indexAt(s + 60)] > fast && data.speed[tr.indexAt(s + 120)] > fast - 2;
         // (keener after whoever just passed it, going by someone, or on the final lap)
-        const keen = craft?.keen ? 2.5 : 1;
+        const keen = (craft?.keen ? 2.5 : 1) * (happy ? 3 : 1);
         if (straight && this.rnd() < dt * (0.4 + this.aggression) * keen) this.nitroTimer = 1.2 + this.rnd() * 1.8;
       }
+    }
+
+    // ---- a noob's moments (Play Online): off the throttle for no reason, a wobble at the wheel
+    if (this.mistakes && mind) {
+      if (this.oops > 0) {
+        this.oops -= dt;
+        c.throttle = Math.min(c.throttle, 0.25);
+        c.nitro = false;
+        c.steer = THREE.MathUtils.clamp(c.steer + Math.sin(this.t * 6.5) * 0.35, -1, 1);
+      } else if (this.rnd() < dt * 0.05) this.oops = 0.5 + this.rnd() * 1.1;
     }
 
     // ---- honk at the player when stuck behind them (very Delhi)
@@ -844,7 +922,8 @@ export class AIDriver {
       this.stuckTime = 0;
       return;
     }
-    if (this.stuckTime > 2.5 || v.wrongWay > 1.5) {
+    // (a Play Online bot boxed in by the police after it stays boxed in: no rescue out of an arrest)
+    if ((this.stuckTime > 2.5 && !v.policeHeld) || v.wrongWay > 1.5) {
       // (jammed at a police roadblock: out the far side of it, the race goes on)
       if (threading) v.rescue(toBlock + 7, block.d);
       else v.rescue();

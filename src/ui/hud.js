@@ -475,7 +475,8 @@ export class HUD {
     this.el.tags.innerHTML = '';
     this.tagEls = new Map();
     for (const v of vehicles) {
-      if (!v.remote) continue;
+      // (and the Play Online bots this browser drives: tagged like every other racer)
+      if (!v.remote && !v.netBot) continue;
       const tag = document.createElement('div');
       tag.className = 'name-tag';
       tag.style.setProperty('--c', v.livery.body);
@@ -486,9 +487,15 @@ export class HUD {
       talk.className = 'tag-talk';
       const say = document.createElement('em');
       say.className = 'tag-say';
-      tag.append(pos, name, talk, say);
+      // (their health, under the name, all race long: online the name tag is where a
+      // racer's health shows; a bar of its own over them would sit under the tag)
+      const hp = document.createElement('s');
+      hp.className = 'tag-hp';
+      const hpFill = document.createElement('i');
+      hp.append(hpFill);
+      tag.append(pos, name, talk, say, hp);
       this.el.tags.appendChild(tag);
-      this.tagEls.set(v, { tag, pos, say, sayTimer: 0, shown: false, x: '', pos0: '' });
+      this.tagEls.set(v, { tag, pos, say, sayTimer: 0, shown: false, x: '', pos0: '', hp, hpFill, hpK: '', hpCls: '' });
     }
   }
 
@@ -811,6 +818,18 @@ export class HUD {
         t.pos.textContent = pos;
         t.pos0 = pos;
       }
+      // their health: green, then amber, then red; bright for a moment when they're hit
+      const k = v.hpMax ? Math.max(0, Math.min(1, v.wrecked ? 0 : v.hp / v.hpMax)) : 1;
+      const hk = k.toFixed(3);
+      if (hk !== t.hpK) {
+        t.hpFill.style.setProperty('--hp', hk);
+        t.hpK = hk;
+      }
+      const cls = 'tag-hp' + (k < 0.25 ? ' low' : k < 0.5 ? ' mid' : '') + (v.hpShowT > 0 ? ' hit' : '');
+      if (cls !== t.hpCls) {
+        t.hp.className = cls;
+        t.hpCls = cls;
+      }
     }
   }
 
@@ -880,7 +899,8 @@ export class HUD {
     const seen = this._seenTags || (this._seenTags = new Set());
     seen.clear();
     for (const v of combat.targets) {
-      if (v === this.player || !(v.hpShowT > 0) || v.wrecked || !v.hpMax) continue;
+      // (anyone with a name tag over them, online: their health is on the tag)
+      if (v === this.player || !(v.hpShowT > 0) || v.wrecked || !v.hpMax || this.tagEls.has(v)) continue;
       const p = v.renderPos || v.pos;
       const d = p.distanceTo(camera.position);
       if (d > 120) continue;

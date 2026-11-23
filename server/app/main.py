@@ -24,6 +24,10 @@ Environment:
   TURN_KEY_ID      optional: a Cloudflare Realtime TURN key, so voice chat
   TURN_KEY_API_TOKEN  also works on networks with no direct path between
                    players (see ice.py). Without them: STUN only.
+  PUBLIC_MAX       optional: at most this many people in Play Online races
+                   with other people at once (unset or 0: no limit). Past it,
+                   a search gets a race of its own with bots, which the
+                   server carries nothing for: a lid on the bandwidth bill.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import rooms as rooms_mod
 from .ice import IceServers
 from .rooms import GameError, Lobby, Player, Room, dumps, now_ms
 
@@ -61,6 +66,7 @@ IDLE_TIMEOUT_S = 20.0  # clients ping every 2 s; silence means a frozen or vanis
 SHUTDOWN_GRACE_S = float(os.environ.get("SHUTDOWN_GRACE_S", "25"))
 
 lobby = Lobby()
+lobby.public_max = max(0, int(os.environ.get("PUBLIC_MAX", "0") or 0))
 ice = IceServers()
 _tasks: set[asyncio.Task] = set()  # (asyncio keeps only weak references to running tasks)
 allowed_origins = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
@@ -195,8 +201,12 @@ async def _drain(done) -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     task = asyncio.create_task(_ticker())
-    _watch_shutdown(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
+    _watch_shutdown(loop)
+    # (lean poses wait a moment for each other, then go together: rooms.POSE_HOLD_S)
+    rooms_mod.schedule = loop.call_later
     yield
+    rooms_mod.schedule = None
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
@@ -253,15 +263,24 @@ async def admin_chat(request: Request):
         _admin_fails.setdefault(ip, deque()).append(now)
         return Response(status_code=401, headers=_PRIVATE)
     # (everything /health shows, plus how many of the seats have someone connected right now)
-    online = sum(1 for room in lobby.rooms.values() for p in room.players.values() if p.online)
-    stats = {**lobby.stats(), "online": online, "turn": ice.turn}
-    return JSONResponse({"rooms": lobby.recent_chat(now), "stats": stats}, headers=_PRIVATE)
+    online = sum(1 for room in lobby.rooms.values() for p in room.humans() if p.online)
+    public = lobby.public_rooms(now)
+    stats = {
+        **lobby.stats(),
+        "online": online,
+        "turn": ice.turn,
+        "publicRooms": len(public),
+        "publicPeople": sum(r["people"] for r in public),
+        "bots": sum(r["bots"] for r in public),
+        "publicMax": lobby.public_max,
+    }
+    return JSONResponse({"rooms": lobby.recent_chat(now), "public": public, "stats": stats}, headers=_PRIVATE)
 
 
 # (the quick-chat phrases and emoji, by number, as src/net/chatlog.js has them: keep in step)
 ADMIN_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow"><title>Auto Rush · chat now</title>
+<meta name="robots" content="noindex, nofollow"><title>Auto Rush · right now</title>
 <style>
   :root { color-scheme: dark; --bg: #14121a; --card: #1f1c28; --line: #332e40; --text: #ece8f4; --dim: #9b93ad; --accent: #ffd23f; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
@@ -277,6 +296,11 @@ ADMIN_PAGE = """<!doctype html>
   .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
   .stat b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; } .stat span { color: var(--dim); font-size: 12px; }
   .text { overflow-wrap: anywhere; } .hid { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; background: #4a2230; color: #ff9db0; font-size: 11px; vertical-align: 1px; } .quick { color: var(--dim); font-style: italic; } [hidden] { display: none !important; }
+  h3 { font-size: 15px; margin: 22px 0 4px; }
+  .seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 10px; }
+  .seat { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .seat .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bot { flex: none; padding: 0 6px; border-radius: 6px; background: #22344a; color: #9dd0ff; font-size: 11px; } .person { flex: none; padding: 0 6px; border-radius: 6px; background: #2a3d2a; color: #a8e6a1; font-size: 11px; }
+  .seat small { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 480px) { .msg { grid-template-columns: 44px 1fr; } .msg .text { grid-column: 1 / -1; } }
 </style></head>
 <body><main>
@@ -284,6 +308,8 @@ ADMIN_PAGE = """<!doctype html>
   <p class="dim">Live counts, and the last 30 messages each open room keeps in memory. Nothing here is saved; it's gone when the room empties. Updates every 4 seconds.</p>
   <form id="f"><input id="pw" type="password" placeholder="ADMIN_TOKEN" autocomplete="current-password"><button>Show</button></form>
   <div id="stats" class="stats" hidden></div>
+  <div id="public" hidden><h3>Play Online</h3><p class="dim">Public rooms and who is in each seat. Bots are marked BOT here only: players see them as people.</p><div id="publicRooms"></div></div>
+  <h3 id="chatHead" hidden>Chat</h3>
   <p id="status" class="dim"></p>
   <div id="rooms"></div>
 </main>
@@ -312,6 +338,9 @@ async function load() {
     [s.racing, 'rooms racing', 'the rest are in the lobby'],
     [s.voice, 'in voice chat'],
     [s.turn ? 'on' : 'off', 'TURN relay', 'voice fallback for strict networks'],
+    [s.publicRooms ?? 0, 'Play Online rooms'],
+    [s.publicPeople ?? 0, 'people in them', s.publicMax ? 'lid: ' + s.publicMax + ' racing with others at once' : 'no lid (PUBLIC_MAX unset)'],
+    [s.bots ?? 0, 'bots in them', 'seats the server filled'],
   ];
   $('stats').replaceChildren(...tiles.map(([v, label, sub]) => {
     const t = el('div', 'stat');
@@ -321,15 +350,36 @@ async function load() {
     return t;
   }));
   $('stats').hidden = false;
+  const pub = d.public || [];
+  $('public').hidden = false;
+  $('chatHead').hidden = false;
+  $('publicRooms').replaceChildren(...(pub.length ? pub.map((r) => {
+    const c = el('section', 'room');
+    const when = r.phase === 'lobby' ? (r.startsIn != null ? 'filling, starts in ~' + r.startsIn + 's' : 'filling') : r.phase + (r.track ? ' · ' + r.track : '');
+    c.append(el('h2', null, 'Room ' + r.room + ' · ' + r.size + ' racers · ' + when + ' · ' + n(r.people, 'person').replace('persons', 'people') + ', ' + n(r.bots, 'bot')));
+    const grid = el('div', 'seats');
+    for (const seat of r.seats) {
+      const row = el('div', 'seat');
+      row.append(el('span', seat.bot ? 'bot' : 'person', seat.bot ? 'BOT' : 'PERSON'), el('span', 'nm', seat.name));
+      const bits = [];
+      if (seat.bot) { bits.push(seat.skill); if (seat.driver) bits.push('run by ' + seat.driver); }
+      else if (!seat.online) bits.push('offline');
+      if (seat.status && seat.status !== 'waiting') bits.push(seat.status);
+      if (bits.length) row.append(el('small', null, bits.join(' · ')));
+      grid.append(row);
+    }
+    c.append(grid);
+    return c;
+  }) : [el('p', 'dim', 'Nobody is in Play Online right now.')]));
   $('status').textContent = n(d.rooms.length, 'room') + ' with chat · updated ' + new Date().toLocaleTimeString();
   const box = $('rooms');
   box.replaceChildren();
   for (const room of d.rooms) {
     const c = el('section', 'room');
-    c.append(el('h2', null, 'Room ' + room.room + ' · ' + room.phase + ' · ' + room.track + ' · ' + room.online + '/' + room.players + ' here'));
+    c.append(el('h2', null, 'Room ' + room.room + (room.public ? ' (Play Online)' : '') + ' · ' + room.phase + ' · ' + room.track + ' · ' + room.online + '/' + room.players + ' here'));
     for (const m of room.chat.slice().reverse()) {
       const row = el('div', 'msg');
-      row.append(el('span', 'ago', ago(m.ago)), el('span', 'name', m.name));
+      row.append(el('span', 'ago', ago(m.ago)), el('span', 'name', m.name + (m.bot ? ' · BOT' : '')));
       if (m.k === 't') {
         const t = el('span', 'text', m.said || m.x);
         if (m.said) { const tag = el('span', 'hid', 'players saw: ' + m.x); t.append(tag); }
@@ -430,13 +480,15 @@ async def ws_endpoint(ws: WebSocket):
                 if player is None:
                     if t == "create":
                         room, player = lobby.create(msg, conn, ip, now)
+                    elif t == "find":
+                        room, player = lobby.find(msg, conn, ip, now)
                     elif t == "join":
                         room, player = lobby.join(msg, conn, ip, now)
                     elif t == "resume":
                         room, player = lobby.resume(msg, conn, ip, now)
                     elif t != "leave":
                         err("no_room", "Join a room first")
-                elif t in ("create", "join", "resume"):
+                elif t in ("create", "join", "resume", "find"):
                     err("in_room", "Leave this room first")
                 elif t == "leave":
                     room.remove(player, now)
