@@ -26,6 +26,13 @@ The server is a referee and a relay, not a physics engine:
   back too. An offline host hands the room to someone who is there. A racer
   offline for 15 s mid-race no longer holds up everybody else's results
   (they are DNF if they don't make it back in time).
+- **When a race is over.** In a friends' room, `FINISH_GRACE_MS` (60 s) after
+  the first racer crosses the line: `fin` carries `ends`, that moment on the
+  server clock, so the others are told how long they have. Play Online has no
+  such moment (see below). Either way `RACE_CAP_MS_PER_LAP` (4 min a lap from
+  the green light) is the most a race can last. A browser still racing when
+  the final results come shows TIME UP and those results (`Game._netTimeUp`),
+  so nobody is driven on into the next race.
 - Poses are relayed untouched apart from dropping absurd numbers; every
   browser also validates what it receives (`RemoteDriver.push`), so one
   broken or hostile client can't wreck the others.
@@ -57,7 +64,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `go {race, at}` | green light at server time `at` |
 | `S {b: [[p, d], …]}` | lean builds (`caps` has `lean`): several poses in one message, fewer from autos far off (see below) |
 | `bots {race, own: [{pid, skill}]}` | Play Online: the bots this browser drives (its AI races them and streams them with its own pose); sent again when that changes |
-| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer) |
+| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place, ends?}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer) |
 | `results {rows, final}`, `kicked` | after |
 | `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 |
 | `chatno {c, why}` | one of yours refused: `slow` (too many at once) or `empty` |
@@ -94,6 +101,15 @@ less than `PUBLIC_PAUSE_MS`, 5 s, after the race: a look at the results, even
 when a merge brings a sooner clock), while a newcomer takes an empty seat, or
 a bot's first, so rooms fill up with people.
 
+**Everyone races their laps to the end.** Nobody over the line first (a
+person or a bot) cuts a person's race short: the race is over once every
+person has finished or left. `FINISH_GRACE_MS` after the first finish only the
+bots stop holding it up (any still racing are DNF once the people are done).
+Someone who has stopped racing doesn't hold the room up either: not moved
+`PUBLIC_MOVE_M` (10 m) round the race, forwards or back to the start, in
+`PUBLIC_IDLE_MS` (30 s), going by their poses (away from the game, the game in
+the background, the connection gone). Their browser shows TIME UP.
+
 The server runs no physics: each bot is driven by one of the people in the
 race (`bots`, sent to that browser alone), which runs the single-player AI
 for it and streams it in its own `s` (`b`), speaking for it with `as`. If that
@@ -104,7 +120,10 @@ Each bot has a character (`bots.PERSONAS`: a fully upgraded pro, a noob, a
 bully, a nitro fiend, a gunner, a plain one, a hitter, a drifter, a reckless
 one; a room gets a spread), sent to its driver in `bots` with its skill; the
 browser turns it into how the AI races, how far its auto is upgraded and how
-it fires (`src/net/personas.js`). Bots go at each other a little and at the
+it fires (`src/net/personas.js`). A bot is never quicker than a person could
+be in the same auto: the AI's skill and grip are capped at a person's (1:
+`AIDriver.applyPersona`, `maxSkill`), so a pro's pace is its upgrades, not the
+single-player catch-up. Bots go at each other a little and at the
 people most; they never take each other down, but one on a run at its
 driver's player may flip them (`crash` `as` the bot), and then the police come
 after it: its driver runs that case and streams its units (`cops` `as` the

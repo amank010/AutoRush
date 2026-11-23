@@ -273,7 +273,7 @@ export class RaceRewards {
    * points } when this race ended a cup (it can't: a wreck isn't a finish, but
    * kept for symmetry with busted()).
    */
-  wreckedOut(cup = null) {
+  wreckedOut(cup = null, why = 'Wrecked — no finishing bonus') {
     const t = (k) => this.tally.get(k);
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
@@ -287,7 +287,7 @@ export class RaceRewards {
     add('drift', 'Drifts');
     add('air', 'Air time');
     add('escape', 'Police escapes');
-    lines.push({ kind: 'lost', label: 'Wrecked — no finishing bonus', count: 1, points: 0, lost: true });
+    lines.push({ kind: 'lost', label: why, count: 1, points: 0, lost: true });
     let total = this.total;
     if (cup) {
       const pts = Math.round(cup.points * this.mult);

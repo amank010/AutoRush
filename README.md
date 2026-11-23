@@ -427,7 +427,7 @@ the multiplayer screen.
 Everyone searching on the same build shares one public room, up to 8 people
 (no PIN, no host, no settings), on the room's 10 s clock (a newcomer gets it
 as it is; two rooms waiting at once merge onto the sooner one); the race
-starts when it runs out, or at once with 8, and the server picks it (2 laps). The room stays together; newcomers join between races. Strangers chat (quick, emoji
+starts when it runs out, or at once with 8, and the server picks it (2 laps). Everyone races their laps to the end (nobody waits for someone who has stopped racing for 30 s). The room stays together; newcomers join between races. Strangers chat (quick, emoji
 and typed, filtered) but have no voice. How the seats are filled, the bots'
 characters, and the `PUBLIC_MAX` lid on the bandwidth are in
 `server/README.md` (Play Online).

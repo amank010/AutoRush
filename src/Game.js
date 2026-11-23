@@ -1819,6 +1819,7 @@ export class Game {
     const L = this.track.length;
     for (const v of this.vehicles) {
       if (v.remote) continue; // their laps come from their own browser
+      if (v === p && race.timeUp) continue; // (out of time: the cool-down lap doesn't finish the race)
       const done = Math.max(0, Math.floor(v.progress / L));
       while (done > v.lapsDone && !v.finished) {
         v.lapsDone++;
@@ -1856,6 +1857,12 @@ export class Game {
         if (!v.finished || v.netFinSent) continue;
         v.netFinSent = true;
         this.mp.finish(this.net.id, v.finishTime, v.bestLap, pid);
+      }
+      // (time nearly up in a friends' room: a word, before TIME UP)
+      const ends = this.net.endsAt;
+      if (ends && !this.net.endsWarned && this.state === 'race' && !p.finished && ends - this.mp.serverNow() < 10_500) {
+        this.net.endsWarned = true;
+        this.hud.toast('10 SECONDS LEFT!');
       }
       this._sendPose();
     }
@@ -2492,27 +2499,36 @@ export class Game {
       return { v, t };
     });
     rows.sort((a, b) => a.t - b.t);
-    // caught by the police (or wrecked): last, wherever the auto was
+    // caught by the police (or wrecked, or online out of time): last, wherever the auto was
     const busted = race.busted;
     const wrecked = !busted && race.wrecked;
-    if (busted || wrecked) rows.push(...rows.splice(rows.findIndex((r) => r.v === this.player), 1));
+    const timeUp = !busted && !wrecked && !!race.timeUp;
+    if (busted || wrecked || timeUp) rows.push(...rows.splice(rows.findIndex((r) => r.v === this.player), 1));
     if (busted) busted.taken = this.profile.fine(busted.fine);
     const pos = rows.findIndex((r) => r.v === this.player) + 1;
-    if (pos === 1) CG.happytime(); // confetti on the CrazyGames page
-    $('resultTitle').textContent = busted ? 'BUSTED!' : wrecked ? 'WRECKED!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
+    if (pos === 1 && !timeUp) CG.happytime(); // confetti on the CrazyGames page
+    $('resultTitle').textContent = busted ? 'BUSTED!' : wrecked ? 'WRECKED!' : timeUp ? 'TIME UP!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     const local = cityOf(TRACKS[this.trackIdx].city).local;
     const caught = busted && (busted.taken ? `Caught by the police — fined ${fmtPts(busted.taken)} points` : 'Caught by the police — nothing left to fine');
     const shot = wrecked && (wrecked.how === 'crash' ? (wrecked.by ? `Wrecked in a crash with ${wrecked.by}` : 'Wrecked in a crash') : wrecked.by ? `Shot to pieces by ${wrecked.by}` : 'Shot to pieces');
     $('resultSub').textContent = busted ? caught : wrecked ? shot : pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
-    $('results').classList.toggle('busted', !!(busted || wrecked));
+    $('results').classList.toggle('busted', !!(busted || wrecked || timeUp));
     $('results').classList.remove('hidden');
     showAd($('resultsAd'), SLOTS.results);
     // Google Ads: finishing a race is the thing worth paying for a click over.
-    if (!busted && !wrecked) conversion('raceFinished', { position: pos, laps: this.laps });
+    if (!busted && !wrecked && !timeUp) conversion('raceFinished', { position: pos, laps: this.laps });
     this.audio.stopMusic();
     if (this.net) {
       const pub = !!this.mp.room?.public;
-      this.net.phrase = pos === 1 ? `${local} ka asli Auto Raja!` : pub ? 'Quicker ones out there — the next race starts soon' : 'Your friends were quicker — rematch!';
+      this.net.phrase = timeUp
+        ? pub
+          ? 'Out of time — the next race starts soon'
+          : 'Out of time — rematch!'
+        : pos === 1
+          ? `${local} ka asli Auto Raja!`
+          : pub
+            ? 'Quicker ones out there — the next race starts soon'
+            : 'Your friends were quicker — rematch!';
       $('mpRoomBtn').textContent = pub ? 'NEXT RACE' : 'BACK TO ROOM';
       $('mpQuitBtn').querySelector('span').textContent = pub ? 'Leave' : 'Leave room';
       this._renderNetResults();
@@ -2583,10 +2599,15 @@ export class Game {
     // caught by the police: no race points, no challenge progress (it isn't a finish), the fine
     const busted = this.race?.busted;
     const wrecked = !busted && this.race?.wrecked;
+    const timeUp = !busted && !wrecked && !!this.race?.timeUp; // (online: the race called before the line, the points made in it kept)
     const streak = pr.recordRace(pos);
     const chalBefore = this.challenges.rows();
-    const chal = busted || wrecked ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
-    const sum = busted ? this.rewards.busted(busted.taken, cup) : wrecked ? this.rewards.wreckedOut(cup) : this.rewards.finish(pos, streak, { challenges: chal, cup });
+    const chal = busted || wrecked || timeUp ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
+    const sum = busted
+      ? this.rewards.busted(busted.taken, cup)
+      : wrecked || timeUp
+        ? this.rewards.wreckedOut(cup, timeUp ? 'Out of time — no finishing bonus' : undefined)
+        : this.rewards.finish(pos, streak, { challenges: chal, cup });
     pr.add(sum.total);
     const list = $('rwList');
     list.innerHTML = '';
@@ -3632,8 +3653,13 @@ export class Game {
     v.finished = true;
     if (m.best) v.bestLap = m.best;
     v.lapsDone = this.laps;
+    // (a friends' room calls the race a while after the winner: when, on the server's clock;
+    // Play Online has no such moment, everyone races their laps to the end)
+    if (Number.isFinite(m.ends)) this.net.endsAt = m.ends;
     if (this.state === 'race' || this.state === 'countdown' || this.state === 'finished') {
-      this.notify({ icon: 'flag', title: 'FINISHED!', text: `${v.name} takes ${m.place}${ordinal(m.place)} place`, duration: 2.6 });
+      const left = this.state === 'race' && this.net.endsAt ? Math.round((this.net.endsAt - this.mp.serverNow()) / 1000) : 0;
+      const text = `${v.name} takes ${m.place}${ordinal(m.place)} place${left > 0 ? ` — ${left} s left to finish` : ''}`;
+      this.notify({ icon: 'flag', title: 'FINISHED!', text, duration: left > 0 ? 3.4 : 2.6 });
     }
     if (this.state === 'results') this._renderNetResults();
   }
@@ -3653,7 +3679,32 @@ export class Game {
       if (row.best) v.bestLap = row.best;
       v.dnf = row.status === 'dnf';
     }
+    // the race is over before we crossed the line: over for us too (never driven on
+    // into the next race, which the room starts by itself in Play Online)
+    if (m.final) this._netTimeUp();
     if (this.state === 'results') this._renderNetResults();
+  }
+
+  /**
+   * The server called the race before this player crossed the line (a friends'
+   * room a minute after the winner; Play Online, where everyone races their laps,
+   * only once they stopped racing or the race ran past its cap): TIME UP, a moment
+   * to see it, then the leaderboard, as after the line.
+   */
+  _netTimeUp() {
+    const p = this.player;
+    const race = this.race;
+    if (!race || p.finished || !['countdown', 'race', 'busted', 'wrecked'].includes(this.state)) return;
+    race.timeUp = true;
+    race.busted = race.wrecked = null; // (caught or wrecked meanwhile: no fine, no points lost, just out of time)
+    this.netMenu = false;
+    $('pause').classList.add('hidden');
+    // (stopped already, or tumbling: straight to the leaderboard)
+    if (this.state !== 'race' || p.crash) return this._showResults();
+    this.state = 'finished';
+    this.finishTimer = 0;
+    this.hud.countdown('TIME UP!', false);
+    this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
   }
 
   /** A friend left the race (quit to the room, left the room, or lost). */

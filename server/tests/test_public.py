@@ -569,6 +569,94 @@ def test_over_the_lid_a_search_races_on_its_own_with_bots():
     assert room4 is not room and room4 is not room3
 
 
+def drive(lobby, room, who, t, secs, step=1000.0, start=0.0, metres=30.0):
+    """`who` racing on for `secs`, a pose a second, `metres` further round each time."""
+    now = t
+    for k in range(1, int(secs * 1000 / step) + 1):
+        now = t + k * step
+        room.handle(who, {"t": "s", "d": pose(progress=start + k * metres)}, now)
+        lobby.tick(now)
+    return now
+
+
+def finish(room, who, go, now, as_pid=None):
+    msg = {"t": "finish", "race": room.race_id, "time": (now - go) / 1000}
+    if as_pid:
+        msg["as"] = as_pid
+    room.handle(who, msg, now)
+
+
+def test_everyone_races_their_laps_to_the_end_nobody_over_the_line_first_cuts_a_person_short():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=2)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)
+    # A and both bots over the line; B a long way behind, racing on
+    finish(room, a, go, t)
+    for c, p in ((ca, a), (cb, b)):
+        for x in c.last("bots")["own"]:
+            finish(room, p, go, t, x["pid"])
+    assert "ends" not in cb.last("fin")  # (no moment the race is called: B finishes their laps)
+    race = room.race_id
+    now = drive(lobby, room, b, t, 4 * 60, start=b.progress)
+    assert room.phase == "racing" and room.race_id == race and b.status == "racing"
+    assert cb.last("results")["final"] is False
+    # over the line, four minutes after A: the race is over, and nobody was cut
+    finish(room, b, go, now + 500)
+    assert room.phase == "lobby"
+    assert [r["status"] for r in ca.last("results")["rows"]] == ["finished"] * 4
+
+
+def test_a_bot_over_the_line_first_never_ends_a_lone_racers_race():
+    lobby = Lobby()
+    room, a, ca, go = alone_racing(lobby)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, a, go, (t - go) / 1000)
+    for x in ca.last("bots")["own"]:
+        finish(room, a, go, t, x["pid"])
+    race = room.race_id
+    now = drive(lobby, room, a, t, 2 * 60, start=a.progress)
+    assert room.phase == "racing" and room.race_id == race
+    finish(room, a, go, now + 500)
+    last = ca.last("results")["rows"][-1]
+    assert room.phase == "lobby" and last["pid"] == a.pid and last["status"] == "finished"
+
+
+def test_someone_who_stops_racing_does_not_hold_the_room_up():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)  # (B racing, a long way behind)
+    finish(room, a, go, t)
+    # B stops: poses still come, the auto goes nowhere
+    stopped, at = t, b.progress
+    for k in range(1, 40):
+        now = stopped + k * 1000
+        room.handle(b, {"t": "s", "d": pose(progress=at)}, now)
+        lobby.tick(now)
+        if now - stopped < rooms_mod.PUBLIC_IDLE_MS:
+            assert room.phase == "racing", f"{now - stopped} ms after stopping"
+        if room.phase == "lobby":
+            break
+    assert room.phase == "lobby" and now - stopped <= rooms_mod.PUBLIC_IDLE_MS + 1000
+    assert [r["status"] for r in ca.last("results")["rows"]] == ["finished", "dnf"]
+
+
+def test_sent_back_to_the_start_counts_as_racing_and_the_cap_still_ends_a_race():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)
+    finish(room, a, go, t)
+    # B is caught: back on the start line (round the race backwards, all at once), racing on
+    race = room.race_id
+    now = drive(lobby, room, b, t, 20, start=b.progress)
+    room.handle(b, {"t": "s", "d": pose(progress=0.0)}, now + 1000)
+    now = drive(lobby, room, b, now + 1000, 25, start=0.0, metres=0.2)  # (the arrest: a few metres in 25 s)
+    assert room.phase == "racing" and room.race_id == race
+    # … and however long it goes on, the cap (RACE_CAP_MS_PER_LAP a lap) calls it
+    cap = go + room.race["laps"] * rooms_mod.RACE_CAP_MS_PER_LAP
+    now = drive(lobby, room, b, now, (cap - now) / 1000 + 2)
+    assert room.phase == "lobby" and [r["status"] for r in ca.last("results")["rows"]] == ["finished", "dnf"]
+
+
 def test_a_race_whose_people_are_all_gone_ends_without_waiting_for_bots():
     lobby, room, (a, ca), (b, cb), go = start_two()
     t = go + 5000

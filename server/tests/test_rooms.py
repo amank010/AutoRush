@@ -166,6 +166,8 @@ def test_full_race_flow():
     room.handle(players[2], {"t": "finish", "race": prep["race"], "time": 61.2, "best": 61.2}, go_at + 61_300)
     fin = conns[0].last("fin")
     assert fin["p"] == players[2].pid and fin["place"] == 1 and fin["time"] == 61.2
+    # (and when the race is called for the rest, on the server clock: the game counts down to it)
+    assert fin["ends"] == go_at + 61_300 + FINISH_GRACE_MS
     # a claimed time far from the server clock is replaced by the server's
     room.handle(players[0], {"t": "finish", "race": prep["race"], "time": 20.0, "best": 20.0}, go_at + 64_000)
     assert players[0].finish_time == 64.0 and conns[1].last("fin")["place"] == 2

@@ -123,6 +123,13 @@ PUBLIC_BOTS = (1, 3)  # someone alone when the wait is up: this many bots join t
 BOT_JOIN_MS = (300.0, 700.0)  # … one by one, this far apart (as if at the last moment)
 BOT_STALL_MS = 2_500  # the browser driving a bot silent this long mid-race: another takes over
 PUBLIC_OFFLINE_MS = 30_000  # a dropped seat in a public room is kept this long (not OFFLINE_GRACE_MS: nobody shares a PIN)
+# everyone races their laps to the end (the operator's rule, 24 Nov): nobody over
+# the line first cuts a person's race short (FINISH_GRACE_MS runs out on bots
+# only); someone who has stopped racing, though, doesn't hold the room up: not
+# moved PUBLIC_MOVE_M round the race in PUBLIC_IDLE_MS (away from the game, the
+# game in the background, the connection gone). RACE_CAP_MS_PER_LAP still ends it.
+PUBLIC_IDLE_MS = 30_000
+PUBLIC_MOVE_M = 10.0
 PUBLIC_LAPS = 2
 PUBLIC_TIMES = (("sunset", 0.4), ("night", 0.3), ("morning", 0.3))
 PUBLIC_RAIN = 0.2
@@ -295,6 +302,10 @@ class Player:
         self.pos: tuple[float, float] | None = None
         self.seq = 0
         self.last_pose = 0.0
+        # Play Online: when the auto last got PUBLIC_MOVE_M further round the race (or
+        # back: sent to the start), and from where (a racer who stops doesn't hold the room)
+        self.moved_at = 0.0
+        self.moved_from = 0.0
 
     def send(self, text: str) -> None:
         if self.conn is not None and self.online:
@@ -955,6 +966,9 @@ class Room:
                 who.pos = (float(pose[1]), float(pose[3]))
             if len(pose) > 12:
                 who.progress = float(pose[12])
+                if abs(who.progress - who.moved_from) >= PUBLIC_MOVE_M:
+                    who.moved_from = who.progress
+                    who.moved_at = now
         player.last_pose = now  # (a driver streaming its bots is there, even while its own pose waits)
         texts = [(who, dumps([who.pid, pose]), dumps({"t": "s", "p": who.pid, "d": pose})) for who, pose in entries]
         sources = sum(1 for p in self.players.values() if p.in_race and not p.bot)
@@ -1161,10 +1175,12 @@ class Room:
             for p in self._racers()
             if p is not player and p.status == "finished" and p.finish_time is not None and p.finish_time < t
         )
-        self.broadcast(
-            {"t": "fin", "p": player.pid, "time": player.finish_time, "best": player.best_lap, "place": place},
-            racers_only=True,
-        )
+        fin = {"t": "fin", "p": player.pid, "time": player.finish_time, "best": player.best_lap, "place": place}
+        if not self.public:
+            # (when the race is called for whoever is still racing, on the server clock:
+            # Play Online has no such moment, everyone races their laps to the end)
+            fin["ends"] = round(race["first_finish"] + FINISH_GRACE_MS, 1)
+        self.broadcast(fin, racers_only=True)
         if player.bot:
             self.bot_says(player, "won" if place == 1 else "done", now + random.uniform(800.0, 2600.0))
         self._check_race_over(now)
@@ -1248,7 +1264,13 @@ class Room:
         ]
         timed_out = False
         if self.phase == "racing":
-            if race["first_finish"] and now - race["first_finish"] > FINISH_GRACE_MS:
+            graced = bool(race["first_finish"]) and now - race["first_finish"] > FINISH_GRACE_MS
+            if self.public:
+                # Play Online: people race their laps to the end; the grace ends the
+                # bots' race, and anyone who has stopped racing doesn't hold it up
+                since = race["go_at"]
+                still = [p for p in still if (not graced if p.bot else now - max(p.moved_at, since) < PUBLIC_IDLE_MS)]
+            elif graced:
                 timed_out = True
             if now - race["go_at"] > race["laps"] * RACE_CAP_MS_PER_LAP:
                 timed_out = True

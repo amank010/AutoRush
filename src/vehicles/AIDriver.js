@@ -235,6 +235,7 @@ export class AIDriver {
     this.grudge = null; // { who, t }: bumped, out to get even
     // ---- a Play Online bot's character (applyPersona; none: a single-player rival)
     this.persona = null;
+    this.maxSkill = Infinity; // (a Play Online bot's: a person's, see applyPersona)
     this.charge = 0; // per s: the chance of a run at a person's back, hard enough to flip them
     this.chargeCool = 12; // s before the first (applyPersona: its own; no draw here, so a rival's dice stay as they were)
     this.ramT = 0; // s left of one going on …
@@ -317,10 +318,15 @@ export class AIDriver {
     this.wantsWeapons = !!P.weapons;
     this.gunMul = P.guns ?? 1;
     this.persona = P;
-    if (P.mistakes) {
-      this.cornerSkill *= 0.94; // (brakes late, runs wide)
-      this.v.gripMul = this.cornerSkill;
-    }
+    if (P.mistakes) this.cornerSkill *= 0.94; // (brakes late, runs wide)
+    // it looks like a person, so it is never quicker than one could be in the same
+    // auto (a person's skill and grip are 1): no single-player catch-up or last-lap
+    // pace on top of its upgrades (a pro behind on its last lap reached 312 km/h on
+    // nitro, where a person in the same fully upgraded auto tops out at 279)
+    this.maxSkill = 1;
+    this.cornerSkill = Math.min(this.cornerSkill, 1);
+    this.v.gripMul = this.cornerSkill;
+    this.v.skill = Math.min(this.v.skill, this.maxSkill);
   }
 
   /** It got hit by `who` (closing at imp m/s): it may come back at them. */
@@ -831,7 +837,7 @@ export class AIDriver {
       const gap = player.progress - v.progress; // + if AI behind the player
       const band = { easy: 0.05, normal: 0.07, hard: 0.09 }[this.difficulty] ?? 0.07;
       const adj = THREE.MathUtils.clamp(gap / 350, -1, 1) * band;
-      v.skill = THREE.MathUtils.lerp(v.skill, this.baseSkill * (1 + adj) * (mind ? this.boost : 1), dt * 0.5);
+      v.skill = Math.min(this.maxSkill, THREE.MathUtils.lerp(v.skill, this.baseSkill * (1 + adj) * (mind ? this.boost : 1), dt * 0.5));
     }
 
     // ---- speed control from the profile

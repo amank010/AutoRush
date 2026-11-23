@@ -32,13 +32,23 @@ async function search(page, name) {
   await expect(page.locator('#poWaitLabel')).toBeVisible();
 }
 
-/** Everyone over the line once the referee allows it (2 laps × 15 s at least): the results. */
+/**
+ * Everyone over the line once the referee allows it (2 laps × 15 s at least): the
+ * results. The player first, then the bots this browser drives (parked all this
+ * time, the player is someone who stopped racing, PUBLIC_IDLE_MS: over the line
+ * after the last bot, the race would already be over).
+ */
 async function finishRace(page) {
   await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
   await page.evaluate(() => {
     const g = window.__game;
+    g.player.progress = Math.max(g.player.progress, g.laps * g.track.length + 1);
+  });
+  await page.waitForFunction(() => window.__game.player.finished);
+  await page.evaluate(() => {
+    const g = window.__game;
     const end = g.laps * g.track.length + 1;
-    for (const v of g.vehicles) if (!v.remote) v.progress = Math.max(v.progress, end - (v === g.player ? 0 : 0.5));
+    for (const v of g.vehicles) if (!v.remote && v !== g.player) v.progress = Math.max(v.progress, end - 0.5);
   });
   await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
 }
@@ -120,6 +130,45 @@ test('Play Online: alone when the clock runs out, one to three racers join; the 
   await expect(page.locator('#poCard')).toBeVisible();
   await expect(page.locator('#friendsCard')).toBeVisible();
   expect(await page.evaluate(() => window.__game.mp.room)).toBe(null);
+  expect(errors).toEqual([]);
+});
+
+test('Play Online: everyone races their laps; the bots over the line first never end a slow racer’s race, and one who stops racing gets TIME UP and the results, never pulled mid-lap into the next race', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'a real browser through the real relay');
+  test.setTimeout(300_000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await boot(page);
+  await search(page, 'Slowcoach');
+  await page.waitForFunction(() => ['countdown', 'race'].includes(window.__game.state), null, { timeout: 60_000 });
+  const race = await page.evaluate(() => window.__game.net.id);
+  // racing from the green light, but slowly: every bot over the line a lap and more ahead
+  await page.evaluate(() => window.__game.debugAutopilot('easy'));
+  await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
+  await page.evaluate(() => {
+    const g = window.__game;
+    for (const v of g.vehicles) if (v.netBot) v.progress = g.laps * g.track.length + 1;
+  });
+  await expect.poll(() => page.evaluate(() => window.__game.vehicles.every((v) => !v.netBot || v.finished))).toBe(true);
+  // the minute after the first one over the line that used to end it goes by: still racing
+  await page.waitForTimeout(66_000);
+  const now = () => page.evaluate(() => {
+    const g = window.__game;
+    return { state: g.state, final: !!g.net?.results?.final, phase: g.mp.room.phase, id: g.net?.id, done: g.player.finished };
+  });
+  expect(await now()).toEqual({ state: 'race', final: false, phase: 'racing', id: race, done: false });
+  // hands off the wheel: stopped, the race is called; TIME UP, then this race's results
+  await page.evaluate(() => (window.__game.autopilot = null));
+  await expect(page.locator('#results')).toBeVisible({ timeout: 50_000 });
+  await expect(page.locator('#resultTitle')).toHaveText('TIME UP!');
+  expect(await page.evaluate(() => window.__game.net.id)).toBe(race);
+  await expect(page.locator('#resultsTable tr.me')).toContainText('DNF');
+  await expect(page.locator('#rwList')).toContainText('Out of time');
+  // the cool-down lap behind the results never turns it into a finish
+  await page.waitForTimeout(3000);
+  await expect(page.locator('#resultsTable tr.me')).toContainText('DNF');
+  // and the next race starts by itself, from the results
+  await page.waitForFunction((id) => window.__game.net && window.__game.net.id !== id && ['countdown', 'race'].includes(window.__game.state), race, { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 

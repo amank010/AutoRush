@@ -624,3 +624,58 @@ test('chat, quick chat with a thumb on the gas, the filter, and voice straight b
     await pb.close();
   }
 });
+
+test('a friends’ race is called a minute after the winner: the others hear how long they have, then TIME UP and this race’s results, never pulled mid-lap into the next one', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const guestContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const guest = await guestContext.newPage();
+  const errors = [];
+  guest.on('pageerror', (e) => errors.push(e.message));
+  await guest.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page);
+    await boot(guest);
+    await page.locator('#mpBtn').click();
+    await page.locator('#mpName').fill('Host');
+    await page.locator('#mpCreate').click();
+    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    const pin = await page.locator('#roomPin').textContent();
+    await guest.locator('#mpBtn').click();
+    await guest.locator('#mpName').fill('Guest');
+    await guest.locator('#mpPin').fill(pin);
+    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await page.locator('[data-mp="laps"] [data-v="1"]').click();
+    await page.locator('#mpStart').click();
+    await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
+    const race = await page.evaluate(() => window.__game.net.id);
+    // what the host is told, as it happens
+    await page.evaluate(() => {
+      const g = window.__game;
+      window.__said = [];
+      const note = g.notify.bind(g);
+      g.notify = (n) => (window.__said.push(n.text), note(n));
+      const toast = g.hud.toast.bind(g.hud);
+      g.hud.toast = (text, cls) => (window.__said.push(text), toast(text, cls));
+    });
+    // the guest wins: the host, still racing, hears how long they have
+    await expect.poll(() => guest.evaluate(() => window.__game.race.time), { timeout: 30_000 }).toBeGreaterThan(16);
+    await guest.evaluate(() => {
+      const g = window.__game;
+      g.player.progress = g.track.length + 1;
+    });
+    await expect.poll(() => page.evaluate(() => window.__said.find((t) => /takes 1st place/.test(t)))).toMatch(/^Guest takes 1st place — (59|60) s left to finish$/);
+    // ten seconds before the minute is up, a word; then TIME UP and this race's results
+    await expect.poll(() => page.evaluate(() => window.__said.includes('10 SECONDS LEFT!')), { timeout: 60_000 }).toBe(true);
+    expect(await page.evaluate(() => window.__game.state)).toBe('race');
+    await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#resultTitle')).toHaveText('TIME UP!');
+    expect(await page.evaluate(() => window.__game.net.id)).toBe(race);
+    await expect(page.locator('#resultsTable tr.me')).toContainText('DNF');
+    await expect(page.locator('#resultSub')).toHaveText('Out of time — rematch!');
+    await expect(page.locator('#rwList')).toContainText('Out of time');
+    expect(errors).toEqual([]);
+  } finally {
+    await guestContext.close();
+  }
+});

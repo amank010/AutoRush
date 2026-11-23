@@ -272,3 +272,39 @@ test('the nitro goes on only where there is road to use it: never into a corner,
   assert.ok(w.proj.s > 2220, `through it (${w.proj.s.toFixed(0)} m)`);
   assert.ok(w.progress - p.progress > 60, `and away (${(w.progress - p.progress).toFixed(0)} m in front)`);
 });
+
+test('a Play Online bot is never quicker than a person could be in the same auto; a single-player rival keeps its catch-up', async () => {
+  const { personaOf, tunedStats } = await import('../net/personas.js');
+  const { PHYS } = await import('./Vehicle.js');
+  // the fastest auto there is, fully upgraded; far behind the player it races, on its last
+  // lap, the nitro held down (where a single-player rival on Hard speeds up most)
+  const lv = LIVERIES.reduce((a, b) => (b.maxStats.topSpeed > a.maxStats.topSpeed ? b : a));
+  const flatOut = (online) => {
+    const v = auto(lv, 50, 0);
+    v.isPlayer = false;
+    const ai = new AIDriver(v, track, data, mulberry32(5), 'hard');
+    if (online) ai.applyPersona({ ...personaOf('pro') });
+    v.stats = tunedStats(lv, 1);
+    Object.assign(ai, { t: 20, laps: 1 });
+    const lead = auto(LIVERIES[0], 1200, 6, { player: true });
+    let top = 0;
+    let skill = 0;
+    for (let i = 0; i < 60 * 120; i++) {
+      lead.progress = v.progress + 600;
+      if (i % 2 === 0) ai.update(1 / 60, [v], lead);
+      v.nitro = 1;
+      v.controls.nitro = true;
+      v.step(1 / 120);
+      top = Math.max(top, v.speed);
+      skill = Math.max(skill, v.skill);
+    }
+    return { top, skill, grip: v.gripMul };
+  };
+  const person = PHYS.nitroTop * lv.maxStats.topSpeed; // (a person's skill is 1)
+  const bot = flatOut(true);
+  assert.ok(bot.top <= person + 0.05, `the bot tops out where a person would (${bot.top.toFixed(1)} vs ${person.toFixed(1)} m/s)`);
+  assert.ok(bot.top > person - 1.5, `and gets there (${bot.top.toFixed(1)} m/s)`);
+  assert.ok(bot.skill <= 1 && bot.grip <= 1, `no pace or grip beyond a person's (skill ${bot.skill.toFixed(3)}, grip ${bot.grip.toFixed(3)})`);
+  const rival = flatOut(false);
+  assert.ok(rival.skill > 1.1 && rival.top > person + 5, `single player is as it was: a Hard rival catches up (skill ${rival.skill.toFixed(3)}, ${rival.top.toFixed(1)} m/s)`);
+});
