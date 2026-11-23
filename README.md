@@ -423,11 +423,11 @@ rate, render resolution and draw calls in the corner (dev builds only).
 **Online** on the main menu (shown when the build knows a race server) opens
 the multiplayer screen.
 
-**Play Online** (`LobbyUI._find`, the server's `Lobby.find`): pick how many
-racers (2-8) and **FIND RACE**. Players searching for the same race on the
-same build share a public room (no PIN, no host, no settings); the seats fill
-as racers come, within about 25 s, and the server picks the race and starts
-it. The room stays together for the next race. Strangers chat (quick, emoji
+**Play Online** (`LobbyUI._find`, the server's `Lobby.find`): **FIND RACE**.
+Everyone searching on the same build shares one public room, up to 8 people
+(no PIN, no host, no settings), on the room's 10 s clock (a newcomer gets it
+as it is; two rooms waiting at once merge onto the sooner one); the race
+starts when it runs out, or at once with 8, and the server picks it (2 laps). The room stays together; newcomers join between races. Strangers chat (quick, emoji
 and typed, filtered) but have no voice. How the seats are filled, the bots'
 characters, and the `PUBLIC_MAX` lid on the bandwidth are in
 `server/README.md` (Play Online).

@@ -221,3 +221,26 @@ def test_message_limit_is_utf8_bytes_not_character_count(client):
         with pytest.raises(WebSocketDisconnect) as e:
             ws.receive_json()
         assert e.value.code == 1009
+
+
+def test_a_searcher_moved_into_another_waiting_room_speaks_from_their_new_seat(client):
+    """Play Online: two rooms waiting at once become one (Lobby._merge_public);
+    the socket follows its player across (rooms.seat_of)."""
+    caps = ["delhi", "roads2", "roads3", "cpc", "police", "mumbai", "guns", "lean"]
+    with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        a.send_json({"t": "find", "name": "Aman", "livery": "classic", "v": PROTOCOL, "caps": caps})
+        pin_a = recv_until(a, "welcome")["room"]["pin"]
+        room_a = main.lobby.rooms[pin_a]
+        room_a.phase = "loading"  # (as if racing: B's search can't join it)
+        b.send_json({"t": "find", "name": "Raj", "livery": "neon", "v": PROTOCOL, "caps": caps})
+        pin_b = recv_until(b, "welcome")["room"]["pin"]
+        assert pin_b != pin_a
+        room_a.phase = "lobby"  # (its race over: the next tick brings the two together)
+        moved = recv_until(b, "welcome", limit=40)
+        assert moved["room"]["pin"] == pin_a and len(moved["room"]["players"]) == 2
+        b.send_json({"t": "chat", "k": "q", "i": 3, "c": 1})
+        said = recv_until(a, "chat", limit=40)
+        assert said["p"] == moved["pid"]
+        b.send_json({"t": "leave"})
+        left = recv_until(a, "left", limit=40)
+        assert left["p"] == moved["pid"]

@@ -50,7 +50,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import rooms as rooms_mod
 from .ice import IceServers
-from .rooms import GameError, Lobby, Player, Room, dumps, now_ms
+from .rooms import GameError, Lobby, Player, Room, dumps, now_ms, seat_of
 
 MAX_MESSAGE = 2048  # bytes; a pose update is ~150 (voice setup is sent in parts below this)
 SEND_QUEUE = 400  # messages waiting for one slow client before we give up on it
@@ -356,7 +356,7 @@ async function load() {
   $('publicRooms').replaceChildren(...(pub.length ? pub.map((r) => {
     const c = el('section', 'room');
     const when = r.phase === 'lobby' ? (r.startsIn != null ? 'filling, starts in ~' + r.startsIn + 's' : 'filling') : r.phase + (r.track ? ' · ' + r.track : '');
-    c.append(el('h2', null, 'Room ' + r.room + ' · ' + r.size + ' racers · ' + when + ' · ' + n(r.people, 'person').replace('persons', 'people') + ', ' + n(r.bots, 'bot')));
+    c.append(el('h2', null, 'Room ' + r.room + ' · ' + when + ' · ' + n(r.people, 'person').replace('persons', 'people') + ', ' + n(r.bots, 'bot') + ' (up to ' + r.size + ')'));
     const grid = el('div', 'seats');
     for (const seat of r.seats) {
       const row = el('div', 'seat');
@@ -472,6 +472,8 @@ async def ws_endpoint(ws: WebSocket):
                 c = msg.get("c")
                 conn.send(dumps({"t": "pong", "c": c if type(c) in (int, float) else 0, "s": round(now_ms(), 1)}))
                 continue
+            # (moved into another room with everyone in theirs: speaks for that seat)
+            room, player = seat_of(room, player)
             # kicked, or timed out and replaced: this socket no longer speaks for anyone
             if player is not None and (room is None or room.players.get(player.pid) is not player or player.conn is not conn):
                 room = player = None
@@ -505,6 +507,7 @@ async def ws_endpoint(ws: WebSocket):
     except Exception as e:  # never let one bad socket take the process down
         print("socket error:", repr(e))
     finally:
+        room, player = seat_of(room, player)
         if room is not None and player is not None and room.players.get(player.pid) is player and player.conn is conn:
             room.disconnect(player, now_ms())
         conn.close()

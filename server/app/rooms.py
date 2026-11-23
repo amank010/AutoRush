@@ -112,16 +112,18 @@ POSE_HOLD_S = 0.03
 # racers they asked for. It has no PIN anyone can type ("Q…"), no host and no
 # settings: the server fills it (people as they come, bots for the seats left,
 # bots.py), picks the race and starts it.
-PUBLIC_WAIT_MS = 25_000  # from the room opening to every seat being taken, at most
-PUBLIC_NEXT_MS = 20_000  # between one race's results and the next race's seats being full
-PUBLIC_FULL_MS = 2_500  # every seat taken: a moment to see who is in, then the race
-BOT_FIRST_MS = 4_000  # no bot sits down before this long into the wait (people first)
-BOT_LATE_MS = (250.0, 700.0)  # the wait over: the seats left fill this quickly, one by one
-BOT_LEAVE = 0.3  # after a race each bot may get up (as people do), at a random moment…
-BOT_LEAVE_MS = (2_000.0, 12_000.0)  # …this long after the results
+# (the operator's rules, 23 Nov: one queue for everyone, up to eight people a race;
+# one clock per room, never more than 10 s, that nobody joining puts back up;
+# two rooms waiting at once become one, on the sooner clock; bots only for someone alone)
+PUBLIC_SEATS = MAX_PLAYERS  # people in one public race, at most
+PUBLIC_WAIT_MS = 10_000  # a room's clock: from the first person in (or the last race's end) to the race
+PUBLIC_PAUSE_MS = 5_000  # …and never sooner than this after a race (its final results)
+PUBLIC_FULL_MS = 1_500  # eight people in, or the wait over: a moment to see who is in, then the race
+PUBLIC_BOTS = (1, 3)  # someone alone when the wait is up: this many bots join them
+BOT_JOIN_MS = (300.0, 700.0)  # … one by one, this far apart (as if at the last moment)
 BOT_STALL_MS = 2_500  # the browser driving a bot silent this long mid-race: another takes over
 PUBLIC_OFFLINE_MS = 30_000  # a dropped seat in a public room is kept this long (not OFFLINE_GRACE_MS: nobody shares a PIN)
-PUBLIC_LAPS = 3
+PUBLIC_LAPS = 2
 PUBLIC_TIMES = (("sunset", 0.4), ("night", 0.3), ("morning", 0.3))
 PUBLIC_RAIN = 0.2
 MAX_FINDS = 20  # Play Online searches per address per minute
@@ -267,7 +269,11 @@ class Player:
         self.owner = ""
         self.skill = "normal"
         self.persona = ""  # (a bot's character at the wheel: bots.PERSONAS)
-        self.leave_at = 0.0  # (a bot getting up after a race, see Room._after_race)
+        # Play Online: when this person's wait for others runs out (the room's
+        # clock is the soonest of those in it); `moved`: their seat now, in the
+        # room theirs was merged into (Lobby._merge_public; main.py follows it)
+        self.start_by = 0.0
+        self.moved: tuple[Room, Player] | None = None
         # lean (WIRE_CAPS): poses for this player packed into one message, held
         # POSE_HOLD_S for the others; `flushing`: a send is already planned
         self.lean = "lean" in caps
@@ -349,17 +355,22 @@ class Room:
         # this server being replaced (drain): until when it can stay, when this room closes
         self.update_by: float | None = None
         self.close_at: float | None = None
-        # Play Online (Lobby.find): open to strangers who asked for `size` racers
-        # with this build (`key`, their caps); the seats fill by `deadline`
-        # (people, then bots: next_bot), and once all are taken the race is
-        # prepared at `start_at`
+        # Play Online (Lobby.find): open to strangers with this build (`key`,
+        # their caps), PUBLIC_SEATS at most. The race starts at `deadline`:
+        # PUBLIC_WAIT_MS after the first person in sat down (or the last race
+        # ended), the soonest `start_by` of the people in it (never before
+        # `not_before`, the look at the last race's results), or at once with eight;
+        # someone alone by then gets bots first (`bots_due`, one by one at
+        # `next_bot`); `start_at`: the moment it is prepared
         self.public = False
         self.size = MAX_PLAYERS
         self.key: frozenset[str] = frozenset()
         self.opened = now
         self.deadline = 0.0
-        self.next_bot = 0.0
+        self.not_before = 0.0
         self.start_at = 0.0
+        self.bots_due = 0
+        self.next_bot = 0.0
 
     @property
     def seats(self) -> int:
@@ -403,12 +414,13 @@ class Room:
 
     # -------------------------------------------------------------- members
     def add(self, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None, bot: bool = False) -> Player:
-        if len(self.players) >= self.seats:
-            # (Play Online: a bot gets up to make room for a person, as if they had left)
-            spare = self._spare_bot() if self.public and not bot else None
-            if spare is None:
-                raise GameError("full", f"Room {self.pin} is full ({self.seats}/{self.seats})")
+        # (Play Online: a person takes a bot's seat first, as if it had left: the room
+        # fills up with people, race by race, the operator's rule)
+        spare = self._spare_bot() if self.public and not bot else None
+        if spare is not None:
             self.remove(spare, now)
+        if len(self.players) >= self.seats:
+            raise GameError("full", f"Room {self.pin} is full ({self.seats}/{self.seats})")
         taken = {p.name.lower() for p in self.players.values()}
         base, n = name, 2
         while name.lower() in taken:
@@ -509,10 +521,8 @@ class Room:
                     self.players.pop(b.pid, None)
                     if self.race and b.pid in self.race["racers"]:
                         self.race["gone"][b.pid] = b
-            else:
-                if not player.bot:
-                    self._own_bots(now)  # (whatever this player was driving, someone else does now)
-                self._plan_bot(now)  # (a seat came free, whoever got up: someone sits down in time)
+            elif not player.bot:
+                self._own_bots(now)  # (whatever this player was driving, someone else does now)
         self.broadcast_room()
         if self.race:
             self._check_race_over(now)
@@ -723,11 +733,11 @@ class Room:
         }
         self.phase = "loading"
         self.last_results = None
-        self.start_at = self.deadline = 0.0
+        self.start_at = self.deadline = self.not_before = 0.0
+        self.bots_due = 0
         for p in racers:
             if p.bot:
                 p.loaded = True  # (nothing to build: its driver's browser does that)
-                p.leave_at = 0.0
         self.broadcast(
             {
                 "t": "prepare",
@@ -747,52 +757,65 @@ class Room:
 
     # ---------------------------------------------------------- Play Online
     def _public_tick(self, now: float) -> None:
-        """Between races: seats fill (bots for those nobody takes in time), then the race."""
+        """Waiting for the race: people as they come, up to eight; when the room's
+        clock runs out, the race; someone alone by then gets one to three bots
+        first (the operator's rule: bots only for someone alone)."""
         if self.phase != "lobby" or self.update_by is not None:
             return
-        for b in self.bots():
-            if b.leave_at and now >= b.leave_at:
-                self.remove(b, now)
-        if not any(p.online for p in self.humans()):
+        people = [p for p in self.humans() if p.online]
+        if not people:
             return  # (seats held for people reconnecting: nobody here to race yet)
-        if len(self.players) >= self.size:
-            if not self.start_at:
-                self.start_at = now + PUBLIC_FULL_MS
-                self.broadcast_room()
-            elif now >= self.start_at:
+        if self.start_at:
+            if now >= self.start_at:
                 self._start_public(now)
             return
-        if self.start_at:
-            self.start_at = 0.0  # (somebody got up: wait for the seat to fill again)
+        if self._plan_start():
             self.broadcast_room()
-        if self.next_bot == math.inf:
-            self._plan_bot(now)  # (a free seat nobody planned for)
-        if now >= self.next_bot:
-            self.add_bot(now)
-            self._plan_bot(now)
-            self.check_full(now)
-            self.broadcast_room()
+        if len(people) >= PUBLIC_SEATS:
+            self._starting(max(now, self.not_before) + PUBLIC_FULL_MS)
+            return
+        if now < self.deadline:
+            return
+        if not self.bots_due and len(people) == 1 and not self.bots():
+            self.bots_due = random.randint(*PUBLIC_BOTS)
+            self.next_bot = now
+        if self.bots_due and len(self.players) < self.seats:
+            if now >= self.next_bot:
+                self.add_bot(now)
+                self.bots_due -= 1
+                self.next_bot = now + random.uniform(*BOT_JOIN_MS)
+                self.broadcast_room()
+            if self.bots_due:
+                return
+        self.bots_due = 0
+        self._starting(now + PUBLIC_FULL_MS)
 
-    def check_full(self, now: float) -> None:
-        """Every seat taken: the race is prepared in a moment (PUBLIC_FULL_MS)."""
-        if self.public and self.phase == "lobby" and not self.start_at and len(self.players) >= self.size:
-            self.start_at = now + PUBLIC_FULL_MS
+    def _starting(self, at: float) -> None:
+        """The race is prepared at `at` (the seat list's clock shows it)."""
+        self.start_at = at
+        self.deadline = at
+        self.broadcast_room()
 
-    def _plan_bot(self, now: float) -> None:
-        """When the next bot sits down: the seats left spread out over the rest of
-        the wait (as people trickle in), all of them taken by the deadline."""
-        if not self.public:
-            return
-        free = self.size - len(self.players)
-        if free <= 0:
-            self.next_bot = math.inf
-            return
-        left = self.deadline - now
-        if left <= 0:
-            self.next_bot = now + random.uniform(*BOT_LATE_MS)
-            return
-        gap = left / (free + 0.5) * random.uniform(0.55, 1.35)
-        self.next_bot = max(now + gap, self.opened + BOT_FIRST_MS)
+    def join_public(self, player: Player, now: float, start_by: float | None = None) -> None:
+        """A person sat down (Lobby.find): the room's clock runs on as it was (theirs,
+        PUBLIC_WAIT_MS from now, only ends later), or, merged in from a room of their
+        own, the sooner of the two; anyone alone has company."""
+        player.start_by = start_by if start_by is not None else now + PUBLIC_WAIT_MS
+        self.bots_due = 0
+        if not self.start_at:
+            self._plan_start()
+
+    def _plan_start(self) -> bool:
+        """When the race starts: the soonest any of the people here has waited long
+        enough (never before the look at the last results). Returns whether that changed."""
+        people = [p for p in self.humans() if p.online]
+        if not people or self.start_at:
+            return False
+        deadline = max(self.not_before, min(p.start_by for p in people))
+        if deadline == self.deadline:
+            return False
+        self.deadline = deadline
+        return True
 
     def _start_public(self, now: float) -> None:
         racers = [p for p in self.players.values() if p.online]
@@ -875,17 +898,18 @@ class Room:
         p.send(dumps({"t": "bots", "race": self.race_id, "own": own}))
 
     def _after_race(self, now: float) -> None:
-        """Results are in (Play Online): the room stays together for the next race;
-        empty seats go to whoever searches, some bots get up as people do."""
-        self.deadline = now + PUBLIC_NEXT_MS
+        """Results are in (Play Online): the room stays together for the next race
+        (the operator's rule), on a fresh clock, while whoever searches takes an
+        empty seat, or a bot's."""
+        self.not_before = now + PUBLIC_PAUSE_MS
         self.start_at = 0.0
-        self.opened = now - BOT_FIRST_MS  # (bots may sit down at once between races)
+        self.bots_due = 0
+        for p in self.humans():
+            p.start_by = now + PUBLIC_WAIT_MS
+        self.deadline = now + PUBLIC_WAIT_MS
         for b in self.bots():
             b.owner = ""
             self.bot_says(b, "after", now + random.uniform(1500.0, 9000.0))
-            if random.random() < BOT_LEAVE:
-                b.leave_at = now + random.uniform(*BOT_LEAVE_MS)
-        self._plan_bot(now)
 
     def _loaded(self, player: Player, race_id: Any, now: float) -> None:
         if self.phase != "loading" or race_id != self.race_id or not player.in_race:
@@ -1316,6 +1340,14 @@ class Room:
         self.phase = "lobby"
 
 
+def seat_of(room: Room | None, player: Player | None) -> tuple[Room | None, Player | None]:
+    """Where a connection's player sits now: moved with their room's people into
+    another (Lobby._merge_public), the seat there."""
+    while player is not None and player.moved is not None:
+        room, player = player.moved
+    return room, player
+
+
 class Lobby:
     """All rooms, by PIN, plus a little protection against PIN guessing."""
 
@@ -1339,9 +1371,10 @@ class Lobby:
         self.public_max = 0
 
     def find(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:
-        """Play Online: a seat in a public room for `size` racers with this build,
-        the one with most people already waiting (a bot stands down if need be),
-        or a new one. The rest of its seats fill as Room._public_tick says."""
+        """Play Online: a seat in the public room with most people waiting (on this
+        build), taking a bot's seat if it has any, on that room's clock; or a new
+        room, its clock PUBLIC_WAIT_MS. Room._public_tick starts the race. (`wait`,
+        which the builds with a choice of waits send, counts for nothing now.)"""
         self._check_open()
         self._check_version(msg)
         q = self.finds.setdefault(ip, deque())
@@ -1349,12 +1382,9 @@ class Lobby:
             q.popleft()
         if len(q) >= MAX_FINDS:
             raise GameError("slow_down", "Too many searches from your network — wait a minute and try again")
-        size = msg.get("size")
-        if type(size) is not int or not MIN_PLAYERS <= size <= MAX_PLAYERS:
-            raise GameError("bad_request", f"Pick {MIN_PLAYERS} to {MAX_PLAYERS} racers")
         q.append(now)
         caps = clean_caps(msg.get("caps"))
-        room = self._open_public(size, caps)
+        room = self._open_public(caps)
         if room is None:
             if len(self.rooms) >= MAX_ROOMS:
                 raise GameError("busy", "The server is full right now — try again in a minute")
@@ -1363,26 +1393,27 @@ class Lobby:
             room.serial = self.serials
             room.owner_ip = ip
             room.public = True
-            room.size = size
+            room.size = PUBLIC_SEATS
             room.key = caps
             room.opened = now
-            room.deadline = now + PUBLIC_WAIT_MS
             room.settings = dict(DEFAULT_SETTINGS)
             self.rooms[room.pin] = room
         name = public_name(clean_name(msg.get("name")))
         player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")))
-        room._plan_bot(now)
-        room.check_full(now)
+        room.join_public(player, now)
         if room.bots():
             room.bot_says(random.choice(room.bots()), "hello", now + random.uniform(1500.0, 5000.0))
         room.welcome(player)
+        room._public_tick(now)  # (eight people now: the race; its own update to the room)
         room.broadcast_room()
         return room, player
 
-    def _open_public(self, size: int, caps: frozenset[str]) -> Room | None:
-        """A public room taking searchers like this one: most people first, then the one closest to starting."""
+    def _open_public(self, caps: frozenset[str]) -> Room | None:
+        """A public room taking searchers: on this build, waiting for its race, with
+        an empty seat or a bot's to take; the one with most people in it."""
         if self.public_max and self.public_humans() >= self.public_max:
             return None  # (over the lid: a room of its own, which costs nothing to carry)
+
         def here(r: Room) -> int:
             return sum(1 for h in r.humans() if h.online)
 
@@ -1390,11 +1421,55 @@ class Lobby:
         open_rooms = [
             r
             for r in self.rooms.values()
-            if r.public and r.size == size and r.key == caps and r.phase == "lobby" and r.update_by is None and here(r) and (len(r.players) < r.size or r._spare_bot() is not None)
+            if r.public and r.key == caps and r.phase == "lobby" and r.update_by is None and here(r) and (len(r.players) < r.seats or r._spare_bot() is not None)
         ]
         if not open_rooms:
             return None
         return max(open_rooms, key=lambda r: (here(r), -r.deadline))
+
+    def _merge_public(self, now: float) -> None:
+        """Two public rooms waiting for their race at once (someone searched while
+        the other raced, and that race is over now; or seats were full): the people
+        in one move to the other, on the sooner of the two clocks (the operator's
+        rule: nobody waits longer than their own clock, no room races alone while
+        another waits). Into the room with most people; with as many, the one that
+        has just raced (its people may still be reading the results). A move is a
+        fresh seat there: its `welcome` takes the browser across (Player.moved)."""
+
+        def here(r: Room) -> list[Player]:
+            return [h for h in r.humans() if h.online]
+
+        waiting: dict[frozenset[str], list[Room]] = {}
+        for r in self.rooms.values():
+            if r.public and r.phase == "lobby" and r.update_by is None and not r.start_at and here(r):
+                waiting.setdefault(r.key, []).append(r)
+        for rooms in waiting.values():
+            if len(rooms) < 2:
+                continue
+            rooms.sort(key=lambda r: (-len(here(r)), -r.race_id, r.opened))
+            into = rooms[0]
+            for room in rooms[1:]:
+                movers = here(room)
+                if len(into.humans()) + len(movers) > into.seats:
+                    continue
+                if self.public_max:
+                    # (over the operator's lid, the rooms of one person stay that way:
+                    # public_humans counts only rooms of two or more)
+                    a, b = len(into.humans()), len(room.humans())
+                    grows = a + b - (a if a > 1 else 0) - (b if b > 1 else 0)
+                    if self.public_humans() + grows > self.public_max:
+                        continue
+                into.not_before = max(into.not_before, room.not_before)
+                for h in movers:
+                    seat = into.add(h.name, h.livery, h.conn, now, h.caps, h.tracks)
+                    h.moved = (into, seat)
+                    room.remove(h, now)
+                    h.conn = None
+                    into.join_public(seat, now, start_by=h.start_by)
+                    into.welcome(seat)
+                if into.bots():
+                    into.bot_says(random.choice(into.bots()), "hello", now + random.uniform(1500.0, 5000.0))
+                into.broadcast_room()
 
     def public_humans(self) -> int:
         """People in public rooms with somebody else to race (a room of one person and bots carries nothing)."""
@@ -1501,6 +1576,7 @@ class Lobby:
         return room, player
 
     def tick(self, now: float) -> None:
+        self._merge_public(now)
         for pin, room in list(self.rooms.items()):
             if not room.tick(now):
                 del self.rooms[pin]
@@ -1556,7 +1632,7 @@ class Lobby:
                 continue
             seats = []
             for p in room.players.values():
-                seat = {"name": p.name, "bot": p.bot, "online": p.online, "status": p.status or ("waiting" if room.phase == "lobby" else "")}
+                seat = {"name": p.name, "bot": p.bot, "online": p.online, "status": "waiting" if room.phase == "lobby" else p.status}
                 if p.bot:
                     seat["skill"] = p.skill
                     driver = room.players.get(p.owner) if p.owner else None

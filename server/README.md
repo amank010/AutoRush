@@ -69,26 +69,36 @@ queues, rate limit, idle timeout) in `app/main.py`.
 
 ### Play Online
 
-`find` puts a player in a **public room** with whoever is searching for the
-same number of racers on the same build: the one with most people waiting,
-or a new one. A public room has no PIN anyone can type (`Q…`; `join` refuses
-it), no host and no settings: the server picks the race (any track every
-racer's build has, 3 laps, any time of day, sometimes rain) and starts it.
+`find` puts a player in the **public room** everyone searching on the
+same build goes into (the one with most people waiting, or a new one), up to
+`PUBLIC_SEATS` (8) people. (`wait` and `size`, which builds from when players
+chose them send, count for nothing.) A public room has no PIN anyone can type
+(`Q…`; `join` refuses it), no host and no settings: the server picks the race
+(any track every racer's build has, 2 laps, any time of day, sometimes rain).
 
-The seats fill within `PUBLIC_WAIT_MS` (25 s): people as they come, and for
-the rest, **bots**, one by one over the wait (none in the first 4 s). Bots
-look like people: a name like the ones players pick (`app/bots.py`), a
-livery, nothing in any message that marks them. A person searching when
-every seat is taken gets a bot's seat (it "leaves"). Once every seat is
-taken, the race is prepared `PUBLIC_FULL_MS` (2.5 s) later.
+Each room has one clock, `PUBLIC_WAIT_MS` (10 s) from the first person in:
+someone joining gets it as it is (it is never put back up, nor cut short), and
+the race starts when it runs out, or at once with eight people. Two rooms
+waiting at the same time (someone searched while the other raced, and that
+race is now over) become one (`Lobby._merge_public`, every tick): the people
+of the one with fewer move to the other (as many: to the one that has just
+raced), on the sooner of the two clocks, with a fresh seat and `welcome`
+there; the socket follows them (`Player.moved`, `rooms.seat_of`). Not over
+eight, not once a room is about to race, not past `PUBLIC_MAX`.
+Someone **alone** when the clock runs out gets one to
+three **bots**, sitting down one by one at the last moment; two or more
+people race with no new bots. Bots look like people: a name like the ones
+players pick (`app/bots.py`), a livery, nothing in any message that marks
+them. After the results the room stays together on a fresh 10 s clock (never
+less than `PUBLIC_PAUSE_MS`, 5 s, after the race: a look at the results, even
+when a merge brings a sooner clock), while a newcomer takes an empty seat, or
+a bot's first, so rooms fill up with people.
 
 The server runs no physics: each bot is driven by one of the people in the
 race (`bots`, sent to that browser alone), which runs the single-player AI
 for it and streams it in its own `s` (`b`), speaking for it with `as`. If that
 browser leaves, retires, or goes quiet for 2.5 s, another person's takes the
-bot on. A race whose people are all gone ends at once. After the results the
-room stays together: the next race starts by itself, empty seats going to new
-searchers, and some bots get up as people do.
+bot on. A race whose people are all gone ends at once.
 
 Each bot has a character (`bots.PERSONAS`: a fully upgraded pro, a noob, a
 bully, a nitro fiend, a gunner, a plain one, a hitter, a drifter, a reckless

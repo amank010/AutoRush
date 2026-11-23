@@ -4328,19 +4328,12 @@ body.mp .sp-only {
   margin: 0;
   font-size: 15px;
 }
-.po-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.po-row .opt-label {
-  flex: none;
-  width: auto;
-}
-.po-size button {
-  padding-left: 0;
-  padding-right: 0;
-  min-width: 0;
+.po-hint {
+  margin: -2px 0 0;
+  font-size: 15px;
+  letter-spacing: 0.03em;
+  line-height: 1.15;
+  opacity: 0.75;
 }
 .po-find {
   font-size: 34px;
@@ -4368,28 +4361,47 @@ body.mp .sp-only {
 .po-wait-text {
   flex: 1;
   min-width: 0;
+  container-type: inline-size; /* (the label sizes itself to this: cqi) */
 }
 .po-wait-label {
-  font: 400 34px/1 var(--display);
+  --po-label: 34px;
+  font: 400 var(--po-label)/1 var(--display);
   letter-spacing: 0.05em;
   color: var(--yellow);
   -webkit-text-stroke: 2px var(--ink);
   paint-order: stroke fill;
   text-shadow: 3px 3px 0 var(--pink);
-  white-space: nowrap;
-  /* (never into the clock: cut short instead, its shadow kept) */
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* (never into the clock: onto a second line instead, whole) */
+  overflow-wrap: anywhere;
   padding: 0 4px 3px 0;
+}
+/* one line, whatever the label says: smaller where "WAITING FOR PLAYERS"
+   (8.02em wide in Bangers, +0.1em of stroke) would not fit, so the header
+   never changes height as the label changes (a browser without container
+   units: the line above) */
+@supports (font-size: 1cqi) {
+  .po-wait-label {
+    font-size: min(var(--po-label), calc((100cqi - 8px) / 8.15));
+    white-space: nowrap;
+  }
 }
 .po-wait-sub {
   font-size: 18px;
   letter-spacing: 0.06em;
   opacity: 0.8;
   margin-top: 2px;
+  /* (one line: the header keeps its height whatever it says) */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .po-clock {
   flex: none;
+  /* as wide as its widest time ("0:08" is 1.82em in Bangers, "0:11" only 1.47em:
+     the font has no even-width digits), so the label beside it never moves */
+  width: 1.88em;
+  min-height: 1em; /* (no time to show, a race on: the same box, empty) */
+  text-align: right;
   font: 400 52px/1 var(--display);
   letter-spacing: 0.04em;
   color: var(--cream);
@@ -4400,6 +4412,7 @@ body.mp .sp-only {
 }
 .po-wait.ready .po-clock {
   color: var(--green);
+  transform-origin: right center;
   animation: poPulse 1s ease-in-out infinite;
 }
 @keyframes poPulse {
@@ -4409,6 +4422,20 @@ body.mp .sp-only {
 }
 .po-wait.ready {
   border-color: var(--green);
+}
+/* narrow phones held upright: a smaller clock, so the label beside it stays
+   big enough to read on its one line */
+@media (max-width: 480px) {
+  .po-wait {
+    gap: 10px;
+    padding: 8px 12px 6px 14px;
+  }
+  .po-clock {
+    font-size: 40px;
+  }
+  .po-wait-sub {
+    font-size: 15px;
+  }
 }
 #lobby.po-room .players-head .voice-ctl {
   display: none;
@@ -4845,15 +4872,15 @@ body.mp .sp-only {
     font-size: 12px;
     margin-top: -2px;
   }
+  .po-hint {
+    font-size: 11px;
+    margin-top: -3px;
+  }
   .mode-card .lobby-help {
     font-size: 11px;
   }
   .friends-card {
     box-shadow: 4px 4px 0 rgba(255, 138, 61, 0.6);
-  }
-  .po-size button {
-    font-size: 17px;
-    padding: 6px 0 3px;
   }
   .po-find {
     font-size: 24px;
@@ -4866,7 +4893,7 @@ body.mp .sp-only {
     box-shadow: 4px 4px 0 rgba(255, 79, 139, 0.55);
   }
   .po-wait-label {
-    font-size: 22px;
+    --po-label: 22px;
   }
   .po-wait-sub {
     font-size: 13px;

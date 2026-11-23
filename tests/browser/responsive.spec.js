@@ -82,16 +82,75 @@ for (const touch of [false, true]) {
       await everySize(page, info, `${kind}-room`, '#lobby');
       // (short laptop and portal frames, where the chat docks beside the room's two columns)
       await everySize(page, info, `${kind}-room-portal`, '#lobby', [...PORTAL_SIZES, [1024, 600]]);
-      // Play Online's seats filling (8 racers: they take longest, so it is still filling throughout)
+      // Play Online waiting for players: the page's clock held where it is and the
+      // server's news kept out (its 10 s would run out before every size is seen)
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.locator('#lobbyBack').click();
       await page.locator('#mpBtn').click();
-      await page.locator('#poSize [data-v="8"]').click();
       await page.locator('#poFind').click();
-      await page.locator('#poWait').waitFor();
+      await expect(page.locator('#poWaitLabel')).toHaveText('WAITING FOR PLAYERS');
+      await page.evaluate(() => {
+        const mp = window.__game.mp;
+        const at = mp.serverNow();
+        mp.serverNow = () => at;
+        const real = mp._message.bind(mp);
+        mp._message = (data) => typeof data === 'string' && data.startsWith('{"t":"pong"') && real(data);
+      });
       await everySize(page, info, `${kind}-play-online`, '#lobby');
       await everySize(page, info, `${kind}-play-online-portal`, '#lobby', [...PORTAL_SIZES, [1024, 600]]);
-      expect(await page.evaluate(() => window.__game.mp.room.phase)).toBe('lobby');
+      await expect(page.locator('#poWaitLabel')).toHaveText('WAITING FOR PLAYERS');
+      // the clock counting down, and the label changing, move nothing: not the
+      // header, not the label (one line, clear of the clock), not the seats below
+      // (the user's 0:09 wrapped the label, 0:01 didn't: Bangers' digits differ in width)
+      const moved = [];
+      for (const [width, height] of [...SIZES, ...PORTAL_SIZES, [1024, 600], [1093, 614], [1152, 720], [1229, 691], [1106, 560]]) {
+        await page.setViewportSize({ width, height });
+        const bad = await page.evaluate(() => {
+          const g = window.__game;
+          const mp = g.mp;
+          const room = mp.room;
+          const keep = { phase: room.phase, race: room.race, startAt: room.startAt, now: mp.serverNow, players: room.players };
+          room.players = Array.from({ length: 8 }, (_, i) => keep.players[i] || { ...keep.players[0], pid: `x${i}` }); // (a full room: its words are the longest)
+          const rect = (id) => document.getElementById(id).getBoundingClientRect();
+          const where = (r) => [r.left, r.top, r.width, r.height].map((n) => Math.round(n)).join(',');
+          const shapes = new Map();
+          const out = [];
+          const states = [
+            ['WAITING FOR PLAYERS', { race: 0 }],
+            ['NEXT RACE', { race: 3 }],
+            ['GET READY', { race: 3, startAt: room.deadline }],
+            ['RACE ON', { phase: 'racing' }],
+          ];
+          for (const [label, set] of states) {
+            Object.assign(room, { phase: 'lobby', race: 0, startAt: undefined }, set);
+            for (let s = 10; s >= 0; s--) {
+              const end = room.startAt || room.deadline;
+              mp.serverNow = () => end - s * 1000 + 1;
+              g.lobby._tickClock();
+              const text = document.getElementById('poWaitLabel');
+              const want = s === 0 && label !== 'RACE ON' ? 'GET READY' : label; // (0:00: the race is being prepared)
+              if (text.textContent !== want) out.push(`label ${text.textContent} for ${want}`);
+              const l = rect('poWaitLabel');
+              const c = rect('poClock');
+              const shape = { head: where(rect('poWait')), label: Math.round(l.height), seats: Math.round(rect('roomPlayers').top), clock: where(c) };
+              for (const [k, v] of Object.entries(shape)) {
+                if (!shapes.has(k)) shapes.set(k, v);
+                else if (shapes.get(k) !== v) out.push(`${k} moved at ${label} ${document.getElementById('poClock').textContent || '(no clock)'}: ${shapes.get(k)} -> ${v}`);
+              }
+              if (text.scrollWidth > text.clientWidth + 1) out.push(`${label} cut off (${text.scrollWidth} > ${text.clientWidth})`);
+              const sub = document.getElementById('poWaitSub');
+              if (sub.scrollWidth > sub.clientWidth + 1) out.push(`"${sub.textContent}" cut off`);
+              if (l.left + text.scrollWidth > c.left + 1) out.push(`${label} runs into the clock`);
+            }
+          }
+          Object.assign(room, { phase: keep.phase, race: keep.race, startAt: keep.startAt, players: keep.players });
+          mp.serverNow = keep.now;
+          g.lobby._tickClock();
+          return [...new Set(out)].slice(0, 4);
+        });
+        if (bad.length) moved.push(`${width}x${height}: ${bad.join('; ')}`);
+      }
+      expect(moved, 'the waiting header holds still').toEqual([]);
     });
 
     test(`${kind}: the race, pause and a chase's police pill fit every screen`, async ({ page }, info) => {

@@ -136,14 +136,16 @@ export class Multiplayer {
   }
 
   /**
-   * Play Online: a seat in a race of `size` racers with people searching for
-   * the same (the server fills the rest). A server from before it answers
-   * that we aren't in a room: code 'no_public'.
+   * Play Online: a seat in the race everyone searching goes into, up to eight
+   * people, on that room's clock (10 s at most; the server may later move us,
+   * with a fresh `welcome`, into another room waiting at the same time). (`wait`
+   * and `size` for the servers from when players chose them.) A server from
+   * before Play Online answers that we aren't in a room: 'no_public'.
    */
-  async find(size, name, livery) {
+  async find(name, livery) {
     await this._open();
     try {
-      return await this._request({ t: 'find', size, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+      return await this._request({ t: 'find', wait: 10, size: 8, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
     } catch (err) {
       if (err.code === 'no_room') throw new MpError('no_public', 'Play Online isn’t on the race server yet — race friends with a PIN meanwhile');
       throw err;
