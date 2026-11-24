@@ -7,21 +7,13 @@ import { CPC } from './cpc.js';
 import { KARTAVYA } from './kartavya.js';
 import { REDFORT } from './redfort.js';
 import { MARINE } from './marine.js';
+import { CITIES } from '../cities.js';
 
 /** Every race track. A race picks one of its city's (see Game.pickTrack). */
 export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE];
 
-/**
- * The cities a race can be in, in menu order. A cup races the tracks the
- * player owns in one city (race/Cup.js); `grandPrix` is the name under the
- * logo, `local` what a winner is called the champion of. A city's first
- * track comes free with it (TRACK_PRICES).
- */
-export const CITIES = [
-  { id: 'gurugram', name: 'Gurugram', local: 'Gurugram', grandPrix: 'GURUGRAM GRAND PRIX', intro: 'Cyber City, MG Road, NH-48 and Mahipalpur', unlockPrice: 0 },
-  { id: 'delhi', name: 'Delhi', local: 'Dilli', grandPrix: 'DELHI GRAND PRIX', intro: 'Jantar Mantar, Parliament, CP, India Gate and the Red Fort', unlockPrice: 5000 },
-  { id: 'mumbai', name: 'Mumbai', local: 'Mumbai', grandPrix: 'MUMBAI GRAND PRIX', intro: "CSMT, the Marine Lines flyover, Marine Drive's Queen's Necklace and Flora Fountain", unlockPrice: 6000 },
-];
+/** The cities, in menu order (in their own file: the build reads it for the loading screen). */
+export { CITIES };
 
 /** Only the starter city is free. Future cities default to a paid unlock. */
 export const cityUnlockPrice = (city) => city.id === 'gurugram' ? 0 : Number.isSafeInteger(city.unlockPrice) && city.unlockPrice > 0 ? city.unlockPrice : 5000;

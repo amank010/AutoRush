@@ -22,17 +22,21 @@ api/
       google.js            checks Google ID tokens (RS256 against Google's keys)
       session.js           our session tokens (HS256 JWT signed with SESSION_SECRET)
       requirePlayer.js     Authorization: Bearer → the signed-in player
+      requireAdmin.js      Authorization: Bearer → the admin password (ADMIN_TOKEN)
     db/
       index.js             database(config): configured, and tables up to date
       migrate.js           applies schema migrations the database hasn't had yet
       migrations/          one file per schema change, never edited once shipped
       players.js           players table
       saves.js             saves table (revision-checked writes)
+      stats.js             the admin page's numbers (India's days)
     routes/
       meta.js              GET /api/health, GET /api/config
       auth.js              POST /api/auth/google
       save.js              GET, PUT /api/save
       account.js           DELETE /api/account
+      admin.js             GET /api/admin, GET /api/admin/stats
+    admin/page.js          the admin page (one self-contained HTML string)
   test/
     helpers/               D1 on Node's built-in SQLite, test signing keys, in-process Worker
     *.test.js              run by `npm test`
@@ -44,24 +48,29 @@ api/
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | GET | `/api/health` | | `{ ok: true }` |
-| GET | `/api/config` | | `{ signIn, googleClientId }`: `signIn` is false until the setup below is done |
-| POST | `/api/auth/google` | `{ credential }` (Google's ID token) | `{ token, player, save }` |
+| GET | `/api/config` | | `{ signIn, googleClientId, signInBonus }`: `signIn` is false until the setup below is done; `signInBonus` is the points a first sign-in brings (500, `SIGN_IN_BONUS` in `src/config.js`) |
+| POST | `/api/auth/google` | `{ credential, bonus }` (Google's ID token; `bonus: true` from a game that adds the sign-in bonus) | `{ created, token, player, save, bonus }` (`created`: a new account; `bonus`: the sign-in bonus, paid once per account, 0 after that) |
 | GET | `/api/save` | | `{ save, token? }` (`token`: a renewed session, when it was a week old) |
 | PUT | `/api/save` | `{ rev, data, pushId }` | `{ rev }`; 409 `{ error, save }` if another device saved first; 429 if saving more than once a second |
 | DELETE | `/api/account` | | 204 |
+| GET | `/api/admin` | | the admin page (holds no data; asks for the password) |
+| GET | `/api/admin/stats` | | `{ today, totals, daily, latest, top }` with `Authorization: Bearer <ADMIN_TOKEN>` |
 
-All but the first three need `Authorization: Bearer <token>`. Errors are
+The save and account addresses need `Authorization: Bearer <session token>`; the admin stats the admin password instead. Errors are
 `{ error: { code, message } }` with a stable `code` (`signed_out`, `conflict`,
 `too_soon`, `bad_credential`, `not_configured`, `bad_request`, `too_large`…).
 
 ## Data
 
-Two tables (`src/db/migrations/0001_players_and_saves.js`), plus
-`schema_migrations`, which records the migrations applied:
+Two tables (`src/db/migrations/0001_players_and_saves.js`, then
+`0002_signin_bonus.js`), plus `schema_migrations`, which records the migrations
+applied:
 
 - **players**: `id` (our UUID, the only id the game sees), `google_sub` (Google's
   permanent account id), `email` (only to find an account when a player writes
-  in), `token_gen`, `created_at`, `last_seen` (updated at most hourly).
+  in), `token_gen`, `created_at`, `last_seen` (updated at most hourly),
+  `bonus_at` (when the one-time sign-in bonus was paid; empty until then, so
+  accounts from before it get theirs on their next sign-in).
   Google names and pictures are never stored.
 - **saves**: one JSON document per player (`src/account/saveData.js` describes
   it: profile, challenges, race setup, online name; about 1.6 kB fully upgraded),
@@ -146,6 +155,16 @@ old answer until then).
 
 ## Running it
 
+- **The admin page**: **https://autorush.autos/api/admin**. It shows the number of players,
+  new today and in 7 days, who played today and in 7 days, a sign-ups-per-day chart for
+  the last 30 days (India time), the newest players and the top players. Its password
+  is the `ADMIN_TOKEN` secret: add it like `SESSION_SECRET` (*autorush → Settings →
+  Variables and secrets → Add variable*, **Secret** ticked), 48 random characters
+  (`openssl rand -hex 24`). Without it (or with one under 24 characters) the page
+  doesn't exist (404). "Remember on this device" keeps it in that browser; **Lock**
+  forgets it. It refreshes every two minutes while open.
+- **Google Analytics**: each sign-in sends `sign_up` (a new account) or `login` (method
+  Google), never who. GA4 → Reports → Engagement → Events (Realtime shows them at once).
 - **Look at the data**: the D1 console in the dashboard, or
   `npx wrangler d1 execute autorush --remote --command "SELECT COUNT(*) AS players FROM players"`.
 - **Delete an account on request** (the privacy page promises this within 7 days

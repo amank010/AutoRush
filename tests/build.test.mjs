@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
+import { CITIES } from '../src/track/cities.js';
 
 for (const dir of ['dist', 'dist-portal']) {
   test(`${dir}: every shipped HTML/CSS local resource resolves`, () => {
@@ -17,6 +18,11 @@ for (const dir of ['dist', 'dist-portal']) {
         assert.ok(existsSync(path), `${file} references missing ${url}`);
       }
     }
+  });
+  test(`${dir}: the loading screen can name every city's grand prix`, () => {
+    const list = readFileSync(join(dir, 'index.html'), 'utf8').match(/\/\* city-list \*\/ (\[[^\]]*\])/);
+    assert.ok(list, 'the build wrote the list in (vite.config.js loaderCities)');
+    assert.deepEqual(JSON.parse(list[1]), CITIES.map((c) => c.grandPrix));
   });
   test(`${dir}: manifest works under a nested hosting path`, () => {
     const m = JSON.parse(readFileSync(join(dir, 'manifest.webmanifest')));

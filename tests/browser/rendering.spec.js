@@ -178,6 +178,67 @@ test('in the rain every auto wipes its windscreen: the wiper sweeps the glass si
   await capture(page, info, 'wipers');
 });
 
+test('lamps: headlamps off on a clear morning and lit at night, hazards flash while parked and stop for the race, the front plate sits in its holder', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one model, every browser');
+  await boot(page, 'time=morning&police=off', { renderContinuously: true });
+  // the showroom auto's lamps, over a second and a half
+  const watch = () =>
+    page.evaluate(async () => {
+      const g = window.__game;
+      const m = g.fleet[g.settings.livery].model;
+      const out = [];
+      for (let k = 0; k < 30; k++) {
+        const e = m.headLens.material.emissive;
+        out.push({ tail: [m.tailSide.value.x, m.tailSide.value.y], blink: [m.blink.value.x, m.blink.value.y], head: e.r + e.g + e.b, halos: m.headGlows.filter((h) => h.visible).length });
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return out;
+    });
+  const day = await watch();
+  expect(day.every((s) => s.head === 0 && s.halos === 0), 'headlamps off by day').toBe(true);
+  // hazards: both tail lamps and both front indicators together, right off and fully lit
+  expect(day.every((s) => s.tail[0] === s.tail[1] && s.blink[0] === s.blink[1])).toBe(true);
+  const tails = day.map((s) => s.tail[0]);
+  expect(Math.min(...tails), 'off between flashes').toBeLessThan(0.5);
+  expect(Math.max(...tails), 'fully lit').toBeGreaterThan(4.5);
+  expect(day.some((s) => s.tail[0] > 0.6 && s.tail[0] < 4.4), 'fading up and down, not jumping').toBe(true);
+
+  // the front plate: on the black holder under the windscreen, between the indicators
+  const plate = await page.evaluate(() => {
+    const g = window.__game;
+    let decal = null;
+    g.fleet[g.settings.livery].model.chassis.traverse((o) => {
+      if (o.isMesh && o.material.map && o.material.transparent && o.renderOrder === 1) decal = o.geometry;
+    });
+    const p = decal.attributes.position;
+    const front = { x: [9, -9], y: [9, -9], z: [9, -9] };
+    for (let i = 0; i < p.count; i++) {
+      if (p.getZ(i) < 0.85) continue;
+      front.x = [Math.min(front.x[0], p.getX(i)), Math.max(front.x[1], p.getX(i))];
+      front.y = [Math.min(front.y[0], p.getY(i)), Math.max(front.y[1], p.getY(i))];
+      front.z = [Math.min(front.z[0], p.getZ(i)), Math.max(front.z[1], p.getZ(i))];
+    }
+    return front;
+  });
+  expect(plate.y[0], 'not down by the front wheel').toBeGreaterThan(0.94);
+  expect(plate.y[1]).toBeLessThan(1.07);
+  expect(plate.x[0]).toBeGreaterThan(-0.13);
+  expect(plate.x[1]).toBeLessThan(0.12);
+  expect(plate.z[0], 'standing just proud of the holder').toBeGreaterThan(0.91);
+  await capture(page, info, 'lamps-day');
+
+  // night: the headlamps on, glowing
+  await page.evaluate(() => window.__game.world.applyPreset('night'));
+  const night = await watch();
+  expect(night.every((s) => s.head > 3 && s.halos > 0)).toBe(true);
+
+  // the race: the hazards go off on the grid
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'countdown' || window.__game.state === 'race');
+  const grid = await page.evaluate(() => window.__game.vehicles.map((v) => [v.hazard, v.signals.left, v.signals.right]));
+  expect(grid.every(([hazard, l, r]) => !hazard && l === -1 && r === -1)).toBe(true);
+});
+
 test('nitro pickups, audio, particles, skid marks and takedown recovery operate in the real scene', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'rendered systems integration');
   await boot(page);

@@ -484,7 +484,10 @@ export class Game {
     }
     if (!this.bootRainNote) return;
     this.bootRainNote = false;
-    this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`);
+    // the "new update" card goes first: the rain's banner waits until it has
+    // gone (and is dropped if the player has left the home screen by then: a
+    // race in the rain says so itself)
+    this._afterNews(() => this.state === 'menu' && this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`));
   }
 
   /**
@@ -1166,6 +1169,7 @@ export class Game {
     this.fleet.forEach((v, i) => {
       v.reset();
       v.remote = false;
+      v.hazard = true; // (parked: its hazard lights flash)
       v.controls.throttle = v.controls.brake = v.controls.steer = 0;
       v.controls.nitro = false;
       v.model.root.visible = true;
@@ -1267,6 +1271,7 @@ export class Game {
     for (const v of this._allAutos()) v.model.lens.value = v === this.player ? 0 : 1; // (ours never dissolves)
     order.forEach((v, k) => {
       v.reset();
+      v.hazard = false; // (the hazards off: it's going racing)
       const at = this._gridSpot(k);
       v.place(at.s, at.d);
       v.frozen = true;
@@ -2766,8 +2771,16 @@ export class Game {
     requestAnimationFrame(step);
   }
 
-  /** After a race: pop up the upgrades (or the next track, or the new auto) the player can now afford. */
+  /**
+   * After a race: pop up the upgrades (or the next track, or the new auto)
+   * the player can now afford. After a single-player race finished by a
+   * player who isn't signed in, the sign-in reminder takes this pop-up's
+   * place when it's due (ui/account/prompt.js sets signInPrompt).
+   */
   _offerUpgrade() {
+    const race = this.race;
+    const finished = !this.net && !!race && !race.busted && !race.wrecked && !race.timeUp;
+    if (finished && this.signInPrompt?.()) return;
     const pr = this.profile;
     const lv = this.player.livery;
     const ups = pr.affordableUpgrades(lv.id);
@@ -2822,16 +2835,51 @@ export class Game {
    * pop-ups get none; ?news=1 shows it anyway.
    */
   _maybeNews(tries = 0) {
-    if (!this.news || this.pendingRoom || this.instantRoom) return;
+    if (!this.news || this.pendingRoom || this.instantRoom) return this._newsDone();
     const force = this.params.get('news') === '1';
-    if (!force && (this.params.get('view') || this.params.get('nodaily'))) return;
+    if (!force && (this.params.get('view') || this.params.get('nodaily'))) return this._newsDone();
     clearTimeout(this.newsTimer);
     this.newsTimer = setTimeout(() => {
-      if (this.state !== 'menu' || this.settingsUI.isOpen || !$('daily').classList.contains('hidden')) return;
-      // (a banner, e.g. the rain's, has the top of the screen: after it)
+      this.newsTimer = 0;
+      if (this.state !== 'menu' || this.settingsUI.isOpen || !$('daily').classList.contains('hidden')) return this._newsDone();
+      // (a banner already up, e.g. a greeting, has the top of the screen: after it)
       if ($('notify').classList.contains('show') && tries < 8) return this._maybeNews(tries + 1);
-      this.news.maybeShow({ force });
+      // a player back for another visit who isn't signed in: the sign-in box
+      // comes first, and the card once it has been closed (ui/account/prompt.js;
+      // its code may still be on its way: a few moments for it)
+      const signInBox = !force && !!this.accounts && !this.accounts.signedIn && this.profile.races > 0;
+      if (signInBox && !this.beforeNews && tries < 8) return this._maybeNews(tries + 1);
+      if (signInBox && this.beforeNews) {
+        this.newsHeld = true;
+        const held = this.beforeNews(() => {
+          this.newsHeld = false;
+          this._showNews(force);
+        });
+        if (held) return;
+        this.newsHeld = false;
+      }
+      this._showNews(force);
     }, tries ? 800 : 600);
+  }
+
+  /** The card itself, if the home screen is still up (with the card up, what waits for it goes when it does: the NewsCard's onClose). */
+  _showNews(force) {
+    if (this.state !== 'menu' || !this.news.maybeShow({ force })) this._newsDone();
+  }
+
+  /**
+   * Run fn once the "new update" card is out of the way: at once if none is
+   * coming, else when it goes (_maybeNews, then the card's onClose).
+   */
+  _afterNews(fn) {
+    if (!this.newsTimer && !this.newsHeld && !this.news?.visible) return fn();
+    (this.afterNews ||= []).push(fn);
+  }
+
+  _newsDone() {
+    const waiting = this.afterNews || [];
+    this.afterNews = null;
+    for (const fn of waiting) fn();
   }
 
   /** The daily bonus pop-up, once per calendar day. */
@@ -3231,7 +3279,7 @@ export class Game {
     mp.ownedTracks = () => this.profile.allOwnedTracks(); // (a host's Random race is on one of them)
     $('mpBtn').classList.remove('hidden');
     // the "new update" card (chat and voice chat): only where there is multiplayer to try
-    this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname) });
+    this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname), onClose: () => this._newsDone() });
     this.chat = new ChatLog();
     this.voice = new VoiceChat(mp, { onChange: (what) => this._onVoice(what), audioCtx: () => this.audio.ctx });
     this.lobby = new LobbyUI(mp, {

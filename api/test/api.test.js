@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startApi } from './helpers/worker.js';
 import { KEEP_PUSH_IDS } from '../src/db/saves.js';
 import { MAX_SAVE_BYTES } from '../src/routes/save.js';
+import { SIGN_IN_BONUS } from '../src/config.js';
 
 const pid = (n = 0) => `push-${String(n).padStart(4, '0')}-abcdef`;
 const DATA = { v: 1, profile: { points: 500, owned: ['dilli'] } };
@@ -27,11 +28,11 @@ test('GET /api/health answers without touching the database', async () => {
 test('GET /api/config says whether sign-in is on, with the Google client id', async () => {
   const api = await startApi();
   const on = await api.call('GET', '/api/config');
-  assert.deepEqual(on.body, { signIn: true, googleClientId: 'test-client.apps.googleusercontent.com' });
+  assert.deepEqual(on.body, { signIn: true, googleClientId: 'test-client.apps.googleusercontent.com', signInBonus: SIGN_IN_BONUS });
   assert.match(on.headers.get('cache-control'), /max-age/);
   for (const missing of [{ DB: undefined }, { GOOGLE_CLIENT_ID: '' }, { SESSION_SECRET: 'too-short' }]) {
     const off = await (await startApi({ env: missing })).call('GET', '/api/config');
-    assert.deepEqual(off.body, { signIn: false, googleClientId: null }, JSON.stringify(missing));
+    assert.deepEqual(off.body, { signIn: false, googleClientId: null, signInBonus: 0 }, JSON.stringify(missing));
   }
 });
 
@@ -93,7 +94,7 @@ test('only the Google id and email are stored, never the name or picture', async
   const api = await startApi();
   await api.signIn({ sub: 'g-1', name: 'Real Name', picture: 'https://lh3.googleusercontent.com/me' });
   const row = api.db.sqlite.prepare('SELECT * FROM players').get();
-  assert.deepEqual(Object.keys(row).sort(), ['created_at', 'email', 'google_sub', 'id', 'last_seen', 'token_gen']);
+  assert.deepEqual(Object.keys(row).sort(), ['bonus_at', 'created_at', 'email', 'google_sub', 'id', 'last_seen', 'token_gen']);
   assert.ok(!JSON.stringify(row).includes('Real Name'));
 });
 
@@ -102,6 +103,39 @@ test('two Google accounts are two players', async () => {
   const a = await api.signIn({ sub: 'g-a' });
   const b = await api.signIn({ sub: 'g-b' });
   assert.notEqual(a.player.id, b.player.id);
+});
+
+test('the sign-in bonus is paid once per account, and only to a game that asks for it', async () => {
+  const api = await startApi();
+  const signIn = async (sub, extra = {}) => {
+    const res = await api.call('POST', '/api/auth/google', { body: { credential: await api.idToken({ sub }), ...extra } });
+    assert.equal(res.status, 200);
+    return res.body;
+  };
+  assert.equal(SIGN_IN_BONUS, 500);
+  // an older copy of the game doesn't ask (it couldn't add the points): it stays owed
+  assert.equal((await signIn('g-bonus')).bonus, 0);
+  assert.equal((await signIn('g-bonus', { bonus: 'yes' })).bonus, 0);
+  const first = await signIn('g-bonus', { bonus: true });
+  assert.equal(first.bonus, SIGN_IN_BONUS);
+  assert.equal(first.created, false); // (paid to an account made before, on its next sign-in)
+  // never again for that account, on this device or any other
+  assert.equal((await signIn('g-bonus', { bonus: true })).bonus, 0);
+  // a new account gets its own on its first sign-in
+  const other = await signIn('g-bonus-2', { bonus: true });
+  assert.equal(other.created, true);
+  assert.equal(other.bonus, SIGN_IN_BONUS);
+  const paid = api.db.sqlite.prepare('SELECT COUNT(*) AS n FROM players WHERE bonus_at IS NOT NULL').get().n;
+  assert.equal(paid, 2);
+});
+
+test('two sign-ins to one account at the same moment: only one gets the bonus', async () => {
+  const api = await startApi();
+  await api.signIn({ sub: 'g-race' }); // (the account exists; the bonus isn't paid yet)
+  const tokens = await Promise.all([api.idToken({ sub: 'g-race' }), api.idToken({ sub: 'g-race' }), api.idToken({ sub: 'g-race' })]);
+  const answers = await Promise.all(tokens.map((credential) => api.call('POST', '/api/auth/google', { body: { credential, bonus: true } })));
+  assert.deepEqual(answers.map((res) => res.status), [200, 200, 200]);
+  assert.deepEqual(answers.map((res) => res.body.bonus).sort((a, b) => a - b), [0, 0, SIGN_IN_BONUS]);
 });
 
 test('a bad credential is refused with 401 bad_credential', async () => {
@@ -247,10 +281,11 @@ test('deleting the account removes the player and their save, and signs every de
   assert.equal(api.db.sqlite.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 0);
   assert.equal((await me.get()).status, 401);
   assert.equal((await api.call('GET', '/api/save', { token: phone.token })).status, 401);
-  // signing in again starts a new, empty account
+  // signing in again starts a new, empty account (its bonus too: nothing of the old one is kept)
   const fresh = await api.signIn({ sub: 'g-del' });
   assert.notEqual(fresh.player.id, me.player.id);
   assert.equal(fresh.save, null);
+  assert.equal(fresh.created, true);
 });
 
 test('raising the token generation signs every device out', async () => {

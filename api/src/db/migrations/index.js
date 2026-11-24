@@ -3,5 +3,6 @@
  * database hasn't had yet, so deploying a new one needs no manual step.
  */
 import playersAndSaves from './0001_players_and_saves.js';
+import signInBonus from './0002_signin_bonus.js';
 
-export const MIGRATIONS = [playersAndSaves];
+export const MIGRATIONS = [playersAndSaves, signInBonus];

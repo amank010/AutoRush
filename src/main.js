@@ -46,12 +46,16 @@ if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) window.__game = game;
 // (from the moment it's up: progress merged in from another device makes the game re-read its saves)
 accounts?.then((service) => service && (service.onMerged = () => game.reloadProgress()));
 
+// the account button and box (fetched while the city is built: the "new update"
+// card waits for the box at the start, Game._maybeNews)
+const accountUI = __ACCOUNTS__ && accounts ? import('./ui/account/index.js') : null;
+accountUI?.catch(() => {}); // (reported below, if it comes to mounting it)
 game.init().then(
   () => {
     // the account button in the home screen's top right corner
     if (!__ACCOUNTS__ || !accounts) return;
     accounts
-      .then((service) => service && import('./ui/account/index.js').then(({ mountAccountUI }) => mountAccountUI(service, game)))
+      .then((service) => service && accountUI.then(({ mountAccountUI }) => mountAccountUI(service, game)))
       .catch((err) => console.warn('[account] button not shown:', err));
   },
   (err) => {

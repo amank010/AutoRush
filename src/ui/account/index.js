@@ -1,35 +1,46 @@
 /**
  * The account's place in the game: the button in the home screen's top right
- * corner and the dialog it opens. main.js mounts it once the game is up (on
- * our own site only). The sign-in logic itself is account/.
+ * corner, the dialog it opens, and the reminder that opens that dialog by
+ * itself (prompt.js). main.js mounts it once the game is up (on our own site
+ * only). The sign-in logic itself is account/.
  */
 import './account.css';
 import { LIVERIES } from '../../vehicles/liveries.js';
 import { TRACKS } from '../../track/layouts/index.js';
+import { track } from '../../core/gtag.js';
+import { fmtPts } from '../points.js';
 import { AccountButton } from './AccountButton.js';
 import { AccountDialog, NOTE_KEY } from './AccountDialog.js';
+import { SignInPrompt } from './prompt.js';
 
 /** The name a signed-in player races under online until they pick one: their first name (never part of their email). */
 const onlineName = (player) => player?.givenName || player?.name?.split(/\s+/)[0] || null;
 
 /**
- * The "new update" card (ui/news.js) announcing sign-in, with a SIGN IN
- * button: for players who aren't signed in, while sign-in is switched on.
- * Like every announcement it comes a few times, then stops on its date.
+ * An Analytics event (core/gtag.js: Google Analytics' recommended sign_up and
+ * login, method Google). Nothing about who: no email, no account id. Debug
+ * builds also keep a list for the browser tests, across a sign-in's restart.
  */
-export const SIGN_IN_NEWS = { id: 'signin-2026-11', until: '2027-01-31', shows: 3, ms: 9000 };
-const SIGN_IN_CARD = {
-  icons:
-    '<i class="news-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2" fill="currentColor"/><path d="M3.8 20.6c.7-4.3 4-6.9 8.2-6.9s7.5 2.6 8.2 6.9z" fill="currentColor"/></svg></i>',
-  kicker: 'UPDATE',
-  title: 'SAVE YOUR PROGRESS',
-  action: 'SIGN IN',
-  cls: 'news-signin', // (account.css: the compact look)
-};
+function report(name, params) {
+  track(name, params);
+  if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) {
+    try {
+      const log = JSON.parse(sessionStorage.getItem('autorush.analyticsLog') || '[]');
+      log.push([name, params]);
+      sessionStorage.setItem('autorush.analyticsLog', JSON.stringify(log));
+    } catch {
+      /* no session storage */
+    }
+  }
+}
 
-/** The banner shown after the game restarted for an account change. */
+/** The banner shown after the game restarted for an account change (bonus: the sign-in bonus it brought). */
 const NOTES = {
-  'signed-in': (name) => ({ title: 'PROGRESS LOADED', text: `Welcome back${name ? `, ${name}` : ''}: your progress is here` }),
+  'signed-in': (name, bonus) => ({
+    title: 'PROGRESS LOADED',
+    text: `Welcome back${name ? `, ${name}` : ''}: your progress is here` + (bonus ? `, plus ${fmtPts(bonus)} bonus points` : ''),
+    ...(bonus ? { duration: 5 } : {}),
+  }),
   'signed-out': () => ({ title: 'SIGNED OUT', text: 'Your progress is safe in your account' }),
   deleted: () => ({ title: 'ACCOUNT DELETED', text: 'Your account and its progress are gone' }),
   expired: () => ({ title: 'SIGNED OUT', text: 'Sign in again to keep saving to your account' }),
@@ -41,6 +52,11 @@ export function mountAccountUI(service, game) {
   if (!bar) return null;
   const dialog = new AccountDialog({
     service,
+    onSignedIn: ({ created, bonus }) => {
+      report(created ? 'sign_up' : 'login', { method: 'Google' });
+      // (the bonus is in the progress already, account/: the wallet shows it)
+      if (bonus) game._refreshWallet?.(true);
+    },
     click: () => {
       game.audio.init();
       game.audio.click();
@@ -56,17 +72,14 @@ export function mountAccountUI(service, game) {
     },
   });
   const button = new AccountButton({ bar, onOpen: (opener) => dialog.open(opener) });
-  // the update card announces it (SIGN IN opens the box, as the button does)
-  const offered = () => service.available && !service.signedIn;
-  game.news?.offer(SIGN_IN_NEWS, { when: offered, content: SIGN_IN_CARD, onAction: () => dialog.open(button.el) });
+  // and now and then it comes by itself: at the start for a player back for another visit, after a race for a new one (prompt.js)
+  const prompt = new SignInPrompt({ game, service, open: ({ onClose }) => dialog.open(null, { auto: true, onClose }), report });
   const render = () => {
     button.render({ available: service.available, player: service.player });
     // online, a signed-in player races under their first name until they pick another
     if (service.player) game.lobby?.useAccountName(onlineName(service.player));
     if (service.endedNote) say(game, service.endedNote);
     service.endedNote = null;
-    // (sign-in can switch on after the start, its answer still on the way: the card may come then)
-    if (offered() && game.news?.canShow) game._maybeNews?.();
   };
   service.on('change', render);
   render();
@@ -80,10 +93,13 @@ export function mountAccountUI(service, game) {
     /* no session storage */
   }
   if (note) say(game, note, service.player?.givenName);
-  return { button, dialog };
+  return { button, dialog, prompt };
 }
 
+/** note: a NOTES key, with ':' and the sign-in bonus after it ('signed-in:500'). */
 function say(game, note, name) {
-  const make = NOTES[note];
-  if (make) game.notify({ icon: 'account', duration: 4, ...make(name) });
+  const [key, extra] = String(note).split(':');
+  const make = NOTES[key];
+  const bonus = Number.parseInt(extra, 10);
+  if (make) game.notify({ icon: 'account', duration: 4, ...make(name, Number.isSafeInteger(bonus) && bonus > 0 ? bonus : 0) });
 }

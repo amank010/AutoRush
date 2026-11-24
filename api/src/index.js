@@ -9,6 +9,8 @@
  *   GET    /api/save         the player's save
  *   PUT    /api/save         save, if nothing newer was saved meanwhile
  *   DELETE /api/account      delete the account and its save
+ *   GET    /api/admin        the admin page (its password: ADMIN_TOKEN)
+ *   GET    /api/admin/stats  its numbers and lists
  *
  * api/README.md has the setup, local development and the data model.
  */
@@ -19,6 +21,7 @@ import * as meta from './routes/meta.js';
 import * as auth from './routes/auth.js';
 import * as save from './routes/save.js';
 import * as account from './routes/account.js';
+import * as admin from './routes/admin.js';
 
 const router = new Router()
   .on('GET', '/api/health', meta.health)
@@ -26,7 +29,9 @@ const router = new Router()
   .on('POST', '/api/auth/google', auth.signInWithGoogle)
   .on('GET', '/api/save', save.read)
   .on('PUT', '/api/save', save.write)
-  .on('DELETE', '/api/account', account.remove);
+  .on('DELETE', '/api/account', account.remove)
+  .on('GET', '/api/admin', admin.page)
+  .on('GET', '/api/admin/stats', admin.stats);
 
 export default {
   async fetch(request, env, ctx) {

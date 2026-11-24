@@ -83,13 +83,38 @@
 
 /* ---- the dialog */
 .acct-panel {
-  width: min(440px, 100%);
+  width: min(460px, 100%);
+}
+/* (a size smaller than other boxes' titles: SAVE YOUR PROGRESS and the bonus
+   sticker share one line wherever the box is its full width) */
+.acct-panel .sheet-title {
+  font-size: clamp(26px, 6vw, 31px);
 }
 .acct-panel .setup-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+.acct-panel .setup-header .setup-close {
+  margin-left: auto;
+}
+/* the sign-in bonus, a sticker beside the title (signed out, while one is on offer) */
+.acct-bonus {
+  flex: none;
+  padding: 5px 9px 2px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--yellow);
+  color: var(--ink);
+  font: 400 21px/1 var(--display);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  transform: rotate(-4deg);
+  box-shadow: 2px 3px 0 var(--ink);
+}
+.acct-bonus[hidden] {
+  display: none;
 }
 .acct-body {
   display: flex;
@@ -99,6 +124,17 @@
 }
 .acct-body > * {
   margin: 0;
+}
+.acct-stats.acct-have {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.acct-pitch {
+  opacity: 0.95;
+}
+.acct-go {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .acct-google {
   display: flex;
@@ -157,6 +193,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.acct-bonus-note {
+  padding: 8px 12px 5px;
+  border-radius: 12px;
+  background: rgba(255, 210, 63, 0.14);
+  border: 2px solid rgba(255, 210, 63, 0.6);
+  color: var(--yellow);
+  font: 600 19px/1.1 var(--hud);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .acct-sync {
@@ -285,65 +332,34 @@ body:has(#account[open]) :is(.notify, .sound-hint) {
   display: none;
 }
 
-/* ---- the update card announcing sign-in (ui/news.js offer(), from index.js):
-   compact, the icon beside the title and the SIGN IN button, no paragraph */
-.news.news-signin {
-  row-gap: 10px;
-}
-.news-signin .news-icons {
-  grid-row: span 2;
-  align-self: center;
-  padding-bottom: 0;
-}
-.news-signin .news-ico {
-  width: 52px;
-  height: 52px;
-}
-.news-signin .news-ico svg {
-  width: 26px;
-  height: 26px;
-}
-/* plain cream on the dark card reads at a glance (the yellow with its pink
-   offset shadow blurs at this size) */
-.news-signin .news-title {
-  margin-top: 5px;
-  color: var(--cream);
-  -webkit-text-stroke: 0;
-  text-shadow: 0 2px 0 var(--ink);
-  font-size: 30px;
-  letter-spacing: 0.05em;
-}
-.news-signin .news-act {
-  grid-column: 2;
-  margin-top: 0;
-}
-/* (the card is narrower on small phones and phones held sideways) */
-@media (max-width: 380px), (max-height: 520px) {
-  .news-signin .news-title {
-    font-size: 24px;
+/* phones held sideways: Google's button and "Not now" share a row, so the
+   box fits without scrolling */
+@media (max-height: 520px) and (min-width: 481px) {
+  .acct-go {
+    flex-direction: row;
+    align-items: center;
   }
-  .news-signin .news-ico {
-    width: 46px;
-    height: 46px;
+  .acct-go > .acct-google {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .acct-go > .btn {
+    flex: none;
+    padding-inline: 22px;
   }
 }
-/* where container units work, the title's size follows the card's own width
-   (news.js narrows it beside the menu), so it is always one line: it is about
-   8 times its font size wide, beside 70-84px of icon, gap and room for the × */
-@supports (font-size: 1cqi) {
-  .news.news-signin {
-    container-type: inline-size;
-  }
-  .news-signin .news-title {
-    font-size: clamp(18px, calc(12cqi - 10.5px), 30px);
-    white-space: nowrap;
-  }
-}
-
-/* phones held sideways */
 @media (max-height: 520px) {
+  .acct-panel .sheet-title {
+    font-size: 28px;
+  }
   .acct-body {
     gap: 9px;
+  }
+  .acct-bonus {
+    font-size: 18px;
+  }
+  .acct-fine {
+    font-size: 14px;
   }
   .acct-avatar {
     width: 44px;

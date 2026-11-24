@@ -7,11 +7,13 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * a new announcement is a new NEWS entry (a new id shows again to everyone).
  *
  * NEWS is the one written in index.html. A part of the game can offer() one
- * of its own for where it applies (account/: SIGN IN, for players who aren't
- * signed in on our own site); an offered one that is due goes first. Each
- * announcement keeps its own count of showings.
+ * of its own for where it applies (sign-in had one until 25 Nov 2026, when its
+ * own box took over: ui/account/prompt.js, which the card waits for); an
+ * offered one that is due goes first. Each announcement keeps its own count
+ * of showings.
  */
-export const NEWS = { id: 'online-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
+// (a fresh id on 25 Nov 2026, when it came back after the sign-in announcement: three more showings for everyone)
+export const NEWS = { id: 'online-2026-11b', until: '2026-12-31', shows: 3, ms: 4000 };
 const KEY = 'autorush.news';
 const IST = 5.5 * 3600e3;
 

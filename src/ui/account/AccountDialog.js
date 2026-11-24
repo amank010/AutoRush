@@ -19,10 +19,15 @@ const SYNC_TEXT = {
 };
 
 const $ = (root, sel) => root.querySelector(sel);
+/** After the box opens by itself, a tap meant for the home screen can't close it at once. */
+export const AUTO_GUARD_MS = 700;
+const plural = (n, word) => (n === 1 ? word : `${word}s`);
 
 /**
  * The account dialog (a modal <dialog>, like the city unlock box):
- *  - signed out: why to sign in, and Google's own sign-in button;
+ *  - signed out: what this device's progress holds, the sign-in bonus, and
+ *    Google's own sign-in button (opened from the top-right button, or now
+ *    and then by itself: prompt.js);
  *  - signed in: who, whether progress is saved, what's in the account,
  *    sign out, and a section to delete the account (asked twice).
  */
@@ -31,14 +36,19 @@ export class AccountDialog {
    * service: account/index.js AccountService.
    * summary(): the progress to show { points, autos: [n, of], tracks: [n, of], wins }.
    * click(): the menu's button sound.
+   * onSignedIn({ created, bonus }): a sign-in went through (for Analytics);
+   * bonus: the sign-in bonus it brought, already in the progress.
    */
-  constructor({ service, summary, click = () => {} }) {
+  constructor({ service, summary, click = () => {}, onSignedIn = () => {} }) {
     this.service = service;
     this.summary = summary;
     this.click = click;
+    this.onSignedIn = onSignedIn;
     this.view = null;
     this.busy = false;
     this.opener = null;
+    this.auto = false; // (opened by itself: the sign-in reminder)
+    this.guardUntil = 0;
 
     this.root = document.createElement('dialog');
     this.root.id = 'account';
@@ -48,6 +58,7 @@ export class AccountDialog {
       <div class="panel city-unlock-panel acct-panel">
         <div class="setup-header">
           <h3 class="sheet-title" id="acctTitle"></h3>
+          <span class="acct-bonus" id="acctBonus" hidden></span>
           <button class="setup-close" id="acctClose" type="button" aria-label="Close">×</button>
         </div>
         <div class="acct-body" id="acctBody"></div>
@@ -55,9 +66,9 @@ export class AccountDialog {
     document.body.append(this.root);
     this.body = $(this.root, '#acctBody');
 
-    $(this.root, '#acctClose').addEventListener('click', () => this.close());
+    $(this.root, '#acctClose').addEventListener('click', () => !this._guarded() && this.close());
     // the backdrop closes it too; Esc does by itself (unless something is under way)
-    this.root.addEventListener('click', (e) => e.target === this.root && this.close());
+    this.root.addEventListener('click', (e) => e.target === this.root && !this._guarded() && this.close());
     this.root.addEventListener('cancel', (e) => {
       if (this.busy) e.preventDefault();
     });
@@ -73,15 +84,25 @@ export class AccountDialog {
     return this.root.open;
   }
 
-  open(opener = document.activeElement) {
-    if (this.isOpen) return;
+  /**
+   * Open it (false if it already is). auto: it came by itself, the sign-in
+   * reminder (prompt.js): no button sound, and for a moment taps can't close
+   * it, since they were meant for the screen it opened over. onClose(): once
+   * it has closed, however it was closed.
+   */
+  open(opener = document.activeElement, { auto = false, onClose = null } = {}) {
+    if (this.isOpen) return false;
+    this.auto = auto;
+    this.onClose = onClose;
+    this.guardUntil = auto ? performance.now() + AUTO_GUARD_MS : 0;
     this.opener = opener;
     this.opener?.setAttribute?.('aria-expanded', 'true');
-    this.click();
+    if (!auto) this.click();
     this.root.showModal();
     this.show(this.service.signedIn ? 'profile' : 'signIn');
     // (the saved time reads "just now", "5 min ago"…: kept current while it's open)
     this.ticker = setInterval(() => this.view === 'profile' && this._renderSync(), 30_000);
+    return true;
   }
 
   close() {
@@ -89,12 +110,21 @@ export class AccountDialog {
     this.root.close();
   }
 
+  _guarded() {
+    return performance.now() < this.guardUntil;
+  }
+
   _closed() {
     clearInterval(this.ticker);
+    this.auto = false;
+    this.guardUntil = 0;
     this.opener?.setAttribute?.('aria-expanded', 'false');
     if (this.opener?.isConnected) this.opener.focus({ preventScroll: true });
     this.opener = null;
     this.view = null;
+    const then = this.onClose;
+    this.onClose = null;
+    then?.();
   }
 
   // ---------------------------------------------------------------- views
@@ -103,18 +133,45 @@ export class AccountDialog {
     this.view = view;
     if (TITLES[view]) $(this.root, '#acctTitle').textContent = TITLES[view];
     this[`_${view}`](data);
+    this._renderBonus();
   }
 
+  /** Signed out: what this device holds, what signing in does with it, Google's button. */
   _signIn({ message = '' } = {}) {
+    const s = this.summary();
     this.body.innerHTML = `
-      <p class="city-unlock-description">Sign in with Google to keep your points, autos, upgrades and tracks in your account, and carry on from any phone or computer.</p>
-      <div class="acct-google" id="acctGoogle"><span class="acct-wait">Loading Google sign-in…</span></div>
+      <div class="acct-stats acct-have" role="group" aria-label="Your progress on this device">
+        <div><b>${fmtPts(s.points)}</b><small>${plural(s.points, 'point')}</small></div>
+        <div><b>${s.autos[0]}</b><small>${plural(s.autos[0], 'auto')}</small></div>
+        <div><b>${s.tracks[0]}</b><small>${plural(s.tracks[0], 'track')}</small></div>
+      </div>
+      <p class="city-unlock-description acct-pitch" id="acctPitch"></p>
+      <div class="acct-go">
+        <div class="acct-google" id="acctGoogle"><span class="acct-wait">Loading Google sign-in…</span></div>
+        <button class="btn sec-btn" id="acctLater" type="button" data-pad-back>Not now</button>
+      </div>
       <p class="city-unlock-note acct-msg" id="acctMsg" role="status"></p>
-      <p class="acct-fine">We keep your Google account ID and email with your progress, and nothing else. You can delete it at any time. <a href="privacy.html#accounts" target="_blank" rel="noopener">Privacy</a></p>
-      <button class="btn sec-btn" id="acctLater" type="button" data-pad-back>Not now</button>`;
+      <p class="acct-fine">We keep your Google account ID and email with your progress, and nothing else. You can delete it at any time. <a href="privacy.html#accounts" target="_blank" rel="noopener">Privacy</a></p>`;
     this._message(message);
     $(this.body, '#acctLater').focus({ preventScroll: true });
     this._showGoogleButton();
+  }
+
+  /**
+   * The sign-in bonus on offer (/api/config): the badge by the title and the
+   * line under the progress. Signed-out view only.
+   */
+  _renderBonus() {
+    const bonus = this.view === 'signIn' ? this.service.bonusOffer : 0;
+    const badge = $(this.root, '#acctBonus');
+    badge.hidden = !bonus;
+    badge.textContent = bonus ? `+${fmtPts(bonus)} PTS` : '';
+    const pitch = $(this.body, '#acctPitch');
+    if (pitch) {
+      pitch.textContent = bonus
+        ? `Sign in once: keep them on any phone or laptop, and get ${fmtPts(bonus)} bonus points.`
+        : 'Sign in once to keep them on any phone or laptop.';
+    }
   }
 
   async _showGoogleButton() {
@@ -123,6 +180,7 @@ export class AccountDialog {
       const config = await this.service.loadConfig();
       if (!config.signIn || !config.googleClientId) throw new Error('Sign-in isn’t switched on yet. Please try again later.');
       if (this.view !== 'signIn' || !slot.isConnected) return;
+      this._renderBonus(); // (the bonus is known now, if it wasn't when the box opened)
       await renderGoogleButton(slot, {
         clientId: config.googleClientId,
         width: slot.clientWidth || 280,
@@ -137,24 +195,27 @@ export class AccountDialog {
 
   async _signInWith(credential) {
     if (this.busy) return;
+    this.guardUntil = 0; // (they're using the box: their next taps are meant for it)
     this._busy('Signing in…');
     try {
-      const { changed } = await this.service.signInWithGoogle(credential);
+      const { changed, created, bonus } = await this.service.signInWithGoogle(credential);
+      this.onSignedIn({ created, bonus });
       if (changed) {
-        // this device's progress changed: the game restarts with it
+        // this device's progress changed: the game restarts with it (a moment
+        // later, so the sign-in's Analytics event gets out first)
         this._busy('Loading your progress…');
-        restart('signed-in');
+        setTimeout(() => restart(bonus ? `signed-in:${bonus}` : 'signed-in'), 300);
         return;
       }
       this.busy = false;
-      this.show('profile', { welcome: true });
+      this.show('profile', { welcome: true, bonus });
     } catch (err) {
       this.busy = false;
       this.show('signIn', { message: problem(err, 'sign in') });
     }
   }
 
-  _profile({ welcome = false } = {}) {
+  _profile({ welcome = false, bonus = 0 } = {}) {
     const player = this.service.player;
     const s = this.summary();
     const since = player?.since ? new Date(player.since).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -163,6 +224,7 @@ export class AccountDialog {
         <span class="acct-avatar" aria-hidden="true"></span>
         <div class="acct-id"><b class="acct-name"></b><span class="acct-email"></span></div>
       </div>
+      ${bonus ? `<p class="acct-bonus-note">+${fmtPts(bonus)} bonus points added</p>` : ''}
       <p class="acct-sync" id="acctSync" role="status"></p>
       <div class="acct-stats">
         <div><b>${fmtPts(s.points)}</b><small>points</small></div>
@@ -239,7 +301,7 @@ export class AccountDialog {
 
   async _onClick(e) {
     const button = e.target.closest('button');
-    if (!button || this.busy) return;
+    if (!button || this.busy || this._guarded()) return;
     switch (button.id) {
       case 'acctLater':
       case 'acctDone':
@@ -283,7 +345,7 @@ export class AccountDialog {
   }
 }
 
-/** Restart the game into its new progress, saying why once it's back. */
+/** Restart the game into its new progress, saying why once it's back ('signed-in:500': with a bonus). */
 function restart(note) {
   try {
     sessionStorage.setItem(NOTE_KEY, note);

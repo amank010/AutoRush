@@ -874,3 +874,61 @@ def test_friends_wait_longer_for_each_other_and_see_who_is_still_on_the_way():
     assert room.phase == "loading"  # (a friend's slow phone is worth waiting for)
     room.handle(guest, {"t": "loaded", "race": room.race_id}, 9000)
     assert room.phase == "racing" and "loading" not in hc.last("room")["room"]
+
+
+def ticks(lobby, t0, t1, keep=(), step=500.0):
+    """The lobby's clock from t0 to t1, everyone in `keep` ((room, person)) driving
+    on meanwhile: a pose 5 m further round each step (racing, and driving their bots)."""
+    t = t0
+    while t <= t1:
+        for room, who in keep:
+            if who.in_race and room.phase == "racing":
+                room.handle(who, {"t": "s", "d": pose(progress=who.progress + 5.0)}, t)
+        lobby.tick(t)
+        t += step
+    return t
+
+
+def test_before_every_race_people_take_the_bots_seats_searching_just_finished_or_moving_on():
+    """One person racing three bots: before their next race the server keeps
+    looking for people (every tick of the wait). Someone searching, someone whose
+    own race has just ended and someone moving on from a race still going each
+    take a bot's seat; bots only top up what is left (the user's question, 24 Nov)."""
+    lobby = Lobby()
+    room1, a, ca = find(lobby, "A")
+    t = start(lobby, room1)
+    go1 = load_all(room1, [(a, ca)], t)
+    # B and then C search while the others race: a race of their own each, with three bots
+    room2, b, cb = find(lobby, "B", now=go1 + 1000, ip="2.2.2.2")
+    t = go1 + 1000
+    while room2.phase == "lobby":
+        t = ticks(lobby, t, t, keep=[(room1, a)])
+    go2 = load_all(room2, [(b, cb)], t)
+    room3, c, cc = find(lobby, "C", now=go2 + 1000, ip="3.3.3.3")
+    t = go2 + 1000
+    while room3.phase == "lobby":
+        t = ticks(lobby, t, t, keep=[(room1, a), (room2, b)])
+    go3 = load_all(room3, [(c, cc)], t)
+    assert len({room1.pin, room2.pin, room3.pin}) == 3
+    assert [len(r.bots()) for r in (room1, room2, room3)] == [3, 3, 3]
+    end = go3 + 31_000
+    ticks(lobby, t, end - 500, keep=[(room1, a), (room2, b), (room3, c)])
+    # A's and B's races end together: the two rooms waiting at once become one, B in a bot's seat
+    finish_all(room1, [(a, ca)], go1, end)
+    finish_all(room2, [(b, cb)], go2, end)
+    ticks(lobby, end + 250, end + 1750, keep=[(room3, c)])
+    [home] = [r for r in lobby.rooms.values() if {"A", "B"} <= {p.name for p in r.humans()}]
+    assert len(home.bots()) == 2
+    # someone searching meanwhile: into that room, in a bot's seat
+    _, s, sc = find(lobby, "S", now=end + 2000, ip="4.4.4.4")
+    assert s.pid in home.players and len(home.bots()) == 1
+    ticks(lobby, end + 2000, end + 2750, keep=[(room3, c)])
+    # C over the line, C's bots still racing: NEXT RACE takes C there too, in the last bot's seat
+    finish(room3, c, go3, end + 3000)
+    assert room3.phase == "racing" and c.status == "finished"
+    into, _ = lobby.next_race(room3, c, "3.3.3.3", end + 3000)
+    assert into is home and not home.bots()
+    # the next race: four people, no bots
+    start(lobby, home, end + 3000)
+    assert sorted(p.name for p in home.humans()) == ["A", "B", "C", "S"] and not home.bots()
+    assert len(home.race["racers"]) == 4 and room3.pin not in lobby.rooms

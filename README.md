@@ -739,6 +739,13 @@ overwritten. It is offered only on autorush.autos: the portal builds compile it
 out (`AUTORUSH_ACCOUNTS=off`), as CrazyGames asks games to keep other logins
 off its platform.
 
+An account's first sign-in brings 500 bonus points (once per account: the API
+records it, `bonus_at`). For a player who isn't signed in, the sign-in box also
+opens by itself (`src/ui/account/prompt.js`), at most once a day and five times
+in all: on the home screen at the start of a visit for a player who has raced
+before (the "new update" card waits until it is closed), and for a new player on
+the results of a finished single-player race, in place of the upgrade pop-up.
+
 The server side is `api/`, deployed with the site by the same `wrangler deploy`.
 Until its one-time setup is done (a Google OAuth client, a D1 database and a
 session secret: [api/README.md](api/README.md), "Going live"), the API answers

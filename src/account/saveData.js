@@ -60,6 +60,12 @@ export function apply(store, data) {
 /** Take this device's progress off it (signing out, or a deleted account): it starts as a new player. */
 export const clearLocal = (store) => apply(store, null);
 
+/** A profile save with `points` more (the sign-in bonus): counted as earned too, nothing else changes. */
+export function withPoints(profile, points) {
+  const p = isObject(profile) ? profile : {};
+  return { ...p, points: Math.max(0, num(p.points)) + points, earned: Math.max(0, num(p.earned)) + points };
+}
+
 /** Two cloud saves hold the same progress. */
 export const sameSave = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 

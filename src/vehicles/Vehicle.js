@@ -3,6 +3,8 @@ import { wrapAngle } from '../track/Track.js';
 import { COM } from './CrashBody.js';
 import { Suspension } from './Suspension.js';
 import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
+import { Indicators } from './indicators.js';
+import { lightLamps } from './lamps.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, and nitro takes
 // them on to ~230 (twice that, the buildings flying by; past any police unit):
@@ -91,6 +93,9 @@ export class Vehicle {
     this.solidSide = new THREE.Vector2();
     this.slamN = new THREE.Vector2(); // (the face it slammed into, facing out)
     this.springs = new Suspension(); // (drawn: the body on its springs, the wheels under it)
+    // its flashers: an indicator through a real turn, the hazards while parked (`hazard`, the game sets it)
+    this.signals = new Indicators();
+    this.hazard = false;
     this.reset();
   }
 
@@ -172,6 +177,7 @@ export class Vehicle {
     this.wrongWay = 0;
     this.visualSteer = 0;
     this.frozen = false;
+    this.signals?.reset();
     this.endCrash();
     // online only: left the race / not heard from lately / out of time
     this.gone = false;
@@ -720,10 +726,11 @@ export class Vehicle {
     m.front.rotation.y = this.visualSteer;
     m.handle.rotation.y = this.visualSteer * 0.9;
 
-    // lights
+    // lights: brake lights, the flashers (hazards while parked, an
+    // indicator through a turn) and the running lights by the time of day
     const braking = this.controls.brake > 0 && this.speed > 0.5;
-    m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(braking ? 5 : 1.6);
-    for (const g of m.tailGlows) g.material.opacity = braking ? 1 : 0.5;
+    this.signals.update(dt, this, this.hazard);
+    lightLamps(m, braking, this.signals);
     m.wiper?.update(dt); // (sweeping the windscreen while it rains)
   }
 
@@ -744,7 +751,8 @@ export class Vehicle {
     m.front.rotation.y = this.visualSteer;
     m.handle.rotation.y = this.visualSteer * 0.9;
     m.wiper?.update(dt);
-    m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(1.6);
+    this.signals.reset();
+    lightLamps(m, false);
     const blob = m.blob;
     if (blob) {
       const rp = c.renderPos;

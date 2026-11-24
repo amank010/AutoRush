@@ -1,5 +1,24 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
+import { CITIES } from './src/track/cities.js';
+
+/**
+ * The loading screen names a different city's grand prix each time the page
+ * loads (the script after #loading in index.html). Its list is written in
+ * here from the game's own cities, so a new city in src/track/cities.js is
+ * on it without anyone touching the page.
+ */
+const LOADER_LIST = /\/\* city-list \*\/ \[[^\]]*\]/;
+function loaderCities() {
+  const names = CITIES.map((c) => c.grandPrix);
+  return {
+    name: 'loader-cities',
+    transformIndexHtml(html) {
+      if (!LOADER_LIST.test(html)) return html;
+      return html.replace(LOADER_LIST, `/* city-list */ ${JSON.stringify(names)}`);
+    },
+  };
+}
 
 /**
  * The short addresses (/about, /tracks/red-fort …) on the dev and preview
@@ -49,7 +68,7 @@ function versionFile() {
 
 export default defineConfig({
   base: './',
-  plugins: [shortAddresses(), versionFile()],
+  plugins: [shortAddresses(), versionFile(), loaderCities()],
   // AUTORUSH_ADS=off (scripts/build-portal.mjs) compiles the AdSense helper
   // away entirely, so the CrazyGames / itch zip has no ad code in it at all —
   // not even unreachable strings a reviewer might grep for. AUTORUSH_ACCOUNTS=off

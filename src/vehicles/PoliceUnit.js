@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Vehicle } from './Vehicle.js';
 import { wrapAngle } from '../track/Track.js';
 import { flashLights } from './policeLights.js';
+import { lamps, TAIL } from './lamps.js';
 
 /**
  * What each kind of police vehicle is like. A jeep is heavy (it shoves an
@@ -140,10 +141,12 @@ export class PoliceUnit extends Vehicle {
     for (const s of m.steer) s.rotation.y = this.visualSteer;
     this._stuntPose(dt);
     if (m.tailMat) {
+      // (the running lights only from dusk, as an auto's: lamps.js)
       const braking = this.controls.brake > 0 && this.speed > 0.5;
-      m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(braking ? 5 : 1.6);
-      if (m.tailGlows.length) m.tailGlows[0].material.opacity = braking ? 0.9 : 0.3; // (they share one material)
+      m.tailMat.color.setRGB(1, 0.08, 0.05).multiplyScalar(braking ? TAIL.bright : lamps.on ? TAIL.run : TAIL.dark);
+      if (m.tailGlows.length) m.tailGlows[0].material.opacity = braking ? 0.9 : lamps.on ? 0.3 : 0; // (they share one material)
     }
+    if (m.headGlows?.length) m.headGlows[0].material.opacity = lamps.on ? 0.55 : 0; // (so do these)
     flashLights(m, this.siren, t + this.seed * 0.37, night);
   }
 

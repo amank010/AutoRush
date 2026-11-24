@@ -45,7 +45,8 @@ function statement(sqlite, sql, params) {
     },
     runNow() {
       const prepared = sqlite.prepare(sql);
-      if (/\breturning\b/i.test(sql)) {
+      // (reads, and writes with RETURNING, give rows: in a batch too, as D1's do)
+      if (/^\s*(select|with)\b/i.test(sql) || /\breturning\b/i.test(sql)) {
         const results = prepared.all(...params).map(plain);
         return { success: true, results, meta: { changes: results.length } };
       }

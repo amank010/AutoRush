@@ -1,0 +1,367 @@
+/**
+ * The admin page (GET /api/admin): who has signed up and who plays. Served by
+ * the Worker itself, never part of the game's build, so it isn't in the site's
+ * files, a portal's zip or the sitemap.
+ *
+ * The page holds no data: it asks for the admin password (ADMIN_TOKEN), then
+ * reads GET /api/admin/stats with it. Player emails are only ever put into the
+ * page as text, never as HTML.
+ *
+ * (Written without backticks or "${" inside: the whole page is one String.raw.)
+ */
+export const ADMIN_PAGE = String.raw`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Auto Rush players</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #120b24;
+    --surface: #1b1430;
+    --surface-2: #261d40;
+    --line: rgba(255, 244, 232, 0.12);
+    --grid: rgba(255, 244, 232, 0.08);
+    --text: #fff4e8;
+    --text-2: #cfc5dc;
+    --muted: #978cab;
+    --accent: #ff4f8b;
+    --bar: #3987e5;
+    --bar-hover: #5c9ef0;
+    --bad: #ff9cbf;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: 0.01em; }
+  h1 span { color: var(--accent); }
+  h2 { margin: 0; font-size: 16px; }
+  button, input { font: inherit; color: inherit; }
+  button { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  button:hover { border-color: rgba(255, 244, 232, 0.32); }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .primary { background: var(--accent); border-color: transparent; color: #24091a; font-weight: 650; }
+  [hidden] { display: none !important; }
+
+  /* the password */
+  .lock { max-width: 380px; margin: 14vh auto 0; display: grid; gap: 14px; }
+  .lock p { margin: 0; color: var(--text-2); }
+  .lock input[type=password] { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); }
+  .lock label.check { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 14px; }
+  .err { color: var(--bad); min-height: 1.4em; margin: 0; }
+
+  /* the page */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 18px; }
+  .when { color: var(--muted); font-size: 13px; }
+  .actions { margin-left: auto; display: flex; gap: 8px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--text-2); font-size: 13px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 12px; }
+  .card-head small { color: var(--muted); font-size: 13px; }
+
+  /* the chart: one series, one colour; rounded data-ends on a recessive grid */
+  .chart { position: relative; touch-action: manipulation; }
+  .chart svg { display: block; width: 100%; height: 200px; overflow: visible; }
+  .chart .grid line { stroke: var(--grid); stroke-width: 1; }
+  .chart .base { stroke: rgba(255, 244, 232, 0.28); stroke-width: 1; }
+  .chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .chart text.value { fill: var(--text); font-size: 12px; font-weight: 650; }
+  .chart .bar { fill: var(--bar); }
+  .chart .hit { fill: transparent; cursor: default; }
+  .chart .col.on .bar { fill: var(--bar-hover); }
+  .chart .col.on .hit { fill: rgba(255, 244, 232, 0.05); }
+  .tip { position: absolute; top: 0; transform: translate(-50%, -100%); pointer-events: none; background: #0e0820; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+  .tip b { font-variant-numeric: tabular-nums; }
+  details { margin-top: 10px; color: var(--text-2); font-size: 14px; }
+  summary { cursor: pointer; width: max-content; }
+
+  /* the lists */
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--text-2); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  tr:last-child td { border-bottom: 0; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.dim { color: var(--muted); }
+  .empty { color: var(--muted); padding: 12px 0 4px; }
+  .note { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
+  @media (max-width: 520px) {
+    .tile b { font-size: 26px; }
+    .actions { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <form class="lock" id="lock" hidden>
+    <h1>Auto Rush <span>players</span></h1>
+    <p>Enter the admin password (the ADMIN_TOKEN secret in Cloudflare).</p>
+    <input id="token" type="password" autocomplete="current-password" aria-label="Admin password" required>
+    <label class="check"><input type="checkbox" id="remember" checked> Remember on this device</label>
+    <button class="primary" type="submit">Open</button>
+    <p class="err" id="lockErr" role="alert"></p>
+  </form>
+
+  <div id="dash" hidden>
+    <header>
+      <h1>Auto Rush <span>players</span></h1>
+      <span class="when" id="when"></span>
+      <div class="actions">
+        <button type="button" id="refresh">Refresh</button>
+        <button type="button" id="forget">Lock</button>
+      </div>
+    </header>
+    <p class="err" id="dashErr" role="alert" hidden></p>
+
+    <div class="tiles">
+      <div class="tile"><b id="tPlayers">–</b><span>players signed in</span></div>
+      <div class="tile"><b id="tNewToday">–</b><span>new today</span></div>
+      <div class="tile"><b id="tNewWeek">–</b><span>new in 7 days</span></div>
+      <div class="tile"><b id="tActiveToday">–</b><span>played today</span></div>
+      <div class="tile"><b id="tActiveWeek">–</b><span>played in 7 days</span></div>
+    </div>
+
+    <section class="card" aria-labelledby="chartTitle">
+      <div class="card-head"><h2 id="chartTitle">Sign-ups per day</h2><small>last 30 days, India time</small></div>
+      <div class="chart" id="chart"></div>
+      <details><summary>Show as a table</summary><div class="scroll"><table id="dailyTable"></table></div></details>
+    </section>
+
+    <section class="card" aria-labelledby="latestTitle">
+      <div class="card-head"><h2 id="latestTitle">Newest players</h2><small>newest first</small></div>
+      <div class="scroll"><table id="latest"></table></div>
+    </section>
+
+    <section class="card" aria-labelledby="topTitle">
+      <div class="card-head"><h2 id="topTitle">Top players</h2><small>by points earned all-time</small></div>
+      <div class="scroll"><table id="top"></table></div>
+    </section>
+
+    <p class="note">Players’ emails are private: look, but never share or export them.</p>
+  </div>
+</main>
+
+<script>
+(function () {
+  var KEY = 'autorush.adminToken';
+  var $ = function (id) { return document.getElementById(id); };
+  var token = '';
+  try { token = localStorage.getItem(KEY) || sessionStorage.getItem(KEY) || ''; } catch (e) {}
+  var data = null;
+
+  var whenFmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  var dayFmt = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+  var nf = new Intl.NumberFormat('en-IN');
+  var num = function (n) { return n == null ? '–' : nf.format(n); };
+  var dayName = function (iso) { return dayFmt.format(new Date(iso + 'T00:00:00Z')); };
+  function ago(ms) {
+    if (!ms) return '–';
+    var s = (Date.now() - ms) / 1000;
+    if (s < 90) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+
+  function show(locked, message) {
+    $('lock').hidden = !locked;
+    $('dash').hidden = locked;
+    $('lockErr').textContent = message || '';
+    if (locked) $('token').focus();
+  }
+
+  function remember(value, keep) {
+    token = value;
+    try {
+      localStorage.removeItem(KEY);
+      sessionStorage.removeItem(KEY);
+      if (value) (keep ? localStorage : sessionStorage).setItem(KEY, value);
+    } catch (e) {}
+  }
+
+  function load() {
+    if (!token) return show(true);
+    $('refresh').disabled = true;
+    return fetch('/api/admin/stats', { headers: { authorization: 'Bearer ' + token }, cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 401) { remember(''); show(true, 'That password isn’t right.'); return null; }
+        if (!res.ok) throw new Error('The server answered ' + res.status + '.');
+        return res.json();
+      })
+      .then(function (json) {
+        if (!json) return;
+        data = json;
+        show(false);
+        $('dashErr').hidden = true;
+        render();
+      })
+      .catch(function (err) {
+        if ($('dash').hidden) show(true, 'Couldn’t reach the server: ' + err.message);
+        else { $('dashErr').hidden = false; $('dashErr').textContent = 'Couldn’t refresh: ' + err.message; }
+      })
+      .then(function () { $('refresh').disabled = false; });
+  }
+
+  function render() {
+    var t = data.totals;
+    $('tPlayers').textContent = num(t.players);
+    $('tNewToday').textContent = num(t.newToday);
+    $('tNewWeek').textContent = num(t.newWeek);
+    $('tActiveToday').textContent = num(t.activeToday);
+    $('tActiveWeek').textContent = num(t.activeWeek);
+    $('when').textContent = 'Updated ' + whenFmt.format(new Date());
+    drawChart();
+    table($('dailyTable'), ['Day', { label: 'Sign-ups', num: true }], data.daily.slice().reverse().map(function (d) { return [dayName(d.day), { text: num(d.signups), num: true }]; }), 'No days yet.');
+    table($('latest'), ['Email', 'Online name', 'Joined', 'Last played', { label: 'Points', num: true }, { label: 'Races', num: true }],
+      data.latest.map(function (p) {
+        return [p.email || '–', { text: p.name || '–', dim: !p.name }, whenFmt.format(new Date(p.joined)), ago(p.lastSeen), { text: num(p.points), num: true }, { text: num(p.races), num: true }];
+      }), 'Nobody has signed in yet.');
+    table($('top'), [{ label: '#', num: true }, 'Email', 'Online name', { label: 'Earned', num: true }, { label: 'Points now', num: true }, { label: 'Races', num: true }, { label: 'Wins', num: true }],
+      data.top.map(function (p, i) {
+        return [{ text: String(i + 1), num: true }, p.email || '–', { text: p.name || '–', dim: !p.name }, { text: num(p.earned), num: true }, { text: num(p.points), num: true }, { text: num(p.races), num: true }, { text: num(p.wins), num: true }];
+      }), 'No saved progress yet.');
+  }
+
+  /** A table from header cells and rows; a cell is text or { text, num, dim }. */
+  function table(el, heads, rows, empty) {
+    el.replaceChildren();
+    if (!rows.length) {
+      var caption = document.createElement('caption');
+      caption.className = 'empty';
+      caption.textContent = empty;
+      el.append(caption);
+      return;
+    }
+    var thead = el.createTHead().insertRow();
+    heads.forEach(function (h) {
+      var th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = h.label || h;
+      if (h.num) th.className = 'num';
+      thead.append(th);
+    });
+    var body = el.createTBody();
+    rows.forEach(function (row) {
+      var tr = body.insertRow();
+      row.forEach(function (cell) {
+        var td = tr.insertCell();
+        td.textContent = cell && typeof cell === 'object' ? cell.text : cell;
+        if (cell && cell.num) td.className = 'num';
+        if (cell && cell.dim) td.className = 'dim';
+      });
+    });
+  }
+
+  var SVG = 'http://www.w3.org/2000/svg';
+  function node(name, attrs, parent) {
+    var el = document.createElementNS(SVG, name);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    if (parent) parent.append(el);
+    return el;
+  }
+
+  /** Bars from the baseline, 2px apart, their tops rounded; a tooltip per day (hover or tap). */
+  function drawChart() {
+    var box = $('chart');
+    box.replaceChildren();
+    var days = data.daily;
+    var W = Math.max(280, box.clientWidth);
+    var H = 200;
+    var left = 30, right = 4, top = 18, bottom = 24;
+    var plotW = W - left - right;
+    var plotH = H - top - bottom;
+    var max = Math.max.apply(null, days.map(function (d) { return d.signups; }));
+    var step = max <= 4 ? 1 : max <= 10 ? 2 : max <= 25 ? 5 : max <= 50 ? 10 : Math.pow(10, Math.floor(Math.log10(max))) / (max / Math.pow(10, Math.floor(Math.log10(max))) < 3 ? 2 : 1);
+    var yMax = Math.max(step, Math.ceil(max / step) * step);
+    var y = function (v) { return top + plotH - (v / yMax) * plotH; };
+    var svg = node('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Sign-ups per day for the last 30 days. Total ' + days.reduce(function (s, d) { return s + d.signups; }, 0) + '.' }, box);
+
+    var grid = node('g', { class: 'grid' }, svg);
+    for (var v = step; v <= yMax; v += step) {
+      node('line', { x1: left, x2: W - right, y1: y(v), y2: y(v) }, grid);
+      node('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end' }, svg).textContent = num(v);
+    }
+    node('text', { x: left - 6, y: y(0) + 4, 'text-anchor': 'end' }, svg).textContent = '0';
+
+    var slot = plotW / days.length;
+    var gap = 2;
+    var bw = Math.max(2, slot - gap);
+    var tip = document.createElement('div');
+    tip.className = 'tip';
+    tip.hidden = true;
+    box.append(tip);
+    var cols = [];
+    days.forEach(function (d, i) {
+      var x = left + i * slot + gap / 2;
+      var g = node('g', { class: 'col' }, svg);
+      if (d.signups > 0) {
+        var yt = y(d.signups);
+        var r = Math.min(4, bw / 2, y(0) - yt);
+        var base = y(0);
+        node('path', { class: 'bar', d: 'M' + x + ',' + base + 'V' + (yt + r) + 'Q' + x + ',' + yt + ' ' + (x + r) + ',' + yt + 'H' + (x + bw - r) + 'Q' + (x + bw) + ',' + yt + ' ' + (x + bw) + ',' + (yt + r) + 'V' + base + 'Z' }, g);
+      }
+      var hit = node('rect', { class: 'hit', x: left + i * slot, y: top, width: slot, height: plotH }, g);
+      var label = dayName(d.day) + ' · ' + d.signups + (d.signups === 1 ? ' sign-up' : ' sign-ups');
+      node('title', {}, hit).textContent = label;
+      var on = function () {
+        cols.forEach(function (c) { c.classList.remove('on'); });
+        g.classList.add('on');
+        tip.hidden = false;
+        tip.replaceChildren();
+        var b = document.createElement('b');
+        b.textContent = num(d.signups);
+        tip.append(dayName(d.day) + ' · ', b, d.signups === 1 ? ' sign-up' : ' sign-ups');
+        var px = (left + (i + 0.5) * slot) / W * box.clientWidth;
+        tip.style.left = Math.min(box.clientWidth - tip.offsetWidth / 2, Math.max(tip.offsetWidth / 2, px)) + 'px';
+        tip.style.top = Math.max(0, y(d.signups) / H * 200 - 6) + 'px';
+      };
+      g.addEventListener('pointerenter', on);
+      g.addEventListener('pointerdown', on);
+      cols.push(g);
+    });
+    svg.addEventListener('pointerleave', function () {
+      tip.hidden = true;
+      cols.forEach(function (c) { c.classList.remove('on'); });
+    });
+    node('line', { class: 'base', x1: left, x2: W - right, y1: y(0), y2: y(0) }, svg);
+
+    // the days along the bottom: the first, every 7th, and today
+    days.forEach(function (d, i) {
+      if (i % 7 !== 0 && i !== days.length - 1) return;
+      if (i !== days.length - 1 && days.length - 1 - i < 4) return;
+      var anchor = i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle';
+      var x = i === 0 ? left : i === days.length - 1 ? W - right : left + (i + 0.5) * slot;
+      node('text', { x: x, y: H - 6, 'text-anchor': anchor }, svg).textContent = i === days.length - 1 ? 'today' : dayName(d.day);
+    });
+    // one direct label: today's count, above its bar
+    var last = days[days.length - 1];
+    if (last.signups > 0) node('text', { class: 'value', x: left + (days.length - 0.5) * slot, y: y(last.signups) - 5, 'text-anchor': 'middle' }, svg).textContent = num(last.signups);
+  }
+
+  $('lock').addEventListener('submit', function (e) {
+    e.preventDefault();
+    remember($('token').value.trim(), $('remember').checked);
+    $('token').value = '';
+    load();
+  });
+  $('refresh').addEventListener('click', load);
+  $('forget').addEventListener('click', function () { remember(''); data = null; show(true); });
+  var resized = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(resized);
+    resized = setTimeout(function () { if (data) drawChart(); }, 150);
+  });
+  // fresh numbers every two minutes while the page is in view
+  setInterval(function () { if (data && !document.hidden) load(); }, 120000);
+  document.addEventListener('visibilitychange', function () { if (data && !document.hidden) load(); });
+  if (token) load(); else show(true);
+})();
+</script>
+</body>
+</html>`;

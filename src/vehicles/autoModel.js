@@ -6,6 +6,7 @@ import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometr
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD, withCityAO } from '../world/materials.js';
 import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
+import { lamps, TAIL } from './lamps.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
 
 // Local frame: +Z forward, +Y up, origin on the ground midway between axles.
@@ -49,6 +50,26 @@ export const selfLight = { value: 0.06 };
 export function setAutoSelfLight(v) {
   selfLight.value = v;
 }
+
+// the headlamps' lens (every auto's, and the police's): glass over a silvered
+// reflector, shaded by the light of day like the paint, and glowing when lit
+const HEAD_GLASS = col('#8d97a2');
+const HEAD_LIT = new THREE.Color(1.0, 0.95, 0.8).multiplyScalar(4);
+const HEAD_OFF = new THREE.Color(0, 0, 0);
+function headMaterial() {
+  const m = withSelfLight(new THREE.MeshToonMaterial({ color: HEAD_GLASS, gradientMap: RAMP_HARD }));
+  m.emissive.copy(lamps.on ? HEAD_LIT : HEAD_OFF);
+  return m;
+}
+/**
+ * The running lights on or off (World.applyPreset: on with the street
+ * lights). The headlamps' lens and halos and the tail lamps follow
+ * (lamps.js); brake lights and flashers don't care.
+ */
+export function setAutoLamps(on) {
+  lamps.on = on;
+  sharedMaterials().head.emissive.copy(on ? HEAD_LIT : HEAD_OFF);
+}
 function withSelfLight(mat) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.selfLight = selfLight;
@@ -76,7 +97,7 @@ export function sharedMaterials() {
   shared = {
     people: withCityAO(peopleMaterial()),
     glass: glassMaterial(),
-    head: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.95, 0.8).multiplyScalar(4) }),
+    head: headMaterial(),
     outline: makeOutlineMaterial(0.022),
     outlineThin: makeOutlineMaterial(0.014),
   };
@@ -202,10 +223,12 @@ function paintMaterial(livery) {
     uTrim: { value: col(livery.trim) },
     uStripe: { value: col(livery.stripe) },
     uLens: { value: 1 },
+    uBlink: { value: new THREE.Vector2() }, // the front indicators' flash: left, right (lamps.js)
     selfLight,
   };
   const m = new THREE.MeshToonMaterial({ gradientMap: RAMP_HARD });
   m.userData.lens = uniforms.uLens;
+  m.userData.blink = uniforms.uBlink;
   const N = SLOTS.length;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -217,6 +240,7 @@ function paintMaterial(livery) {
         attribute vec3 aPos;
         uniform vec3 uPalette[${N}];
         uniform vec2 uSlotFx[${N}];
+        uniform vec2 uBlink;
         varying vec3 vPaint;
         varying vec3 vObj;
         varying vec3 vFx;`
@@ -227,6 +251,13 @@ function paintMaterial(livery) {
         int si = int(aSlot + 0.5);
         vPaint = uPalette[si];
         vFx = vec3(uSlotFx[si], (${PATTERN_SLOTS.map((s) => `si == ${s}`).join(' || ')}) ? 1.0 : 0.0);
+        // the front indicators (the amber lenses up in the corners under the windscreen):
+        // their outer glass glows, and flashes; the housing's inside, seen through the
+        // cab from behind, is plain amber plastic
+        if (si == ${SLOT.amber} && aPos.z > 0.55 && aPos.y > 0.99 && abs(aPos.x) > 0.3) {
+          float outer = step(0.35, dot(normal, vec3(sign(aPos.x) * 0.5, 0.0, 0.87)));
+          vFx.y = (vFx.y + (aPos.x > 0.0 ? uBlink.x : uBlink.y)) * outer;
+        }
         vObj = aPos;`
       );
     shader.fragmentShader = shader.fragmentShader
@@ -317,6 +348,28 @@ function paintMaterial(livery) {
       );
   };
   m.customProgramCacheKey = () => 'autoPaint';
+  return m;
+}
+
+/**
+ * The tail lamps: one mesh, each side as bright as its own (uSide: left,
+ * right, times the red; lamps.js TAIL), so one can flash while the other
+ * doesn't, in the one draw. The model's left is +X.
+ */
+function tailMaterial() {
+  const side = { value: new THREE.Vector2(TAIL.run, TAIL.run) };
+  const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.08, 0.05) });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uSide = side;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vLeft;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLeft = step(0.0, position.x);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec2 uSide;\nvarying float vLeft;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= mix(uSide.y, uSide.x, vLeft);');
+  };
+  m.customProgramCacheKey = () => 'autoTail';
+  m.userData.side = side;
   return m;
 }
 
@@ -430,6 +483,7 @@ const ATLAS = { w: 1024, h: 512 };
 const R_SLOGAN = [0, 0, 1024, 176];
 const R_PLATE = [0, 192, 384, 320];
 const R_CNG = [400, 192, 528, 320];
+const R_PLATE_FRONT = [544, 192, 800, 320]; // (2:1, two lines)
 const R_SIDE = [0, 336, 640, 416];
 
 function remapUV(geom, r) {
@@ -725,6 +779,37 @@ function makeWiper(W, paint) {
   return w;
 }
 
+/**
+ * The headlamps' glass. In the model each lens is a ring round a dark bulb:
+ * lit, the glow hides the bulb, but switched off by day the pair looked like
+ * two staring eyes. A cap of the same glass closes each ring, just in front
+ * of where its inside edge stands.
+ */
+function capLamps(geo) {
+  const P = geo.attributes.position;
+  const caps = [];
+  for (const side of [-1, 1]) {
+    const mine = [];
+    for (let i = 0; i < P.count; i++) if (Math.sign(P.getX(i)) === side) mine.push(i);
+    if (!mine.length) continue;
+    const cx = mine.reduce((a, i) => a + P.getX(i), 0) / mine.length;
+    const cy = mine.reduce((a, i) => a + P.getY(i), 0) / mine.length;
+    const r = (i) => Math.hypot(P.getX(i) - cx, P.getY(i) - cy);
+    // the ring's inside edge (past the odd stray point near the middle)
+    const inner = Math.min(...mine.map(r).filter((d) => d > 0.015));
+    if (!Number.isFinite(inner) || inner > 0.06) continue;
+    const edge = mine.filter((i) => r(i) < inner + 0.006);
+    const z = Math.max(...edge.map((i) => P.getZ(i)));
+    const cap = new THREE.CircleGeometry(inner + 0.004, 20).translate(cx, cy, z + 0.001);
+    cap.deleteAttribute('uv');
+    caps.push(cap);
+  }
+  if (!caps.length) return geo;
+  const out = mergeGeometries([geo, ...caps], false);
+  for (const c of caps) c.dispose();
+  return out || geo;
+}
+
 function prepareTemplate(gltf) {
   const meta = gltf.scene.userData.meta;
   const parts = {};
@@ -798,23 +883,31 @@ function prepareTemplate(gltf) {
     project(body, side, new THREE.Vector3(sx * 0.6, 0.6, 0.42), (sx * Math.PI) / 2, new THREE.Vector3(0.16, 0.16, 0.3), R_CNG);
     project(body, side, new THREE.Vector3(sx * 0.66, 0.53, -0.72), (sx * Math.PI) / 2, new THREE.Vector3(0.44, 0.055, 0.3), R_SIDE);
   }
-  // number plates: flat boards just proud of the panel behind them
+  // number plates: flat boards just proud of the panel behind them (the
+  // corners and middle all checked: a curved panel stays behind the board)
   const ray = new THREE.Raycaster();
-  const hitMesh = new THREE.Mesh(body, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-  hitMesh.updateMatrixWorld(true);
-  const plate = (x, y, fromZ, dirZ, w, h) => {
-    ray.set(new THREE.Vector3(x, y, fromZ), new THREE.Vector3(0, 0, dirZ));
-    const hit = ray.intersectObject(hitMesh)[0];
-    if (!hit) return;
-    const z = hit.point.z - dirZ * 0.012;
+  const hitMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const plate = (target, x, y, fromZ, dirZ, w, h, gap, region) => {
+    const hitMesh = new THREE.Mesh(target, hitMat);
+    hitMesh.updateMatrixWorld(true);
+    let z = null;
+    for (const [dx, dy] of [[0, 0], [-0.45, -0.45], [0.45, -0.45], [-0.45, 0.45], [0.45, 0.45]]) {
+      ray.set(new THREE.Vector3(x + dx * w, y + dy * h, fromZ), new THREE.Vector3(0, 0, dirZ));
+      const hit = ray.intersectObject(hitMesh)[0];
+      if (hit) z = z === null ? hit.point.z : dirZ < 0 ? Math.max(z, hit.point.z) : Math.min(z, hit.point.z);
+    }
+    if (z === null) return;
     const g = new THREE.PlaneGeometry(w, h);
     if (dirZ > 0) g.rotateY(Math.PI); // rear plate faces backwards
-    g.translate(x, y, z);
-    decals.push(remapUV(g, R_PLATE));
+    g.translate(x, y, z - dirZ * gap);
+    decals.push(remapUV(g, region));
   };
-  plate(0, 0.53, -3, 1, 0.3, 0.1);
-  plate(0, 0.42, 3, -1, 0.24, 0.08);
-  hitMesh.material.dispose();
+  plate(body, 0, 0.53, -3, 1, 0.3, 0.1, 0.012, R_PLATE);
+  // the front one in its holder: the black recess between the indicators,
+  // under the windscreen (23 x 10.5 cm, measured off the model), and a
+  // three-wheeler's plate is 200 x 100 mm, on two lines
+  plate(ch.slots.dark, -0.005, 1.0025, 3, -1, 0.2, 0.1, 0.004, R_PLATE_FRONT);
+  hitMat.dispose();
   const decalGeo = mergeGeometries(
     decals.map((g) => {
       const ng = g.index ? g.toNonIndexed() : g;
@@ -833,7 +926,7 @@ function prepareTemplate(gltf) {
     chassis,
     chassisInk,
     glass: ch.slots.glass,
-    head: ch.slots.head,
+    head: capLamps(ch.slots.head),
     tail: ch.slots.tail,
     front,
     frontInk: outlineGeometry(front),
@@ -905,6 +998,25 @@ function decalTexture(livery) {
     ctx.fillStyle = '#111';
     fitFont(livery.plate, x1 - x0 - 40, 84, '"Teko", sans-serif');
     ctx.fillText(livery.plate, (x0 + x1) / 2, (y0 + y1) / 2 + 6);
+  }
+
+  // ---- the front plate: two lines (HR 26 CN / 4207), as on a three-wheeler
+  {
+    const [x0, y0, x1, y1] = R_PLATE_FRONT;
+    ctx.fillStyle = '#f8d648';
+    ctx.beginPath();
+    ctx.roundRect(x0 + 4, y0 + 4, x1 - x0 - 8, y1 - y0 - 8, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#111';
+    const words = livery.plate.split(' ');
+    const lines = words.length > 1 ? [words.slice(0, -1).join(' '), words.at(-1)] : [livery.plate];
+    lines.forEach((line, k) => {
+      fitFont(line, x1 - x0 - 36, 62, '"Teko", sans-serif');
+      ctx.fillText(line, (x0 + x1) / 2, y0 + (y1 - y0) * (lines.length > 1 ? (k ? 0.73 : 0.31) : 0.5) + 5);
+    });
   }
 
   // ---- CNG diamond sticker
@@ -1366,7 +1478,8 @@ export function buildAuto(livery, opts = {}) {
   const glass = new THREE.Mesh(T.glass, mats.glass);
   glass.renderOrder = 2;
   chassis.add(glass);
-  chassis.add(new THREE.Mesh(T.head, mats.head));
+  const headLens = new THREE.Mesh(T.head, mats.head); // (lit from dusk: setAutoLamps)
+  chassis.add(headLens);
   // the windscreen's wiper (it sweeps in the rain: setAutoWipers)
   const wiper = T.wiper ? makeWiper(T.wiper, paint) : null;
   if (wiper) {
@@ -1374,8 +1487,8 @@ export function buildAuto(livery, opts = {}) {
     small.push(wiper.mesh);
   }
 
-  // tail lights (own material so brake lights can flare)
-  const tailMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.08, 0.05).multiplyScalar(1.6) });
+  // tail lamps (their own material: brake lights flare, an indicator flashes one side)
+  const tailMat = tailMaterial();
   chassis.add(new THREE.Mesh(T.tail, tailMat));
 
   // livery decals
@@ -1456,9 +1569,9 @@ export function buildAuto(livery, opts = {}) {
   const tailGlows = [];
   const headGlows = [];
   if (glowTex) {
-    const tailGlowMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 });
+    // (a material each: one side's halo flashes with its indicator)
     for (const p of [L.tailL, L.tailR]) {
-      const s = new THREE.Sprite(tailGlowMat);
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
       s.scale.set(0.5, 0.5, 1);
       s.position.copy(p).add(new THREE.Vector3(0, 0, -0.08));
       chassis.add(s);
@@ -1501,10 +1614,13 @@ export function buildAuto(livery, opts = {}) {
     handle,
     wiper,
     tailMat,
+    tailSide: tailMat.userData.side, // each tail lamp's brightness: left, right (lamps.js)
     tailGlows,
+    blink: paint.userData.blink, // the front indicators' flash: left, right
     blob,
     headGlow: headGlows[0] || null,
     headGlows,
+    headLens,
     lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, 0.96),
     lens: paint.userData.lens,
     exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
@@ -1513,6 +1629,7 @@ export function buildAuto(livery, opts = {}) {
       decalTex.dispose();
       decalMat.dispose();
       tailMat.dispose();
+      for (const g of tailGlows) g.material.dispose();
       paint.dispose();
       people.geo.dispose();
       people.far.dispose();

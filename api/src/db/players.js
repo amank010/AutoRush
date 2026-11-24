@@ -33,6 +33,16 @@ export async function upsertFromGoogle(db, { sub, email }, now = Date.now()) {
   return fromRow(row);
 }
 
+/**
+ * Pay the one-time sign-in bonus: true the first time for each player, false
+ * ever after. One statement, so two sign-ins at the same moment can't both
+ * get it.
+ */
+export async function claimSignInBonus(db, id, now = Date.now()) {
+  const { meta } = await db.prepare('UPDATE players SET bonus_at = ?2 WHERE id = ?1 AND bonus_at IS NULL').bind(id, now).run();
+  return meta?.changes === 1;
+}
+
 /** Note a visit. Writes at most once an hour per player (D1 counts every row written). */
 export async function touch(db, id, now = Date.now()) {
   await db.prepare('UPDATE players SET last_seen = ?2 WHERE id = ?1 AND last_seen < ?3').bind(id, now, now - HOUR).run();

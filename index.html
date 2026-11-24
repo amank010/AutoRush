@@ -289,11 +289,34 @@
       <div class="logo">
         <div class="logo-top">AUTO</div>
         <div class="logo-main">RUSH</div>
-        <div class="logo-sub">GURUGRAM GRAND PRIX</div>
+        <div class="logo-sub" id="loadCity">GURUGRAM GRAND PRIX</div>
       </div>
       <div class="load-bar"><div class="load-fill boot" id="loadFill"></div></div>
       <div class="load-text" id="loadText">Starting the engine…</div>
     </div>
+    <script>
+      // Each time the page loads, the loading screen names a city's grand prix
+      // at random, never the one it showed last time in this tab. The build
+      // writes every city in the game into the list (vite.config.js), so new
+      // cities join it by themselves. It runs before anything is drawn, so the
+      // name never changes on screen.
+      (function () {
+        var all = /* city-list */ ['GURUGRAM GRAND PRIX'];
+        var el = document.getElementById('loadCity');
+        var last = null;
+        try {
+          last = sessionStorage.getItem('autorush.loaderCity');
+        } catch (e) {}
+        var fresh = all.filter(function (name) {
+          return name !== last;
+        });
+        var name = (fresh.length ? fresh : all)[Math.floor(Math.random() * (fresh.length || all.length))];
+        el.textContent = name;
+        try {
+          sessionStorage.setItem('autorush.loaderCity', name);
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- Game notifications: weather alerts, now playing -->
     <div id="notify" class="notify" role="status" aria-live="polite">

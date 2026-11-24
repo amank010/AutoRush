@@ -32,8 +32,9 @@ if (testing) {
   rmSync(state, { recursive: true, force: true });
   mkdirSync(state, { recursive: true });
   const keys = await createTestKeys();
-  writeFileSync(join(state, 'google-test-key.json'), JSON.stringify({ clientId: TEST_CLIENT_ID, privateJwk: keys.privateJwk }));
-  const vars = { GOOGLE_CLIENT_ID: TEST_CLIENT_ID, SESSION_SECRET: randomBytes(32).toString('hex'), TEST_JWKS: keys.jwks };
+  const adminToken = randomBytes(24).toString('hex');
+  writeFileSync(join(state, 'google-test-key.json'), JSON.stringify({ clientId: TEST_CLIENT_ID, privateJwk: keys.privateJwk, adminToken }));
+  const vars = { GOOGLE_CLIENT_ID: TEST_CLIENT_ID, SESSION_SECRET: randomBytes(32).toString('hex'), TEST_JWKS: keys.jwks, ADMIN_TOKEN: adminToken };
   for (const [name, value] of Object.entries(vars)) args.push('--var', `${name}:${value}`);
 } else {
   const devVars = join(root, 'api/.dev.vars');
@@ -41,6 +42,11 @@ if (testing) {
     writeFileSync(devVars, `# Local secrets for npm run api (never committed)\nSESSION_SECRET=${randomBytes(32).toString('hex')}\n`);
     console.log('Made api/.dev.vars with a random SESSION_SECRET.');
   }
+  if (!/^ADMIN_TOKEN=/m.test(readFileSync(devVars, 'utf8'))) {
+    writeFileSync(devVars, `${readFileSync(devVars, 'utf8').replace(/\n?$/, '\n')}ADMIN_TOKEN=${randomBytes(24).toString('hex')}\n`);
+    console.log('Added a random ADMIN_TOKEN to api/.dev.vars (the local admin page’s password).');
+  }
+  console.log(`Admin page: http://127.0.0.1:${port}/api/admin (password: ADMIN_TOKEN in api/.dev.vars)`);
   if (live.vars?.GOOGLE_CLIENT_ID) args.push('--var', `GOOGLE_CLIENT_ID:${live.vars.GOOGLE_CLIENT_ID}`);
   else console.log('GOOGLE_CLIENT_ID is empty in wrangler.jsonc: the API runs, but sign-in stays off (api/README.md).');
 }

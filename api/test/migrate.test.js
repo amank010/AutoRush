@@ -12,6 +12,14 @@ test('a new database gets every table, and the migrations are recorded', async (
   assert.deepEqual(tables(db), ['players', 'saves', 'schema_migrations']);
 });
 
+test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 1));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  assert.deepEqual(await migrate(db), ['0002_signin_bonus']);
+  assert.equal(db.sqlite.prepare("SELECT bonus_at FROM players WHERE id = 'early'").get().bonus_at, null);
+});
+
 test('migrating again changes nothing', async () => {
   const db = createD1();
   await migrate(db);

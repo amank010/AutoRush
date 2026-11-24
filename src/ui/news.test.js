@@ -11,7 +11,7 @@ test('each announcement keeps its own count; the old single saved state is read 
   // seen three times, the old one is done; a new one still shows
   const day = '2026-11-25';
   const state = (id) => (readAll(all)[id] ? { id, ...readAll(all)[id] } : null);
-  assert.equal(newsDue(state('online-2026-11'), day, NEWS), false);
+  assert.equal(newsDue(state('online-2026-11'), day, { ...NEWS, id: 'online-2026-11' }), false);
   assert.equal(newsDue(state('signin-2026-11'), day, { id: 'signin-2026-11', until: '2027-01-31', shows: 3 }), true);
 });
 

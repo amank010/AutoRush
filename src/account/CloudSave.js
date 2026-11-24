@@ -19,7 +19,7 @@
  *   base     the last copy the device and the account agreed on
  *   pending  a write sent but not answered: { id, rev, data }
  */
-import { apply, collect, hasProgress, mergeSaves, sameSave, SYNCED_KEYS } from './saveData.js';
+import { apply, collect, hasProgress, mergeSaves, sameSave, SYNCED_KEYS, withPoints } from './saveData.js';
 
 const STATE_KEY = 'autorush.cloud';
 /** Changes are copied up this long after the last one (a race's results write several at once). */
@@ -128,6 +128,9 @@ export class CloudSave {
   /**
    * The player just signed in on this device. Returns { changed }: whether
    * this device's progress changed (the game then restarts to show it).
+   * bonus: points the sign-in brought (the one-time sign-in bonus), added to
+   * this device's progress once it is the account's, so they go up with the
+   * same save; they don't count as a change that needs a restart.
    *
    *  - The same account as before on this device: in step, as at boot.
    *  - A new account: this device's progress becomes the account's first save.
@@ -136,7 +139,7 @@ export class CloudSave {
    *  - Progress here from a different account: it isn't carried over (that
    *    would copy one account's autos into another); the account's comes down.
    */
-  async link(playerId, save) {
+  async link(playerId, save, { bonus = 0 } = {}) {
     const st = this.state;
     const before = collect(this.store);
     if (st.pid === playerId) {
@@ -152,9 +155,18 @@ export class CloudSave {
       this._setState({ ...EMPTY, pid: playerId, rev: save.rev, base: save.data });
     }
     const changed = !sameSave(before, collect(this.store));
+    if (bonus > 0) {
+      // (as if earned here since the copy the device and the account agree on: a merge keeps it)
+      this.applying = true;
+      try {
+        this.store('profile', withPoints(this.store('profile'), bonus));
+      } finally {
+        this.applying = false;
+      }
+    }
     // (the running game re-reads them at once: a save it made before the
     // restart that shows them must not put its old numbers back)
-    if (changed) this.onMerged();
+    if (changed || bonus > 0) this.onMerged();
     if (this.unsaved || !this.state.rev) await this.push();
     return { changed };
   }

@@ -151,6 +151,8 @@ test('call-outs that come together are shown one after another, quickly', async 
 });
 
 test('the "new update" card: a few seconds on the home screen, clear of its buttons; × keeps it away; none for tests', async ({ page }) => {
+  // (this is the card as written in index.html, with sign-in switched off as on a portal)
+  await page.route('**/api/config', (route) => route.fulfill({ json: { signIn: false, googleClientId: null } }));
   // tests that ask for no pop-ups get none
   await boot(page, 'nodaily=1');
   await page.waitForTimeout(1500);
@@ -173,11 +175,26 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await expect(news).toBeVisible();
   await page.locator('#newsClose').click();
   await expect(news).toBeHidden();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news')).closed)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news'))['online-2026-11b'].closed)).toBe(true);
   // anything done elsewhere (a race started) takes it away too
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');
   await expect(news).toBeVisible();
   await page.locator('#startBtn').click();
   await expect(news).toBeHidden();
+});
+
+test('in the rain the "new update" card comes first, and the monsoon banner only after it', async ({ page }) => {
+  await boot(page, 'nodaily=1&news=1&weather=rain');
+  await expect(page.locator('#news')).toBeVisible();
+  // the monsoon banner waits while the card is up
+  await page.waitForTimeout(1200);
+  await expect(page.locator('#notify')).not.toHaveClass(/\bshow\b/);
+  await page.locator('#newsClose').click();
+  await expect(page.locator('#notify')).toHaveClass(/\bshow\b/);
+  await expect(page.locator('#notifyTitle')).toHaveText('MONSOON SHOWER!');
+  // with no card coming, the monsoon banner is there at once, as before
+  await boot(page, 'nodaily=1&weather=rain');
+  await expect(page.locator('#notifyTitle')).toHaveText('MONSOON SHOWER!', { timeout: 3000 });
+  await expect(page.locator('#notify')).toHaveClass(/\bshow\b/);
 });

@@ -17,6 +17,11 @@ import { forgetGoogleChoice } from './googleIdentity.js';
 
 /** The longest the game's start waits for a signed-in player's account copy. */
 export const BOOT_WAIT_MS = 6000;
+/** More than any sign-in bonus the API would pay: anything bigger is a mistake, not points. */
+const MAX_BONUS = 100_000;
+
+/** A sign-in bonus as the API gave it: whole points, or 0. */
+export const bonusPoints = (n) => (Number.isSafeInteger(n) && n > 0 && n <= MAX_BONUS ? n : 0);
 
 /**
  * Start accounts: resolves to the AccountService once a signed-in player's
@@ -48,7 +53,7 @@ export class AccountService {
       onStatus: (status) => this._emit('status', status),
     });
     this.listeners = new Map();
-    this.config = null; // { signIn, googleClientId } from /api/config
+    this.config = null; // { signIn, googleClientId, signInBonus } from /api/config
     /** Set by the game: re-read its saves (another device's progress came in). */
     this.onMerged = () => {};
     /** Why the session ended, for the UI to say once ('expired'), or null. */
@@ -75,6 +80,11 @@ export class AccountService {
     return this.signedIn || !!this.config?.signIn;
   }
 
+  /** The points an account's first sign-in brings (0: none on offer, or not known yet). */
+  get bonusOffer() {
+    return this.config?.signIn ? bonusPoints(this.config.signInBonus) : 0;
+  }
+
   /**
    * A signed-in player's account copy comes down before this resolves. A
    * guest never waits: whether to offer sign-in arrives in the background
@@ -90,29 +100,34 @@ export class AccountService {
     this.started = true;
   }
 
-  /** /api/config (once): whether sign-in is switched on, and Google's client id. */
+  /** /api/config (once): whether sign-in is switched on, Google's client id and the sign-in bonus. */
   async loadConfig({ timeoutMs } = {}) {
     if (this.config?.signIn) return this.config;
     try {
       this.config = await this.api.get('/api/config', { auth: false, timeoutMs });
     } catch {
-      this.config = { signIn: false, googleClientId: null };
+      this.config = { signIn: false, googleClientId: null, signInBonus: 0 };
     }
     return this.config;
   }
 
   /**
-   * Sign in with the credential from Google's button. Returns { changed }:
-   * whether this device's progress changed (account progress came down), in
-   * which case the game restarts to show it.
+   * Sign in with the credential from Google's button. Returns { changed,
+   * created, bonus }: whether this device's progress changed (account
+   * progress came down), in which case the game restarts to show it; whether
+   * this sign-in made a new account; and the one-time sign-in bonus it
+   * brought (0 after the first time), already added to the progress.
    */
   async signInWithGoogle(credential) {
-    const { token, player, save } = await this.api.post('/api/auth/google', { credential }, { auth: false });
+    // (bonus: true tells the API this game adds the sign-in bonus: CloudSave.link does)
+    const answer = await this.api.post('/api/auth/google', { credential, bonus: true }, { auth: false });
+    const { created, token, player, save } = answer;
+    const bonus = bonusPoints(answer.bonus);
     this.session.set({ token, player });
     this.endedNote = null;
-    const result = await this.cloud.link(player.id, save);
+    const { changed } = await this.cloud.link(player.id, save, { bonus });
     this._emit('change');
-    return result;
+    return { changed, created: !!created, bonus };
   }
 
   /**

@@ -29,7 +29,7 @@ import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
 import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
-import { setAutoSelfLight, setAutoWipers } from '../vehicles/autoModel.js';
+import { setAutoSelfLight, setAutoWipers, setAutoLamps } from '../vehicles/autoModel.js';
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 /** FogExp2 has covered 99.6% of a surface at this many 1/density of view depth. */
@@ -464,6 +464,9 @@ export class World {
       gm.size = gm.userData.baseSize * (p.glowSize ?? 1);
     }
     setAutoSelfLight(p.autoSelfLight ?? 0.06);
+    // every auto's (and the police's) running lights: on with the street lights
+    // (dusk, night, the rain), off on a clear morning
+    setAutoLamps(p.lampGlow >= 0.1);
     setAutoWipers(this.raining); // (every auto's wiper going in the rain)
     this._streetMood();
     // daylight realism (morning): smooth shading, softer and longer shadows,

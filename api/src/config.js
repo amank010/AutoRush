@@ -1,5 +1,12 @@
 import { HttpError } from './http.js';
 
+/**
+ * Points an account gets once, the first time it signs in from a copy of the
+ * game that can add them (routes/auth.js). The game shows the amount it reads
+ * from /api/config.
+ */
+export const SIGN_IN_BONUS = 500;
+
 /** A session secret shorter than this is treated as not set. */
 export const MIN_SECRET_LENGTH = 32;
 
@@ -15,6 +22,9 @@ export const MIN_SECRET_LENGTH = 32;
  *   TEST_JWKS         local tests only (scripts/api.mjs --test): keys that
  *                     stand in for Google's, honoured only for requests made
  *                     to this machine (auth/google.js).
+ *   ADMIN_TOKEN       a secret: the password of the admin page (/api/admin).
+ *                     Without one (or a short one) the admin addresses don't
+ *                     exist (404).
  *
  * Until all three of the first are there, `ready` is false: the game hides
  * its sign-in button and every account address answers 503. So the site can
@@ -31,6 +41,7 @@ export function readConfig(env) {
     db: env.DB ?? null,
     googleClientId,
     sessionSecret,
+    adminToken: String(env.ADMIN_TOKEN ?? ''),
     testJwks: env.TEST_JWKS ? String(env.TEST_JWKS) : null,
     missing,
     ready: missing.length === 0,

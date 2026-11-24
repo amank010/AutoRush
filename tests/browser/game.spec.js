@@ -1,4 +1,5 @@
 import { test, expect, boot, capture, checkpointRendering, expectInViewport } from './helpers.js';
+import { CITIES } from '../../src/track/cities.js';
 
 test('loads the real WebGL city and walks through setup, garage, and racing', async ({ page }, info) => {
   const errors = [];
@@ -28,6 +29,21 @@ test('loads the real WebGL city and walks through setup, garage, and racing', as
   await page.locator('#quitBtn').click();
   await expect(page.locator('#startBtn')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('the loading screen names a grand prix from every city at random, a different one each reload', async ({ page }) => {
+  const all = CITIES.map((c) => c.grandPrix);
+  const seen = [];
+  await page.goto('/?nodaily=1&track=cyber&quality=lite&dpr=0.5');
+  for (let k = 0; k < 6; k++) {
+    if (k) await page.reload();
+    seen.push(await page.locator('#loadCity').textContent());
+  }
+  for (const name of seen) expect(all).toContain(name);
+  for (let k = 1; k < seen.length; k++) expect(seen[k], 'never the same twice running').not.toBe(seen[k - 1]);
+  // and the game, once loaded, still names the city it is in under the menu's logo
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  await expect(page.locator('#menu .logo-sub')).toHaveText('GURUGRAM GRAND PRIX');
 });
 
 test('keyboard buttons and settings focus work without accidentally starting a race', async ({ page }) => {

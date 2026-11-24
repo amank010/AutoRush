@@ -7,6 +7,12 @@ const $ = (id) => document.getElementById(id);
 const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
 /** A name to start from, so nobody has to type one before playing. */
 const FUN_NAMES = ['Auto Raja', 'Turbo Tiwari', 'Rapid Rani', 'Nitro Nair', 'Dhoom Dhillon', 'Jugaad Jha', 'Bullet Bansal', 'Speedy Sethi', 'Tez Tara', 'Pom Pom Pinky'];
+/**
+ * Whether a name was the player's own choice. One of the fun names was handed
+ * out, not picked (it gets saved too, when they join a room with it), so a
+ * signed-in player's first name may still replace it.
+ */
+const pickedName = (name) => !!name && !FUN_NAMES.includes(name);
 const WAKE_HINT_AFTER = 2500; // ms: a sleeping free-tier server takes a while
 const JUST_IN_MS = 2600; // a racer who has just sat down is marked as new this long
 /**
@@ -56,7 +62,7 @@ export class LobbyUI {
     document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => optionButton(city.id, city.name)));
     const saved = opts.store('mpName');
     // (a name the player picked: a signed-in account's first name never replaces it)
-    this.named = !!saved;
+    this.named = pickedName(saved);
     this.name.value = saved || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
     this.seenAt = new Map(); // pid -> when this screen first saw them in the room (JUST IN)
     this._bind();
@@ -176,7 +182,7 @@ export class LobbyUI {
       const name = cleanName(this.name.value);
       if (!name) return; // (an empty field: joining asks for a name)
       this.name.value = name;
-      this.named = true;
+      this.named = pickedName(name);
       this.o.store('mpName', name);
     });
     $('mpPrevAuto').addEventListener('click', () => this.o.onCycleAuto(-1));
@@ -285,7 +291,7 @@ export class LobbyUI {
     const name = cleanName(this.name.value);
     if (!name) return null;
     this.name.value = name;
-    this.named = true;
+    this.named = pickedName(name);
     this.o.store('mpName', name);
     return name;
   }
