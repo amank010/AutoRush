@@ -328,8 +328,12 @@ export class AudioEngine {
   }
 
   // ---------------------------------------------------------------- engine
-  /** speed (m/s), throttle 0..1, nitro bool, revOnly = countdown revving */
-  updatePlayer(dt, speed, throttle, nitro, revOnly = false) {
+  /**
+   * speed (m/s), throttle 0..1, nitro bool, revOnly = countdown revving,
+   * airborne: off the ground (a jump), the wheels spin free and the engine
+   * revs out on the throttle, bogging back down as the tyres bite again
+   */
+  updatePlayer(dt, speed, throttle, nitro, revOnly = false, airborne = false) {
     if (!this.ready) return;
     // (a gear more for nitro's top end)
     const tops = [8, 15, 23, 32, 50, 82];
@@ -340,6 +344,7 @@ export class AudioEngine {
     const lo = g === 0 ? 0 : tops[g - 1] * 0.62;
     let target = Math.max(0.1, Math.min(1, (speed - lo) / (tops[g] - lo)));
     if (revOnly) target = throttle ? 0.55 + Math.sin(performance.now() * 0.02) * 0.05 : 0.1;
+    else if (airborne && throttle) target = Math.max(target, 0.97);
     if (!throttle && !revOnly) target *= 0.85;
     this.rpm += (target - this.rpm) * Math.min(1, dt * (throttle ? 7 : 3));
     this.player.set(this.rpm + (nitro ? 0.12 : 0), throttle || nitro ? 1 : 0.25, 1);

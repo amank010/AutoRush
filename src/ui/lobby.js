@@ -26,6 +26,8 @@ function optionButton(value, name) {
   return button;
 }
 export const MAX_NAME = 20; // CrazyGames usernames are up to 20 characters
+/** A name as typed: single spaces, trimmed, at most MAX_NAME characters. */
+const cleanName = (value) => String(value).replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
 
 /**
  * The multiplayer screens. First: your name, then PLAY ONLINE (how many
@@ -52,7 +54,10 @@ export class LobbyUI {
     this.name = $('mpName');
     this.pin = $('mpPin');
     document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => optionButton(city.id, city.name)));
-    this.name.value = opts.store('mpName') || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
+    const saved = opts.store('mpName');
+    // (a name the player picked: a signed-in account's first name never replaces it)
+    this.named = !!saved;
+    this.name.value = saved || FUN_NAMES[Math.floor(Math.random() * FUN_NAMES.length)];
     this.seenAt = new Map(); // pid -> when this screen first saw them in the room (JUST IN)
     this._bind();
     window.addEventListener('resize', () => this.fitHead());
@@ -105,6 +110,17 @@ export class LobbyUI {
   }
 
   /**
+   * On our own site, a signed-in player's first name (account/) is their name
+   * here until they pick another. Unlike CrazyGames', it can be changed: what
+   * they type is kept, and saved with their account.
+   */
+  useAccountName(name) {
+    if (this.accountName || this.named || !name) return;
+    this.defaultName = cleanName(name);
+    this.name.value = this.defaultName;
+  }
+
+  /**
    * Open on the first screen. With a PIN (from an invite link) it is filled
    * in, and if we already know the player's name it joins straight away.
    * create: open a new room straight away (CrazyGames instant multiplayer).
@@ -119,7 +135,7 @@ export class LobbyUI {
     if (!pin) return;
     this.pin.value = pin;
     // straight in if we know who this is (or they are reloading into their seat)
-    if (this.accountName || this.o.store('mpName') || Multiplayer.savedSeat(pin)) this._join();
+    if (this.accountName || this.defaultName || this.o.store('mpName') || Multiplayer.savedSeat(pin)) this._join();
     else {
       this._msg('Pick a name, then JOIN');
       this.name.focus();
@@ -152,6 +168,16 @@ export class LobbyUI {
     });
     this.name.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') this.name.blur();
+    });
+    // a name typed here is kept as soon as it's done, not only on joining a
+    // room (and so goes to the player's account, if they're signed in)
+    this.name.addEventListener('change', () => {
+      if (this.accountName) return;
+      const name = cleanName(this.name.value);
+      if (!name) return; // (an empty field: joining asks for a name)
+      this.name.value = name;
+      this.named = true;
+      this.o.store('mpName', name);
     });
     $('mpPrevAuto').addEventListener('click', () => this.o.onCycleAuto(-1));
     $('mpNextAuto').addEventListener('click', () => this.o.onCycleAuto(1));
@@ -256,9 +282,10 @@ export class LobbyUI {
   // ------------------------------------------------------------ entering
   _playerName() {
     if (this.accountName) return this.accountName;
-    const name = this.name.value.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
+    const name = cleanName(this.name.value);
     if (!name) return null;
     this.name.value = name;
+    this.named = true;
     this.o.store('mpName', name);
     return name;
   }

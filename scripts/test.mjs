@@ -11,6 +11,7 @@ function tests(dir) {
 
 // Explicit paths work in Windows shells too, and newly added suites are
 // included automatically instead of relying on a hand-maintained glob list.
-const result = spawnSync(process.execPath, ['--test', ...process.argv.slice(2), ...tests('src')], { stdio: 'inherit' });
+// src/ is the game; api/ is the accounts API (a Cloudflare Worker).
+const result = spawnSync(process.execPath, ['--test', ...process.argv.slice(2), ...tests('src'), ...tests('api')], { stdio: 'inherit' });
 if (result.error) console.error(result.error.message);
 process.exit(result.status ?? 1);

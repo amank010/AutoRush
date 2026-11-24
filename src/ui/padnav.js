@@ -11,6 +11,7 @@
 const LAYERS = [
   ['updateDialog', ['updateNow']], // ("new update incoming": in front of everything)
   ['cityUnlock', ['cityUnlockBuy', 'cityUnlockBack']],
+  ['account', ['acctDone', 'acctKeep', 'acctStay', 'acctLater']], // (ui/account/: our own site only)
   ['settings', ['setDone']],
   ['upPop', ['upPopGo']],
   ['daily', ['dailyClaim']],

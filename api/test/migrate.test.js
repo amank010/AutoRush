@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ensureSchema, migrate } from '../src/db/migrate.js';
+import { MIGRATIONS } from '../src/db/migrations/index.js';
+import { createD1 } from './helpers/d1.js';
+
+const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
+
+test('a new database gets every table, and the migrations are recorded', async () => {
+  const db = createD1();
+  assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
+  assert.deepEqual(tables(db), ['players', 'saves', 'schema_migrations']);
+});
+
+test('migrating again changes nothing', async () => {
+  const db = createD1();
+  await migrate(db);
+  assert.deepEqual(await migrate(db), []);
+});
+
+test('a new migration is applied on top of the old ones', async () => {
+  const db = createD1();
+  await migrate(db);
+  const extra = { id: '9999_test', statements: ['CREATE TABLE extra (x INTEGER)'] };
+  assert.deepEqual(await migrate(db, [...MIGRATIONS, extra]), ['9999_test']);
+  assert.ok(tables(db).includes('extra'));
+});
+
+test('a migration that fails leaves nothing half done, and is tried again', async () => {
+  const db = createD1();
+  const broken = { id: '0001_broken', statements: ['CREATE TABLE half (x INTEGER)', 'THIS IS NOT SQL'] };
+  await assert.rejects(ensureSchema(db, [broken]));
+  assert.ok(!tables(db).includes('half'));
+  // (the failure isn't remembered: the next request tries again)
+  await assert.rejects(ensureSchema(db, [broken]));
+});
+
+test('deleting a player deletes their save (foreign key)', async () => {
+  const db = createD1();
+  await migrate(db);
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('p', 's', 1, 1)");
+  db.sqlite.exec("INSERT INTO saves (player_id, rev, data, updated_at) VALUES ('p', 1, '{}', 1)");
+  db.sqlite.exec("DELETE FROM players WHERE id = 'p'");
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 0);
+});

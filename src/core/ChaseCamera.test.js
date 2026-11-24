@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { ChaseCamera } from './ChaseCamera.js';
 
 const onScreen = (w, h) => {
@@ -53,4 +54,87 @@ test('every phone shape, either way up, gets a field of view that makes sense', 
     const f = c.screenFov(62);
     assert.ok(Number.isFinite(f) && f > 40 && f < 90, `${w}x${h}: ${f}`);
   }
+});
+
+// ---- jumps: an auto driving along +z at 30 m/s (as much of one as the camera reads)
+const driving = () => ({ renderPos: new THREE.Vector3(), renderHeading: 0, drift: 0, speed: 30, air: false, crash: null, steerSmooth: 0 });
+const chase = (v) => {
+  const c = new ChaseCamera(new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 1000));
+  c.snap(v);
+  return c;
+};
+/** Frames at 60 fps; fly(v, t) moves the auto. Returns the camera's height above the auto, frame by frame. */
+function film(c, v, frames, fly = () => {}) {
+  const ys = [];
+  for (let i = 0; i < frames; i++) {
+    v.renderPos.z += 0.5;
+    fly(v, i / 60);
+    c.update(1 / 60, v, 1, false);
+    ys.push(c.camera.position.y - v.renderPos.y);
+  }
+  return ys;
+}
+
+test('coming down off a jump, the camera drops with the auto, nods and rocks, and springs back', () => {
+  const lows = [1.5, 4, 11.6, 20].map((imp) => {
+    const v = driving();
+    const c = chase(v);
+    c.land(imp);
+    let low = 0;
+    let rock = 0;
+    film(c, v, 12, () => {
+      low = Math.min(low, c.dip);
+      rock = Math.max(rock, Math.abs(c.rock));
+    });
+    assert.ok(rock > 0.003, `${imp} m/s: it rocks`);
+    film(c, v, 120);
+    assert.ok(Math.abs(c.dip) < 0.002 && Math.abs(c.rock) < 0.002, `${imp} m/s: back up`);
+    return low;
+  });
+  assert.ok(lows[0] < -0.04, `a hop: ${lows[0]}`);
+  assert.ok(lows[0] > lows[1] && lows[1] > lows[2], 'harder, deeper');
+  assert.ok(lows[3] > -0.32 && Math.abs(lows[3] - lows[2]) < 0.03, `however hard, never more than a hand: ${lows[3]}`);
+});
+
+test('in the air the camera height lags the auto (it rises off the crest, drops away under it), and catches up after', () => {
+  const v = driving();
+  const c = chase(v);
+  const rest = film(c, v, 30).at(-1);
+  // up 2 m and back down over a second
+  v.air = true;
+  const ys = film(c, v, 60, (v, t) => (v.renderPos.y = 2 * Math.sin(Math.PI * t)));
+  assert.ok(Math.min(...ys.slice(0, 30)) < rest - 0.3, 'rising, the auto climbs up the picture');
+  assert.ok(Math.max(...ys.slice(30)) > rest + 0.3, 'falling, it drops away under the camera');
+  assert.ok(Math.max(...ys) <= rest + 1.45 && Math.min(...ys) >= rest - 0.85, 'never far off');
+  v.air = false;
+  v.renderPos.y = 0;
+  const after = film(c, v, 90);
+  assert.ok(Math.abs(after.at(-1) - rest) < 0.02, 'back where it rides');
+  // on the ground nothing of that (up a ramp it keeps its usual place behind), and a
+  // camera on the roof never lags at all
+  const w = driving();
+  const g = chase(w);
+  const flat = film(g, w, 30).at(-1);
+  const ramp = film(g, w, 60, (w, t) => (w.renderPos.y = t));
+  assert.equal(g.airK, 0);
+  assert.ok(Math.abs(ramp.at(-1) - flat) < 0.2, `up a ramp: ${ramp.at(-1)} vs ${flat}`);
+  const r = driving();
+  const roof = chase(r);
+  roof.setMode(3);
+  r.air = true;
+  film(roof, r, 20, (r, t) => (r.renderPos.y = 3 * t));
+  assert.equal(roof.airK, 0);
+});
+
+test('a new race starts with the camera still, whatever the last landing left it doing', () => {
+  const v = driving();
+  const c = chase(v);
+  c.land(9);
+  v.air = true;
+  film(c, v, 5);
+  c.snap(v);
+  assert.equal(c.dip, 0);
+  assert.equal(c.dipV, 0);
+  assert.equal(c.rock, 0);
+  assert.equal(c.airK, 0);
 });

@@ -1,16 +1,36 @@
-// Cloudflare Workers config: the game is a static site, so this only serves
-// the Vite build. Workers Builds runs `npm run build`, then `npx wrangler deploy`.
-// Keep this file: without it Wrangler auto-configures the project instead
-// (adds a Vite plugin and opens a pull request). The name must match the
-// Worker's name in the Cloudflare dashboard.
+// Cloudflare Workers config for autorush.autos. One Worker, two jobs:
+//  - the static site: the Vite build in ./dist (the game and the site's pages);
+//  - the API at /api/* (api/src/index.js): Google sign-in and cloud saves.
+//
+// Workers Builds runs `npm run build`, then `npx wrangler deploy`. Keep this
+// file: without it Wrangler auto-configures the project instead (adds a Vite
+// plugin and opens a pull request). The name must match the Worker's name in
+// the Cloudflare dashboard.
+//
+// The API stays switched off (no sign-in button in the game) until the
+// SESSION_SECRET secret is set too: api/README.md, "Going live".
 {
   "name": "autorush",
+  "main": "api/src/index.js",
   "compatibility_date": "2026-10-01",
   "assets": {
     "directory": "./dist",
+    // (env.ASSETS: an address that reaches the API's code but isn't the API goes back to the files)
+    "binding": "ASSETS",
     // Serve /about.html as it is. The default redirects it to /about, but the
     // sitemap, canonical tags and links all use the .html addresses. This also
     // stops "/" finding index.html, so public/_redirects maps it.
-    "html_handling": "none"
+    "html_handling": "none",
+    // Only the API runs code. Every other request is a file: served free,
+    // and not counted against the Workers request limit.
+    "run_worker_first": ["/api/*"]
+  },
+  // The players' database: D1 "autorush" (Asia-Pacific). The Worker creates
+  // and updates its tables itself (api/src/db/migrate.js).
+  "d1_databases": [{ "binding": "DB", "database_name": "autorush", "database_id": "0f636822-6a50-454c-a4d1-e1a1614aa724" }],
+  "vars": {
+    // The "Auto Rush web" OAuth client (Google Cloud project "Auto Rush").
+    // Public: the game's sign-in button sends it to Google.
+    "GOOGLE_CLIENT_ID": "376270346783-ke6up9qaf6dq1j9j4263oscmi4g38dpg.apps.googleusercontent.com"
   }
 }

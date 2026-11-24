@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newsDue, indiaDay, NEWS } from './news.js';
+import { newsDue, indiaDay, readAll, NEWS } from './news.js';
+
+test('each announcement keeps its own count; the old single saved state is read as its own', () => {
+  // (saved before there could be more than one announcement)
+  assert.deepEqual(readAll({ id: 'online-2026-11', seen: 3, closed: false }), { 'online-2026-11': { seen: 3, closed: false } });
+  const all = { 'online-2026-11': { seen: 3 }, 'signin-2026-11': { seen: 1, closed: false } };
+  assert.equal(readAll(all), all);
+  for (const junk of [null, undefined, 'x', [1, 2]]) assert.deepEqual(readAll(junk), {});
+  // seen three times, the old one is done; a new one still shows
+  const day = '2026-11-25';
+  const state = (id) => (readAll(all)[id] ? { id, ...readAll(all)[id] } : null);
+  assert.equal(newsDue(state('online-2026-11'), day, NEWS), false);
+  assert.equal(newsDue(state('signin-2026-11'), day, { id: 'signin-2026-11', until: '2027-01-31', shows: 3 }), true);
+});
 
 test('the update card comes a few times, never after the player closed it, and stops on its date', () => {
   const day = '2026-11-14';

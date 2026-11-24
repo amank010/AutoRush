@@ -36,6 +36,7 @@ import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
 import { CG } from './core/crazygames.js';
+import { store } from './core/storage.js';
 import { SLOTS, showAd, ownSite, localSite } from './core/ads.js';
 import { conversion, track } from './core/gtag.js';
 import { HUD, fmtTime, ordinal } from './ui/hud.js';
@@ -78,6 +79,7 @@ const ICONS = {
   pad: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 6.5h10a5 5 0 0 1 4.9 4l.9 5.2a2.6 2.6 0 0 1-4.5 2.2L16 15.5H8l-2.3 2.4a2.6 2.6 0 0 1-4.5-2.2l.9-5.2a5 5 0 0 1 4.9-4z"/></svg>',
   target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="12" r="4.4"/><circle class="fill" cx="12" cy="12" r="1.6"/></svg>',
   update: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20.5 3.5v5h-5"/></svg>',
+  account: '<svg viewBox="0 0 24 24"><circle class="fill" cx="12" cy="8" r="4"/><path class="fill" d="M4.2 20.4c.7-4.1 3.9-6.6 7.8-6.6s7.1 2.5 7.8 6.6z"/></svg>',
   siren: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 17v-5a5 5 0 0 1 10 0v5z"/><path d="M4 20.5h16M12 3v1.6M4.6 6.2l1.2 1.2M19.4 6.2l-1.2 1.2"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
@@ -133,6 +135,11 @@ const $ = (id) => document.getElementById(id);
 const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
+// a hard landing's frame on the road (Game._bottomOut): from this fast (m/s),
+// at the front or the back of the auto's floor (model frame)
+const BOTTOM_OUT = 3;
+const FRAME_FRONT = new THREE.Vector3(0, 0.1, 0.85);
+const FRAME_REAR = new THREE.Vector3(0, 0.1, -1.15);
 const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station
 const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
 // test and dev builds: ?track= races any track of an owned city (in a real
@@ -149,29 +156,20 @@ async function loadFonts() {
   await Promise.race([Promise.all(specs.map(([s, hindi]) => document.fonts.load(s, hindi ? 'AaZz09 हिन्दी' : 'AaZz09').catch(() => null))), timeout]);
 }
 
-/**
- * Tiny save wrapper that never throws. store(k) reads, store(k, v) writes.
- * Goes through the CrazyGames data module, which syncs to the player's account
- * when they are logged in and falls back to localStorage when they are not.
- */
 /** Escape text for innerHTML (online, racers name themselves). */
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-function store(key, value) {
-  try {
-    if (value === undefined) return JSON.parse(CG.getItem('autorush.' + key));
-    CG.setItem('autorush.' + key, JSON.stringify(value));
-  } catch {
-    return null;
-  }
-  return value;
-}
-
 export class Game {
-  /** sdkReady: the CrazyGames SDK's init promise (saves wait for it). */
-  constructor(canvas, sdkReady = Promise.resolve()) {
+  /**
+   * sdkReady: the CrazyGames SDK's init promise (saves wait for it).
+   * accounts: account/'s start-up promise, or null (no sign-in on this copy
+   * of the game): a signed-in player's progress comes down from their
+   * account before the saves are read.
+   */
+  constructor(canvas, sdkReady = Promise.resolve(), { accounts = null } = {}) {
     this.canvas = canvas;
     this.sdkReady = sdkReady;
+    this.accountsReady = accounts;
     this.params = new URLSearchParams(location.search);
     this.state = 'loading';
     this.paused = false;
@@ -295,6 +293,8 @@ export class Game {
     }
     loadText.textContent = 'Loading your progress…'; // (only seen while the SDK is slow)
     await sdk; // saves live in the SDK's data module
+    // a signed-in player's progress comes from their account first (account/)
+    this.accounts = await this.accountsReady;
     // the portal can ask for silence (its own mute button / settings)
     CG.onSettings((st) => this._platformSettings(st));
     // (on CrazyGames the platform says what the device is, and so whether it gets the touch controls)
@@ -1035,6 +1035,18 @@ export class Game {
       unlock.classList.toggle('cant', pr.points < lv.price);
     }
     this._refreshWallet();
+  }
+
+  /**
+   * The progress saves changed under the running game: progress from the
+   * player's other device was merged in (account/CloudSave.js). Read them
+   * again, so the next save can't put the old numbers back.
+   */
+  reloadProgress() {
+    if (!this.profile) return; // (still loading: the saves haven't been read yet)
+    this.profile.load();
+    this.challenges?.load();
+    this._showLivery();
   }
 
   /** Points, win streak and daily streak in the garage's top corner. */
@@ -1953,18 +1965,26 @@ export class Game {
       this.chase.addShake(p.kerbHit * 0.12);
       if (feel) this.haptics.pulse(0.2 * p.kerbHit, 0.45 * p.kerbHit, 70);
     }
-    // landings: a thump, a squash on the springs, a puff of dust, and points for the air time
+    // landings: a thump, a puff of dust (a splash on a wet road), and points
+    // for the air time (the springs take the squash: Vehicle.springs); ours,
+    // the camera dropping with it, and the tyres that spun free in the air biting again
+    const wet = WORLD_FX.uWet.value > 0.4;
     for (const v of this.vehicles) {
       const imp = v.landImpact;
       if (!imp) continue;
       v.landImpact = 0;
       const k = Math.min(1, imp / 6);
-      v.suspVel -= 0.4 + imp * 0.28;
-      if (v.pos.distanceToSquared(this.camera.position) < 60 * 60) this.particles.landDust(v.pos, new THREE.Vector3(v.vx, 0, v.vz), k);
+      if (v.pos.distanceToSquared(this.camera.position) < 60 * 60) {
+        const vel = new THREE.Vector3(v.vx, 0, v.vz);
+        this.particles.landDust(v.pos, vel, k);
+        if (wet && imp > 1) this.particles.landSplash(v.pos, vel, k);
+      }
       if (v !== p) continue;
       if (imp > 1) {
         this.audio.land(k);
         this.chase.addShake(Math.min(0.6, 0.12 + k * 0.45));
+        this.chase.land(imp);
+        if (p.controls.throttle && imp > 1.5 && Math.abs(p.speed) > 8) this.audio.driftChirp(false, 0.35 + 0.4 * k);
         if (feel) this.haptics.pulse(0.25 + 0.5 * k, 0.45 + 0.4 * k, 100 + 140 * k);
       }
       if (this.state === 'race') this.rewards.air(v.airTime);
@@ -2030,6 +2050,7 @@ export class Game {
     const vel = new THREE.Vector3();
     for (const v of this.vehicles) {
       v.syncModel(dt);
+      this._bottomOut(v, feel);
       if (v.pos.distanceToSquared(camPos) > 70 * 70) continue;
       vel.set(v.vx, 0, v.vz);
       // (at speed a puff is left behind at once, a grey blob sliding down the road under the auto)
@@ -2139,7 +2160,7 @@ export class Game {
     this.crashes.afterPost();
 
     // ---- audio
-    this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown');
+    this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown', p.air && !p.crash);
     this.audio.setNitro(p.nitroActive);
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.vehicles
@@ -2305,6 +2326,26 @@ export class Game {
   _slide(v) {
     if (v.driftAmt < 0.3 || v.crash || v.speedAbs < 5) return 0;
     return THREE.MathUtils.clamp((Math.abs(v.driftAngle) - 0.08) / 0.35, 0, 1) * v.driftAmt;
+  }
+
+  /**
+   * An auto's springs used up on a hard landing (Vehicle.springs): its frame
+   * hits the road at that end, a clang of the tin body and sparks off the
+   * tarmac; ours, felt through the controller too (the camera has the landing's shake already).
+   */
+  _bottomOut(v, feel) {
+    const events = v.springs.drain();
+    if (events.length) v.model.root.updateMatrixWorld(); // (where syncModel just put it, not last frame)
+    for (const e of events) {
+      if (e.kind !== 'bottom' || e.speed < BOTTOM_OUT || v.crash) continue;
+      const ours = v === this.player;
+      const at = v.localToWorld(e.end === 'front' ? FRAME_FRONT : FRAME_REAR, new THREE.Vector3());
+      const near = ours ? { vol: 1, pan: 0 } : this.crashes._near(at);
+      if (near.vol < 0.05) continue;
+      this.particles.sparks(at, Math.min(18, Math.round(3 + e.speed * 1.3)));
+      this.audio.impact('concrete', Math.min(14, e.speed * 1.4), near.vol * 0.8, near.pan);
+      if (ours && feel) this.haptics.pulse(Math.min(1, 0.3 + e.speed / 12), 0.7, Math.min(220, 80 + e.speed * 12));
+    }
   }
 
   /** A drifting auto: dust and smoke off its rear tyres, and tyre marks on the road. */

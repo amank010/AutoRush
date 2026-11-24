@@ -1,3 +1,4 @@
+/* global __ACCOUNTS__ */ // false in the portal builds (vite.config.js)
 import '@fontsource/bangers';
 import '@fontsource/teko/400.css';
 import '@fontsource/teko/600.css';
@@ -10,6 +11,8 @@ import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
 import { ownSite, localSite } from './core/ads.js';
 import { linkMode, setupSiteLinks } from './core/siteLinks.js';
+import { store, onStore } from './core/storage.js';
+import { accountsAvailable } from './account/availability.js';
 
 // The menu's links to How to play, Tracks, Support…: as they are on our own
 // site, pointed at autorush.autos on itch.io, gone on other portals.
@@ -19,14 +22,41 @@ setupSiteLinks(document.getElementById('siteLinks'), linkMode(ownSite() || local
 // an ad, but not before the city starts building: the game waits on `sdkReady`
 // only when it needs it. It resolves instantly (and harmlessly) off-platform.
 const sdkReady = CG.init();
-const game = new Game(document.getElementById('game'), sdkReady);
+
+// Google sign-in and cloud saves (account/, and the API in api/): on our own
+// site only. A signed-in player's progress comes down from their account
+// while the city is built; the game waits for it only before reading its
+// saves. If it can't start, the game plays on with this device's saves.
+let accounts = null;
+if (__ACCOUNTS__ && accountsAvailable()) {
+  accounts = import('./account/index.js')
+    .then(({ startAccounts }) => startAccounts({ store, onStore, savesReady: sdkReady }))
+    .catch((err) => {
+      console.warn('[account] not started:', err);
+      return null;
+    });
+}
+
+const game = new Game(document.getElementById('game'), sdkReady, { accounts });
 new HomeLayout();
 // Console handle for debugging and the browser tests (built with VITE_DEBUG=1).
 // Never in a release build: it would let anyone hand their auto to the AI
 // (__game.debugAutopilot()), online races included.
 if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) window.__game = game;
-game.init().catch((err) => {
-  console.error(err);
-  const t = document.getElementById('loadText');
-  if (t) t.textContent = 'Something went wrong: ' + err.message;
-});
+// (from the moment it's up: progress merged in from another device makes the game re-read its saves)
+accounts?.then((service) => service && (service.onMerged = () => game.reloadProgress()));
+
+game.init().then(
+  () => {
+    // the account button in the home screen's top right corner
+    if (!__ACCOUNTS__ || !accounts) return;
+    accounts
+      .then((service) => service && import('./ui/account/index.js').then(({ mountAccountUI }) => mountAccountUI(service, game)))
+      .catch((err) => console.warn('[account] button not shown:', err));
+  },
+  (err) => {
+    console.error(err);
+    const t = document.getElementById('loadText');
+    if (t) t.textContent = 'Something went wrong: ' + err.message;
+  }
+);

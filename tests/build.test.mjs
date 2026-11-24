@@ -46,3 +46,10 @@ test('portal strips advertising and site navigation while retaining privacy and 
   }
   assert.ok(readFileSync('dist-portal/index.html', 'utf8').includes("gtag('config', 'G-RT7XD3ME29')"));
 });
+
+test('Google sign-in ships on the site and never in a portal build', () => {
+  const signIn = /accounts\.google\.com|\/api\/auth\/google/;
+  const shipped = (dir) => readdirSync(dir, { recursive: true }).filter((f) => /\.(html|js|css)$/.test(f)).map((f) => readFileSync(join(dir, f), 'utf8')).join('');
+  assert.ok(signIn.test(shipped('dist')), 'the site build offers sign-in');
+  assert.ok(!signIn.test(shipped('dist-portal')), 'the portal build has no sign-in');
+});

@@ -17,6 +17,7 @@
     "test:build": "npm run build && npm run build:portal && node --test tests/build.test.mjs",
     "preview": "vite preview --host",
     "server": "node scripts/server.mjs",
+    "api": "node scripts/api.mjs",
     "build:portal": "node scripts/build-portal.mjs",
     "build:itch": "node scripts/build-portal.mjs --itch"
   },
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
-    "vite": "^8.3.1"
+    "vite": "^8.3.1",
+    "wrangler": "4.159.0"
   }
 }

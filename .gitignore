@@ -20,3 +20,7 @@ scripts/geo/cache
 
 # Cloudflare Wrangler temp files
 .wrangler
+
+# accounts API: local secrets for npm run api (scripts/api.mjs makes it)
+.dev.vars
+api/.dev.vars

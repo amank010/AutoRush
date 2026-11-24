@@ -92,10 +92,15 @@ export function resetText(now = new Date()) {
  * that race's rewards, and all three in a day pay a sweep bonus on top.
  */
 export class Challenges {
-  /** store(key) reads, store(key, value) writes (see Game.js). */
+  /** store(key) reads, store(key, value) writes (core/storage.js). */
   constructor(store) {
     this.store = store;
-    const d = store(SAVE_KEY) || {};
+    this.load();
+  }
+
+  /** Read the saved day (again: also when another device's progress was merged in, account/). */
+  load() {
+    const d = this.store(SAVE_KEY) || {};
     // Only today's saved set can still count. Do not generate thousands of
     // days (or loop forever) from a corrupt date in a saved profile.
     this.day = d.day === dayNumber() ? d.day : null;

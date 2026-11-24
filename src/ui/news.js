@@ -5,6 +5,11 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * with a link to the Support page. It comes by itself a few times and then
  * stops, and stops for good on a date, so nothing has to be taken down later:
  * a new announcement is a new NEWS entry (a new id shows again to everyone).
+ *
+ * NEWS is the one written in index.html. A part of the game can offer() one
+ * of its own for where it applies (account/: SIGN IN, for players who aren't
+ * signed in on our own site); an offered one that is due goes first. Each
+ * announcement keeps its own count of showings.
  */
 export const NEWS = { id: 'online-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
 const KEY = 'autorush.news';
@@ -24,18 +29,36 @@ export function indiaDay(now = Date.now()) {
   return new Date(now + IST).toISOString().slice(0, 10);
 }
 
-function load() {
+/**
+ * Every announcement's saved state, by id: { [id]: { seen, closed } }. (Saves
+ * from when there was only ever one hold { id, seen, closed }: read as that.)
+ */
+export function readAll(raw) {
+  const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  if (!s) return {};
+  if (typeof s.id === 'string') return { [s.id]: { seen: s.seen, closed: s.closed } };
+  return s;
+}
+
+function loadAll() {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY));
-    return s && typeof s === 'object' ? s : null;
+    return readAll(JSON.parse(localStorage.getItem(KEY)));
   } catch {
-    return null;
+    return {};
   }
 }
 
-function save(state) {
+/** One announcement's state as newsDue() takes it ({ id, seen, closed }), or null. */
+function load(news) {
+  const s = loadAll()[news.id];
+  return s && typeof s === 'object' ? { id: news.id, seen: s.seen, closed: s.closed } : null;
+}
+
+function save(news, { seen, closed }) {
+  const all = loadAll();
+  all[news.id] = { seen, closed };
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(KEY, JSON.stringify(all));
   } catch {
     /* storage blocked: it may show again next visit */
   }
@@ -52,6 +75,8 @@ export class NewsCard {
     this.timer = document.getElementById('newsTimer');
     this.onClose = onClose;
     this.visible = false;
+    this.offers = []; // ({ news, when, content, onAction }), see offer()
+    this.current = NEWS; // (the announcement on show)
     const link = document.getElementById('newsSupport');
     if (mode === 'other') link?.closest('.news-foot')?.remove();
     else if (link) {
@@ -87,14 +112,35 @@ export class NewsCard {
     };
   }
 
+  /**
+   * An announcement of a part of the game, shown instead of NEWS while
+   * when() is true and it is due. news: { id, until, shows, ms }. content:
+   * { icons (HTML), kicker, title, text?, action?, cls? } (action: a
+   * button's words); onAction(): its button was pressed (the card has gone
+   * by then).
+   */
+  offer(news, { when = () => true, content, onAction }) {
+    this.offers.push({ news, when, content, onAction });
+  }
+
+  /** Whether an announcement could still come this visit. */
+  get canShow() {
+    return !this.shownThisVisit && !!this.root;
+  }
+
   /** Show it if it is due (once a visit at most). force: show it anyway (?news=1). */
   maybeShow({ force = false, now = Date.now() } = {}) {
     if (this.shownThisVisit || !this.root) return false;
-    const state = load();
-    if (!force && !newsDue(state, indiaDay(now))) return false;
+    const today = indiaDay(now);
+    const offer = this.offers.find((o) => o.when() && (force || newsDue(load(o.news), today, o.news)));
+    const news = offer ? offer.news : NEWS;
+    const state = load(news);
+    if (!offer && !force && !newsDue(state, today, news)) return false;
+    this.current = news;
+    if (offer) this._render(offer);
     this.shownThisVisit = true;
-    save({ id: NEWS.id, seen: seenOf(state) + 1, closed: false });
-    this.root.style.setProperty('--news-ms', `${NEWS.ms}ms`);
+    save(news, { seen: seenOf(state, news) + 1, closed: false });
+    this.root.style.setProperty('--news-ms', `${news.ms}ms`);
     this.root.classList.remove('hidden', 'out');
     this._place();
     this.visible = true;
@@ -144,6 +190,37 @@ export class NewsCard {
     this.root.style.top = `${Math.round(top)}px`;
   }
 
+  /**
+   * Write an offered announcement into the card (index.html holds NEWS's).
+   * content.cls: a class for its own look (its part's stylesheet).
+   */
+  _render({ content, onAction }) {
+    if (this.offerCls) this.root.classList.remove(this.offerCls);
+    this.offerCls = content.cls || null;
+    if (this.offerCls) this.root.classList.add(this.offerCls);
+    this.root.querySelector('.news-icons').innerHTML = content.icons; // (the offering part's own markup)
+    const kicker = this.root.querySelector('.news-kicker');
+    kicker.lastChild.textContent = content.kicker;
+    document.getElementById('newsTitle').textContent = content.title;
+    const text = this.root.querySelector('.news-text');
+    text.textContent = content.text || '';
+    text.hidden = !content.text;
+    let button = this.root.querySelector('.news-act');
+    if (content.action) {
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'news-act';
+        this.root.querySelector('.news-text').after(button);
+      }
+      button.textContent = content.action;
+      button.onclick = () => {
+        this.close();
+        onAction?.(button);
+      };
+    } else button?.remove();
+  }
+
   /** closedByPlayer: the ×, so it doesn't come back. */
   close(closedByPlayer = false) {
     if (!this.visible) return;
@@ -151,8 +228,8 @@ export class NewsCard {
     window.removeEventListener('pointerdown', this._away, true);
     window.removeEventListener('keydown', this._away, true);
     if (closedByPlayer) {
-      const state = load();
-      save({ id: NEWS.id, seen: Math.max(1, seenOf(state)), closed: true });
+      const news = this.current;
+      save(news, { seen: Math.max(1, seenOf(load(news), news)), closed: true });
     }
     this.root.classList.add('out');
     document.body.classList.remove('news-on-hint');

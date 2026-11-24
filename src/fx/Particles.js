@@ -389,6 +389,18 @@ export class Particles {
     }
   }
 
+  /** Water thrown out round an auto landing on a wet road (k 0..1: how hard). */
+  landSplash(p, vel, k = 0.5) {
+    const r = Math.random;
+    const n = 8 + Math.round(14 * k);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.6;
+      const sp = 1.6 + r() * 2.8 * (0.4 + k);
+      const c = 0.76 + r() * 0.12;
+      this.smoke.spawn(p.x + Math.cos(a) * 0.7, p.y + 0.08, p.z + Math.sin(a) * 0.7, vel.x * 0.4 + Math.cos(a) * sp, 1.2 + r() * 2.2 * (0.5 + k), vel.z * 0.4 + Math.sin(a) * sp, 0.4 + r() * 0.35, 0.3, 1.2 + r() * 0.8 * k, c, c + 0.02, c + 0.06, 0.16 + 0.1 * k, 1.4, 7);
+    }
+  }
+
   /** Spray thrown up by tyres on a wet road. */
   spray(p, vel) {
     const r = Math.random;

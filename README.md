@@ -47,6 +47,13 @@ cd server && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt 
 npm run server     # port 8000; `npm run dev` proxies /ws to it
 ```
 
+For Google sign-in and cloud saves, also run the accounts API (a Cloudflare
+Worker with its own local database, see [api/README.md](api/README.md)):
+
+```bash
+npm run api        # port 8787; `npm run dev` proxies /api to it
+```
+
 Browsers block sound until the visitor interacts with the page, so the music
 starts on the first click, tap or key press anywhere (a hint shows until then).
 
@@ -250,8 +257,17 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   it ends (MEGA DRIFT past 100 m); hit a wall mid-slide and it's lost.
 - **Jumps**: real vertical physics. Where a road crests faster than gravity can
   pull an auto after it (the top of a flyover's down-ramp, an underpass's
-  mouth) a fast auto leaves the ground for a moment and lands with a thump,
-  a squash of its springs and a puff of dust. Air time over half a second pays.
+  mouth) a fast auto leaves the ground for a moment. In the air the wheels
+  hang off the body, the nose follows the flight down, the engine revs out on
+  the throttle and the camera's height lags the auto's. The landing is taken
+  by `vehicles/Suspension.js`, a half-car drawn on top of the physics: the
+  body heaves and pitches on the front spring and the rear pair's, with bump
+  stops and squashing tyres. Nose first, the front lands and the rear slams
+  down after. A big drop bottoms the frame out (a clang, sparks), and the body
+  bounces and settles. The camera dips, nods and shakes with it, and a hard
+  landing costs a little speed and grip (`LAND` in Vehicle.js). The same
+  springs squat the body under the throttle, dive it on the brakes, squeeze it
+  in a dip taken fast and let it out over a crest. Air time over half a second pays.
 - **Real roads**: each track is as wide as the real road (Kartavya Path and NH-48
   widest), with lane markings and road studs to match. Real side streets open
   off the race road at their junctions — you can see down them, but Delhi Police
@@ -631,7 +647,7 @@ CrazyGames data module / localStorage), `src/progress/RaceRewards.js`
 ## Testing
 
 ```bash
-npm test                         # every src/**/*.test.js suite, including simulated laps
+npm test                         # every src/**/*.test.js and api/**/*.test.js suite, including simulated laps
 npm run test:server              # requires server/.venv and requirements-dev.txt
 npx playwright install chromium firefox webkit
 npm run test:browser             # production build + local relay + browser matrix
@@ -640,9 +656,10 @@ npm run test:build               # builds site + portal; validates links and ass
 npm audit
 ```
 
-The browser suite starts isolated servers on ports **4175** and **8765**, with
-fresh browser profiles. It does not use your gameplay save or a production
-multiplayer server. Desktop Chromium, Firefox and WebKit, Chromium phone
+The browser suite starts isolated servers on ports **4175**, **8765** and
+**8788** (the accounts API, with a fresh database and a test key standing in
+for Google's), with fresh browser profiles. It does not use your gameplay save,
+a production multiplayer server or a real Google account. Desktop Chromium, Firefox and WebKit, Chromium phone
 emulation and WebKit tablet emulation are configured. To select engines:
 `npm run test:browser -- --project=chromium --project=webkit --project=phone --project=tablet`.
 
@@ -691,6 +708,11 @@ src/
   core/              input, chase camera, audio + music tracks, geometry builder
   progress/          player profile (points, unlocks, upgrades, streaks), race rewards,
                      daily challenges
+  account/           Google sign-in and cloud saves, the game's side: api.js (requests),
+                     session.js (who is signed in), saveData.js (what a cloud save holds,
+                     merging two copies), CloudSave.js (keeping device and account in step),
+                     googleIdentity.js (Google's button); our own site only
+  core/storage.js    the game's saves on the device (store()), which account/ listens to
   net/               multiplayer: Multiplayer.js (connection, clock sync, room),
                      RemoteDriver.js (friends' autos from their streamed poses),
                      chatlog.js (room chat, receipts, quick chat), Voice.js
@@ -698,9 +720,29 @@ src/
   ui/                hud.js (HUD, minimap, name tags), points.js (in-race points),
                      garage.js (upgrade garage), lobby.js (multiplayer screens),
                      comms.js (chat panel, race chat feed, voice buttons),
-                     challenges.js (challenge rows, next-goal bar)
+                     challenges.js (challenge rows, next-goal bar),
+                     account/ (the top-right account button and its dialog)
 server/              the multiplayer server (FastAPI + WebSockets) — see server/README.md
+api/                 the accounts API (a Cloudflare Worker + D1 database, served at /api
+                     on autorush.autos): Google sign-in and cloud saves — see api/README.md
 ```
+
+## Accounts and cloud saves
+
+Players can sign in with Google from the button in the home screen's top right
+corner; their progress (points, autos, upgrades, cities, tracks, streaks,
+today's challenges, last race setup, online name) is then kept in their account
+and comes back on any device. The game stays local-first: it saves on the
+device as before, and `src/account/CloudSave.js` copies changes up a moment
+later. Two devices that changed apart are merged (gains on both kept), never
+overwritten. It is offered only on autorush.autos: the portal builds compile it
+out (`AUTORUSH_ACCOUNTS=off`), as CrazyGames asks games to keep other logins
+off its platform.
+
+The server side is `api/`, deployed with the site by the same `wrangler deploy`.
+Until its one-time setup is done (a Google OAuth client, a D1 database and a
+session secret: [api/README.md](api/README.md), "Going live"), the API answers
+"not set up" and the game shows no sign-in button.
 
 Each track is a layout in `src/track/layouts/`: real waypoints (metres east and
 south of IFFCO Chowk, see `src/track/route.js`) with a scale and an origin,

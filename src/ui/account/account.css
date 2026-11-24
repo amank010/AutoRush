@@ -1,0 +1,363 @@
+/* ------------------------------------------------------------------
+   Account: the sign-in button in the home screen's top right corner, and
+   the account dialog (ui/account/). Our own site only: the portal builds
+   don't include it. The dialog shares the city unlock box's look
+   (.city-dialog, .city-unlock-panel).
+   ------------------------------------------------------------------ */
+
+/* ---- the button: SIGN IN, or the player's picture and first name */
+.acct-chip {
+  cursor: pointer;
+  color: var(--cream);
+}
+.acct-chip:hover {
+  background: rgba(60, 38, 100, 0.92);
+}
+.acct-chip:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+/* The face sits 2px inside the chip's border, the same all round: the other
+   chips are 1em of text + 6-7px of padding + their 2px borders tall, so a
+   face of 1em + 2px with 2px of padding fills this one without making the
+   row taller. (The chip's border is the face's ring: no second one.) */
+#menu.home .acct-chip {
+  gap: 6px;
+  padding: 2px 12px 2px 2px;
+}
+.acct-face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  /* (at least 17px: the gear's 21px icon makes the row 25px tall even where the words are small) */
+  width: max(17px, calc(1em + 2px));
+  height: max(17px, calc(1em + 2px));
+  border-radius: 50%;
+  overflow: hidden;
+  color: var(--yellow);
+}
+#menu.home .acct-chip .acct-face svg {
+  width: 66%;
+  height: 66%;
+  margin: 0;
+}
+.acct-chip.signed-in .acct-face {
+  background: var(--grad);
+}
+.acct-avatar {
+  background: var(--grad);
+  box-shadow: 0 0 0 2px var(--cream);
+}
+.acct-face img,
+.acct-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.acct-face.initial,
+.acct-avatar.initial {
+  font-family: var(--display);
+  font-weight: 400;
+  line-height: 1;
+  color: var(--cream);
+  -webkit-text-stroke: 0;
+}
+.acct-label {
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-top: 2px; /* (Teko sits high in its line, as the other chips' 5px-over-2px padding allows for) */
+}
+/* upright phones: the wallet's row is full, so just the face, in a round
+   chip as tall as the others */
+@media (max-width: 480px) {
+  #menu.home .acct-chip {
+    padding: 2px;
+    justify-content: center;
+  }
+  #menu.home .acct-chip .acct-label {
+    display: none;
+  }
+}
+
+/* ---- the dialog */
+.acct-panel {
+  width: min(440px, 100%);
+}
+.acct-panel .setup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.acct-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.acct-body > * {
+  margin: 0;
+}
+.acct-google {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 46px;
+  color-scheme: light; /* (Google's button frame draws its own colours) */
+}
+.acct-wait {
+  font: 500 17px/1 var(--hud);
+  opacity: 0.7;
+}
+.acct-msg:empty {
+  display: none;
+}
+.acct-fine {
+  font: 500 15px/1.25 var(--hud);
+  opacity: 0.75;
+}
+.acct-fine a {
+  color: var(--yellow);
+}
+
+.acct-who {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.acct-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: 40px;
+}
+.acct-id {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.acct-name {
+  font: 600 24px/1 var(--hud);
+  letter-spacing: 0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acct-email {
+  font: 500 16px/1.1 var(--hud);
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acct-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  border-radius: 12px;
+  background: rgba(57, 224, 124, 0.12);
+  border: 2px solid rgba(57, 224, 124, 0.55);
+  font: 500 17px/1.15 var(--hud);
+}
+.acct-sync::before {
+  content: '✓';
+  flex: none;
+  font-weight: 700;
+  color: var(--green);
+}
+.acct-sync[data-status='saving'] {
+  background: rgba(255, 210, 63, 0.1);
+  border-color: rgba(255, 210, 63, 0.5);
+}
+.acct-sync[data-status='saving']::before {
+  content: '↑';
+  color: var(--yellow);
+}
+.acct-sync:is([data-status='offline'], [data-status='error']) {
+  background: rgba(255, 138, 61, 0.12);
+  border-color: rgba(255, 138, 61, 0.6);
+}
+.acct-sync:is([data-status='offline'], [data-status='error'])::before {
+  content: '!';
+  color: var(--orange);
+}
+
+.acct-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.acct-stats > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.acct-stats b {
+  font: 600 26px/1 var(--hud);
+  color: var(--yellow);
+}
+.acct-stats small {
+  font: 500 14px/1 var(--hud);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.acct-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.acct-row > .big-btn.small {
+  font-size: 26px;
+}
+
+.acct-danger {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 2px dashed rgba(255, 244, 232, 0.25);
+}
+.acct-danger .set-head {
+  color: var(--pink);
+}
+.btn.sec-btn.acct-delete {
+  border-color: var(--pink);
+  color: #ff9cbf;
+}
+.btn.sec-btn.acct-delete:hover {
+  background: rgba(255, 79, 139, 0.18);
+}
+.acct-loss {
+  margin: 0;
+  padding-left: 22px;
+  font: 500 18px/1.35 var(--hud);
+  color: var(--yellow);
+}
+
+.acct-busy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 0 10px;
+  font: 500 20px/1 var(--hud);
+}
+.acct-busy p {
+  margin: 0;
+}
+.acct-spinner {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 244, 232, 0.2);
+  border-top-color: var(--yellow);
+  animation: acctSpin 0.8s linear infinite;
+}
+@keyframes acctSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .acct-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* (the banners and the sound hint would sit over it) */
+body:has(#account[open]) :is(.notify, .sound-hint) {
+  display: none;
+}
+
+/* ---- the update card announcing sign-in (ui/news.js offer(), from index.js):
+   compact, the icon beside the title and the SIGN IN button, no paragraph */
+.news.news-signin {
+  row-gap: 10px;
+}
+.news-signin .news-icons {
+  grid-row: span 2;
+  align-self: center;
+  padding-bottom: 0;
+}
+.news-signin .news-ico {
+  width: 52px;
+  height: 52px;
+}
+.news-signin .news-ico svg {
+  width: 26px;
+  height: 26px;
+}
+/* plain cream on the dark card reads at a glance (the yellow with its pink
+   offset shadow blurs at this size) */
+.news-signin .news-title {
+  margin-top: 5px;
+  color: var(--cream);
+  -webkit-text-stroke: 0;
+  text-shadow: 0 2px 0 var(--ink);
+  font-size: 30px;
+  letter-spacing: 0.05em;
+}
+.news-signin .news-act {
+  grid-column: 2;
+  margin-top: 0;
+}
+/* (the card is narrower on small phones and phones held sideways) */
+@media (max-width: 380px), (max-height: 520px) {
+  .news-signin .news-title {
+    font-size: 24px;
+  }
+  .news-signin .news-ico {
+    width: 46px;
+    height: 46px;
+  }
+}
+/* where container units work, the title's size follows the card's own width
+   (news.js narrows it beside the menu), so it is always one line: it is about
+   8 times its font size wide, beside 70-84px of icon, gap and room for the × */
+@supports (font-size: 1cqi) {
+  .news.news-signin {
+    container-type: inline-size;
+  }
+  .news-signin .news-title {
+    font-size: clamp(18px, calc(12cqi - 10.5px), 30px);
+    white-space: nowrap;
+  }
+}
+
+/* phones held sideways */
+@media (max-height: 520px) {
+  .acct-body {
+    gap: 9px;
+  }
+  .acct-avatar {
+    width: 44px;
+    height: 44px;
+    font-size: 30px;
+  }
+  .acct-stats b {
+    font-size: 22px;
+  }
+  .acct-stats > div {
+    padding: 5px 3px 4px;
+  }
+  .acct-sync {
+    padding: 6px 10px 4px;
+    font-size: 16px;
+  }
+}

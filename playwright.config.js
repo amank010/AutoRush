@@ -18,13 +18,21 @@ export default defineConfig({
     {
       command: 'npx vite build --outDir dist-test && npx vite preview --outDir dist-test --host 127.0.0.1 --port 4175 --strictPort',
       url: 'http://127.0.0.1:4175',
-      env: { VITE_MP_URL: 'ws://127.0.0.1:8765/ws', VITE_DEBUG: '1' }, // tests drive window.__game
+      // tests drive window.__game; /api goes to the test accounts API below
+      env: { VITE_MP_URL: 'ws://127.0.0.1:8765/ws', VITE_DEBUG: '1', AUTORUSH_API: 'http://127.0.0.1:8788' },
       reuseExistingServer: false,
     },
     {
       command: `${python} -m uvicorn app.main:app --app-dir server --host 127.0.0.1 --port 8765`,
       url: 'http://127.0.0.1:8765/health',
       env: { PROXY_HOPS: '0' },
+      reuseExistingServer: false,
+    },
+    {
+      // the accounts API (api/) in Cloudflare's local runtime: a fresh database,
+      // and a key that stands in for Google's (tests/browser/account.spec.js)
+      command: 'node scripts/api.mjs --test --port 8788',
+      url: 'http://127.0.0.1:8788/api/health',
       reuseExistingServer: false,
     },
   ],

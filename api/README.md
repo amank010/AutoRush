@@ -1,0 +1,191 @@
+# Auto Rush accounts API
+
+Google sign-in and cloud saves for the game on autorush.autos. It is a
+Cloudflare Worker with a D1 (SQLite) database, deployed together with the site
+by the same `wrangler deploy` (see `../wrangler.jsonc`): the Worker answers
+`/api/*`, and every other address is a static file from the Vite build.
+
+The game's side is `src/account/` (sign-in state, sync, merging) and
+`src/ui/account/` (the top-right button and its dialog).
+
+## Layout
+
+```
+api/
+  src/
+    index.js               Worker entry: /api/* → router; anything else → static assets
+    router.js              exact path + method routing
+    http.js                JSON answers, HttpError, reading request bodies
+    config.js              settings from the Worker's environment; "not set up yet" (503)
+    lib/base64url.js       JWT encoding
+    auth/
+      google.js            checks Google ID tokens (RS256 against Google's keys)
+      session.js           our session tokens (HS256 JWT signed with SESSION_SECRET)
+      requirePlayer.js     Authorization: Bearer → the signed-in player
+    db/
+      index.js             database(config): configured, and tables up to date
+      migrate.js           applies schema migrations the database hasn't had yet
+      migrations/          one file per schema change, never edited once shipped
+      players.js           players table
+      saves.js             saves table (revision-checked writes)
+    routes/
+      meta.js              GET /api/health, GET /api/config
+      auth.js              POST /api/auth/google
+      save.js              GET, PUT /api/save
+      account.js           DELETE /api/account
+  test/
+    helpers/               D1 on Node's built-in SQLite, test signing keys, in-process Worker
+    *.test.js              run by `npm test`
+  wrangler.local.jsonc     config for running it on this machine (npm run api, browser tests)
+```
+
+## Addresses
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/health` | | `{ ok: true }` |
+| GET | `/api/config` | | `{ signIn, googleClientId }`: `signIn` is false until the setup below is done |
+| POST | `/api/auth/google` | `{ credential }` (Google's ID token) | `{ token, player, save }` |
+| GET | `/api/save` | | `{ save, token? }` (`token`: a renewed session, when it was a week old) |
+| PUT | `/api/save` | `{ rev, data, pushId }` | `{ rev }`; 409 `{ error, save }` if another device saved first; 429 if saving more than once a second |
+| DELETE | `/api/account` | | 204 |
+
+All but the first three need `Authorization: Bearer <token>`. Errors are
+`{ error: { code, message } }` with a stable `code` (`signed_out`, `conflict`,
+`too_soon`, `bad_credential`, `not_configured`, `bad_request`, `too_large`…).
+
+## Data
+
+Two tables (`src/db/migrations/0001_players_and_saves.js`), plus
+`schema_migrations`, which records the migrations applied:
+
+- **players**: `id` (our UUID, the only id the game sees), `google_sub` (Google's
+  permanent account id), `email` (only to find an account when a player writes
+  in), `token_gen`, `created_at`, `last_seen` (updated at most hourly).
+  Google names and pictures are never stored.
+- **saves**: one JSON document per player (`src/account/saveData.js` describes
+  it: profile, challenges, race setup, online name; about 1.6 kB fully upgraded),
+  its revision `rev`, and `push_ids`, the last 8 writes' ids.
+
+**How saving stays correct.** The game always saves on the device first and
+copies up a moment later. Each write names the revision it grew from; if
+another device saved in between, the API refuses (409) and returns its copy,
+and the game merges the two (points gained on both kept; autos, cities and
+tracks from both; the higher upgrade level) and saves again. A write sent as
+a tab closed, whose answer never arrived, is recognised by its `pushId`, so it
+is never counted twice. A device that lost its saves gets the account's back
+and never uploads an empty one over it.
+
+**Migrations.** The Worker applies any migration a database hasn't had yet
+before its first query (`src/db/migrate.js`), so deploying a schema change
+needs no manual step. To change the schema, add a new file to
+`src/db/migrations/` and list it in its `index.js`; keep each change
+backward-compatible with the code already running (add, don't rename).
+
+## On this machine
+
+```bash
+npm run api     # http://127.0.0.1:8787, database in .wrangler/api-state
+npm run dev     # the game; /api goes to the API above
+```
+
+The first run creates `api/.dev.vars` with a random `SESSION_SECRET` (never
+committed). `GOOGLE_CLIENT_ID` comes from `../wrangler.jsonc`: with it empty,
+the API runs but sign-in stays off. To try real Google sign-in locally, add
+`http://localhost` and `http://localhost:5173` to the OAuth client's
+authorised JavaScript origins (step 1 below).
+
+Tests:
+
+```bash
+npm test                                   # includes api/test/*.test.js
+npx playwright test tests/browser/account.spec.js
+```
+
+The browser tests start `node scripts/api.mjs --test`: Cloudflare's local
+runtime with a fresh database, and a signing key standing in for Google's.
+The API trusts that key only when `TEST_JWKS` is set *and* the request is to
+this machine, so it can never let a made-up token in on the live site.
+
+## Going live
+
+The site deploys and works without this; the game just shows no sign-in
+button until all three steps are done.
+
+1. **Google OAuth client** ([Google Cloud Console](https://console.cloud.google.com/)).
+   - Create a project (for example "Auto Rush").
+   - *Google Auth Platform → Branding*: app name **Auto Rush**, your support
+     email, home page `https://autorush.autos`, privacy policy
+     `https://autorush.autos/privacy.html`, terms
+     `https://autorush.autos/terms.html`, authorised domain `autorush.autos`.
+   - *Audience*: External, then **Publish app** (In production). The game asks
+     only for `openid`, `email` and `profile`, which need no Google review.
+   - *Clients → Create client → Web application*. Authorised JavaScript
+     origins: `https://autorush.autos`, plus `http://localhost` and
+     `http://localhost:5173` for local testing. No redirect URIs are needed.
+   - Put the client id (`….apps.googleusercontent.com`) in `wrangler.jsonc` →
+     `vars.GOOGLE_CLIENT_ID`. It is public by design.
+2. **D1 database** (Cloudflare dashboard → *Storage & databases → D1* →
+   *Create database*): name **autorush**, location **Asia-Pacific** (most
+   players are in India). Copy its *Database ID* into the `d1_databases` line
+   in `wrangler.jsonc` and remove that line's comment marks. The Worker creates
+   the tables itself on its first request.
+3. **Push**, and let Workers Builds deploy. Cloudflare only takes secrets for a
+   Worker that has code: until this deploy the live Worker only served files
+   ("Variables cannot be added to a Worker that only has static assets").
+   `https://autorush.autos/api/config` now answers `"signIn": false`.
+4. **Session secret** (*Workers & Pages → autorush → Settings → Variables and
+   Secrets → + Add*): type **Secret**, name `SESSION_SECRET`, value 64 random
+   characters (`openssl rand -hex 32`), then **Deploy**. Or run
+   `npx wrangler secret put SESSION_SECRET`. Changing it later signs every
+   player out (their progress stays in their account).
+
+Then `https://autorush.autos/api/config` says `"signIn": true`, and the button
+appears in the game (a browser that asked in the last 5 minutes may keep the
+old answer until then).
+
+## Running it
+
+- **Look at the data**: the D1 console in the dashboard, or
+  `npx wrangler d1 execute autorush --remote --command "SELECT COUNT(*) AS players FROM players"`.
+- **Delete an account on request** (the privacy page promises this within 7 days
+  for players who can't sign in): `DELETE FROM saves WHERE player_id = (SELECT id FROM players WHERE email = '…');`
+  then `DELETE FROM players WHERE email = '…';`
+- **Sign one player out everywhere**: `UPDATE players SET token_gen = token_gen + 1 WHERE email = '…';`
+- **Undo a mistake**: D1 Time Travel restores the database to any minute in the
+  last 7 days on the Free plan (30 on Workers Paid):
+  `npx wrangler d1 time-travel restore autorush --timestamp=<ISO time>`.
+- **Errors**: `npx wrangler tail autorush` shows the Worker's logs live.
+
+## Limits and costs
+
+On Cloudflare's Free plan (checked November 2026): 100,000 Worker requests a
+day (the site's files don't count, only `/api`), and for D1 5 million rows read
+and 100,000 rows written a day, 500 MB per database. A save is one row written,
+and a player's whole save is about 1.6 kB, so 93,000 players would fill about
+150 MB. With 1–2 thousand players a day the API uses a small part of each
+limit. If a daily limit is ever reached, saving to accounts pauses until it
+resets at 05:30 IST; the game keeps saving on each device and catches up
+afterwards. The Workers Paid plan ($5/month) raises all of these far beyond
+what the game needs.
+
+## Security notes
+
+- Sign-in tokens from Google are checked against Google's published keys
+  (signature, issuer, audience = our client id, expiry) before anything in them
+  is trusted. Our own session token lasts 180 days, is renewed when a week old,
+  and stops working if the account is deleted or its `token_gen` is raised.
+- No cookies: the game sends the token in a header, so other sites can't make
+  requests as a player (no CSRF).
+- Each player can write at most once a second, and a save may be at most 32 kB.
+- The API stores the save the game sends, the same trust as the save on the
+  device. That's fine for a single-player economy; anything competitive built
+  on it later (leaderboards, rewards for online wins) needs server-side checks.
+
+## Later
+
+- **Android app**: Google blocks its sign-in page inside app WebViews, so the app
+  needs a native sign-in plugin (Android's Credential Manager) that hands the
+  same Google ID token to `/api/auth/google`, and CORS for the app's origin.
+- **Friends**: a friend code per player, friend requests, an online status
+  through a presence Durable Object, and invites into the race server's PIN rooms.

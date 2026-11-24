@@ -58,10 +58,18 @@ export function dayNumber(date = new Date()) {
  * CrazyGames data module, falling back to localStorage).
  */
 export class Profile {
-  /** store(key) reads, store(key, value) writes (see Game.js). */
+  /** store(key) reads, store(key, value) writes (core/storage.js). */
   constructor(store) {
     this.store = store;
-    const d = store(SAVE_KEY) || {};
+    this.load();
+  }
+
+  /**
+   * Read the saved progress (again). Also when the save changed under the
+   * game: progress from the player's other device merged in (account/).
+   */
+  load() {
+    const d = this.store(SAVE_KEY) || {};
     this.points = counter(d.points);
     this.earned = counter(d.earned); // lifetime, for the record
     this.owned = new Set(Array.isArray(d.owned) ? d.owned.filter(id => typeof id === 'string') : []);

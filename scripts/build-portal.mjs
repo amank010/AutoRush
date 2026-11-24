@@ -34,7 +34,9 @@ const require = createRequire(import.meta.url);
 const vite = join(dirname(require.resolve('vite/package.json')), 'bin/vite.js');
 execFileSync(process.execPath, [vite, 'build', '--outDir', out, '--emptyOutDir'], {
   stdio: 'inherit',
-  env: { ...process.env, AUTORUSH_ADS: 'off' },
+  // no AdSense, and no Google sign-in (CrazyGames: "disable external logins";
+  // its data module keeps progress in the player's CrazyGames account)
+  env: { ...process.env, AUTORUSH_ADS: 'off', AUTORUSH_ACCOUNTS: 'off' },
 });
 
 /** Files that exist only for our own site and its search/ads setup. */
@@ -119,6 +121,9 @@ if (/googlesyndication|adsbygoogle|pub-9020731041350452|AW-18482582946/.test(shi
 }
 if (/okaxis|upi:\/\//.test(shipped)) {
   throw new Error('UPI support details still in the portal build');
+}
+if (/accounts\.google\.com|\/api\/auth\/google|acct-chip/.test(shipped)) {
+  throw new Error('Google sign-in still in the portal build');
 }
 if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
   throw new Error('Google Analytics missing from the portal build');

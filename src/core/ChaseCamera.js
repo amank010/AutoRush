@@ -31,6 +31,25 @@ const PHONE_DIST = 0.82;
 const PHONE_ZOOM = 1 / 1.14;
 const PHONE_TILT = 1.15; // m the aim drops on a phone held upright: the auto rises clear of the thumb buttons
 
+// Jumps. In the air the camera's height follows the auto's loosely
+// (AIR_FOLLOW per s, not the usual 9 or more), so the auto is seen to lift
+// off a crest and drop away under it; the camera no further than AIR_UP above
+// where it would be, AIR_DOWN below. Coming down, the
+// camera's mount gives: it drops (LAND_DIP0 m/s, and LAND_DIP more per m/s of
+// the landing, to LAND_DIP_MAX: ~8 cm off a hop, ~27 cm off a flyover's deck),
+// nods down (LAND_NOD rad per m) and rocks, and springs back.
+const AIR_FOLLOW = 3.5;
+const AIR_UP = 1.4;
+const AIR_DOWN = 0.8;
+const LAND_DIP0 = 0.8;
+const LAND_DIP = 0.45;
+const LAND_DIP_MAX = 5.8;
+const LAND_NOD = 0.12;
+const DIP_W = 11; // rad/s and damping of the camera's drop and spring back
+const DIP_Z = 0.45;
+const ROCK_W = 9; // (and of the rock)
+const ROCK_Z = 0.4;
+
 export class ChaseCamera {
   constructor(camera) {
     this.camera = camera;
@@ -46,6 +65,11 @@ export class ChaseCamera {
     this.lookBack = false; // held: look out of the back, the camera in front of the auto
     this._wasBack = false;
     this._t = new THREE.Vector3();
+    this.airK = 0; // 0..1: how far the height is following loosely (in the air, and just after)
+    this.dip = 0; // m (and m/s): the camera's drop on a landing, springing back
+    this.dipV = 0;
+    this.rock = 0; // rad (and rad/s): its rock
+    this.rockV = 0;
     this.initialized = false;
   }
 
@@ -78,6 +102,7 @@ export class ChaseCamera {
     this.initialized = false;
     this.tail = 0;
     this.shake = 0; // (a new race starts still, whatever the last one ended in)
+    this.airK = this.dip = this.dipV = this.rock = this.rockV = 0;
     this.lookBack = this._wasBack = false;
     this.update(0, vehicle, 0, false);
   }
@@ -89,6 +114,13 @@ export class ChaseCamera {
 
   addShake(amount) {
     this.shake = Math.min(1.2, this.shake + amount);
+  }
+
+  /** Our auto back on the road after a jump, imp m/s into it: the camera drops with it, nods and rocks. */
+  land(imp) {
+    this.dipV -= Math.min(LAND_DIP_MAX, LAND_DIP0 + imp * LAND_DIP);
+    const k = Math.min(1, imp / 8);
+    this.rockV += (Math.random() < 0.5 ? -1 : 1) * (0.04 + 0.22 * k);
   }
 
   update(dt, vehicle, speedRatio, boosting) {
@@ -112,12 +144,25 @@ export class ChaseCamera {
     const tail = m.roof || this.lookBack ? 0 : this.tail;
     const dist = (m.roof ? m.dist : m.dist * this.pull) + speedRatio * 0.45 + boostPull + tail * TAIL_BACK;
     const desired = new THREE.Vector3(p.x + back.x * dist, p.y + m.height - Math.min(speedRatio, 1.5) * 0.25 + tail * TAIL_UP, p.z + back.z * dist);
-    if (!this.initialized || cut) this.pos.copy(desired);
-    else {
+    // (off the ground: the height follows loosely, and eases back after the landing;
+    // a camera on the roof goes up and down with it)
+    const flying = vehicle.air && !vehicle.crash && !m.roof;
+    this.airK += ((flying ? 1 : 0) - this.airK) * (1 - Math.exp(-dt * (flying ? 6 : 3)));
+    if (this.airK < 0.002) this.airK = 0;
+    if (!this.initialized || cut) {
+      this.pos.copy(desired);
+      this.airK = 0;
+    } else {
       // (it keeps up as well at nitro's top speed as it did at 165 km/h: the
       // auto no further ahead of it, however fast)
-      const k = 1 - Math.exp(-dt * (m.roof ? 30 : 9) * Math.max(1, Math.abs(vehicle.speed) / 46));
+      const rate = (m.roof ? 30 : 9) * Math.max(1, Math.abs(vehicle.speed) / 46);
+      const k = 1 - Math.exp(-dt * rate);
+      const y = this.pos.y;
       this.pos.lerp(desired, k);
+      if (this.airK) {
+        const ky = 1 - Math.exp(-dt * THREE.MathUtils.lerp(rate, AIR_FOLLOW, this.airK));
+        this.pos.y = THREE.MathUtils.clamp(y + (desired.y - y) * ky, desired.y - AIR_DOWN, desired.y + AIR_UP);
+      }
       // never sink below the road the auto is on
       this.pos.y = Math.max(this.pos.y, p.y + 1.0);
     }
@@ -128,20 +173,35 @@ export class ChaseCamera {
     else this.look.lerp(lookTarget, 1 - Math.exp(-dt * 12));
     this.initialized = true;
 
+    // a landing: the drop and the rock, each a spring back to nothing
+    if (dt > 0) {
+      const n = Math.ceil(dt / (1 / 120));
+      const s = dt / n;
+      for (let i = 0; i < n; i++) {
+        this.dipV += (-DIP_W * DIP_W * this.dip - 2 * DIP_Z * DIP_W * this.dipV) * s;
+        this.dip += this.dipV * s;
+        this.rockV += (-ROCK_W * ROCK_W * this.rock - 2 * ROCK_Z * ROCK_W * this.rockV) * s;
+        this.rock += this.rockV * s;
+      }
+      if (Math.abs(this.dip) + Math.abs(this.dipV) < 1e-4) this.dip = this.dipV = 0;
+      if (Math.abs(this.rock) + Math.abs(this.rockV) < 1e-4) this.rock = this.rockV = 0;
+    }
+
     // shake
     this.shake = Math.max(0, this.shake - dt * 2.2);
     const sh = this.shake * this.shake * 0.35 + (boosting ? 0.03 : 0) + speedRatio * speedRatio * 0.01;
     const t = performance.now() * 0.001;
     cam.position.set(
       this.pos.x + Math.sin(t * 47) * sh,
-      this.pos.y + Math.sin(t * 59 + 1.3) * sh,
+      Math.max(p.y + 0.6, this.pos.y + this.dip) + Math.sin(t * 59 + 1.3) * sh,
       this.pos.z + Math.cos(t * 43) * sh
     );
     cam.lookAt(this.look);
+    if (this.dip) cam.rotateX(this.dip * LAND_NOD);
     // lean into turns
     const targetRoll = -vehicle.steerSmooth * 0.06 * flip * Math.min(1, speedRatio * 1.5);
     this.roll += (targetRoll - this.roll) * (1 - Math.exp(-dt * 4));
-    cam.rotateZ(this.roll);
+    cam.rotateZ(this.roll + this.rock);
 
     // speed FOV. On a portrait screen the vertical FOV opens up so the view
     // stays wide (screenFov).

@@ -25,6 +25,8 @@
 /contact/ /contact.html 301
 /privacy /privacy.html 301
 /privacy/ /privacy.html 301
+/delete-account /privacy.html#delete-account 301
+/delete-account/ /privacy.html#delete-account 301
 /terms /terms.html 301
 /terms/ /terms.html 301
 /tracks/cyber-city /tracks/cyber-city.html 301

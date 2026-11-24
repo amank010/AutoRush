@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { wrapAngle } from '../track/Track.js';
 import { COM } from './CrashBody.js';
+import { Suspension } from './Suspension.js';
 import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, and nitro takes
@@ -39,6 +40,15 @@ export const PHYS = {
  * `time` s; a yawKick fades at kickFade per s.
  */
 export const UPSET = { handling: 0.35, lateral: 0.62, time: 1.1, kickFade: 3.2 };
+
+/**
+ * Coming down hard off a jump (m/s, how fast it meets the road): the frame
+ * bottoms out and the tyres skip, so some speed goes (scrub per m/s past
+ * scrubFrom, to scrubMax), and for a moment they hold less (an upset, per
+ * m/s past upsetFrom, to upsetMax). A hop off a crest costs nothing; a drop
+ * off a flyover's deck, a few km/h and a twitch.
+ */
+export const LAND = { scrubFrom: 4, scrub: 0.01, scrubMax: 0.07, upsetFrom: 2.5, upset: 0.06, upsetMax: 0.45 };
 
 const tmpV = new THREE.Vector3();
 const KERB_MID = 0.11; // m: half a kerb's height
@@ -80,6 +90,7 @@ export class Vehicle {
     this.solidAt = new THREE.Vector3();
     this.solidSide = new THREE.Vector2();
     this.slamN = new THREE.Vector2(); // (the face it slammed into, facing out)
+    this.springs = new Suspension(); // (drawn: the body on its springs, the wheels under it)
     this.reset();
   }
 
@@ -127,8 +138,12 @@ export class Vehicle {
     this.airTime = 0; // s in the air (this jump, or the last one)
     this.vy = 0; // vertical speed (m/s)
     this.landImpact = 0; // m/s: how hard it came down this frame (read and cleared by the game)
-    this.susp = 0; // body sag on its springs (visual)
-    this.suspVel = 0;
+    this.touchdown = 0; // m/s: the same, for the springs (read and cleared by syncModel)
+    this.wasAir = false; // (drawn: in the air last frame)
+    this.flightVy = 0; // (drawn: how fast it was rising or falling, last seen in the air)
+    this.susp = 0; // body sag on its springs (visual; a police unit's: an auto's are `springs`)
+    this.suspVel = 0; // (an auto's: a jolt waiting for its springs, m/s)
+    this.springs?.reset();
     this.bodyPitch = 0;
     this.latAccel = 0;
     this.longAccel = 0;
@@ -168,6 +183,10 @@ export class Vehicle {
   _ground() {
     this.air = false;
     this.vy = 0;
+    this.touchdown = 0;
+    this.wasAir = false;
+    this.suspVel = 0;
+    this.springs?.reset();
   }
 
   /** Standing on whatever is under it now (after a teleport: no kerb to bump over). */
@@ -481,7 +500,10 @@ export class Vehicle {
       this.pos.y += this.vy * dt;
       this.airTime += dt;
       if (this.pos.y <= ry || this.airTime > 4) {
-        this.landImpact = Math.max(this.landImpact, roadVy - this.vy);
+        const imp = roadVy - this.vy;
+        this.landImpact = Math.max(this.landImpact, imp);
+        this.touchdown = Math.max(this.touchdown, imp);
+        this._landing(imp);
         this.pos.y = ry;
         this.vy = roadVy;
         this.air = false;
@@ -499,6 +521,20 @@ export class Vehicle {
     }
     this.pos.y = ry;
     this.vy = roadVy;
+  }
+
+  /**
+   * Down off a jump, imp m/s into the road: hard enough and the frame
+   * bottoms out, the tyres skip, a little speed goes and for a moment they
+   * hold less (LAND).
+   */
+  _landing(imp) {
+    if (imp > LAND.scrubFrom) {
+      const keep = 1 - Math.min(LAND.scrubMax, (imp - LAND.scrubFrom) * LAND.scrub);
+      this.vx *= keep;
+      this.vz *= keep;
+    }
+    if (imp > LAND.upsetFrom) this.upset = Math.max(this.upset, Math.min(LAND.upsetMax, (imp - LAND.upsetFrom) * LAND.upset));
   }
 
   /**
@@ -615,23 +651,40 @@ export class Vehicle {
     const t = performance.now() * 0.001;
     const spd = Math.abs(this.speed);
     m.root.position.y += Math.sin(t * 23 + this.renderPos.x) * Math.sin(t * 17 + this.renderPos.z) * rough * Math.min(1, spd / 10);
-    // pitch from road slope + acceleration squat; in the air the nose
-    // slowly follows the way the auto is falling
+    // pitch: on the ground, the road's; in the air the nose slowly follows
+    // the way the auto is flying, but never so far down (or up) near the
+    // road that the wheel there would go into it
     const h = this.renderHeading;
     const fwd = Math.sin(h) * tr.tx[i] + Math.cos(h) * tr.tz[i];
-    const slopePitch = this.air ? Math.atan2(this.vy, Math.max(6, Math.abs(this.speed))) * 0.75 : this.sc ? 0 : Math.atan(tr.slope[i] * fwd);
-    this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, slopePitch, 1 - Math.exp(-dt * (this.air ? 2.5 : 16)));
-    const squat = THREE.MathUtils.clamp(-this.longAccel * 0.004, -0.05, 0.05);
-    this.pitch = THREE.MathUtils.lerp(this.pitch, squat, 1 - Math.exp(-dt * 6));
-    // springs: a landing squashes the body down, it bounces back
-    this.suspVel += (-this.susp * 140 - this.suspVel * 13) * dt;
-    this.susp = THREE.MathUtils.clamp(this.susp + this.suspVel * dt, -0.16, 0.08);
-    m.root.position.y += this.susp;
+    const roadPitch = this.sc ? 0 : Math.atan(tr.slope[i] * fwd);
+    const along = this.vx * tr.tx[i] + this.vz * tr.tz[i];
+    // down off a jump (a friend's auto: as its poses have it): the body keeps
+    // the pitch it flew with, and the springs take up the difference
+    if (this.air) this.flightVy = this.vy;
+    else if (this.wasAir && !this.touchdown) this.touchdown = Math.max(0.01, tr.slope[i] * along - this.flightVy);
+    this.wasAir = this.air;
+    if (this.touchdown && !this.air) {
+      this.springs.touchdown(this.touchdown, this.bodyPitch - roadPitch);
+      this.bodyPitch = roadPitch;
+    }
+    this.touchdown = 0;
+    if (this.air) {
+      const flying = Math.atan2(this.vy, Math.max(6, Math.abs(this.speed))) * 0.75;
+      this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, flying, 1 - Math.exp(-dt * 2.5));
+      const room = (Math.max(0, this.renderPos.y - this.groundY) + AIR_ROOM) / AXLE;
+      this.bodyPitch = THREE.MathUtils.clamp(this.bodyPitch, roadPitch - room, roadPitch + room);
+    } else this.bodyPitch = THREE.MathUtils.lerp(this.bodyPitch, roadPitch, 1 - Math.exp(-dt * 16));
+    // the body on its springs: squashed by a landing, a dip taken fast, a
+    // kerb; let out over a crest; squatting under the throttle, diving on the brakes
+    if (this.suspVel) this.springs.kick(this.suspVel);
+    this.suspVel = 0;
+    const roadAy = this.air || this.sc ? 0 : THREE.MathUtils.clamp(tr.ycurv[i] * along * along, -25, 25);
+    this.springs.update(dt, this.air, roadAy, this.longAccel);
     // (a kerb it just went up or down: the body catches up with it)
     this.stepLag *= Math.exp(-dt * 16);
     if (Math.abs(this.stepLag) < 0.002) this.stepLag = 0;
     m.root.position.y += this.stepLag;
-    m.root.rotation.set(-(this.bodyPitch + this.pitch) + this.susp * 0.5, h + this.drift, 0, 'YXZ');
+    m.root.rotation.set(-this.bodyPitch, h + this.drift, 0, 'YXZ');
     // the contact shadow stays on the ground under a flying auto
     const blob = m.blob;
     if (blob) {
@@ -656,13 +709,13 @@ export class Vehicle {
     this.roll += this.rollVel * dt;
     const side = this.roll < 0 ? 1 : -1;
     m.pivot.position.x = side * 0.62;
-    m.chassis.position.x = -side * 0.62;
     m.pivot.rotation.z = this.roll;
+    poseSprung(m, this.springs, -side * 0.62);
 
     // wheels + steering
     this.wheelSpin += (this.speed * dt) / 0.23;
-    for (const w of m.rearWheels) w.rotation.x = this.wheelSpin;
-    m.frontWheel.rotation.x = this.wheelSpin;
+    for (const w of m.rearWheels) (w.userData.spin || w).rotation.x = this.wheelSpin;
+    (m.frontWheel.userData.spin || m.frontWheel).rotation.x = this.wheelSpin;
     this.visualSteer = THREE.MathUtils.lerp(this.visualSteer, -this.steerSmooth * 0.5, 1 - Math.exp(-dt * 12));
     m.front.rotation.y = this.visualSteer;
     m.handle.rotation.y = this.visualSteer * 0.9;
@@ -682,11 +735,11 @@ export class Vehicle {
     m.root.quaternion.copy(c.renderQ);
     m.pivot.rotation.z = 0;
     m.pivot.position.x = 0;
-    m.chassis.position.x = 0;
+    poseSprung(m, null, 0); // (the body square on its wheels while it tumbles)
     // free wheels keep spinning down; the front fork flops about
     this.wheelSpin += c.grounded ? 0 : dt * 14;
-    for (const w of m.rearWheels) w.rotation.x = this.wheelSpin;
-    m.frontWheel.rotation.x = this.wheelSpin * 1.1;
+    for (const w of m.rearWheels) (w.userData.spin || w).rotation.x = this.wheelSpin;
+    (m.frontWheel.userData.spin || m.frontWheel).rotation.x = this.wheelSpin * 1.1;
     this.visualSteer = Math.sin(c.t * 11) * 0.45 * Math.max(0, 1 - c.t / 3);
     m.front.rotation.y = this.visualSteer;
     m.handle.rotation.y = this.visualSteer * 0.9;
@@ -712,6 +765,45 @@ export class Vehicle {
 }
 
 const _fr = {};
+
+// in the air near the road, how far the nose may tip from it (rad): what the
+// wheel at that end can take on its spring, over its distance from the middle
+const AXLE = 1.05; // m: each axle from the middle of the auto
+const AIR_ROOM = 0.09; // m: the front's travel plus its tyre's, near enough
+
+/**
+ * Draw the body where its springs have it (s: the auto's Suspension; null:
+ * square on its wheels): turned about its centre of mass, the wheels on the
+ * road under it (or hanging off it), the tyres squashed at the bottom of a
+ * landing. rollX: the chassis's offset for the roll (Vehicle.syncModel).
+ */
+function poseSprung(m, s, rollX) {
+  const ch = m.chassis;
+  const th = s ? s.th : 0;
+  const yc = s ? s.S.yc : 0;
+  const zc = s ? s.zc : 0;
+  const c = Math.cos(th);
+  const sn = Math.sin(th);
+  ch.rotation.x = -th;
+  ch.position.set(rollX, (s ? s.h : 0) + yc - (yc * c + zc * sn), zc * (1 - c) + yc * sn);
+  const fy = m.front.userData.baseY;
+  if (fy !== undefined) m.front.position.y = fy + (s ? s.f.w : 0);
+  squash(m.frontWheel, s ? s.f.q : 0);
+  for (const w of m.rearWheels) {
+    const ry = w.userData.baseY;
+    if (ry !== undefined) w.position.y = ry + (s ? s.r.w : 0);
+    squash(w, s ? s.r.q : 0);
+  }
+}
+
+/** A tyre squashed q m at the bottom: flatter, a little fatter. */
+function squash(w, q) {
+  const r = w.userData.radius;
+  if (!r) return;
+  const k = q / r;
+  w.scale.set((w.userData.mirror || 1) * (1 + 0.3 * k), 1 - k, 1 + 0.5 * k);
+}
+
 const _crashM = new THREE.Matrix4();
 const _crashP = new THREE.Vector3();
 const _crashQ = new THREE.Quaternion();

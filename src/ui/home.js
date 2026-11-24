@@ -83,14 +83,29 @@ export class HomeLayout {
   fitLandscape(edge, width, height, noteWidth, style) {
     for (const property of ['transform', 'left', 'bottom']) this.dock.style.removeProperty(property);
     for (const property of ['top', 'left']) this.header.style.removeProperty(property);
-    this.sound.style.removeProperty('top');
+    for (const property of ['top', 'left', 'transform']) this.sound.style.removeProperty(property);
     const compact = height <= 520;
     const noteSlot = parseFloat(getComputedStyle(this.menu).getPropertyValue('--home-note-slot'));
     const noteLeft = (width - noteWidth) / 2;
     const noteRight = (width + noteWidth) / 2;
     const wallet = this.wallet.getBoundingClientRect();
+    // The sound hint shares the top row with the wallet, centred. A wide
+    // wallet (big numbers, the signed-in player's name) can reach under it:
+    // then it goes just below the wallet, lined up with its right end (over
+    // the 3D scene, clear of the menu's column), and the notices below it.
+    const hint = this.sound.getBoundingClientRect();
+    let hintBox = null;
+    if (hint.width && hint.left < wallet.right && hint.right > wallet.left && hint.top < wallet.bottom && hint.bottom > wallet.top) {
+      const left = Math.max(edge.left, wallet.right - hint.width);
+      const top = wallet.bottom + 8;
+      this.sound.style.left = `${left}px`;
+      this.sound.style.top = `${top}px`;
+      this.sound.style.transform = 'none';
+      hintBox = { left, right: left + hint.width, bottom: top + hint.height };
+    }
     const intersectsWallet = noteLeft < wallet.right && noteRight > wallet.left;
-    const noteTop = Math.max(compact ? 10 : 64, intersectsWallet ? wallet.bottom + 12 : 0);
+    const intersectsHint = hintBox && noteLeft < hintBox.right && noteRight > hintBox.left;
+    const noteTop = Math.max(compact ? 10 : 64, intersectsWallet ? wallet.bottom + 12 : 0, intersectsHint ? hintBox.bottom + 10 : 0);
     let top = Math.max(edge.top, compact ? wallet.bottom + 10 : 0);
     // Reserve the same top lane on medium desktop frames even between notices,
     // so the logo and buttons never jump as notifications arrive and expire.

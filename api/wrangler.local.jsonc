@@ -1,0 +1,9 @@
+// The API on this machine (npm run api, and the browser tests), with a
+// database of its own under .wrangler/. Never deployed: the live Worker's
+// config is ../wrangler.jsonc. scripts/api.mjs takes the compatibility date
+// and GOOGLE_CLIENT_ID from that file, so they can't drift apart.
+{
+  "name": "autorush-api-local",
+  "main": "src/index.js",
+  "d1_databases": [{ "binding": "DB", "database_name": "autorush-local", "database_id": "local-only" }]
+}

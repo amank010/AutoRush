@@ -1412,13 +1412,18 @@ export function buildAuto(livery, opts = {}) {
   handle.add(new THREE.Mesh(T.handle, paint));
   chassis.add(handle);
 
-  // ---- wheels
+  // ---- wheels: each rides its spring and squashes (the group), and turns
+  // (userData.spin, inside it)
   const makeWheel = (w) => {
     const g = new THREE.Group();
+    const spin = new THREE.Group();
     const m = new THREE.Mesh(w.geo, paint);
     // opts.lite: the body's shadow and the contact blob cover the wheels'
-    g.add(opts.lite ? m : caster(m));
-    g.add(ink(new THREE.Mesh(w.ink, mats.outlineThin)));
+    spin.add(opts.lite ? m : caster(m));
+    spin.add(ink(new THREE.Mesh(w.ink, mats.outlineThin)));
+    g.add(spin);
+    g.userData.spin = spin;
+    g.userData.mirror = 1;
     return g;
   };
   const rearWheels = [];
@@ -1426,17 +1431,22 @@ export function buildAuto(livery, opts = {}) {
     const w = makeWheel(T.wheelR);
     // the model has the right-hand wheel; mirror it for the left
     w.position.set(sx * Math.abs(T.rearPivot.x), T.rearPivot.y, T.rearPivot.z);
-    if (sx > 0) w.scale.x = -1;
+    if (sx > 0) w.scale.x = w.userData.mirror = -1;
+    w.userData.baseY = T.rearPivot.y;
+    w.userData.radius = T.meta.wheelRTyre.rMax;
     chassis.add(w);
     rearWheels.push(w);
   }
 
-  // ---- front assembly: fork, mudguard, wheel (yaws with steering)
+  // ---- front assembly: fork, mudguard, wheel (yaws with steering; rides
+  // the front spring as one, the mudguard over the tyre)
   const front = new THREE.Group();
   front.position.copy(T.frontPivot);
+  front.userData.baseY = T.frontPivot.y;
   front.add(caster(new THREE.Mesh(T.front, paint)));
   front.add(ink(new THREE.Mesh(T.frontInk, mats.outlineThin)));
   const frontWheel = makeWheel(T.wheelF);
+  frontWheel.userData.radius = T.meta.wheelFTyre.rMax;
   front.add(frontWheel);
   chassis.add(front);
 

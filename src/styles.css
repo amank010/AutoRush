@@ -9370,6 +9370,32 @@ body.news-on-hint #soundHint {
   letter-spacing: 0.03em;
   opacity: 0.92;
 }
+/* an announcement's own button (ui/news.js offer(): SIGN IN), under its words */
+.news-act {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-top: 10px;
+  padding: 7px 20px 4px;
+  border: 3px solid var(--cream);
+  border-radius: 999px;
+  background: var(--grad);
+  color: #fff;
+  font: 400 21px/1 var(--display);
+  letter-spacing: 0.06em;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+}
+.news-act:hover {
+  filter: brightness(1.08);
+}
+.news-act:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.news-act:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 3px;
+}
 .news-foot {
   grid-column: 1 / -1;
   margin-top: 8px;

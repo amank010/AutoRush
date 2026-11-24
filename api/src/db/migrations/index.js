@@ -1,0 +1,7 @@
+/**
+ * Every schema change, oldest first. db/migrate.js applies the ones a
+ * database hasn't had yet, so deploying a new one needs no manual step.
+ */
+import playersAndSaves from './0001_players_and_saves.js';
+
+export const MIGRATIONS = [playersAndSaves];
