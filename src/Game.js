@@ -55,7 +55,7 @@ import { ChatLog } from './net/chatlog.js';
 import { VoiceChat } from './net/Voice.js';
 import { CommsUI } from './ui/comms.js';
 import { NewsCard } from './ui/news.js';
-import { departureNote } from './ui/departures.js';
+import { departureNote, nameList } from './ui/departures.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { personaOf, tunedStats } from './net/personas.js';
@@ -125,6 +125,8 @@ const BUST_VIEW_NET = 3; // s: online, the arrest on screen before the auto is b
 const NEXT_LOOK = 8;
 // racers who leave within this long of each other share one banner (_racerOut)
 const OUT_BATCH_MS = 700;
+// online, on the grid: a wait for the lights longer than this shows GET READY and who for (_gridText)
+const GRID_WAIT_SHOW = 0.6;
 
 const $ = (id) => document.getElementById(id);
 /** The room an invite points at ("roomName" too: the CrazyGames QA tool's example uses it). */
@@ -3663,13 +3665,26 @@ export class Game {
     if (!net.goAt) {
       this.race.countdown = 99; // until everyone has built the city
       net.waitT += dt;
-      if (net.waitT > 2.5 && !net.waitNote) {
-        net.waitNote = true;
-        this.notify({ icon: 'friends', title: 'GET READY', text: 'Waiting for everyone to reach the grid…', duration: 3 });
-      }
+      // (more than a moment: GET READY in the middle, who for, and the seconds to the lights)
+      if (net.waitT > GRID_WAIT_SHOW) this.hud.gridWait(this._gridText());
       return;
     }
+    this.hud.gridWait(null); // (the lights are coming: the 3-2-1 has the middle)
     this.race.countdown = (net.goAt - this.mp.serverNow()) / 1000 + 0.9;
+  }
+
+  /**
+   * On the grid, waiting for someone still building the city: who (a friends'
+   * room names them; Play Online doesn't, a bot is never waited for) and the
+   * seconds to the lights at the latest (the server's `goBy`: a few in Play
+   * Online, after which anyone still on the way starts late).
+   */
+  _gridText() {
+    const room = this.mp.room;
+    const names = (room?.loading || []).filter((pid) => pid !== this.mp.me).map((pid) => this.mp.player(pid)?.name).filter(Boolean);
+    const who = names.length ? `Waiting for ${nameList(names)}` : 'Waiting for the others';
+    const secs = room?.phase === 'loading' && room.goBy ? Math.ceil((room.goBy - this.mp.serverNow()) / 1000) : 0;
+    return secs > 0 ? `${who} · ${secs}` : `${who}…`;
   }
 
   /** Stream the player's auto to the others (see RemoteDriver.POSE), and the bots this browser drives. */
@@ -3874,6 +3889,7 @@ export class Game {
   _endNetRace() {
     if (!this.net) return;
     clearTimeout(this.net.outTimer); // (racers who left as it ended: nothing more to say)
+    this.hud.gridWait(null);
     this.net = null;
     this.netBots = null;
     this.ai = new Map(); // (the bots this browser drove)

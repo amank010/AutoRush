@@ -47,7 +47,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `ping {c}` | clock sync / heartbeat (every 2 s) |
 | `livery`, `settings` (host), `start` (host), `kick` (host) | lobby |
 | `owned {tracks}` | the tracks I own changed (I bought one): as host, my Random races pick from them |
-| `loaded {race}` | track built; the lights wait for everyone (25 s max) |
+| `loaded {race}` | track built; the lights wait for everyone (25 s max; Play Online: `PUBLIC_GRID_MS`, 5 s, after the first person is there). Meanwhile the room has `goBy` (the latest the lights go, server clock) and, in a friends' room, `loading` (who is still building the city) |
 | `s {d: [...], b?}` | a pose, relayed as is; Play Online: `b` = [[pid, pose], …] for the bots this browser drives |
 | `horn`, `finish {race, time, best}`, `retire`, `leave` | race (`horn`, `finish`, `crash` and `gun` may carry `as`: a bot this browser drives, which the message is for) |
 | `crash {p, d}` | I flipped racer `p`'s auto: `d` = [server time, its starting state (13 numbers), closing speed]; one every 0.4 s at most |
@@ -93,9 +93,9 @@ of the one with fewer move to the other (as many: to the one that has just
 raced), on the sooner of the two clocks, with a fresh seat and `welcome`
 there; the socket follows them (`Player.moved`, `rooms.seat_of`). Not over
 eight, not once a room is about to race, not past `PUBLIC_MAX`.
-Someone **alone** when the clock runs out gets one to
-three **bots**, sitting down one by one at the last moment; two or more
-people race with no new bots. Bots look like people: a name like the ones
+When the clock runs out, **bots** top the race up to `PUBLIC_RACERS` (4)
+racers, sitting down one by one at the last moment: three for someone alone,
+two for two people, one for three, none for four or more. Bots look like people: a name like the ones
 players pick (`app/bots.py`), a livery, nothing in any message that marks
 them. After the results the room stays together on a fresh 10 s clock (never
 less than `PUBLIC_PAUSE_MS`, 5 s, after the race: a look at the results, even

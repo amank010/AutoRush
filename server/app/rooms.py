@@ -121,7 +121,14 @@ PUBLIC_SEATS = MAX_PLAYERS  # people in one public race, at most
 PUBLIC_WAIT_MS = 10_000  # a room's clock: from the first person in (or the last race's end) to the race
 PUBLIC_PAUSE_MS = 5_000  # …and never sooner than this after a race (its final results)
 PUBLIC_FULL_MS = 1_500  # eight people in, or the wait over: a moment to see who is in, then the race
-PUBLIC_BOTS = (1, 3)  # someone alone when the wait is up: this many bots join them
+# when the wait is up, bots top the race up to this many racers (the operator's rule,
+# 24 Nov: three for someone alone, two for two people, one for three, none for four;
+# before, only someone alone got bots). A person still takes a bot's seat first.
+PUBLIC_RACERS = 4
+# the lights wait at most this long after the first person is on the grid for anyone
+# still building the city (a slow phone, a tab in the background): they start late
+# (the operator's rule, 24 Nov: the grid must never look frozen). Friends: LOAD_TIMEOUT_MS
+PUBLIC_GRID_MS = 5_000
 BOT_JOIN_MS = (300.0, 700.0)  # … one by one, this far apart (as if at the last moment)
 BOT_STALL_MS = 2_500  # the browser driving a bot silent this long mid-race: another takes over
 PUBLIC_OFFLINE_MS = 30_000  # a dropped seat in a public room is kept this long (not OFFLINE_GRACE_MS: nobody shares a PIN)
@@ -376,7 +383,7 @@ class Room:
         # PUBLIC_WAIT_MS after the first person in sat down (or the last race
         # ended), the soonest `start_by` of the people in it (never before
         # `not_before`, the look at the last race's results), or at once with eight;
-        # someone alone by then gets bots first (`bots_due`, one by one at
+        # by then bots top it up to PUBLIC_RACERS (one by one, the next at
         # `next_bot`); `start_at`: the moment it is prepared
         self.public = False
         self.size = MAX_PLAYERS
@@ -385,7 +392,6 @@ class Room:
         self.deadline = 0.0
         self.not_before = 0.0
         self.start_at = 0.0
-        self.bots_due = 0
         self.next_bot = 0.0
 
     @property
@@ -416,6 +422,13 @@ class Room:
             snap["deadline"] = round(self.deadline, 1)
             if self.start_at:
                 snap["startAt"] = round(self.start_at, 1)
+        if self.phase == "loading" and self.race:
+            # (on the grid: the lights go once everyone has built the city, or at
+            # `goBy`; a friends' room also says who is still building it. Play Online
+            # doesn't: bots are on the grid at once, so the list would say who is one)
+            snap["goBy"] = round(self.race["load_deadline"], 1)
+            if not self.public:
+                snap["loading"] = [p.pid for p in self.players.values() if p.in_race and p.online and not p.loaded]
         return snap
 
     def broadcast(self, msg: dict, *, exclude: Player | None = None, racers_only: bool = False) -> None:
@@ -506,6 +519,7 @@ class Room:
         player.conn = None
         player.offline_since = now
         self.broadcast_room()
+        self._check_grid(now)  # (the one still building the city, gone: no need to wait for them)
 
     def resume(self, player: Player, conn: Conn, now: float) -> None:
         old = player.conn
@@ -544,6 +558,7 @@ class Room:
             elif not player.bot:
                 self._own_bots(now)  # (whatever this player was driving, someone else does now)
         self.broadcast_room()
+        self._check_grid(now)
         if self.race:
             self._check_race_over(now)
 
@@ -754,7 +769,6 @@ class Room:
         self.phase = "loading"
         self.last_results = None
         self.start_at = self.deadline = self.not_before = 0.0
-        self.bots_due = 0
         for p in racers:
             if p.bot:
                 p.loaded = True  # (nothing to build: its driver's browser does that)
@@ -778,8 +792,7 @@ class Room:
     # ---------------------------------------------------------- Play Online
     def _public_tick(self, now: float) -> None:
         """Waiting for the race: people as they come, up to eight; when the room's
-        clock runs out, the race; someone alone by then gets one to three bots
-        first (the operator's rule: bots only for someone alone)."""
+        clock runs out, bots top it up to PUBLIC_RACERS racers, then the race."""
         if self.phase != "lobby" or self.update_by is not None:
             return
         people = [p for p in self.humans() if p.online]
@@ -796,18 +809,15 @@ class Room:
             return
         if now < self.deadline:
             return
-        if not self.bots_due and len(people) == 1 and not self.bots():
-            self.bots_due = random.randint(*PUBLIC_BOTS)
-            self.next_bot = now
-        if self.bots_due and len(self.players) < self.seats:
+        # (the wait is up: a bot sits down, then another BOT_JOIN_MS later, as if
+        # at the last moment, until there are PUBLIC_RACERS; then the race)
+        if len(people) + len(self.bots()) < PUBLIC_RACERS and len(self.players) < self.seats:
             if now >= self.next_bot:
                 self.add_bot(now)
-                self.bots_due -= 1
                 self.next_bot = now + random.uniform(*BOT_JOIN_MS)
                 self.broadcast_room()
-            if self.bots_due:
+            if len(people) + len(self.bots()) < PUBLIC_RACERS and len(self.players) < self.seats:
                 return
-        self.bots_due = 0
         self._starting(now + PUBLIC_FULL_MS)
 
     def _starting(self, at: float) -> None:
@@ -819,9 +829,8 @@ class Room:
     def join_public(self, player: Player, now: float, start_by: float | None = None) -> None:
         """A person sat down (Lobby.find): the room's clock runs on as it was (theirs,
         PUBLIC_WAIT_MS from now, only ends later), or, merged in from a room of their
-        own, the sooner of the two; anyone alone has company."""
+        own, the sooner of the two."""
         player.start_by = start_by if start_by is not None else now + PUBLIC_WAIT_MS
-        self.bots_due = 0
         if not self.start_at:
             self._plan_start()
 
@@ -923,7 +932,6 @@ class Room:
         empty seat, or a bot's."""
         self.not_before = now + PUBLIC_PAUSE_MS
         self.start_at = 0.0
-        self.bots_due = 0
         for p in self.humans():
             p.start_by = now + PUBLIC_WAIT_MS
         self.deadline = now + PUBLIC_WAIT_MS
@@ -935,9 +943,22 @@ class Room:
         if self.phase != "loading" or race_id != self.race_id or not player.in_race:
             return
         player.loaded = True
+        if self.public:
+            # (someone on the grid: the lights wait PUBLIC_GRID_MS at most for the rest)
+            self.race["load_deadline"] = min(self.race["load_deadline"], now + PUBLIC_GRID_MS)
+        if not self._check_grid(now):
+            self.broadcast_room()  # (until when the grid waits, and for whom: shown there)
+
+    def _check_grid(self, now: float) -> bool:
+        """On the grid: once every racer still here and connected has built the
+        city, the lights (someone leaving or dropping out counts too). Whether they went."""
+        if self.phase != "loading" or not self.race:
+            return False
         racers = [self.players[pid] for pid in self.race["racers"] if pid in self.players]
-        if all(p.loaded or not p.online or not p.in_race for p in racers):
-            self._go(now)
+        if not all(p.loaded or not p.online or not p.in_race for p in racers):
+            return False
+        self._go(now)
+        return True
 
     def _go(self, now: float) -> None:
         self.phase = "racing"

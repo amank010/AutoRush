@@ -8063,6 +8063,46 @@ body.pol-up .toast {
 @keyframes sigBlink {
   50% { box-shadow: 0 0 2px 0 rgba(255, 42, 42, 0.5); }
 }
+/* online, on the grid until the lights (hud.gridWait): GET READY stays up (no fade),
+   with a line under it: who it waits for, and the seconds to the lights at the latest */
+.countdown.pop.wait {
+  font-size: 120px;
+  text-align: center;
+  animation: popStay 0.5s ease-out forwards;
+}
+.countdown.wait small {
+  display: block;
+  margin-top: 0.14em;
+  font: 600 0.24em/1.15 var(--hud);
+  letter-spacing: 0.05em;
+  color: var(--cream);
+  -webkit-text-stroke: 0;
+  text-shadow: 2px 2px 0 var(--ink);
+}
+@media (max-height: 520px) {
+  .countdown.pop.wait {
+    font-size: 76px;
+  }
+}
+@media (max-aspect-ratio: 4/5) {
+  .countdown.pop.wait {
+    font-size: calc(76 * var(--u));
+  }
+}
+@keyframes popStay {
+  0% {
+    transform: translate(-50%, -50%) scale(1.8);
+    opacity: 0;
+  }
+  55% {
+    transform: translate(-50%, -50%) scale(0.96);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
 /* the arrest and the getaway, popped in the middle like WINNER! */
 .countdown.busted {
   font-size: 170px;

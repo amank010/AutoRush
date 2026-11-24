@@ -522,6 +522,36 @@ export class HUD {
    * two digits, a banner pushed under the number would jump back up and down
    * again with every digit).
    */
+  /**
+   * Online, on the grid until the lights: GET READY in the middle and a line
+   * under it (who it waits for, the seconds to the lights at the latest), so a
+   * wait never looks like the game froze. null: gone (the 3-2-1 takes the middle).
+   */
+  gridWait(line) {
+    const c = this.el.countdown;
+    const shown = !!this._gridLine && c.contains(this._gridLine);
+    if (line == null) {
+      if (shown) {
+        c.textContent = '';
+        c.className = 'countdown';
+        this._popUntil = 0;
+        this._hold = null;
+        this.restack();
+      }
+      this._gridLine = null;
+      return;
+    }
+    if (!shown) {
+      this.countdown('GET READY', false, 'wait', true);
+      this._gridLine = document.createElement('small');
+      c.append(this._gridLine);
+    }
+    if (this._gridLine.textContent !== line) {
+      this._gridLine.textContent = line;
+      this._fitPop(c);
+    }
+  }
+
   countdown(text, go = false, cls = '', hold = false) {
     const c = this.el.countdown;
     c.textContent = text;

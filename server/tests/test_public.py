@@ -8,6 +8,7 @@ and the lean pose stream."""
 import json
 import os
 import random
+from contextlib import contextmanager
 
 import pytest
 
@@ -18,7 +19,9 @@ from app.rooms import (
     EVERY_FAR,
     PROTOCOL,
     PUBLIC_FULL_MS,
+    PUBLIC_GRID_MS,
     PUBLIC_PAUSE_MS,
+    PUBLIC_RACERS,
     PUBLIC_SEATS,
     PUBLIC_WAIT_MS,
     GameError,
@@ -95,15 +98,27 @@ def pose(x=0.0, z=0.0, t=1, progress=0.0, lap=0):
     return [t, x, 0.0, z, 0.1, 0.0, 10.0, 10.0, 0.0, 0.0, 0.0, 1, progress, lap]
 
 
+@contextmanager
+def racers(n):
+    """Bots top a race up to `n` racers (PUBLIC_RACERS) meanwhile."""
+    keep = rooms_mod.PUBLIC_RACERS
+    rooms_mod.PUBLIC_RACERS = n
+    try:
+        yield
+    finally:
+        rooms_mod.PUBLIC_RACERS = keep
+
+
 def start_two(bots=2, caps=CAPS):
-    """Two people, and (as a room can be once newcomers have taken some of a lone
-    racer's bots' seats) `bots` bots, racing."""
+    """Two people and exactly `bots` bots (as a room can be once newcomers have
+    taken some of a racer's bots' seats, or with the top-up held at that), racing."""
     lobby = Lobby()
     room, a, ca = find(lobby, "A", caps=caps)
     _, b, cb = find(lobby, "B", now=10, caps=caps)
     for _ in range(bots):
         room.add_bot(20)
-    t = start(lobby, room, 20)
+    with racers(2 + bots):
+        t = start(lobby, room, 20)
     go = load_all(room, [(a, ca), (b, cb)], t)
     return lobby, room, (a, ca), (b, cb), go
 
@@ -141,7 +156,7 @@ def test_everyone_searching_meets_in_one_room_whatever_wait_an_older_build_sends
     assert [p.name for p in a.players.values()] == ["A", "B", "C"]
 
 
-def test_someone_joining_gets_the_rooms_clock_as_it_is_and_two_race_with_no_bots():
+def test_someone_joining_gets_the_rooms_clock_as_it_is_and_three_get_one_bot():
     lobby = Lobby()
     room, a, ca = find(lobby, "A")
     _, b, cb = find(lobby, "B", wait=5, now=3000)  # (an older build's choice of wait: nothing)
@@ -153,11 +168,11 @@ def test_someone_joining_gets_the_rooms_clock_as_it_is_and_two_race_with_no_bots
     run(lobby, 3250, 9750)
     assert room.phase == "lobby"
     t = start(lobby, room, 9750)
-    assert t <= 10_000 + PUBLIC_FULL_MS + 250
-    assert not room.bots() and len(cb.last("prepare")["grid"]) == 3  # (people: no bots)
+    assert t <= 10_000 + 700 + PUBLIC_FULL_MS + 250
+    assert len(room.bots()) == 1 and len(cb.last("prepare")["grid"]) == PUBLIC_RACERS == 4  # (topped up to four)
 
 
-def test_someone_alone_when_the_wait_is_up_gets_one_to_three_bots_one_by_one():
+def test_someone_alone_when_the_wait_is_up_gets_three_bots_one_by_one():
     for seed in range(12):
         random.seed(seed)
         lobby = Lobby()
@@ -170,9 +185,8 @@ def test_someone_alone_when_the_wait_is_up_gets_one_to_three_bots_one_by_one():
             lobby.tick(t)
             seen.add(len(room.players))
         bots = len(room.bots())
-        assert 1 <= bots <= 3 and t < 10_000 + bots * 700 + PUBLIC_FULL_MS + 1000
-        if bots > 1:
-            assert len(seen) > 1  # (one by one)
+        assert bots == PUBLIC_RACERS - 1 == 3 and t < 10_000 + bots * 700 + PUBLIC_FULL_MS + 1000
+        assert len(seen) > 1  # (one by one)
         snap = ca.last("room")["room"]
         for p in snap["players"]:
             assert set(p) == {"pid", "name", "livery", "online", "inRace", "voice", "mic", "color"}
@@ -236,39 +250,47 @@ def test_a_room_whose_people_have_all_dropped_out_takes_nobody_new_and_frees_the
 # ----------------------------------------------------------- race after race
 def test_the_room_stays_together_and_a_newcomer_takes_a_bots_seat_first():
     random.seed(1)
-    rooms_mod.PUBLIC_BOTS, keep = (3, 3), rooms_mod.PUBLIC_BOTS
-    try:
-        lobby = Lobby()
-        room, a, ca = find(lobby, "A")
-        t = start(lobby, room)
-        assert len(room.bots()) == 3
-        go = load_all(room, [(a, ca)], t)
-        t = go + 2 * 15_000 + 2000
-        finish_all(room, [(a, ca)], go, t)
-        # a fresh clock for the next race (the results to look at meanwhile)
-        assert room.deadline == pytest.approx(t + PUBLIC_WAIT_MS)
-        # someone searching meanwhile joins this room, in a bot's seat, on its clock
-        bots_before = {x.pid for x in room.bots()}
-        _, b, cb = find(lobby, "B", now=t + 3000)
-        assert cb.last("welcome")["room"]["deadline"] == pytest.approx(t + PUBLIC_WAIT_MS, abs=1)
-        assert b.pid in room.players and len(room.bots()) == 2 and len(bots_before - {x.pid for x in room.bots()}) == 1
-        assert ca.last("left")["p"] in bots_before
-        nxt = start(lobby, room, t + 3000)
-        assert nxt == pytest.approx(t + PUBLIC_WAIT_MS + PUBLIC_FULL_MS, abs=500)
-        assert len(room.bots()) == 2  # (no new bots with two people; the ones there stay till someone takes their seat)
-        assert len(cb.last("prepare")["grid"]) == 4
-    finally:
-        rooms_mod.PUBLIC_BOTS = keep
+    lobby = Lobby()
+    room, a, ca = find(lobby, "A")
+    t = start(lobby, room)
+    assert len(room.bots()) == 3
+    go = load_all(room, [(a, ca)], t)
+    t = go + 2 * 15_000 + 2000
+    finish_all(room, [(a, ca)], go, t)
+    # a fresh clock for the next race (the results to look at meanwhile)
+    assert room.deadline == pytest.approx(t + PUBLIC_WAIT_MS)
+    # someone searching meanwhile joins this room, in a bot's seat, on its clock
+    bots_before = {x.pid for x in room.bots()}
+    _, b, cb = find(lobby, "B", now=t + 3000)
+    assert cb.last("welcome")["room"]["deadline"] == pytest.approx(t + PUBLIC_WAIT_MS, abs=1)
+    assert b.pid in room.players and len(room.bots()) == 2 and len(bots_before - {x.pid for x in room.bots()}) == 1
+    assert ca.last("left")["p"] in bots_before
+    nxt = start(lobby, room, t + 3000)
+    assert nxt == pytest.approx(t + PUBLIC_WAIT_MS + PUBLIC_FULL_MS, abs=500)
+    assert len(room.bots()) == 2  # (two people and two bots: four, no more needed)
+    assert len(cb.last("prepare")["grid"]) == 4
 
 
-def test_bots_come_back_only_when_one_person_is_left():
+def test_bots_top_every_race_up_to_four():
     lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
     t = go + 2 * 15_000 + 2000
     finish_all(room, [(a, ca), (b, cb)], go, t)
-    room.remove(b, t + 100)  # (B leaves: A alone)
+    # two people: two bots sit down when the wait is up
+    t = start(lobby, room, t)
+    assert len(room.bots()) == 2 and len(ca.last("prepare")["grid"]) == 4
+    go = load_all(room, [(a, ca), (b, cb)], t)
+    t = go + 2 * 15_000 + 2000
+    finish_all(room, [(a, ca), (b, cb)], go, t)
+    room.remove(b, t + 100)  # (B leaves: A and two bots)
     start(lobby, room, t + 100)
-    assert 1 <= len(room.bots()) <= 3
-    assert len(ca.last("prepare")["grid"]) == 1 + len(room.bots())
+    assert len(room.bots()) == 3 and len(ca.last("prepare")["grid"]) == 4
+    # four people or more: no bots at all
+    lobby = Lobby()
+    room, *_ = find(lobby, "P0")
+    for i in range(1, 4):
+        find(lobby, f"P{i}", now=100.0 * i, ip=f"1.1.1.{i}")
+    start(lobby, room, 400)
+    assert not room.bots() and len(room.race["racers"]) == 4
 
 
 # ------------------------------------------------------- rooms coming together
@@ -325,7 +347,7 @@ def test_rooms_come_together_into_the_one_with_more_people_but_never_before_a_lo
     assert room2.deadline == pytest.approx(end + PUBLIC_PAUSE_MS, abs=1)
     t = start(lobby, room2, end + 250)
     assert t >= end + PUBLIC_PAUSE_MS
-    assert len(cb.last("prepare")["grid"]) == 3 and not room2.bots()
+    assert len(cb.last("prepare")["grid"]) == 4 and len(room2.bots()) == 1  # (three people, one bot)
 
 
 def test_rooms_stay_apart_when_they_would_be_more_than_eight_or_one_is_about_to_race():
@@ -732,7 +754,7 @@ def test_two_over_the_line_close_together_race_the_next_one_together():
     [home] = [lobby.rooms[pin] for pin in homes]
     assert home.deadline == pytest.approx(max(t + 1000 + PUBLIC_WAIT_MS, t + 4000 + PUBLIC_PAUSE_MS), abs=1)
     start(lobby, home, t + 4250)
-    assert not home.bots() and len(home.race["racers"]) == 2
+    assert len(home.bots()) == 2 and len(home.race["racers"]) == 4
 
 
 def test_a_lone_racer_going_on_leaves_the_bots_behind_and_the_old_room_goes():
@@ -796,3 +818,59 @@ def test_whoever_leaves_play_online_takes_what_they_said_with_them():
     fc = FakeConn()
     lobby.join({"t": "join", "pin": froom.pin, "name": "H", "v": PROTOCOL}, fc, "3.3.3.3", 4)
     assert [m["p"] for m in fc.last("welcome")["chat"]] == [fb.pid]
+
+
+# --------------------------------------------------------------- on the grid
+def two_on_the_grid(caps=CAPS):
+    """A and B in a public race that has just been prepared (topped up with bots), nobody loaded yet."""
+    lobby = Lobby()
+    room, a, ca = find(lobby, "A", caps=caps)
+    _, b, cb = find(lobby, "B", now=10, caps=caps)
+    t = start(lobby, room, 20)
+    return lobby, room, (a, ca), (b, cb), t
+
+
+def test_play_online_lights_wait_a_few_seconds_at_most_for_someone_still_building_the_city():
+    lobby, room, (a, ca), (b, cb), t = two_on_the_grid()
+    assert room.phase == "loading" and all(x.loaded for x in room.bots())
+    room.handle(a, {"t": "loaded", "race": room.race_id}, t + 1000)
+    # A on the grid: the room says until when it waits (but not who for: bots are on it at once)
+    snap = ca.last("room")["room"]
+    assert snap["goBy"] == pytest.approx(t + 1000 + PUBLIC_GRID_MS, abs=1) and PUBLIC_GRID_MS == 5000
+    assert "loading" not in snap
+    run(lobby, t + 1250, t + 1000 + PUBLIC_GRID_MS - 250)
+    assert room.phase == "loading"
+    run(lobby, t + 1000 + PUBLIC_GRID_MS, t + 1000 + PUBLIC_GRID_MS + 250)
+    # B still building the city: the lights go anyway, B starts when B gets there
+    assert room.phase == "racing" and not b.loaded
+    assert cb.last("go")["at"] == pytest.approx(t + 1000 + PUBLIC_GRID_MS + COUNTDOWN_MS, abs=300)
+
+
+def test_everyone_on_the_grid_at_once_goes_at_once_and_someone_leaving_it_holds_nobody_up():
+    lobby, room, (a, ca), (b, cb), t = two_on_the_grid()
+    room.handle(a, {"t": "loaded", "race": room.race_id}, t + 500)
+    room.handle(b, {"t": "loaded", "race": room.race_id}, t + 900)
+    assert room.phase == "racing" and room.race["go_at"] == pytest.approx(t + 900 + COUNTDOWN_MS)
+    for gone in ("leave", "drop"):
+        lobby, room, (a, ca), (b, cb), t = two_on_the_grid()
+        room.handle(a, {"t": "loaded", "race": room.race_id}, t + 500)
+        if gone == "leave":
+            room.remove(b, t + 700)
+        else:
+            room.disconnect(b, t + 700)
+        assert room.phase == "racing", gone
+
+
+def test_friends_wait_longer_for_each_other_and_see_who_is_still_on_the_way():
+    lobby = Lobby()
+    room, host = lobby.create({"t": "create", "name": "Host", "v": PROTOCOL, "caps": CAPS}, FakeConn(), "1.1.1.1", 0)
+    hc = host.conn
+    _, guest = lobby.join({"t": "join", "pin": room.pin, "name": "Guest", "v": PROTOCOL, "caps": CAPS}, FakeConn(), "2.2.2.2", 10)
+    room.handle(host, {"t": "start"}, 100)
+    room.handle(host, {"t": "loaded", "race": room.race_id}, 1100)
+    snap = hc.last("room")["room"]
+    assert snap["loading"] == [guest.pid] and snap["goBy"] == pytest.approx(100 + rooms_mod.LOAD_TIMEOUT_MS, abs=1)
+    run(lobby, 1250, 1100 + PUBLIC_GRID_MS + 2000)
+    assert room.phase == "loading"  # (a friend's slow phone is worth waiting for)
+    room.handle(guest, {"t": "loaded", "race": room.race_id}, 9000)
+    assert room.phase == "racing" and "loading" not in hc.last("room")["room"]

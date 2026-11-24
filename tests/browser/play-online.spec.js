@@ -53,7 +53,7 @@ async function finishRace(page) {
   await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
 }
 
-test('Play Online: alone when the clock runs out, one to three racers join; the next race starts by itself; quitting goes to Multiplayer', async ({ page }, info) => {
+test('Play Online: alone when the clock runs out, three racers join; the next race starts by itself; quitting goes to Multiplayer', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'a real browser through the real relay');
   test.setTimeout(240_000);
   const errors = [];
@@ -78,14 +78,13 @@ test('Play Online: alone when the clock runs out, one to three racers join; the 
   await page.locator('#chatInput').fill('hello racers');
   await page.locator('#chatInput').press('Enter');
   await expect(page.locator('#chatLog')).toContainText('hello racers');
-  // nobody came in the 10 s: one to three racers sit down at the last moment, then the race
+  // nobody came in the 10 s: three racers sit down at the last moment, then the race
   await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
   const race = await page.evaluate(() => {
     const g = window.__game;
     return { racers: g.vehicles.length, driven: g.ai.size, tags: document.querySelectorAll('#nameTags .name-tag').length, laps: g.laps, id: g.net.id };
   });
-  expect(race.racers).toBeGreaterThanOrEqual(2);
-  expect(race.racers).toBeLessThanOrEqual(4);
+  expect(race.racers).toBe(4); // (topped up to four)
   expect(race).toMatchObject({ driven: race.racers - 1, tags: race.racers - 1, laps: 2 });
   // nothing on the screen (or in the room the page holds) marks anyone out as a bot
   expect(await page.evaluate(() => JSON.stringify(window.__game.mp.room))).not.toMatch(/bot/i);
@@ -144,7 +143,13 @@ test('Play Online: everyone races their laps; the bots over the line first never
   await page.waitForFunction(() => ['countdown', 'race'].includes(window.__game.state), null, { timeout: 60_000 });
   const race = await page.evaluate(() => window.__game.net.id);
   // racing from the green light, but slowly: every bot over the line a lap and more ahead
-  await page.evaluate(() => window.__game.debugAutopilot('easy'));
+  // (no police: an arrest sends the auto back to the start, which counts as racing, and
+  // restarts the 30 s a stopped racer is given; the easy autopilot runs red lights)
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.police.enabled = false;
+    g.debugAutopilot('easy');
+  });
   await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
   await page.evaluate(() => {
     const g = window.__game;
@@ -228,7 +233,7 @@ test('Play Online: a ramming bot takes the player down, the police come after it
   expect(errors).toEqual([]);
 });
 
-test('Play Online: two searchers meet in one race on the first one\u2019s clock, with no bots, and see each other move', async ({ page, browser }, info) => {
+test('Play Online: two searchers meet in one race on the first one\u2019s clock, topped up to four, and see each other move', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
   test.setTimeout(200_000);
   const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
@@ -251,10 +256,12 @@ test('Play Online: two searchers meet in one race on the first one\u2019s clock,
     await expect(other.locator('#poClock')).toHaveText(/^0:0[0-7]$/);
     await expect.poll(async () => (await seats(page)).filter(Boolean)).toEqual(['Asha', 'Bhola']);
     await countBatches(page);
-    // the race on A's clock, just the two of them: no bots for people together
+    // the race on A's clock: the two of them, and two racers more to make four (one driven by each browser)
     await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 40_000 })));
     expect(Date.now() - t0).toBeLessThan(18_000);
-    for (const who of [page, other]) expect(await who.evaluate(() => [window.__game.vehicles.length, window.__game.ai.size])).toEqual([2, 0]);
+    const sizes = await Promise.all([page, other].map((who) => who.evaluate(() => [window.__game.vehicles.length, window.__game.ai.size])));
+    expect(sizes.map(([n]) => n)).toEqual([4, 4]);
+    expect(sizes[0][1] + sizes[1][1]).toBe(2);
     // B drives off; A's browser draws B where B's has it, from the packed poses
     await other.evaluate(() => window.__game.debugAutopilot('hard'));
     const bPid = await other.evaluate(() => window.__game.mp.me);
@@ -357,6 +364,12 @@ test('Play Online: someone searching while a race is on is moved into that room 
   }
 });
 
+/** The upgrade pop-up, if the race's points ran to one, answered Later (it holds NEXT RACE's countdown). */
+async function answerUpgrade(page) {
+  await page.locator('#upPop').waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
+  if (await page.locator('#upPop').isVisible()) await page.locator('#upPopLater').click();
+}
+
 /** Every banner this page puts up from now on (its title and text), in window.__notes. */
 const watchNotes = (page) =>
   page.evaluate(() => {
@@ -431,7 +444,8 @@ test('Play Online: over the line while someone races on, NEXT RACE counts down a
     expect(await other.evaluate(() => [window.__game.state, window.__game.mp.room.pin])).toEqual(['race', pin]);
     expect(await other.evaluate((p) => { const v = window.__game.net.byPid.get(p); return [v.finished, v.gone, v.model.root.visible]; }, aPid)).toEqual([true, true, false]);
     expect((await other.evaluate(() => window.__notes)).filter((n) => /LEFT/.test(n))).toEqual([]);
-    // B over the line close behind: A's time on B's board, and the two waiting at once come together
+    // B over the line close behind (the racers making it four still out there): A's
+    // time on B's board, and B's NEXT RACE takes B into A's room, still waiting
     await other.evaluate(() => {
       const g = window.__game;
       clearInterval(window.__keepDriving);
@@ -440,16 +454,19 @@ test('Play Online: over the line while someone races on, NEXT RACE counts down a
     await expect(other.locator('#results')).toBeVisible({ timeout: 20_000 });
     const aRow = () => other.evaluate(() => [...document.querySelectorAll('#resultsTable tr')].find((tr) => /Asha/.test(tr.textContent))?.cells[3].textContent);
     expect(await aRow()).toMatch(/\d:\d\d/);
+    await answerUpgrade(other);
+    await other.locator('#mpRoomBtn').click();
     const pins = async () => [await page.evaluate(() => window.__game.mp.room?.pin), await other.evaluate(() => window.__game.mp.room?.pin)];
     await expect.poll(async () => new Set(await pins()).size, { timeout: 15_000 }).toBe(1);
-    await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race' && window.__game.vehicles.length === 2, null, { timeout: 60_000 })));
+    // the two of them, two racers more to make four
+    await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race' && window.__game.vehicles.length === 4, null, { timeout: 60_000 })));
     expect(errors).toEqual([]);
   } finally {
     await otherContext.close();
   }
 });
 
-test('Play Online: a racer who closes the game mid-race is said to have left at once, the race then the player’s; what they said goes with them; a whole field gone at once is one banner', async ({ page, browser }, info) => {
+test('Play Online: a racer who closes the game mid-race is said to have left at once; what they said goes with them; a whole field gone at once is one banner, the race then the player’s', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
   test.setTimeout(240_000);
   const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
@@ -475,12 +492,12 @@ test('Play Online: a racer who closes the game mid-race is said to have left at 
     // B closes the game: A hears of it at once (the page says it is leaving as it goes), in one banner
     const t0 = Date.now();
     await other.close({ runBeforeUnload: true });
-    await expect.poll(() => page.evaluate(() => window.__notes.filter((n) => /LEFT/.test(n))), { timeout: 5000 }).toEqual(['RACER LEFT|Bhola left the race — finish your laps to win']);
+    await expect.poll(() => page.evaluate(() => window.__notes.filter((n) => /LEFT/.test(n))), { timeout: 5000 }).toEqual(['RACER LEFT|Bhola left the race']);
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(await page.evaluate((p) => { const v = window.__game.net.byPid.get(p); return [v.gone, v.model.root.visible]; }, bPid)).toEqual([true, false]);
     // … and what B said went with B
     expect(await saidByB()).toBe(false);
-    // A races on alone and finishes: B on the board as LEFT
+    // A races on (with the racers making it four) and finishes: B on the board as LEFT
     await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
     await page.evaluate(() => {
       const g = window.__game;
@@ -488,6 +505,7 @@ test('Play Online: a racer who closes the game mid-race is said to have left at 
     });
     await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('#resultsTable')).toContainText('LEFT');
+    await answerUpgrade(page);
     // the next race, A alone: racers sit down; the whole field gone at once (as the
     // server would say it, every `left` together) is one banner, not one each
     await page.waitForFunction(() => window.__game.state === 'race' && window.__game.ai.size > 0, null, { timeout: 60_000 });
@@ -507,3 +525,50 @@ test('Play Online: a racer who closes the game mid-race is said to have left at 
     await otherContext.close();
   }
 });
+
+test('Play Online: nobody waits long on the grid for someone still loading: GET READY with the seconds to the lights, which go a few seconds later, and the late one starts when they get there', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(180_000);
+  const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const other = await otherContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`a: ${e.message}`));
+  other.on('pageerror', (e) => errors.push(`b: ${e.message}`));
+  await other.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page);
+    await boot(other);
+    // B builds the city very slowly (a slow phone, the game in a background tab): 15 s late
+    await other.evaluate(() => {
+      const g = window.__game;
+      const real = g.loadTrack.bind(g);
+      g.loadTrack = async (idx) => {
+        await new Promise((r) => setTimeout(r, 15_000));
+        return real(idx);
+      };
+    });
+    await search(page, 'Asha');
+    await search(other, 'Bhola');
+    await expect.poll(async () => (await seats(page)).filter(Boolean)).toEqual(['Asha', 'Bhola']);
+    // A on the grid: GET READY and the seconds to the lights (never who for, in Play Online)
+    await page.waitForFunction(() => window.__game.state === 'countdown', null, { timeout: 40_000 });
+    const onGrid = Date.now();
+    await expect(page.locator('#countdown.wait')).toContainText('GET READY');
+    await expect(page.locator('#countdown.wait small')).toHaveText(/^Waiting for the others · [1-5]$/);
+    const first = await page.locator('#countdown small').textContent();
+    await page.waitForTimeout(1200);
+    expect(await page.locator('#countdown small').textContent(), 'the seconds count down').not.toBe(first);
+    // the lights go a few seconds after A got there, with B still on the way; 3-2-1 takes the middle
+    await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 15_000 });
+    expect(Date.now() - onGrid).toBeLessThan(5000 + 4000 + 2500);
+    await expect(page.locator('#countdown small')).toHaveCount(0);
+    expect(await other.evaluate(() => window.__game.state)).not.toBe('race');
+    // B gets there: racing at once, no lights to wait for
+    await other.waitForFunction(() => window.__game.state === 'race', null, { timeout: 30_000 });
+    expect(await other.evaluate(() => window.__game.net.goAt < window.__game.mp.serverNow())).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});
+
