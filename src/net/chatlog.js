@@ -134,6 +134,20 @@ export class ChatLog {
     return item;
   }
 
+  /**
+   * Keep only what keep(item) says to (Play Online: what the people still in
+   * the room said; whoever left took their words with them). The room's
+   * numbers for what went stay known, so the same message coming back in a
+   * history isn't shown again. Returns whether anything went.
+   */
+  prune(keep) {
+    const before = this.items.length;
+    this.items = this.items.filter((it) => keep(it));
+    if (this.items.length === before) return false;
+    this.unread = Math.min(this.unread, this.items.filter((it) => !it.mine).length);
+    return true;
+  }
+
   /** Ours still waiting for a receipt long after being sent on a live connection: failed. */
   expire(now = performance.now()) {
     const out = [];

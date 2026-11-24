@@ -350,8 +350,22 @@ export class CommsUI {
     const { added, resend } = this.chat.history(m.chat, this.mp.me);
     for (const msg of resend) this.mp.chat(msg);
     if (!fresh && !this.visible) this.chat.unread += added.filter((it) => !it.mine && !this._muted(it.pid)).length;
+    this.pruneGone(m.room); // (an older server sends everything said, by whoever has gone too)
     this.renderLog();
     this.layout();
+  }
+
+  /**
+   * Play Online: what someone said goes with them when they leave the room (the
+   * next race is with whoever is still in it: the user's rule). A friends' room
+   * keeps all of it, as before.
+   */
+  pruneGone(room = this.mp.room) {
+    if (!room?.public || this.chat.pin !== room.pin) return;
+    const here = new Set(room.players.map((p) => p.pid));
+    if (!this.chat.prune((it) => it.mine || here.has(it.pid))) return;
+    this.renderLog();
+    this._badges();
   }
 
   /** The server turned one of ours down. */

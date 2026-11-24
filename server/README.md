@@ -42,7 +42,8 @@ Protocol (JSON over one WebSocket, `/ws`):
 | Client → server | |
 | --- | --- |
 | `create` / `join {pin}` / `resume {pin, pid, token}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns) |
-| `find {size}` | Play Online: a seat in a public room of `size` (2-8) racers with people searching for the same, with the same build (`caps`); same fields as `create` |
+| `find` | Play Online: a seat in the public room everyone searching on the same build (`caps`) goes into (see below); same fields as `create` |
+| `next` | Play Online, over the line (or out of the race) while others race on: a seat in the next race now, not once they are all home (the room waiting for its race, or a new one); answered with that room's `welcome` (a room already between races answers with its own again). Only with the `next` feature |
 | `ping {c}` | clock sync / heartbeat (every 2 s) |
 | `livery`, `settings` (host), `start` (host), `kick` (host) | lobby |
 | `owned {tracks}` | the tracks I own changed (I bought one): as host, my Random races pick from them |
@@ -64,9 +65,9 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `go {race, at}` | green light at server time `at` |
 | `S {b: [[p, d], …]}` | lean builds (`caps` has `lean`): several poses in one message, fewer from autos far off (see below) |
 | `bots {race, own: [{pid, skill}]}` | Play Online: the bots this browser drives (its AI races them and streams them with its own pose); sent again when that changes |
-| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place, ends?}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer) |
+| `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place, ends?}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer; `left`: `reason` `left`, `timeout` (seat gone with the connection), `kicked`, `retired` (back to a friends' room) or `next` (Play Online: over the line and on to the next race)) |
 | `results {rows, final}`, `kicked` | after |
-| `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 |
+| `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 (Play Online: only those said by people still in the room) |
 | `chatno {c, why}` | one of yours refused: `slow` (too many at once) or `empty` |
 | `ice {servers}` | STUN/TURN servers for voice (after `voice` with `ice: true`) |
 | `rtc {p, d}` | a voice setup message from player `p` |
@@ -109,6 +110,18 @@ Someone who has stopped racing doesn't hold the room up either: not moved
 `PUBLIC_MOVE_M` (10 m) round the race, forwards or back to the start, in
 `PUBLIC_IDLE_MS` (30 s), going by their poses (away from the game, the game in
 the background, the connection gone). Their browser shows TIME UP.
+
+**Nobody waits for the rest either.** Over the line while others race on,
+a player's browser shows the results for a few seconds, then sends `next`
+(sooner if they tap NEXT RACE): `Lobby.next_race` seats them in the room
+taking searchers (as `find` would) or a new one on a fresh clock (`_move`,
+the same fresh seat and `welcome` as a merge). The race they leave goes on;
+their time stays in its results (`Room.remove` keeps finishers in
+`race["gone"]`), and the others hear `left` with reason `next` (no "left"
+banner for someone who finished). Finish close together and the merge puts
+you back in one room. Whoever leaves a public room takes what they said with
+them: `welcome.chat` holds only what the people still there said (`/admin`
+still has all of it), and browsers drop a leaver's lines from the chat.
 
 The server runs no physics: each bot is driven by one of the people in the
 race (`bots`, sent to that browser alone), which runs the single-player AI

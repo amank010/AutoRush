@@ -55,6 +55,7 @@ import { ChatLog } from './net/chatlog.js';
 import { VoiceChat } from './net/Voice.js';
 import { CommsUI } from './ui/comms.js';
 import { NewsCard } from './ui/news.js';
+import { departureNote } from './ui/departures.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { personaOf, tunedStats } from './net/personas.js';
@@ -119,6 +120,11 @@ const BOT_SAY = { takedown: 0.6, bumped: 0.2, passed: 0.15, wrecked: 0.35, buste
 const BOT_CHAT_GAP = 12000;
 const BOT_CHAT_MAX = 4;
 const BUST_VIEW_NET = 3; // s: online, the arrest on screen before the auto is back on the start line (no skipping it)
+// Play Online, over the line while others race on: a look at the results this long (held
+// while an upgrade is offered), then on to the next race by itself (sooner: NEXT RACE)
+const NEXT_LOOK = 8;
+// racers who leave within this long of each other share one banner (_racerOut)
+const OUT_BATCH_MS = 700;
 
 const $ = (id) => document.getElementById(id);
 /** The room an invite points at ("roomName" too: the CrazyGames QA tool's example uses it). */
@@ -627,7 +633,7 @@ export class Game {
     setInterval(() => this.state === 'menu' && this._renderChallenges(), 30000); // the countdown, and midnight
     // online
     $('mpBtn').addEventListener('click', () => this.openLobby());
-    $('mpRoomBtn').addEventListener('click', () => this.enterLobby());
+    $('mpRoomBtn').addEventListener('click', () => this._toNextRace());
     $('mpQuitBtn').addEventListener('click', () => (this.mp?.isPublic ? this._quitPlayOnline() : this.enterMenu()));
     $('mpRetireBtn').addEventListener('click', () => {
       if (this.mp?.isPublic) return this._quitPlayOnline();
@@ -2185,6 +2191,41 @@ export class Game {
       this.net.tableT = 0;
       this._renderNetResults();
     }
+    if (this.net && this.state === 'results') this._nextTick(realDt);
+  }
+
+  /**
+   * Play Online, the results: NEXT RACE counts down. With the others still
+   * racing, this player's own look at the results (held while an upgrade is
+   * offered), then on to the next race (_toNextRace); with the race over, the
+   * room's own clock to its next race, which takes everyone in it from here.
+   */
+  _nextTick(dt) {
+    const net = this.net;
+    const next = net?.next;
+    const room = this.mp?.room;
+    if (!next || !room?.public) return;
+    let secs;
+    if (room.phase === 'lobby') secs = ((room.startAt || room.deadline || 0) - this.mp.serverNow()) / 1000;
+    else {
+      if ($('upPop').classList.contains('hidden')) next.left -= dt;
+      if (next.left <= 0) {
+        net.next = null;
+        return this._toNextRace(true);
+      }
+      secs = next.left;
+    }
+    const n = Math.max(0, Math.min(99, Math.ceil(secs)));
+    if (n === next.shown) return;
+    next.shown = n;
+    const b = $('mpRoomBtn');
+    b.replaceChildren('NEXT RACE');
+    if (n > 0) {
+      const s = document.createElement('span');
+      s.className = 'nr-in';
+      s.textContent = String(n);
+      b.append(s);
+    }
   }
 
   /**
@@ -2531,6 +2572,9 @@ export class Game {
             : 'Your friends were quicker — rematch!';
       $('mpRoomBtn').textContent = pub ? 'NEXT RACE' : 'BACK TO ROOM';
       $('mpQuitBtn').querySelector('span').textContent = pub ? 'Leave' : 'Leave room';
+      // Play Online: a look at this, then on to the next race by itself (_nextTick)
+      this.net.next = pub && this.mp.supports('next') ? { left: NEXT_LOOK, shown: null } : null;
+      this._nextTick(0);
       this._renderNetResults();
       this._showRewards(pos);
       this.updates.raceOver();
@@ -3252,8 +3296,37 @@ export class Game {
     this._toShowroom('lobby');
     const room = this.mp.room;
     if (room) this._applyLook(room.settings.time, room.settings.weather === 'rain');
+    // Play Online, the room's race on without this player (over the line, back from
+    // the garage, back after a dropped connection): a seat in the next race now,
+    // not once everyone still in this one is over the line (the user's rule)
+    if (room?.public && room.phase !== 'lobby' && this.mp.supports('next')) this._moveOn();
     this.lobby.show(true);
     this.updates?.raceOver();
+  }
+
+  /**
+   * The results' NEXT RACE (BACK TO ROOM with friends), or its countdown run
+   * out: the room's screen, and in Play Online the next race from there.
+   */
+  _toNextRace(auto = false) {
+    if (this.state !== 'results') return;
+    if (!auto) this.audio.click();
+    this.enterLobby();
+  }
+
+  /**
+   * Play Online: on to the next race while the room's race goes on without this
+   * player. The server seats them in a room waiting for its race, or a new one
+   * (its welcome takes the page across: the Play Online screen shows who is in
+   * and the clock). Refused or unanswered (a new version of the server on its
+   * way), they stay for this room's next race, as before.
+   */
+  async _moveOn() {
+    if (this.mp.moving) return;
+    const going = this.mp.next().catch(() => {}); // (refused or unanswered: this room's next race, then)
+    if (this.lobby.visible) this.lobby.render(); // ("Finding a race…")
+    await going;
+    if (this.lobby.visible) this.lobby.render();
   }
 
   /**
@@ -3322,8 +3395,10 @@ export class Game {
     this.voice.reconcile(room); // (out of the room: out of voice)
     if (!room) this.comms.reset();
     else {
+      this.comms.pruneGone(room); // (Play Online: whoever has left took what they said with them)
       this.comms.layout();
       this.comms.renderVoice();
+      this._watchLost(room);
     }
     // (a Play Online room: nothing to invite anyone into, nor to come back to by its address)
     this._platformRoom(room?.public ? null : room);
@@ -3707,23 +3782,63 @@ export class Game {
     this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
   }
 
-  /** A friend left the race (quit to the room, left the room, or lost). */
+  /**
+   * A racer left the race: quit, left the room, their seat gone with their
+   * connection, or (Play Online) over the line and on to the next race. Off the
+   * road either way; said only for someone still racing (a finisher's time
+   * stays on the board).
+   */
   _onNetLeft(pid, reason) {
     const net = this.net;
     const v = net?.byPid.get(pid);
     if (!v || v === this.player || v.gone) return;
     this.police.dropGhosts(pid); // (whatever police they had go with them)
-    if (!v.finished) {
-      v.gone = true;
-      v.absent = true;
-      v.model.root.visible = false;
-      net.drivers.delete(pid);
-      if (this.state === 'race' || this.state === 'countdown') {
-        const text = reason === 'retired' ? `${v.name} is out of the race` : `${v.name} left the room`;
-        this.notify({ icon: 'friends', title: 'RACER OUT', text, duration: 2.6 });
-      }
-    }
+    v.gone = true;
+    v.absent = true;
+    v.model.root.visible = false;
+    net.drivers.delete(pid);
+    if (!v.finished && !v.outNoted) this._racerOut(v, reason === 'retired' ? 'retired' : 'left');
     if (this.state === 'results') this._renderNetResults();
+  }
+
+  /**
+   * Someone out of the race (why: 'left', 'retired', 'lost'): said once for
+   * them, in one banner with everyone else who goes at about the same moment
+   * (a whole room quitting at once is one banner, not seven in a row).
+   */
+  _racerOut(v, why) {
+    const net = this.net;
+    v.outNoted = true;
+    (net.outs ||= []).push({ name: v.name, why });
+    clearTimeout(net.outTimer);
+    net.outTimer = setTimeout(() => this._flushOuts(net), OUT_BATCH_MS);
+  }
+
+  _flushOuts(net) {
+    const outs = net.outs || [];
+    net.outs = [];
+    // (only while this player is out on the road: after the line the board says it)
+    if (net !== this.net || !outs.length || !['countdown', 'race', 'busted', 'wrecked'].includes(this.state)) return;
+    const p = this.player;
+    const others = this.vehicles.filter((v) => v !== p);
+    // (nobody left to race: gone, over the line, or their connection lost and not back)
+    const away = (v) => v.gone || v.finished || (v.outNoted && this.mp.player(v.pid)?.online === false);
+    this.notify(departureNote(outs, { alone: others.every(away), beaten: others.some((v) => v.finished), pub: !!this.mp.room?.public }));
+  }
+
+  /**
+   * A racer's connection gone mid-race (the room says they're offline: the page
+   * closed without a word, the phone's network lost): said as a leave is, once;
+   * their auto is off the road meanwhile (RemoteDriver), and back if they are.
+   */
+  _watchLost(room) {
+    const net = this.net;
+    if (!net || room.race !== net.id || room.phase === 'lobby') return;
+    for (const pl of room.players) {
+      if (pl.online || !pl.inRace) continue;
+      const v = net.byPid.get(pl.pid);
+      if (v && v !== this.player && !v.gone && !v.finished && !v.netBot && !v.outNoted) this._racerOut(v, 'lost');
+    }
   }
 
   /** The online leaderboard: live, as friends cross the line. */
@@ -3758,13 +3873,14 @@ export class Game {
   /** Online race over for this player (back to the room, or out of it). */
   _endNetRace() {
     if (!this.net) return;
+    clearTimeout(this.net.outTimer); // (racers who left as it ended: nothing more to say)
     this.net = null;
     this.netBots = null;
     this.ai = new Map(); // (the bots this browser drove)
     for (const v of this._allAutos()) {
       v.remote = false;
       v.pid = null;
-      v.gone = v.absent = v.dnf = false;
+      v.gone = v.absent = v.dnf = v.outNoted = false;
       v.netBot = v.netFinSent = v.lapBlind = v.policeHeld = false;
       v.netSentAt = 0;
       v.netChats = 0;

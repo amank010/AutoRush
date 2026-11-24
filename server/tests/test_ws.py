@@ -244,3 +244,23 @@ def test_a_searcher_moved_into_another_waiting_room_speaks_from_their_new_seat(c
         b.send_json({"t": "leave"})
         left = recv_until(a, "left", limit=40)
         assert left["p"] == moved["pid"]
+
+
+def test_over_the_line_a_racer_goes_on_to_the_next_race_from_the_same_socket(client):
+    """Play Online: `next` (Lobby.next_race) seats the player in another room
+    while the race goes on; the socket speaks for the new seat at once."""
+    caps = ["delhi", "roads2", "roads3", "cpc", "police", "mumbai", "guns", "lean"]
+    with client.websocket_connect("/ws") as a, client.websocket_connect("/ws") as b:
+        a.send_json({"t": "find", "name": "Aman", "livery": "classic", "v": PROTOCOL, "caps": caps})
+        pin = recv_until(a, "welcome")["room"]["pin"]
+        b.send_json({"t": "find", "name": "Raj", "livery": "neon", "v": PROTOCOL, "caps": caps})
+        assert recv_until(b, "welcome")["room"]["pin"] == pin
+        main.lobby.rooms[pin].phase = "racing"  # (as if their race were on)
+        a.send_json({"t": "next"})
+        moved = recv_until(a, "welcome", limit=40)
+        assert moved["room"]["pin"] != pin and moved["room"]["phase"] == "lobby"
+        left = recv_until(b, "left", limit=40)
+        assert left["reason"] == "next"
+        a.send_json({"t": "chat", "k": "q", "i": 3, "c": 1})
+        said = recv_until(a, "chat", limit=40)
+        assert said["p"] == moved["pid"]

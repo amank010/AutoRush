@@ -79,7 +79,11 @@ export class Multiplayer {
     // open and looks online. The server keeps the seat, so a reload or
     // Back takes it again.
     window.addEventListener('pagehide', () => {
-      if (this.room) this._shut();
+      if (!this.room) return;
+      // (Play Online: a page that goes never comes back to its seat, not even
+      // a reload, so it says it is leaving: the race hears of it at once)
+      if (this.room.public) this._send({ t: 'leave' });
+      this._shut();
     });
     window.addEventListener('pageshow', (e) => {
       if (e.persisted && this.room && !this.ws) this._reconnect();
@@ -149,6 +153,28 @@ export class Multiplayer {
     } catch (err) {
       if (err.code === 'no_room') throw new MpError('no_public', 'Play Online isn’t on the race server yet — race friends with a PIN meanwhile');
       throw err;
+    }
+  }
+
+  /**
+   * Play Online, over the line while others race on: a seat in the next race
+   * now (the room waiting for its race, or a new one), not once they are all
+   * over the line. The answer is that room's welcome, as for find; a room
+   * already between races is the next race, and answers with its welcome again.
+   * `moving` while it is on its way (the Play Online screen says so).
+   */
+  async next() {
+    // (asked from inside a welcome, as by a page back from a dropped connection
+    // whose race went on without it: that request is done once the welcome has
+    // been read, a moment later)
+    if (this.pending) await null;
+    // (only on a live connection with nothing else on its way: a reconnect's resume is never crossed)
+    if (this.pending || this.status !== 'online' || this.ws?.readyState !== WebSocket.OPEN) throw new MpError('busy', 'Not now');
+    this.moving = true;
+    try {
+      return await this._request({ t: 'next' });
+    } finally {
+      this.moving = false;
     }
   }
 
@@ -433,10 +459,10 @@ export class Multiplayer {
   _request(msg) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending = null;
+        if (this.pending === mine) this.pending = null; // (not a newer request's)
         reject(new MpError('timeout'));
       }, REQUEST_TIMEOUT);
-      this.pending = {
+      const mine = (this.pending = {
         resolve: (m) => {
           clearTimeout(timer);
           resolve(m);
@@ -445,7 +471,7 @@ export class Multiplayer {
           clearTimeout(timer);
           reject(e);
         },
-      };
+      });
       this._send(msg);
     });
   }

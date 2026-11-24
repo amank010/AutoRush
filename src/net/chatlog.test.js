@@ -85,3 +85,22 @@ test('typed text is capped, and the log keeps the last 80', () => {
   log.reset('4321');
   assert.deepEqual([log.items.length, log.pending.size, log.unread, log.pin], [0, 0, 0, '4321']);
 });
+
+test('Play Online: what someone said goes when they leave, and a history sent again doesn’t bring it back', () => {
+  const log = new ChatLog();
+  log.reset('Q7');
+  log.receive({ n: 1, p: 'p2', name: 'Tez Tara', k: 'e', i: 0 }, 'p1');
+  log.receive({ n: 2, p: 'p3', name: 'Rohit', k: 'q', i: 0 }, 'p1');
+  log.receive({ n: 3, p: 'p2', name: 'Tez Tara', k: 'e', i: 0 }, 'p1');
+  const { item: mine } = log.send('q', 6, 'p1');
+  log.unread = 3;
+  const here = new Set(['p1', 'p3']);
+  assert.equal(log.prune((it) => it.mine || here.has(it.pid)), true);
+  assert.deepEqual(log.items.map((it) => it.name), ['Rohit', 'You']);
+  assert.ok(log.items.includes(mine) && log.pending.has(mine.c)); // (ours, still on its way)
+  assert.equal(log.unread, 1); // (no more unread than is left to read)
+  assert.equal(log.prune(() => true), false);
+  // a welcome's history again (an older server sends all of it): nothing comes back
+  const { added } = log.history([{ n: 1, p: 'p2', name: 'Tez Tara', k: 'e', i: 0 }, { n: 4, p: 'p3', name: 'Rohit', k: 'e', i: 2 }], 'p1');
+  assert.deepEqual(added.map((it) => it.n), [4]);
+});

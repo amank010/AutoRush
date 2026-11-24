@@ -112,7 +112,8 @@ test('Play Online: alone when the clock runs out, one to three racers join; the 
 
   await finishRace(page);
   await expect.poll(() => page.evaluate(() => window.__game.net?.results?.final === true), { timeout: 20_000 }).toBe(true);
-  await expect(page.locator('#mpRoomBtn')).toHaveText('NEXT RACE');
+  // (the race over: NEXT RACE counts down the room's own clock to its next race)
+  await expect(page.locator('#mpRoomBtn')).toHaveText(/^NEXT RACE\s*\d{0,2}$/);
   const rows = await page.evaluate(() => window.__game.net.results.rows.map((r) => r.status));
   expect(rows.every((r) => r === 'finished')).toBe(true);
   // back to the seats: the room stays together, and the next race starts by itself
@@ -350,6 +351,157 @@ test('Play Online: someone searching while a race is on is moved into that room 
     const bPid = await other.evaluate(() => window.__game.mp.me);
     await other.evaluate(() => window.__game.mp.chat({ t: 'chat', k: 'q', i: 3, c: 99 }));
     await expect.poll(() => page.evaluate((p) => window.__game.comms.chat.items.some((it) => it.pid === p), bPid), { timeout: 10_000 }).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});
+
+/** Every banner this page puts up from now on (its title and text), in window.__notes. */
+const watchNotes = (page) =>
+  page.evaluate(() => {
+    const g = window.__game;
+    window.__notes = [];
+    if (g.__realNotify) return;
+    g.__realNotify = g.notify.bind(g);
+    g.notify = (n) => {
+      window.__notes.push(`${n.title}|${n.text}`);
+      g.__realNotify(n);
+    };
+  });
+
+test('Play Online: over the line while someone races on, NEXT RACE counts down and goes on to the next race without waiting for them; close behind, they race the next one together; strangers’ seats have no speaker button', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const other = await otherContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`a: ${e.message}`));
+  other.on('pageerror', (e) => errors.push(`b: ${e.message}`));
+  await other.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page);
+    await boot(other);
+    await search(page, 'Asha');
+    await search(other, 'Bhola');
+    await expect.poll(async () => (await seats(page)).filter(Boolean)).toEqual(['Asha', 'Bhola']);
+    // no voice between strangers: no speaker (mute) button on anyone's seat
+    await expect(page.locator('#roomPlayers .pl-mute')).toHaveCount(0);
+    await expect(other.locator('#roomPlayers .pl-mute')).toHaveCount(0);
+    await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 40_000 })));
+    const pin = await page.evaluate(() => window.__game.mp.room.pin);
+    const aPid = await page.evaluate(() => window.__game.mp.me);
+    await watchNotes(other);
+    // B racing on, slowly, and never stopping (no police to bust it: an arrest
+    // takes the autopilot off, and a racer stopped 30 s ends the race); A over
+    // the line once the referee allows it
+    await other.evaluate(() => {
+      const g = window.__game;
+      g.police.enabled = false;
+      g.debugAutopilot('easy');
+      window.__keepDriving = setInterval(() => g.state === 'race' && !g.autopilot && g.debugAutopilot('easy'), 500);
+    });
+    await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.progress = g.laps * g.track.length + 1;
+    });
+    await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
+    // NEXT RACE counts down (B still racing): A isn't kept waiting for B
+    const count = () => page.evaluate(() => +(document.querySelector('#mpRoomBtn .nr-in')?.textContent || 0));
+    await expect.poll(count).toBeGreaterThan(0);
+    const first = await count();
+    await page.waitForTimeout(1600);
+    expect(await count()).toBeLessThan(first);
+    // an upgrade offered (the points from this race may run to one) holds it until answered
+    await page.locator('#upPop').waitFor({ state: 'visible', timeout: 4000 }).catch(() => {});
+    if (await page.locator('#upPop').isVisible()) {
+      const held = await count();
+      await page.waitForTimeout(1500);
+      expect(await count(), 'held while an upgrade is offered').toBe(held);
+      await page.locator('#upPopLater').click();
+    }
+    expect(await other.evaluate(() => [window.__game.state, window.__game.mp.room.phase])).toEqual(['race', 'racing']);
+    // run out: A on the Play Online screen, in a race of its own waiting to start
+    await expect.poll(() => page.evaluate(() => window.__game.mp.room?.pin), { timeout: 15_000 }).not.toBe(pin);
+    await expect(page.locator('#lobby')).toBeVisible();
+    await expect(page.locator('#poWaitLabel')).toHaveText('WAITING FOR PLAYERS');
+    expect(await seats(page)).toEqual(['Asha', null]);
+    // B: still in that race; A off the road without a word (over the line, not gone mid-race)
+    expect(await other.evaluate(() => [window.__game.state, window.__game.mp.room.pin])).toEqual(['race', pin]);
+    expect(await other.evaluate((p) => { const v = window.__game.net.byPid.get(p); return [v.finished, v.gone, v.model.root.visible]; }, aPid)).toEqual([true, true, false]);
+    expect((await other.evaluate(() => window.__notes)).filter((n) => /LEFT/.test(n))).toEqual([]);
+    // B over the line close behind: A's time on B's board, and the two waiting at once come together
+    await other.evaluate(() => {
+      const g = window.__game;
+      clearInterval(window.__keepDriving);
+      g.player.progress = g.laps * g.track.length + 1;
+    });
+    await expect(other.locator('#results')).toBeVisible({ timeout: 20_000 });
+    const aRow = () => other.evaluate(() => [...document.querySelectorAll('#resultsTable tr')].find((tr) => /Asha/.test(tr.textContent))?.cells[3].textContent);
+    expect(await aRow()).toMatch(/\d:\d\d/);
+    const pins = async () => [await page.evaluate(() => window.__game.mp.room?.pin), await other.evaluate(() => window.__game.mp.room?.pin)];
+    await expect.poll(async () => new Set(await pins()).size, { timeout: 15_000 }).toBe(1);
+    await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race' && window.__game.vehicles.length === 2, null, { timeout: 60_000 })));
+    expect(errors).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});
+
+test('Play Online: a racer who closes the game mid-race is said to have left at once, the race then the player’s; what they said goes with them; a whole field gone at once is one banner', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const other = await otherContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`a: ${e.message}`));
+  other.on('pageerror', (e) => errors.push(`b: ${e.message}`));
+  await other.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page);
+    await boot(other);
+    await search(page, 'Asha');
+    await search(other, 'Bhola');
+    await expect.poll(async () => (await seats(page)).filter(Boolean)).toEqual(['Asha', 'Bhola']);
+    // B says something; A sees it
+    await other.evaluate(() => window.__game.comms.send('q', 3));
+    const saidByB = () => page.evaluate(() => window.__game.comms.chat.items.some((it) => it.name === 'Bhola'));
+    await expect.poll(saidByB, { timeout: 10_000 }).toBe(true);
+    await Promise.all([page, other].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 40_000 })));
+    const bPid = await other.evaluate(() => window.__game.mp.me);
+    await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 30_000 }).toBeGreaterThan(3);
+    await watchNotes(page);
+    // B closes the game: A hears of it at once (the page says it is leaving as it goes), in one banner
+    const t0 = Date.now();
+    await other.close({ runBeforeUnload: true });
+    await expect.poll(() => page.evaluate(() => window.__notes.filter((n) => /LEFT/.test(n))), { timeout: 5000 }).toEqual(['RACER LEFT|Bhola left the race — finish your laps to win']);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(await page.evaluate((p) => { const v = window.__game.net.byPid.get(p); return [v.gone, v.model.root.visible]; }, bPid)).toEqual([true, false]);
+    // … and what B said went with B
+    expect(await saidByB()).toBe(false);
+    // A races on alone and finishes: B on the board as LEFT
+    await expect.poll(() => page.evaluate(() => window.__game.race.time), { timeout: 60_000 }).toBeGreaterThan(32);
+    await page.evaluate(() => {
+      const g = window.__game;
+      g.player.progress = g.laps * g.track.length + 1;
+    });
+    await expect(page.locator('#results')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('#resultsTable')).toContainText('LEFT');
+    // the next race, A alone: racers sit down; the whole field gone at once (as the
+    // server would say it, every `left` together) is one banner, not one each
+    await page.waitForFunction(() => window.__game.state === 'race' && window.__game.ai.size > 0, null, { timeout: 60_000 });
+    await watchNotes(page);
+    const n = await page.evaluate(() => {
+      const g = window.__game;
+      const pids = [...g.net.byPid.keys()].filter((p) => p !== g.mp.me);
+      for (const p of pids) g.mp._message(JSON.stringify({ t: 'left', p, reason: 'left' }));
+      return pids.length;
+    });
+    await page.waitForTimeout(1500);
+    const notes = (await page.evaluate(() => window.__notes)).filter((x) => /LEFT/.test(x));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(n > 1 ? /^EVERYONE ELSE LEFT\|The race is yours — finish your laps to win$/ : /^RACER LEFT\|.* left the race — finish your laps to win$/);
     expect(errors).toEqual([]);
   } finally {
     await otherContext.close();

@@ -224,8 +224,9 @@ export class LobbyUI {
     let secs = null;
     const left = ((room.startAt || room.deadline) - now) / 1000;
     if (room.phase !== 'lobby') {
-      label = 'RACE ON';
-      sub = 'You’re in the next one';
+      // (over the line, on the way to the next race: Multiplayer.next)
+      label = this.mp.moving ? 'NEXT RACE' : 'RACE ON';
+      sub = this.mp.moving ? 'Finding a race…' : 'You’re in the next one';
     } else if (room.startAt || left <= 0) {
       label = 'GET READY';
       sub = `${n} ${n === 1 ? 'racer' : 'racers'} · starting`;
@@ -466,7 +467,8 @@ export class LobbyUI {
         auto.textContent = lv.name;
         right.append(auto);
         // anyone else: mute them here (their chat and their voice), just for this player
-        if (p.pid !== mp.me && mp.supports('chat')) {
+        // (not in Play Online: no voice between strangers, so no speaker button: the user's call)
+        if (p.pid !== mp.me && mp.supports('chat') && !pub) {
           const m = document.createElement('button');
           m.className = 'pl-mute' + (muted ? ' on' : '');
           m.dataset.pid = p.pid;
@@ -549,7 +551,7 @@ export class LobbyUI {
     let cls = '';
     if (pub) {
       start.classList.add('hidden');
-      msg = room.phase !== 'lobby' ? 'Race in progress — you’ll be on the grid for the next one' : '';
+      msg = room.phase !== 'lobby' && !mp.moving ? 'Race in progress — you’ll be on the grid for the next one' : '';
       this._tickClock();
     } else if (room.phase !== 'lobby') {
       const racing = room.players.filter((p) => p.inRace).length;

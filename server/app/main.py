@@ -495,6 +495,9 @@ async def ws_endpoint(ws: WebSocket):
                 elif t == "leave":
                     room.remove(player, now)
                     room = player = None
+                elif t == "next":
+                    # (Play Online, done with a race still on: a seat in the next one)
+                    room, player = lobby.next_race(room, player, ip, now)
                 else:
                     room.handle(player, msg, now)
                     # (on joining voice, and again when a connection failed: fresh servers)

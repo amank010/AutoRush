@@ -15,7 +15,7 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await page.locator('#mpName').fill('Host <b>safe</b>');
     await page.locator('#mpCreate').click();
     await expect(page.locator('#lobbyRoom')).toBeVisible();
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     const pin = await page.locator('#roomPin').textContent();
     await expect(page.locator('#mpStart')).toBeDisabled();
     await guest.locator('#mpBtn').click();
@@ -89,7 +89,7 @@ test('police online: a red light brings them, a friend sees them and gets a case
     await page.locator('#mpName').fill('Host');
     await page.locator('#mpCreate').click();
     await expect(page.locator('#lobbyRoom')).toBeVisible();
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
@@ -173,7 +173,7 @@ test('guns online: a friend sees the shots, a hit comes off the victim’s own h
     await page.locator('#mpName').fill('Host');
     await page.locator('#mpCreate').click();
     await expect(page.locator('#lobbyRoom')).toBeVisible();
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
@@ -256,7 +256,7 @@ test('a finish made with the connection down still counts, and a phone back afte
     await page.locator('#mpName').fill('Host');
     await page.locator('#mpCreate').click();
     await expect(page.locator('#lobbyRoom')).toBeVisible();
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest racer');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
@@ -309,7 +309,7 @@ test('invalid invitation is explained and the lobby remains usable', async ({ pa
   await expect(page.locator('#mpMsg')).toContainText(/room|PIN/i);
   await page.locator('#mpCreate').click();
   await expect(page.locator('#lobbyRoom')).toBeVisible();
-  await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+  await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
   await page.locator('#lobbyBack').click();
   await expect(page.locator('#startBtn')).toBeVisible();
 });
@@ -344,7 +344,7 @@ test('a phone joins a desktop host: every online screen fits, look-back, both si
     await page.locator('#mpName').fill('Desk host');
     await page.locator('#mpCreate').click();
     await expect(page.locator('#lobbyRoom')).toBeVisible(); // (the PIN field holds a placeholder until then)
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     const pin = await page.locator('#roomPin').textContent();
     await phone.locator('#mpBtn').click();
     expect(await sizes(phone, '#lobby', phoneSizes), 'the phone: the way into a room').toEqual([]);
@@ -465,7 +465,7 @@ test('the portal switching chat off (CrazyGames disableChat) leaves no chat or v
   await page.locator('#mpBtn').click();
   await page.locator('#mpName').fill('Host');
   await page.locator('#mpCreate').click();
-  await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+  await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
   await guest.locator('#mpBtn').click();
   await guest.locator('#mpName').fill('Guest');
   await guest.locator('#mpPin').fill(await page.evaluate(() => window.__game.mp.room.pin));
@@ -507,7 +507,7 @@ test('chat, quick chat with a thumb on the gas, the filter, and voice straight b
     await host.locator('#mpBtn').click();
     await host.locator('#mpName').fill('Desk host');
     await host.locator('#mpCreate').click();
-    await expect(host.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(host.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     await phone.locator('#mpBtn').click();
     await phone.locator('#mpName').fill('Phone racer');
     await phone.locator('#mpPin').fill(await host.evaluate(() => window.__game.mp.room.pin));
@@ -639,7 +639,7 @@ test('a friends’ race is called a minute after the winner: the others hear how
     await page.locator('#mpBtn').click();
     await page.locator('#mpName').fill('Host');
     await page.locator('#mpCreate').click();
-    await expect(page.locator('#roomPin')).toHaveText(/^\d{4}$/);
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
     const pin = await page.locator('#roomPin').textContent();
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');

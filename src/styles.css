@@ -357,6 +357,22 @@ body {
   color: var(--yellow);
   margin-left: 6px;
 }
+/* Play Online, the results: NEXT RACE counts down to going on by itself (Game._nextTick);
+   a fixed width, so the button holds still as the number changes */
+#mpRoomBtn .nr-in {
+  display: inline-block;
+  min-width: 1.6em;
+  margin-left: 0.4em;
+  padding: 0.16em 0.3em 0.1em;
+  border-radius: 0.45em;
+  background: var(--yellow, #ffd23f);
+  color: var(--ink, #1b1233);
+  font: 700 0.6em/1 var(--hud);
+  letter-spacing: 0;
+  text-align: center;
+  text-shadow: none;
+  vertical-align: 0.18em;
+}
 .best {
   font-size: 20px;
   letter-spacing: 0.08em;

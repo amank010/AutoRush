@@ -91,7 +91,9 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # the game offers it)
 # "guns": gunfire passed round the room (`gun`: [time, kind, numbers…], a hit
 # sent to its victim alone; each racer's browser keeps its own auto's health)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean")
+# "next": Play Online, someone over the line while others race on asks for the
+# next race now (Lobby.next_race) rather than waiting for them all to finish
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state
@@ -128,6 +130,9 @@ PUBLIC_OFFLINE_MS = 30_000  # a dropped seat in a public room is kept this long 
 # only); someone who has stopped racing, though, doesn't hold the room up: not
 # moved PUBLIC_MOVE_M round the race in PUBLIC_IDLE_MS (away from the game, the
 # game in the background, the connection gone). RACE_CAP_MS_PER_LAP still ends it.
+# Nor does anyone over the line wait for the rest (the operator's rule, later the
+# same day): they go on to the next race at once (`next`, Lobby.next_race), into the
+# room waiting for its race or a new one; the race they leave goes on without them.
 PUBLIC_IDLE_MS = 30_000
 PUBLIC_MOVE_M = 10.0
 PUBLIC_LAPS = 2
@@ -484,8 +489,12 @@ class Room:
 
     def welcome(self, player: Player) -> None:
         msg = {"t": "welcome", "pid": player.pid, "token": player.token, "room": self.snapshot(), "features": list(FEATURES)}
-        if self.chat:
-            msg["chat"] = list(self.chat)  # what was said before (or while the connection was down)
+        # what was said before (or while the connection was down); in Play Online
+        # only by those still here: whoever has left took their words with them (the
+        # operator's rule, 24 Nov; /admin still has them, Lobby.recent_chat)
+        said = [m for m in self.chat if not self.public or m.get("p") in self.players]
+        if said:
+            msg["chat"] = said
         player.send(dumps(msg))
         # someone rejoining after the race ended still gets to see how it went
         if self.last_results and player.pid in {r["pid"] for r in self.last_results["rows"]}:
@@ -1406,20 +1415,7 @@ class Lobby:
             raise GameError("slow_down", "Too many searches from your network — wait a minute and try again")
         q.append(now)
         caps = clean_caps(msg.get("caps"))
-        room = self._open_public(caps)
-        if room is None:
-            if len(self.rooms) >= MAX_ROOMS:
-                raise GameError("busy", "The server is full right now — try again in a minute")
-            self.serials += 1
-            room = Room(f"Q{self.serials}", now)
-            room.serial = self.serials
-            room.owner_ip = ip
-            room.public = True
-            room.size = PUBLIC_SEATS
-            room.key = caps
-            room.opened = now
-            room.settings = dict(DEFAULT_SETTINGS)
-            self.rooms[room.pin] = room
+        room = self._open_public(caps) or self._new_public(caps, ip, now)
         name = public_name(clean_name(msg.get("name")))
         player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")))
         room.join_public(player, now)
@@ -1448,6 +1444,57 @@ class Lobby:
         if not open_rooms:
             return None
         return max(open_rooms, key=lambda r: (here(r), -r.deadline))
+
+    def _new_public(self, caps: frozenset[str], ip: str, now: float) -> Room:
+        """A public room of its own for a searcher on this build (its clock starts with them)."""
+        if len(self.rooms) >= MAX_ROOMS:
+            raise GameError("busy", "The server is full right now — try again in a minute")
+        self.serials += 1
+        room = Room(f"Q{self.serials}", now)
+        room.serial = self.serials
+        room.owner_ip = ip
+        room.public = True
+        room.size = PUBLIC_SEATS
+        room.key = caps
+        room.opened = now
+        room.settings = dict(DEFAULT_SETTINGS)
+        self.rooms[room.pin] = room
+        return room
+
+    @staticmethod
+    def _move(src: Room, h: Player, into: Room, now: float, start_by: float | None = None, reason: str = "left") -> Player:
+        """A person from one public room to another: a fresh seat there, its `welcome`
+        taking the browser across (Player.moved: main.py follows it), gone from `src`
+        (as anyone leaving, with `reason`: what `src` hears)."""
+        seat = into.add(h.name, h.livery, h.conn, now, h.caps, h.tracks)
+        h.moved = (into, seat)
+        src.remove(h, now, reason=reason)
+        h.conn = None
+        into.join_public(seat, now, start_by=start_by)
+        into.welcome(seat)
+        return seat
+
+    def next_race(self, room: Room, player: Player, ip: str, now: float) -> tuple[Room, Player]:
+        """Play Online, over the line while others race on (or out of the race): a
+        seat in the next race now, not once they are all over the line (the
+        operator's rule, 24 Nov). The room taking searchers, as a search would find
+        it, or a new one on a fresh clock; the race goes on for those still in it,
+        this player's time kept in its results (Room.remove). A room between races
+        is the next race already: nobody moves, its welcome again is the answer the
+        browser waits for."""
+        if not room.public:
+            raise GameError("public", "Only Play Online races move on by themselves")
+        if room.phase == "lobby":
+            room.welcome(player)
+            return room, player
+        self._check_open()
+        into = self._open_public(player.caps) or self._new_public(player.caps, ip, now)
+        seat = self._move(room, player, into, now, reason="next")
+        if into.bots():
+            into.bot_says(random.choice(into.bots()), "hello", now + random.uniform(1500.0, 5000.0))
+        into._public_tick(now)  # (eight people now: the race; its own update to the room)
+        into.broadcast_room()
+        return into, seat
 
     def _merge_public(self, now: float) -> None:
         """Two public rooms waiting for their race at once (someone searched while
@@ -1483,12 +1530,7 @@ class Lobby:
                         continue
                 into.not_before = max(into.not_before, room.not_before)
                 for h in movers:
-                    seat = into.add(h.name, h.livery, h.conn, now, h.caps, h.tracks)
-                    h.moved = (into, seat)
-                    room.remove(h, now)
-                    h.conn = None
-                    into.join_public(seat, now, start_by=h.start_by)
-                    into.welcome(seat)
+                    self._move(room, h, into, now, start_by=h.start_by)
                 if into.bots():
                     into.bot_says(random.choice(into.bots()), "hello", now + random.uniform(1500.0, 5000.0))
                 into.broadcast_room()

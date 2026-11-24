@@ -51,3 +51,60 @@ test('congested pose updates are dropped but control messages remain sendable', 
   mp.sendState([1, 2, 3]);
   assert.equal(sent[1].t, 's');
 });
+
+test('Play Online: on to the next race only on a live connection with nothing else on its way; its answer is the new room’s welcome', async () => {
+  const mp = client();
+  globalThis.WebSocket = { OPEN: 1 };
+  const sent = [];
+  mp.ws = { readyState: 1, bufferedAmount: 0, send: (s) => sent.push(JSON.parse(s)) };
+  mp.room = { pin: 'Q1', public: true, players: [] };
+  mp.status = 'reconnecting';
+  await assert.rejects(mp.next(), { code: 'busy' });
+  mp.status = 'online';
+  mp.pending = { resolve() {}, reject() {} }; // (a resume on its way)
+  await assert.rejects(mp.next(), { code: 'busy' });
+  mp.pending = null;
+  const going = mp.next();
+  assert.equal(mp.moving, true);
+  assert.deepEqual(sent.at(-1), { t: 'next' });
+  mp._message(JSON.stringify({ t: 'welcome', pid: 'p3', token: 't', room: { pin: 'Q9', public: true, players: [] }, features: ['next'] }));
+  const w = await going;
+  assert.equal(w.room.pin, 'Q9');
+  assert.equal(mp.room.pin, 'Q9');
+  assert.equal(mp.moving, false);
+});
+
+test('a request that runs out of time never takes a newer request’s place', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const mp = client();
+  globalThis.WebSocket = { OPEN: 1 };
+  mp.ws = { readyState: 1, send() {} };
+  const first = mp._request({ t: 'next' });
+  first.catch(() => {});
+  const newer = { resolve() {}, reject() {} };
+  mp.pending = newer; // (the connection dropped: a resume took over)
+  t.mock.timers.tick(10_001);
+  await assert.rejects(first, { code: 'timeout' });
+  assert.equal(mp.pending, newer);
+});
+
+test('asked for the next race from inside the welcome of a resume (back from a dropped connection), it goes right after that welcome', async () => {
+  const mp = client();
+  globalThis.WebSocket = { OPEN: 1 };
+  const sent = [];
+  mp.ws = { readyState: 1, bufferedAmount: 0, send: (s) => sent.push(JSON.parse(s)) };
+  mp.room = { pin: 'Q1', public: true, players: [] };
+  mp.status = 'reconnecting';
+  const resumed = mp._request({ t: 'resume' });
+  let going = null;
+  // (what Game does: back online and out of the race, the Play Online screen asks for the next race)
+  mp.on('status', (st) => {
+    if (st === 'online') going = mp.next();
+  });
+  mp._message(JSON.stringify({ t: 'welcome', pid: 'p1', token: 't', room: { pin: 'Q1', public: true, phase: 'racing', players: [] }, features: ['next'] }));
+  assert.equal((await resumed).room.pin, 'Q1');
+  await null;
+  assert.deepEqual(sent.map((m) => m.t), ['resume', 'next']);
+  mp._message(JSON.stringify({ t: 'welcome', pid: 'p4', token: 'u', room: { pin: 'Q5', public: true, phase: 'lobby', players: [] }, features: ['next'] }));
+  assert.equal((await going).room.pin, 'Q5');
+});

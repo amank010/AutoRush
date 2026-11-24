@@ -678,3 +678,121 @@ def test_a_page_reloaded_into_its_seat_with_a_lean_build_gets_packed_poses():
     assert not a.lean
     lobby.resume({"t": "resume", "pin": room.pin, "pid": a.pid, "token": a.token, "v": PROTOCOL, "caps": CAPS}, FakeConn(), "1.1.1.1", 10)
     assert a.lean
+
+
+# ------------------------------------------- over the line: on to the next race
+def test_over_the_line_someone_goes_on_to_the_next_race_while_the_rest_race_on():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)  # (B a long way behind, racing on)
+    finish(room, a, go, t)
+    race = room.race_id
+    into, seat = lobby.next_race(room, a, "1.1.1.1", t + 3000)
+    # A: a seat in a room of its own, waiting for its race on a fresh clock
+    assert into is not room and into.public and into.phase == "lobby"
+    assert seat.conn is ca and seat.name == "A" and seat_of(room, a) == (into, seat)
+    w = ca.last("welcome")
+    assert w["room"]["pin"] == into.pin and w["pid"] == seat.pid and "next" in w["features"]
+    assert w["room"]["deadline"] == pytest.approx(t + 3000 + PUBLIC_WAIT_MS, abs=1)
+    # B races on, told A went (as someone done with the race), A's time on the board
+    assert room.phase == "racing" and room.race_id == race and b.status == "racing"
+    assert cb.last("left") == {"t": "left", "p": a.pid, "reason": "next"}
+    now = drive(lobby, room, b, t + 3000, 5, start=b.progress)
+    finish(room, b, go, now + 500)
+    assert room.phase == "lobby"
+    assert [(r["name"], r["status"]) for r in cb.last("results")["rows"]] == [("A", "finished"), ("B", "finished")]
+    assert not [m for m in ca.sent[ca.sent.index(w):] if m["t"] == "results"]  # (A's page has moved on)
+
+
+def test_over_the_line_someone_joins_the_room_waiting_for_its_race_on_its_clock():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)  # (B racing on behind)
+    waiting, c, cc = find(lobby, "C", now=t - 4000, ip="3.3.3.3")  # (searched while A and B raced)
+    assert waiting is not room
+    finish(room, a, go, t)
+    into, seat = lobby.next_race(room, a, "1.1.1.1", t + 1000)
+    assert into is waiting and seat.pid in waiting.players and len(waiting.humans()) == 2
+    assert ca.last("welcome")["room"]["deadline"] == pytest.approx(t - 4000 + PUBLIC_WAIT_MS, abs=1)
+    assert cc.last("room")["room"]["deadline"] == pytest.approx(t - 4000 + PUBLIC_WAIT_MS, abs=1)
+
+
+def test_two_over_the_line_close_together_race_the_next_one_together():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)
+    finish(room, a, go, t)
+    into, seat = lobby.next_race(room, a, "1.1.1.1", t + 1000)
+    finish(room, b, go, t + 4000)  # (B over the line before A's room has raced: the race is over)
+    assert room.phase == "lobby"
+    lobby.tick(t + 4250)
+    # two rooms waiting at once: one again, on the sooner clock (A's)
+    homes = {r.pin for r in lobby.rooms.values() for p in r.humans() if p.name in ("A", "B")}
+    assert len(homes) == 1
+    [home] = [lobby.rooms[pin] for pin in homes]
+    assert home.deadline == pytest.approx(max(t + 1000 + PUBLIC_WAIT_MS, t + 4000 + PUBLIC_PAUSE_MS), abs=1)
+    start(lobby, home, t + 4250)
+    assert not home.bots() and len(home.race["racers"]) == 2
+
+
+def test_a_lone_racer_going_on_leaves_the_bots_behind_and_the_old_room_goes():
+    lobby = Lobby()
+    room, a, ca, go = alone_racing(lobby)
+    t = go + 2 * 15_000 + 2000
+    finish(room, a, go, t)
+    assert room.phase == "racing"  # (its bots still on the road)
+    into, seat = lobby.next_race(room, a, "1.1.1.1", t + 2000)
+    assert into is not room and not into.bots() and list(into.players) == [seat.pid]
+    lobby.tick(t + 2250)
+    assert room.pin not in lobby.rooms and into.pin in lobby.rooms
+    # alone when its clock runs out: bots of its own, then the race
+    start(lobby, into, t + 2250)
+    assert into.bots() and set(ca.last("prepare")["grid"]) >= {seat.pid}
+
+
+def test_between_races_the_next_race_is_the_rooms_own():
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    finish_all(room, [(a, ca), (b, cb)], go, t)
+    n = len(ca.of("welcome"))
+    assert lobby.next_race(room, a, "1.1.1.1", t + 500) == (room, a)
+    assert len(ca.of("welcome")) == n + 1 and ca.last("welcome")["room"]["pin"] == room.pin
+    assert a.pid in room.players and not cb.of("left")
+
+
+def test_only_play_online_moves_on_by_itself_and_not_while_the_server_is_updating():
+    lobby = Lobby()
+    friends, f = lobby.create({"t": "create", "name": "F", "v": PROTOCOL, "caps": CAPS}, FakeConn(), "1.1.1.1", 0)
+    with pytest.raises(GameError) as e:
+        lobby.next_race(friends, f, "1.1.1.1", 10)
+    assert e.value.code == "public"
+    lobby, room, (a, ca), (b, cb), go = start_two(bots=0)
+    t = go + 2 * 15_000 + 2000
+    drive(lobby, room, b, go, (t - go) / 1000)
+    finish(room, a, go, t)
+    assert room.phase == "racing"
+    lobby.drain(t, t + 25_000)
+    with pytest.raises(GameError) as e:
+        lobby.next_race(room, a, "1.1.1.1", t + 100)
+    assert e.value.code == "updating" and a.pid in room.players
+
+
+def test_whoever_leaves_play_online_takes_what_they_said_with_them():
+    lobby = Lobby()
+    room, a, ca = find(lobby, "A")
+    _, b, cb = find(lobby, "B", now=5)
+    room.handle(a, {"t": "chat", "k": "q", "i": 3, "c": 1}, 10)
+    room.handle(b, {"t": "chat", "k": "e", "i": 0, "c": 2}, 20)
+    room.handle(b, {"t": "chat", "k": "e", "i": 0, "c": 3}, 21)
+    room.remove(b, 30)
+    _, c, cc = find(lobby, "C", now=40)
+    assert [m["p"] for m in cc.last("welcome")["chat"]] == [a.pid]
+    assert len(lobby.recent_chat(50)[0]["chat"]) == 3  # (the operator's view still has every word)
+    # a friends' room keeps all of it, as before
+    froom, fa = lobby.create({"t": "create", "name": "F", "v": PROTOCOL, "caps": CAPS}, FakeConn(), "1.1.1.1", 0)
+    _, fb = lobby.join({"t": "join", "pin": froom.pin, "name": "G", "v": PROTOCOL}, FakeConn(), "2.2.2.2", 1)
+    froom.handle(fb, {"t": "chat", "k": "q", "i": 0, "c": 1}, 2)
+    froom.remove(fb, 3)
+    fc = FakeConn()
+    lobby.join({"t": "join", "pin": froom.pin, "name": "H", "v": PROTOCOL}, fc, "3.3.3.3", 4)
+    assert [m["p"] for m in fc.last("welcome")["chat"]] == [fb.pid]
