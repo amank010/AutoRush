@@ -88,7 +88,7 @@ export const ROAD_TEX_LENGTH = 18; // metres of road per texture repeat
 /** Lanes painted on a carriageway this wide (3 on a standard 14 m road, 4 on a wide one). */
 export const laneCount = (width, lanes = 0) => lanes || Math.max(2, Math.round(width / 4.4));
 
-export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0, medianLine = true } = {}) {
+export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0, medianLine = true, edges = true } = {}) {
   const W = 512;
   const H = 1024;
   const c = makeCanvas(W, H);
@@ -186,9 +186,9 @@ export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, 
   const edge = 0.16 * pxPerM;
   const edgeCol = worn ? 'rgba(230,200,90,0.55)' : 'rgba(245,245,240,0.92)';
   // India drives on the left: white shoulder line on the left, yellow line
-  // along the median on the right.
-  paint(0.35 * pxPerM, 0, edge, H, edgeCol);
-  if (medianLine) paint((width - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
+  // along the median on the right. (edges false: worn away, none at all)
+  if (edges) paint(0.35 * pxPerM, 0, edge, H, edgeCol);
+  if (medianLine && edges) paint((width - 0.35) * pxPerM - edge, 0, edge, H, worn ? edgeCol : 'rgba(245,205,60,0.92)');
   if (lanes) {
     const dashLen = 3 * pxPerMV;
     const period = 9 * pxPerMV;
@@ -220,6 +220,17 @@ export function curbTexture(bw = false) {
   const c = makeCanvas(64, 128);
   const ctx = c.getContext('2d');
   const rnd = mulberry32(7);
+  if (bw === 'grey') {
+    // (Bengaluru's: bare grey concrete blocks, a joint every metre, dust and tyre marks)
+    ctx.fillStyle = '#a7a59f';
+    ctx.fillRect(0, 0, 64, 128);
+    blotches(ctx, 64, 128, rnd, ['rgba(70,62,50,ALPHA)', 'rgba(235,232,222,ALPHA)'], 26, 4, 16, 0.22);
+    speckle(ctx, 64, 128, rnd, ['rgba(0,0,0,0.18)'], 180, 1, 2);
+    ctx.fillStyle = 'rgba(40,38,34,0.45)';
+    ctx.fillRect(0, 62, 64, 2);
+    ctx.fillRect(0, 126, 64, 2);
+    return canvasTexture(c);
+  }
   ctx.fillStyle = bw ? '#f1efe8' : '#f2c230';
   ctx.fillRect(0, 0, 64, 64);
   ctx.fillStyle = '#1c1c22';

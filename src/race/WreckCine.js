@@ -467,7 +467,7 @@ export class WreckCine {
     const fr = tr.frameAt(c.proj.s, this._fr2);
     const across = c.vel.x * fr.rx + c.vel.z * fr.rz;
     const air = (2 * Math.max(0, c.vel.y)) / G; // (about how long it's in the air)
-    const hw = tr.halfWidth;
+    const hw = tr.hwAt(c.proj.index);
     const d0 = c.proj.d;
     const d1 = clamp(d0 + across * air, -hw, hw);
     const plus = hw - Math.max(d0, d1); // (the least room on each side over the flight)
@@ -1219,7 +1219,7 @@ export class WreckCine {
     const tr = this.game.track;
     const pj = this._pj;
     tr.project(out.x, out.z, hint, pj);
-    const lim = tr.halfWidth - EDGE;
+    const lim = tr.hwAt(pj.index) - EDGE;
     if (Math.abs(pj.d) > lim) {
       const fr = tr.frameAt(pj.s, this._fr2);
       const dd = Math.sign(pj.d) * lim - pj.d;

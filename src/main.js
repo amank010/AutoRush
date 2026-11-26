@@ -5,6 +5,9 @@ import '@fontsource/teko/600.css';
 import '@fontsource/teko/700.css';
 import '@fontsource/baloo-2/700.css';
 import '@fontsource/baloo-2/800.css';
+// (Bengaluru's signs: Kannada, in Baloo 2's sibling; its files load only when a Bengaluru track is built)
+import '@fontsource/baloo-tamma-2/700.css';
+import '@fontsource/baloo-tamma-2/800.css';
 import './styles.css';
 import { HomeLayout } from './ui/home.js';
 import { Game } from './Game.js';

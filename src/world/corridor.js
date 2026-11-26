@@ -37,6 +37,13 @@ const TWO_WAY_MIN = 60; // m: shorter than this, a median is only a traffic isla
 const EX_BARRIER = 0.32; // the expressway's crash barrier: half its width at the foot
 const EX_GREEN = 0.26; // (the verge and median grass stand this high, as highway.js lays them)
 
+// (a track whose streets have their own widths, layout.sections: the
+// carriageway's half-width, the median's and the footpath's at sample i;
+// any other track has its one cross-section at every sample)
+const hwOf = (track, i) => (track.hws ? track.hws[i] : track.halfWidth);
+const medOf = (track, i) => (track.meds ? track.meds[i] : MEDIAN);
+const walkOf = (track, i) => (track.walks ? track.walks[i] : WALK);
+
 /** What the ground is (surfaceAt sets SURF.kind). */
 export const SURF = { kind: 'road' };
 
@@ -81,7 +88,8 @@ function besideExpressway(track, i) {
  * 'road' | 'kerb' | 'walk' | 'grass' | 'off'.
  */
 export function surfaceAt(track, i, d) {
-  const HW = track.halfWidth;
+  const HW = hwOf(track, i);
+  const MED = medOf(track, i);
   const a = d < 0 ? -d : d;
   SURF.kind = 'road';
   if (a <= HW) return 0;
@@ -90,7 +98,7 @@ export function surfaceAt(track, i, d) {
   // a side street's mouth: the asphalt runs on into it
   if (track.mouth && track.mouth[i] & (d < 0 ? 1 : 2)) return 0;
   // an opening in the median: and across it, to the other carriageway
-  if (d > 0 && a < HW + MEDIAN_SPAN && opening(track, i)) return 0;
+  if (d > 0 && a < HW + CURB + MED + CURB && opening(track, i)) return 0;
   if (a < HW + CURB) {
     SURF.kind = 'kerb';
     return (CURB_H * (a - HW)) / CURB; // (the kerb's rounded edge, as a ramp)
@@ -143,7 +151,7 @@ export function surfaceAt(track, i, d) {
     return CURB_H;
   }
   if (d > 0 && dividedHere(track, i)) {
-    const far = HW + CURB + MEDIAN;
+    const far = HW + CURB + MED;
     if (a < far) {
       SURF.kind = 'grass';
       return MEDIAN_H;
@@ -161,7 +169,7 @@ export function surfaceAt(track, i, d) {
     SURF.kind = 'walk';
     return CURB_H;
   }
-  if (a <= HW + CURB + WALK) {
+  if (a <= HW + CURB + walkOf(track, i)) {
     SURF.kind = 'walk';
     return CURB_H;
   }
@@ -183,9 +191,9 @@ export const GROUNDS = {
 
 /** The widest the corridor can be at sample i on side (-1 left, +1 right), before anything narrows it. */
 export function openWall(track, i, side) {
-  const HW = track.halfWidth;
+  const HW = hwOf(track, i);
   if (walled(track, i)) return HW;
-  if (side > 0 && median(track, i)) return HW + CURB + MEDIAN + CURB + 2 * HW + ROADSIDE;
+  if (side > 0 && median(track, i)) return HW + CURB + medOf(track, i) + CURB + 2 * HW + ROADSIDE;
   if (side > 0 && besideExpressway(track, i)) return track.exD[i] - EX_BARRIER;
   return HW + ROADSIDE;
 }
@@ -196,10 +204,10 @@ export const FAR = { c: 0, hw: 0 };
 /** The other carriageway beside sample i, if an auto can get to it (sets FAR). */
 export function farCarriageway(track, i) {
   if (walled(track, i)) return false;
-  const HW = track.halfWidth;
+  const HW = hwOf(track, i);
   if (median(track, i)) {
     FAR.hw = HW;
-    FAR.c = HW + CURB + MEDIAN + CURB + HW;
+    FAR.c = HW + CURB + medOf(track, i) + CURB + HW;
     return true;
   }
   if (besideExpressway(track, i)) {
@@ -226,7 +234,6 @@ function farSide(track, i) {
  */
 function funnels(track, walls) {
   const N = track.N;
-  const HW = track.halfWidth;
   const on = (i) => farSide(track, (i + N) % N);
   const runs = [];
   for (let i = 0; i < N; i++) {
@@ -244,6 +251,7 @@ function funnels(track, walls) {
     const inn = Math.min(FUNNEL_IN, len * 0.45);
     for (let k = 0; k < n; k++) {
       const i = (i0 + k) % N;
+      const HW = hwOf(track, i);
       const f = len < TWO_WAY_MIN ? 0 : Math.min(smooth(Math.min(1, ((n - k) * ds) / out)), smooth(Math.min(1, (k * ds) / inn)));
       // (a short run can't ease all the way across and back: only as far as it has room for)
       const full = Math.min(walls[i] - HW - ROADSIDE, (0.75 * Math.min(inn, out)) / 1.5 + 4);
@@ -268,6 +276,19 @@ export function markOpenings(track) {
   const cut = (track.medianCut = new Uint8Array(N));
   track.openings = [];
   const L = track.layout;
+  // (a layout that knows its real openings, [[cp, off], length], has those
+  // and no others; in a closed median too, where the asphalt runs across a
+  // crossroads but nobody turns through: its wall stays, corridor's openWall)
+  if (L.openings) {
+    for (const [[cp, off], len] of L.openings) {
+      const m = Math.round(len / ds);
+      const k0 = Math.round((track.wrapS(track.cpS[cp] + off - len / 2) / ds) % N);
+      if (!dividedHere(track, k0) || !dividedHere(track, (k0 + m) % N)) continue;
+      for (let k = 0; k <= m; k++) cut[(k0 + k) % N] = 1;
+      track.openings.push({ s: k0 * ds, n: m });
+    }
+    return;
+  }
   const taken = [[1.5, 12]];
   for (const g of L.decor?.gantries || []) taken.push([track.cpS[g.cp] + g.off, 8]);
   if (L.metro) for (const st of L.stations || []) taken.push([track.cpS[st.at[0]] + st.at[1], 44]);
@@ -323,7 +344,6 @@ export function clearMedianEnds(track) {
  */
 export function buildCorridor(track, people = []) {
   const N = track.N;
-  const HW = track.halfWidth;
   const wallL = new Float32Array(N);
   const wallR = new Float32Array(N);
   for (let i = 0; i < N; i++) {
@@ -337,7 +357,7 @@ export function buildCorridor(track, people = []) {
     const a = Math.abs(proj.d);
     const walls = proj.d < 0 ? wallL : wallR;
     if (a > walls[proj.index] + 1.5) continue;
-    const stop = Math.max(HW + 0.3, a - 1.3);
+    const stop = Math.max(hwOf(track, proj.index) + 0.3, a - 1.3);
     for (let ds = -3; ds <= 3; ds += track.ds * 0.5) {
       const k = track.indexAt(proj.s + ds);
       if (Math.abs(track.y[k] - proj.y) < 1) walls[k] = Math.min(walls[k], stop);

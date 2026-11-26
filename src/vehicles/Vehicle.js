@@ -355,7 +355,8 @@ export class Vehicle {
     // the median's far kerb, a flyover's parapets (or a shortcut's)
     tr.project(this.pos.x, this.pos.z, this.proj.index, this.proj);
     const d = this.proj.d;
-    const wall = tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.halfWidth;
+    // (no corridor built, a test's track: the road's own edge here, a street of its own widths' too)
+    const wall = tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.hwAt(this.proj.index);
     const limit = wall - this.halfW;
     const lane = this._shortcut(limit);
     // (the player can pull into a shortcut's opening: the road's edge is further out there)

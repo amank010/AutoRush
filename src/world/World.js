@@ -14,6 +14,7 @@ import { buildBuildings } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildDelhi } from './delhi.js';
 import { buildMumbai, landFor } from './mumbai.js';
+import { buildBengaluru, loadKannada } from './bengaluru.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
@@ -135,15 +136,32 @@ export class World {
       this.mats.road.map = this.roadTex.get(roadKey);
       this.mats.road.needsUpdate = true;
     }
+    // (a street worn bare of every line, zones in style 'worn': Indiranagar's)
+    let oldMap = this.mats.tex.roadOld;
+    if (track.layout.zones.some((z) => z.style === 'worn')) {
+      if (!this.roadTex.has('worn/bare')) {
+        const t = roadTexture({ lanes: false, worn: true, seed: 4, edges: false });
+        t.anisotropy = this.mats.roadOld.map.anisotropy;
+        t.colorSpace = this.mats.roadOld.map.colorSpace;
+        this.roadTex.set('worn/bare', t);
+      }
+      oldMap = this.roadTex.get('worn/bare');
+    }
+    if (this.mats.roadOld.map !== oldMap) {
+      this.mats.roadOld.map = oldMap;
+      this.mats.roadOld.needsUpdate = true;
+    }
     // the kerbs' paint: yellow and black, or (Mumbai) black and white
-    const kerbTex = env.kerb === 'bw' ? (this.mats.tex.curbBW ||= curbTexture(true)) : this.mats.tex.curb;
+    const kerbTex = env.kerb === 'bw' ? (this.mats.tex.curbBW ||= curbTexture(true)) : env.kerb === 'grey' ? (this.mats.tex.curbGrey ||= curbTexture('grey')) : this.mats.tex.curb;
     if (this.mats.curb.map !== kerbTex) {
       this.mats.curb.map = kerbTex;
       this.mats.curb.needsUpdate = true;
     }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
-    const city = track.layout.city === 'delhi' || track.layout.city === 'mumbai' ? track.layout.city : 'gurugram';
+    const city = ['delhi', 'mumbai', 'bengaluru'].includes(track.layout.city) ? track.layout.city : 'gurugram';
     this.sky.setSkyline(city);
+    // (Bengaluru's signs are lettered in Kannada: its font first, Baloo Tamma 2)
+    if (city === 'bengaluru') await loadKannada();
     if (city !== this.signCity) this._buildSigns(city);
     this.flags = new FlagSet(); // every builder hangs its flags here; one mesh at the end
     this.stationBoxes = []; // (the metro's viaduct stations: see metro.js)
@@ -176,6 +194,8 @@ export class World {
       ...(L.delhi ? [['Visiting the monuments', () => (solids().material('stone'), add(buildDelhi(this)))]] : []),
       // Marine Drive: the sea, its wall, the median, the Art Deco row and Nariman Point
       ...(L.mumbai ? [['Walking the sea face', () => (solids().material('concrete'), add(buildMumbai(this)))]] : []),
+      // Indiranagar: the Purple Line and its station, every building, shop and tree from the map
+      ...(L.bengaluru ? [['Strolling down 100 Feet Road', () => (solids().material('concrete'), add(buildBengaluru(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
       ['Mapping the side streets', () => {
         solids().material('concrete');

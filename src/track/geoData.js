@@ -85,6 +85,13 @@ export async function loadGeo(layout) {
         return { ref, station: n >= 0 ? raw.names[n] : null, x: gx, z: gz };
       }),
       trees: raw.trees.map(([x, z]) => g(x, z)),
+      // (Indiranagar: each tree's species where the map has it, in step with trees; 'unknown' where not)
+      treeKinds: raw.treeKinds ? raw.treeKinds.map((k) => raw.treeSpecies[k]) : null,
+      // what each shop, eatery and office along the streets is: { kind, name, x, z, levels }
+      places: (raw.places || []).map(([k, n, x, z, levels]) => {
+        const [gx, gz] = g(x, z);
+        return { kind: raw.placeKinds[k], name: n >= 0 ? raw.names[n] : null, x: gx, z: gz, levels };
+      }),
       // compound walls, fences, hedges: { kind, pts (flat x, z) }
       barriers: (raw.barriers || []).map((b) => ({ kind: raw.barrierKinds[b[0]], pts: decode(b, 1, f) })),
       // in the parks: flagpoles [[x, z]], an amphitheatre's seating and stage (rings), paths (lines)

@@ -22,7 +22,7 @@ export const PROTOCOL = 1;
 // (police); the server keeps older builds apart
 // (guns: autos and police shoot; a build without them can't race one with them, see the server's BUILD_CAPS)
 // (lean: poses come packed together, `S`, fewer of them from autos far off; it doesn't change the race)
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean'];
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean', 'bengaluru'];
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;

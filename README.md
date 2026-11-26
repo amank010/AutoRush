@@ -5,7 +5,8 @@ A browser racing game where you race an Indian auto-rickshaw against 7 CPU autos
 OpenStreetMap): Cyber City's glass towers, MG Road under the Yellow Line, the
 IFFCO Chowk flyover, NH-48 and its U-turn flyovers, the Rapid Metro, and the
 lanes of Mahipalpur village — and through Delhi: Jantar Mantar to Parliament,
-Connaught Place and New Delhi station, Kartavya Path and India Gate, and the Red Fort.
+Connaught Place and New Delhi station, Kartavya Path and India Gate, and the Red Fort;
+Mumbai's Marine Drive; and Bengaluru's Indiranagar, under the Purple Line.
 
 Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
 style 3D model, simplified to ~15k triangles and stored as a compressed glTF
@@ -279,8 +280,8 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
 - **Shortcuts** through real lanes (yellow SHORTCUT boards, dashed yellow on the
   minimap): the galis of Mahipalpur village and a lane across the lawns by the
   Red Fort. Shorter, but tight. Rivals keep to the race road.
-- **Two cities**, picked with the switch over START (saved): **Gurugram** (three tracks)
-  and **Delhi** (five). Under the switch, a **track row** shows every track of the
+- **Four cities**, picked with the switch over START (saved): **Gurugram** (three tracks),
+  **Delhi** (five), **Mumbai** (one) and **Bengaluru** (one). Under the switch, a **track row** shows every track of the
   city: START races the one picked there (saved), and after each race it moves on
   to the cup's next suggestion. Tracks are bought one by one (see *Track unlocks*).
 - **Three Gurugram tracks** on real Gurugram roads. Each is traced from OpenStreetMap
@@ -320,6 +321,19 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
     past Shantivan and the Delhi Gate; Jama Masjid over Old Delhi's roofs.
   - Delhi Metro runs underground there: stations show as entrances with their boards.
   - The sign atlas holds one city's signs at a time (World rebuilds it on a city change).
+- **Indiranagar, Bengaluru** (`src/track/layouts/indiranagar.js`, the city in
+  `src/world/bengaluru.js` and `src/world/indiranagarStreet.js`): 4.0 km at real
+  size, every corner a left turn: from the start under Indiranagar station on CMH
+  Road (`layout.startGantry.hang`: the banner hangs from its concourse, no posts),
+  down Double Road to Domlur, up 100 Feet Road and west under the Purple Line
+  back to the station. The old start on 100 Feet Road keeps the mark `review`:
+  the review's distances, and the tables in `indiranagarStreet.js`, count from it. Each
+  street has its own widths stretch by stretch (`layout.sections`, `Track.warpD`),
+  and what stands on each stretch of median, the walls, temples, kiosks, murals
+  and buildings the captures single out are tables in `indiranagarStreet.js`
+  (s from the review mark, side). Real median openings (`layout.openings`), no lane
+  lines or cat's eyes (zone style `worn`, `env.studs: false`). Shop names are
+  invented; the road boards are in Kannada and English.
 - **Real places**: malls, hotels and hospitals stand where the real ones are on
   the map (with made-up names), and the Rapid Metro runs its real loop round
   Cyber City with its stations.

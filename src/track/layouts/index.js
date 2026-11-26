@@ -7,10 +7,11 @@ import { CPC } from './cpc.js';
 import { KARTAVYA } from './kartavya.js';
 import { REDFORT } from './redfort.js';
 import { MARINE } from './marine.js';
+import { INDIRANAGAR } from './indiranagar.js';
 import { CITIES } from '../cities.js';
 
 /** Every race track. A race picks one of its city's (see Game.pickTrack). */
-export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE];
+export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE, INDIRANAGAR];
 
 /** The cities, in menu order (in their own file: the build reads it for the loading screen). */
 export { CITIES };
@@ -29,7 +30,7 @@ export const cityTracks = (city) => TRACKS.flatMap((t, i) => (t.city === city ? 
  * once the one before it is owned. Rush points per track (a 3-lap Normal race
  * pays about 500-1,000).
  */
-export const TRACK_PRICES = { cyber: 0, nh48: 1500, mahipalpur: 2500, sansad: 0, cp: 2000, kartavya: 2500, redfort: 3000, cpc: 3500, marine: 0 };
+export const TRACK_PRICES = { cyber: 0, nh48: 1500, mahipalpur: 2500, sansad: 0, cp: 2000, kartavya: 2500, redfort: 3000, cpc: 3500, marine: 0, indiranagar: 0 };
 /** A city's track ids in the order they are bought. */
 export const cityLadder = (city) => TRACKS.filter((t) => t.city === city).map((t) => t.id);
 /** Points for a track (null: no such track). A city's first is free; a new track missing from the table defaults to a paid one. */

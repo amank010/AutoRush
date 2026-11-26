@@ -1039,7 +1039,7 @@ export class Police {
     for (const k of lost ? [1.3, 1.5, 1.7, 2] : [0.85, 1, 0.7, 1.15]) {
       const back = Math.max(45, this.cfg.sight * paceOf(p) * k);
       const s = tr.wrapS(p.proj.s - this.dir * back); // (behind them, whichever way round they're going)
-      const d = (this.rnd() - 0.5) * 2 * (tr.halfWidth - 2);
+      const d = (this.rnd() - 0.5) * 2 * (tr.hwAt(tr.indexAt(s)) - 2);
       const at = tr.pointAt(s, d, this._v);
       if (this._blocked(at, 8) || this._inView(at, 170)) continue;
       return this._place(kind, s, d, Math.max(0, p.speed) * 0.95, this.dir);
@@ -1056,7 +1056,7 @@ export class Police {
     });
     if (!list.length) return null;
     const j = list[Math.floor(this.rnd() * list.length)];
-    const d = j.side * (tr.halfWidth - 1.3);
+    const d = j.side * (tr.hwAt(tr.indexAt(j.s)) - 1.3);
     const at = tr.pointAt(j.s, d, this._v);
     if (this._blocked(at, 8)) return null;
     const u = this._place(kind, j.s, d, 0);
@@ -1104,16 +1104,15 @@ export class Police {
    */
   _blockEdges(s) {
     const tr = this.game.track;
-    const kerb = tr.halfWidth + ROADSIDE;
-    let L = kerb;
-    let R = kerb;
-    if (tr.wallL) {
-      // (from one end of the jeeps' footprint along the road to the other)
-      for (let ds = -BLOCK_REACH; ds <= BLOCK_REACH; ds += tr.ds / 2) {
-        const i = tr.indexAt(s + ds);
-        L = Math.min(L, tr.wallL[i]);
-        R = Math.min(R, tr.wallR[i]);
-      }
+    let L = Infinity;
+    let R = Infinity;
+    // (from one end of the jeeps' footprint along the road to the other; the
+    // kerbs where they are here: a street of its own widths, layout.sections)
+    for (let ds = -BLOCK_REACH; ds <= BLOCK_REACH; ds += tr.ds / 2) {
+      const i = tr.indexAt(s + ds);
+      const kerb = tr.hwAt(i) + ROADSIDE;
+      L = Math.min(L, kerb, tr.wallL ? tr.wallL[i] : kerb);
+      R = Math.min(R, kerb, tr.wallR ? tr.wallR[i] : kerb);
     }
     return { L: L - BLOCK_WALL, R: R - BLOCK_WALL };
   }
@@ -1144,9 +1143,9 @@ export class Police {
   /** Straight enough, at street level, clear of side streets, lanes and signals. */
   _roadblockSpot(s) {
     const tr = this.game.track;
-    const hw = tr.halfWidth;
     for (let ds = -25; ds <= 25; ds += 5) {
       const i = tr.indexAt(s + ds);
+      const hw = tr.hwAt(i);
       if (Math.abs(tr.curv[i]) > 1 / 180 || tr.mouth?.[i] || tr.roofed?.[i]) return false;
       if ((tr.openL?.[i] || 0) > hw + 0.1 || (tr.openR?.[i] || 0) > hw + 0.1) return false;
     }
@@ -1286,7 +1285,7 @@ export class Police {
       const z = u.pos.z + (p.pos.z - u.pos.z) * f;
       tr.project(x, z, tr.indexAt(u.proj.s + gap * f), this._pj);
       const i = this._pj.index;
-      const wall = tr.wallL ? (this._pj.d < 0 ? tr.wallL : tr.wallR)[i] : tr.halfWidth + 4.5;
+      const wall = tr.wallL ? (this._pj.d < 0 ? tr.wallL : tr.wallR)[i] : tr.hwAt(i) + 4.5;
       if (Math.abs(this._pj.d) > wall + 2) return false;
     }
     return true;
@@ -1420,7 +1419,7 @@ export class Police {
     const lanes = this.game.racing?.lanes;
     const pd = p.proj.d;
     const pFar = lanes ? lanes.isFar(p.proj.index, pd) : false;
-    const lim = tr.halfWidth + 3;
+    const lim = tr.hwAt(p.proj.index) + 3;
     const box = this.units.filter((u) => u.mode === 'box').slice(0, 6);
     const places = [
       { k: 'front', worth: 1000 },
@@ -1847,7 +1846,7 @@ export class Police {
       if ((gap > 260 || gap < -220) && !this._inView(u.pos, 200) && u.pos.distanceTo(cam) > 120) {
         const back = 120 + this.rnd() * 20;
         const s = tr.wrapS(p.proj.s - this.dir * back);
-        const d = (this.rnd() - 0.5) * 2 * (tr.halfWidth - 2);
+        const d = (this.rnd() - 0.5) * 2 * (tr.hwAt(tr.indexAt(s)) - 2);
         if (this._blocked(tr.pointAt(s, d, this._v), 8)) continue;
         u.place(s, d);
         if (this.dir < 0) this._turnRound(u);

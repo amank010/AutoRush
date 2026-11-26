@@ -24,17 +24,17 @@ const OUT = join(HERE, '../../src/track/geo');
 
 // which cached area each track is in, and how far round it the map reaches
 // (game metres past the track and the city bounds)
-const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai' };
+const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru' };
 // the real-metre frame each area's map is in (src/track/route.js)
-const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai };
+const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru };
 const frameOf = (area) => AREA_FRAME[area] || GEO_FRAMES.north;
 // tracks built from a neighbourhood in detail (fetch-osm's `detail` layer):
 // every building's outline, the petrol pumps, the metro's entrances, trees
-const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai' };
+const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru' };
 const DETAIL_REACH = 560; // m from the lap's centre the detail goes out to
 // (a long thin lap, Marine Drive: the detail runs this far either side of the
 // lap itself instead; and the towers on the skyline, across the bay, further)
-const DETAIL_BAND = { marine: 330 };
+const DETAIL_BAND = { marine: 330, indiranagar: 300 };
 const SKYLINE_REACH = { marine: 3300 };
 const REACH = 320;
 
@@ -44,7 +44,8 @@ const ROAD_CLASS = {
   motorway: 0, motorway_link: 0, trunk: 1, trunk_link: 1, primary: 1, primary_link: 1,
   secondary: 2, secondary_link: 2, tertiary: 3, tertiary_link: 3, residential: 4, unclassified: 4, living_street: 4,
 };
-const LINES = ['yellow', 'rapid', 'airport', 'magenta', 'metro', 'rail', 'violet', 'blue'];
+// (new lines go on the end: each track's file carries the list it was built with)
+const LINES = ['yellow', 'rapid', 'airport', 'magenta', 'metro', 'rail', 'violet', 'blue', 'purple'];
 const lineOf = (t) => {
   const n = `${t.name || ''} ${t.network || ''}`;
   if (/yellow/i.test(n)) return 'yellow';
@@ -53,6 +54,8 @@ const lineOf = (t) => {
   if (/magenta/i.test(n)) return 'magenta';
   if (/violet/i.test(n)) return 'violet';
   if (/blue/i.test(n)) return 'blue';
+  // (Bengaluru's Namma Metro: Reach 1, Baiyappanahalli to MG Road, is the Purple Line)
+  if (/namma metro|purple/i.test(n)) return 'purple';
   return t.railway === 'rail' ? 'rail' : 'metro';
 };
 // the Rapid Metro as one running line for the 3D viaduct: routed over its
@@ -198,6 +201,62 @@ function routeRail(ways, via) {
 mkdirSync(OUT, { recursive: true });
 // walls and fences round compounds and parks, in the order the game reads them (geoData.js)
 const BARRIER_KINDS = ['wall', 'fence', 'hedge', 'retaining_wall'];
+// a tree's species, where the map has it (Bengaluru's avenues: the game plants each as it is)
+const TREE_KINDS = ['unknown', 'rain', 'tulip', 'palm', 'gulmohar', 'tabebuia', 'ficus', 'ashoka', 'mahogany', 'neem', 'jacaranda', 'copperpod', 'mango', 'bauhinia', 'eucalyptus', 'jamun', 'honge', 'silveroak', 'teak', 'jackfruit'];
+const TREE_RE = [
+  [/albizia saman|samanea|rain ?tree/i, 'rain'], [/spathodea|tulip/i, 'tulip'], [/cocos|coconut|nucifera|roystonea|areca|palm|caryota|dypsis|phoenix/i, 'palm'],
+  [/delonix|gul ?mohar|flame/i, 'gulmohar'], [/tabebuia|handroanthus|trumpet/i, 'tabebuia'], [/ficus|banyan|peepal|pipal/i, 'ficus'],
+  [/polyalthia|saraca|ashoka/i, 'ashoka'], [/swietenia|mahogany/i, 'mahogany'], [/azadirachta|neem/i, 'neem'], [/jacaranda/i, 'jacaranda'],
+  [/peltophorum|copper ?pod/i, 'copperpod'], [/mangifera|mango/i, 'mango'], [/bauhinia/i, 'bauhinia'], [/eucalyptus/i, 'eucalyptus'],
+  [/syzygium|jamun/i, 'jamun'], [/pongamia|millettia|honge|indian beech/i, 'honge'], [/grevillea|silver ?oak/i, 'silveroak'], [/tectona|teak/i, 'teak'], [/artocarpus|jack ?fruit/i, 'jackfruit'],
+];
+function treeKind(t) {
+  const s = [t.species, t['species:en'], t.genus, t['genus:en'], t.taxon, t['taxon:en'], t.name].filter(Boolean).join(' ');
+  for (const [re, k] of TREE_RE) if (re.test(s)) return TREE_KINDS.indexOf(k);
+  return 0;
+}
+// what a shop or eatery is (the fronts the game puts on its building: a pub's, a café's, a bank's)
+const PLACE_KINDS = ['pub', 'bar', 'cafe', 'restaurant', 'fast_food', 'sweets', 'clothes', 'shoes', 'jewellery', 'electronics', 'phones', 'optician', 'beauty', 'salon', 'bakery', 'grocery', 'furniture', 'bank', 'atm', 'pharmacy', 'clinic', 'hospital', 'office', 'fuel', 'hotel', 'gym', 'school', 'temple', 'church', 'mosque', 'books', 'sports', 'gifts', 'flowers', 'tailor', 'other'];
+function placeKind(t) {
+  const a = t.amenity;
+  const s = t.shop;
+  const pick = (k) => PLACE_KINDS.indexOf(k);
+  if (a === 'pub' || a === 'biergarten' || t.craft === 'brewery' || t.microbrewery === 'yes') return pick('pub');
+  if (a === 'bar' || a === 'nightclub') return pick('bar');
+  if (a === 'cafe') return pick('cafe');
+  if (a === 'restaurant') return pick('restaurant');
+  if (a === 'fast_food') return pick('fast_food');
+  if (a === 'ice_cream' || s === 'confectionery' || s === 'pastry') return pick('sweets');
+  if (a === 'bank' || a === 'bureau_de_change') return pick('bank');
+  if (a === 'atm') return pick('atm');
+  if (a === 'pharmacy' || s === 'chemist') return pick('pharmacy');
+  if (a === 'clinic' || a === 'doctors' || a === 'dentist') return pick('clinic');
+  if (a === 'hospital') return pick('hospital');
+  if (a === 'fuel') return pick('fuel');
+  if (a === 'school' || a === 'college') return pick('school');
+  if (a === 'place_of_worship') return pick(t.religion === 'christian' ? 'church' : t.religion === 'muslim' ? 'mosque' : 'temple');
+  if (t.tourism === 'hotel' || t.tourism === 'guest_house' || t.tourism === 'hostel') return pick('hotel');
+  if (t.leisure === 'fitness_centre' || t.leisure === 'sports_centre') return pick('gym');
+  if (t.office) return pick('office');
+  if (t.craft === 'tailor' || s === 'tailor') return pick('tailor');
+  if (t.craft === 'bakery' || s === 'bakery') return pick('bakery');
+  if (!s) return a ? pick('other') : -1;
+  if (/^(clothes|boutique|fashion|fabric|bag|leather|baby_goods)$/.test(s)) return pick('clothes');
+  if (s === 'shoes') return pick('shoes');
+  if (s === 'jewelry' || s === 'jewellery' || s === 'watches') return pick('jewellery');
+  if (/^(electronics|computer|appliance|hifi)$/.test(s)) return pick('electronics');
+  if (s === 'mobile_phone') return pick('phones');
+  if (s === 'optician') return pick('optician');
+  if (s === 'cosmetics' || s === 'perfumery' || s === 'beauty') return pick('beauty');
+  if (s === 'hairdresser') return pick('salon');
+  if (/^(supermarket|convenience|greengrocer|butcher|dairy|deli|grocery|wine|alcohol|beverages)$/.test(s)) return pick('grocery');
+  if (/^(furniture|interior_decoration|houseware|kitchen|bed|lighting|doityourself|hardware|paint)$/.test(s)) return pick('furniture');
+  if (s === 'books' || s === 'stationery') return pick('books');
+  if (s === 'sports' || s === 'bicycle' || s === 'outdoor') return pick('sports');
+  if (s === 'gift' || s === 'toys' || s === 'art' || s === 'variety_store') return pick('gifts');
+  if (s === 'florist') return pick('flowers');
+  return pick('other');
+}
 // building kinds, in the order the game reads them (geoData.js)
 const BUILDING_KINDS = ['yes', 'commercial', 'retail', 'office', 'roof', 'public', 'religious', 'mosque', 'temple', 'hotel', 'apartments', 'residential', 'government', 'civic', 'train_station', 'shed', 'toilets', 'other'];
 /**
@@ -207,7 +266,7 @@ const BUILDING_KINDS = ['yes', 'commercial', 'retail', 'office', 'roof', 'public
  *   trees [[x, z]] (real metres). Underground outlines (a metro station's
  *   concourse under a park) are left out: nothing of them stands in the street.
  */
-function buildDetail(els, f, nameIdx, parkRings = [], { R = lonLatToReal, lap = null, band = 0, skyline = 0, venues: keepVenues = false } = {}) {
+function buildDetail(els, f, nameIdx, parkRings = [], { R = lonLatToReal, lap = null, band = 0, skyline = 0, venues: keepVenues = false, species = false, placeEls = null } = {}) {
   const lonLatToReal = R; // (this area's frame)
   const inPark = ([x, z]) => parkRings.some((R) => {
     let c = false;
@@ -233,6 +292,7 @@ function buildDetail(els, f, nameIdx, parkRings = [], { R = lonLatToReal, lap = 
   const fuel = [];
   const entrances = [];
   const trees = [];
+  const treeKinds = [];
   const barriers = [];
   for (const e of els) {
     const t = e.tags || {};
@@ -308,10 +368,23 @@ function buildDetail(els, f, nameIdx, parkRings = [], { R = lonLatToReal, lap = 
       if (p && near(p)) entrances.push([Number.isFinite(ref) ? ref : -1, nameIdx((t.name || '').replace(/\s*(Metro\s*)?(Station\s*)?Gate.*$/i, '') || null), Math.round(p[0]), Math.round(p[1])]);
     } else if (t.natural === 'tree' && e.type === 'node') {
       const p = at(e);
-      if (p && near(p)) trees.push([Math.round(p[0]), Math.round(p[1])]);
+      if (p && near(p)) {
+        trees.push([Math.round(p[0]), Math.round(p[1])]);
+        if (species) treeKinds.push(treeKind(t));
+      }
     }
   }
-  return { buildingKinds: BUILDING_KINDS, buildings, fuel, entrances, trees, barrierKinds: BARRIER_KINDS, barriers, flagpoles, seats, stages, paths, ...(lap && { walks, busStops }), ...(keepVenues && { venues }) };
+  // what each shop, eatery, office along the streets is (a track that builds their fronts)
+  const places = [];
+  for (const e of placeEls || []) {
+    const t = e.tags || {};
+    const p = e.center ? lonLatToReal(e.center.lon, e.center.lat) : e.lon != null ? lonLatToReal(e.lon, e.lat) : null;
+    if (!p || !near(p)) continue;
+    const k = placeKind(t);
+    if (k < 0) continue;
+    places.push([k, nameIdx(t.name || t.brand || null), Math.round(p[0]), Math.round(p[1]), t['building:levels'] ? parseInt(t['building:levels'], 10) || -1 : -1]);
+  }
+  return { buildingKinds: BUILDING_KINDS, buildings, fuel, entrances, trees, barrierKinds: BARRIER_KINDS, barriers, flagpoles, seats, stages, paths, ...(lap && { walks, busStops }), ...(keepVenues && { venues }), ...(species && { treeSpecies: TREE_KINDS, treeKinds }), ...(placeEls && { placeKinds: PLACE_KINDS, places }) };
 }
 
 /** Distance from a point to a polyline (flat [x, z] pairs, closed), through a coarse grid of its segments. */
@@ -659,7 +732,9 @@ for (const layout of TRACKS) {
   const lap = [];
   for (let i = 0; i < track.N; i += 4) lap.push(f.toReal(track.x[i], track.z[i]));
   const band = DETAIL_BAND[layout.id];
-  const detail = TRACK_DETAIL[layout.id] ? buildDetail(load(TRACK_DETAIL[layout.id], 'detail'), f, nameIdx, parkRings, { R: A.R, lap: band ? lap : null, band, skyline: SKYLINE_REACH[layout.id] || 0, venues: layout.id === 'marine' }) : null;
+  // (Indiranagar: each tree's species, and what every shop and eatery is, for their fronts)
+  const blr = layout.id === 'indiranagar';
+  const detail = TRACK_DETAIL[layout.id] ? buildDetail(load(TRACK_DETAIL[layout.id], 'detail'), f, nameIdx, parkRings, { R: A.R, lap: band ? lap : null, band, skyline: SKYLINE_REACH[layout.id] || 0, venues: layout.id === 'marine' || blr, species: blr, placeEls: blr ? load(TRACK_DETAIL[layout.id], 'places') : null }) : null;
   // the sea: open water inside the whole area's map (it reaches the horizon), beaches, piers
   let coast = null;
   if (A.coast.length) {

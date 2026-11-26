@@ -44,7 +44,7 @@ export function onRoadSurface(track, x, z, margin = 0.8) {
 }
 
 /** Arc-length parameterised polyline. */
-class Path {
+export class Path {
   constructor(points) {
     this.p = points;
     this.cum = [0];
@@ -556,9 +556,21 @@ function stationHall(world, cb, hall, item, platform) {
  * Viaduct deck, girders, terminus blocks, pillars (kept off the roads),
  * catenary masts and wires along pts. Returns the arc-length path.
  */
-function viaduct(world, cb, group, pts) {
+/**
+ * A viaduct along pts (game metres, y = its deck's top, which may rise and
+ * fall along it): deck, parapets, girders, piers with their caps, the
+ * overhead line's masts and wires. style (another city's metro: Bengaluru's
+ * Namma Metro): { h: deck top where the points don't say, column, cap,
+ * concrete, concreteDark: colours, colR: a pier's radius, every: m between
+ * piers, wires: false for none, pierAt(P, r): whether a pier may stand at P
+ * (it may move P across a little, into a median), in place of keeping off
+ * the race road's default cross-section }. Returns the path.
+ */
+export function viaduct(world, cb, group, pts, style = {}) {
   const { track, occ } = world;
   const path = new Path(pts);
+  const VH = style.h ?? METRO_H;
+  const VC = { ...COL, ...(style.colors || {}) };
   // ------------------------------------------------------------- viaduct
   const tan = new THREE.Vector3();
   const P = new THREE.Vector3();
@@ -567,13 +579,18 @@ function viaduct(world, cb, group, pts) {
   for (let i = 0; i < n - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
-    tan.subVectors(b, a).normalize();
+    // (style.skip(x, z, pier): where something else carries the line, a station's own deck)
+    if (style.skip?.((a.x + b.x) / 2, (a.z + b.z) / 2)) continue;
+    tan.subVectors(b, a).setY(0).normalize();
     const ra = lat(tan);
-    const A = (l, y) => [a.x + ra.x * l, y, a.z + ra.z * l];
-    const B = (l, y) => [b.x + ra.x * l, y, b.z + ra.z * l];
+    // (each end at its own point's height: the heights below are the deck's at VH)
+    const dA = a.y - VH;
+    const dB = b.y - VH;
+    const A = (l, y) => [a.x + ra.x * l, y + dA, a.z + ra.z * l];
+    const B = (l, y) => [b.x + ra.x * l, y + dB, b.z + ra.z * l];
     const g = cb.get(a.x, a.z, 'plain');
-    const top = METRO_H;
-    const bot = METRO_H - GIRDER;
+    const top = VH;
+    const bot = VH - GIRDER;
     // helpers: flat strip facing up, and walls/slopes facing +/- right
     const up = (lA, lB, y, c) => g.quad(A(lA, y), A(lB, y), B(lB, y), B(lA, y), undefined, c);
     const down = (lA, lB, y, c) => g.quad(A(lB, y), A(lA, y), B(lA, y), B(lB, y), undefined, c);
@@ -581,30 +598,30 @@ function viaduct(world, cb, group, pts) {
       facesRight
         ? g.quad(A(lb, yb), B(lb, yb), B(lt, yt), A(lt, yt), undefined, c)
         : g.quad(B(lb, yb), A(lb, yb), A(lt, yt), B(lt, yt), undefined, c);
-    up(-HALF, HALF, top, COL.deck);
+    up(-HALF, HALF, top, VC.deck);
     for (const tr of [-1.9, 1.9]) {
-      for (const r of [-0.75, 0.75]) up(tr + r - 0.06, tr + r + 0.06, top + 0.12, COL.rail);
+      for (const r of [-0.75, 0.75]) up(tr + r - 0.06, tr + r + 0.06, top + 0.12, VC.rail);
     }
     for (const sd of [-1, 1]) {
       const li = sd * (HALF - 0.3);
       const lo = sd * HALF;
       // inner face of the parapet looks toward the tracks
-      side(li, top, li, top + 1.2, sd < 0, COL.concrete);
-      up(Math.min(li, lo), Math.max(li, lo), top + 1.2, COL.concrete);
+      side(li, top, li, top + 1.2, sd < 0, VC.concrete);
+      up(Math.min(li, lo), Math.max(li, lo), top + 1.2, VC.concrete);
       // outer girder face: vertical-ish upper part, then sloping in underneath
-      side(sd * (HALF - 0.2), top - 0.6, lo, top + 1.2, sd > 0, COL.concrete);
-      side(sd * 2.3, bot, sd * (HALF - 0.2), top - 0.6, sd > 0, COL.concreteDark);
+      side(sd * (HALF - 0.2), top - 0.6, lo, top + 1.2, sd > 0, VC.concrete);
+      side(sd * 2.3, bot, sd * (HALF - 0.2), top - 0.6, sd > 0, VC.concreteDark);
     }
-    down(-2.3, 2.3, bot, COL.concreteDark);
+    down(-2.3, 2.3, bot, VC.concreteDark);
     // keep buildings out from under the viaduct, and tall props clear of it
     occ.markCircle(a.x, a.z, 6, 2);
-    world.clear.markRect((a.x + b.x) / 2, (a.z + b.z) / 2, HALF * 2 + 0.6, a.distanceTo(b) + 0.5, Math.atan2(tan.x, tan.z), bot, top + 6.5);
+    world.clear.markRect((a.x + b.x) / 2, (a.z + b.z) / 2, HALF * 2 + 0.6, a.distanceTo(b) + 0.5, Math.atan2(tan.x, tan.z), bot + Math.min(dA, dB), top + Math.max(dA, dB) + 6.5);
   }
   // terminus buffer blocks
   for (const [a, b] of [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]]) {
     tan.subVectors(b, a).normalize();
     const ry = Math.atan2(tan.x, tan.z);
-    cb.get(a.x, a.z, 'plain').box(a.x, METRO_H - GIRDER / 2 + 0.6, a.z, HALF * 2, GIRDER + 1.2, 1.2, ry, COL.concrete);
+    cb.get(a.x, a.z, 'plain').box(a.x, a.y - GIRDER / 2 + 0.6, a.z, HALF * 2, GIRDER + 1.2, 1.2, ry, VC.concrete);
   }
 
   // --------------------------------------------------- pillars + pier caps
@@ -619,10 +636,13 @@ function viaduct(world, cb, group, pts) {
     g.translate(0, 0, -1.1);
     return g;
   })();
-  const colGeo = new THREE.CylinderGeometry(1.0, 1.1, 1, 16);
-  for (let u = 18; u < path.length - 4; u += 26) {
+  const colR = style.colR ?? 1.0;
+  // (style.colGeo: a column of 1 m height centred on y = 0, stretched to the pier's; style.capGeo: its cap, from y = 0 up to the girder)
+  const colGeo = style.colGeo ?? new THREE.CylinderGeometry(colR, colR * 1.1, 1, 18);
+  for (let u = style.first ?? 18; u < path.length - 4; u += style.every ?? 26) {
     path.at(u, P, tan);
-    const bad = () => onRoadSurface(track, P.x, P.z, 0.9) || world.noPier?.(P.x, P.z);
+    if (style.skip?.(P.x, P.z, true)) continue;
+    const bad = () => (style.pierAt ? !style.pierAt(P, colR) : onRoadSurface(track, P.x, P.z, 0.9)) || world.noPier?.(P.x, P.z);
     if (bad()) {
       // try shifting a little along the path
       let placed = false;
@@ -636,37 +656,44 @@ function viaduct(world, cb, group, pts) {
       if (!placed) continue;
     }
     const ry = Math.atan2(tan.x, tan.z);
-    const colH = METRO_H - GIRDER - 1.5;
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(P.x, colH / 2, P.z), new THREE.Quaternion(), new THREE.Vector3(1, colH, 1));
-    cb.get(P.x, P.z, 'plain').addGeometry(colGeo, m, COL.column);
+    const colH = P.y - GIRDER - 1.5;
+    // (a band of paint round the column's foot: Namma Metro's yellow ochre; or
+    // style.footBand(P), each column's own: { h, color }, h up to the whole
+    // column, or none. The column is built in two pieces, the painted one and
+    // the bare one: paint laid over it a centimetre out flickers from afar)
+    const fb = typeof style.footBand === 'function' ? style.footBand(P) : style.footBand;
+    const fh = fb ? Math.min(fb.h, colH) : 0;
+    if (fh < colH) cb.get(P.x, P.z, 'plain').addGeometry(colGeo, new THREE.Matrix4().compose(new THREE.Vector3(P.x, (fh + colH) / 2, P.z), new THREE.Quaternion(), new THREE.Vector3(1, colH - fh, 1)), VC.column);
+    if (fh > 0) cb.get(P.x, P.z, 'plain').addGeometry(colGeo, new THREE.Matrix4().compose(new THREE.Vector3(P.x, fh / 2, P.z), new THREE.Quaternion(), new THREE.Vector3(1, fh, 1)), fb.color);
     const mc = new THREE.Matrix4().compose(new THREE.Vector3(P.x, colH, P.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
-    cb.get(P.x, P.z, 'plain').addGeometry(pierCap, mc, COL.concrete);
+    cb.get(P.x, P.z, 'plain').addGeometry(style.capGeo ?? pierCap, mc, VC.cap ?? VC.concrete);
+    world.piers?.push([P.x, P.z, colR]);
     occ.markCircle(P.x, P.z, 3, 2);
     world.clear.markRect(P.x, P.z, 2.6, 2.6, ry, -1, colH);
-    world.clear.markRect(P.x, P.z, 7.6, 2.6, ry, colH, METRO_H);
+    world.clear.markRect(P.x, P.z, 7.6, 2.6, ry, colH, P.y);
   }
 
   // ------------------------------------------- catenary masts and wires
   const wireGeo = [];
-  for (let u = 6; u < path.length; u += 40) {
+  for (let u = 6; style.wires !== false && u < path.length; u += 40) {
     path.at(u, P, tan);
     const r = lat(tan);
     const ry = Math.atan2(tan.x, tan.z);
     for (const sd of [-1, 1]) {
       const bx = P.x + r.x * sd * (HALF - 0.15);
       const bz = P.z + r.z * sd * (HALF - 0.15);
-      cb.get(bx, bz, 'plain').box(bx, METRO_H + 3.2, bz, 0.25, 6.4, 0.25, ry, C('#8a8f98'));
+      cb.get(bx, bz, 'plain').box(bx, VH + 3.2, bz, 0.25, 6.4, 0.25, ry, C('#8a8f98'));
       const ax = P.x + r.x * sd * (HALF - 1.4);
       const az = P.z + r.z * sd * (HALF - 1.4);
-      cb.get(ax, az, 'plain').box(ax, METRO_H + 5.8, az, 2.6, 0.12, 0.12, ry + Math.PI / 2, C('#8a8f98'));
+      cb.get(ax, az, 'plain').box(ax, VH + 5.8, az, 2.6, 0.12, 0.12, ry + Math.PI / 2, C('#8a8f98'));
     }
   }
-  for (const tr of [-1.9, 1.9]) {
+  for (const tr of style.wires === false ? [] : [-1.9, 1.9]) {
     const pts2 = [];
     for (let u = 0; u <= path.length; u += 8) {
       path.at(u, P, tan);
       const r = lat(tan);
-      pts2.push(new THREE.Vector3(P.x + r.x * tr, METRO_H + 5.5, P.z + r.z * tr));
+      pts2.push(new THREE.Vector3(P.x + r.x * tr, VH + 5.5, P.z + r.z * tr));
     }
     wireGeo.push(new THREE.BufferGeometry().setFromPoints(pts2));
   }
@@ -929,17 +956,19 @@ function buildStairs(cb, occ, fr, d, along, trim, clear) {
 }
 
 // ---------------------------------------------------------------------------
-class Trains {
-  constructor(path, stationUs, rnd) {
+export class Trains {
+  /** style (another city's trains: Namma Metro's): { cars, carLen, h: the deck's top, colors: [one train's band, the other's], body, stripe } */
+  constructor(path, stationUs, rnd, style = {}) {
     this.path = path;
     this.group = new THREE.Group();
-    const cars = 4;
-    const carLen = 20;
+    this.h = style.h ?? METRO_H;
+    const cars = style.cars ?? 4;
+    const carLen = style.carLen ?? 20;
     this.cars = cars;
     this.carLen = carLen;
     // one car geometry, vertex coloured
     const body = new GeoBuilder();
-    const steel = C('#d4d8de');
+    const steel = C(style.body ?? '#d4d8de');
     body.box(0, 2.0, 0, 3.1, 3.3, carLen - 0.6, 0, steel);
     body.box(0, 3.75, 0, 2.7, 0.3, carLen - 1.2, 0, C('#9aa1ab'));
     body.box(0, 0.55, 0, 2.6, 0.5, carLen - 3, 0, C('#2a2a30'));
@@ -952,14 +981,14 @@ class Trains {
     this.bodyGeo = body.toGeometry();
     this.winGeo = win.toGeometry();
     const stripeRed = new GeoBuilder();
-    for (const sx of [-1, 1]) stripeRed.box(sx * 1.56, 1.25, 0, 0.05, 0.28, carLen - 0.8, 0, C('#ffffff'));
+    for (const sx of [-1, 1]) stripeRed.box(sx * 1.56, style.stripeY ?? 1.25, 0, 0.05, style.stripeH ?? 0.28, carLen - 0.8, 0, C('#ffffff'));
     this.stripeGeo = stripeRed.toGeometry();
 
     const bodyMat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT });
     const winMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     this.trains = [
-      { track: 1.9, u: 0, dir: 1, v: 0, dwell: 4, color: C('#d9302e'), target: 0 },
-      { track: -1.9, u: path.length - 60, dir: -1, v: 0, dwell: 0, color: C('#1b62c9'), target: 0 },
+      { track: 1.9, u: 0, dir: 1, v: 0, dwell: 4, color: C(style.colors?.[0] ?? '#d9302e'), target: 0 },
+      { track: -1.9, u: path.length - 60, dir: -1, v: 0, dwell: 0, color: C(style.colors?.[1] ?? '#1b62c9'), target: 0 },
     ];
     const minU = carLen * cars * 0.5 + 6;
     const maxU = path.length - carLen * cars * 0.5 - 2;
@@ -984,6 +1013,7 @@ class Trains {
     this._t = new THREE.Vector3();
     this._s = new THREE.Vector3(1, 1, 1);
     this._y = new THREE.Vector3(0, 1, 0);
+    this._e = new THREE.Euler();
   }
 
   update(dt) {
@@ -1017,8 +1047,10 @@ class Trains {
         const rz = this._t.x;
         this._p.x += rx * t.track;
         this._p.z += rz * t.track;
-        this._p.y = METRO_H + 0.15;
-        this._q.setFromAxisAngle(this._y, Math.atan2(this._t.x, this._t.z));
+        // (on the path's own height, pitched with it where it climbs)
+        this._p.y += 0.15;
+        this._e.set(-Math.asin(Math.max(-1, Math.min(1, this._t.y))), Math.atan2(this._t.x, this._t.z), 0, 'YXZ');
+        this._q.setFromEuler(this._e);
         this._m.compose(this._p, this._q, this._s);
         t.meshBody.setMatrixAt(c, this._m);
         t.meshWin.setMatrixAt(c, this._m);

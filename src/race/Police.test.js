@@ -1103,7 +1103,7 @@ test('a unit gets past an auto stopped in its way that nothing can shove (a frie
           const s0 = track.length * (k + 0.37) / 2;
           const { game, p, police } = fakeGame({ track });
           p.place(s0 + 40, 0);
-          const wall = track.wallL ? Math.min(track.wallL[track.indexAt(s0)], track.wallR[track.indexAt(s0)]) : track.halfWidth;
+          const wall = track.wallL ? Math.min(track.wallL[track.indexAt(s0)], track.wallR[track.indexAt(s0)]) : track.hwAt(track.indexAt(s0));
           const d = atWall ? Math.sign(off) * (wall - 1.1) : off;
           const parkAt = (sd) => {
             const v = new Vehicle({ track, livery: LIVERIES[1], model: {} });

@@ -21,8 +21,12 @@ export class RacingData {
     }
     // racing line: toward the inside (left bend -> negative d)
     const raw = new Float32Array(N);
-    const lim = track.halfWidth - 2.4; // (4.6 on a standard 7 m half-width)
-    for (let i = 0; i < N; i++) raw[i] = THREE.MathUtils.clamp(-curvS[(i + 8) % N] * 190, -lim, lim);
+    // (4.6 on a standard 7 m half-width; a street of its own width, layout.sections: its own)
+    const limAt = (i) => Math.max(0.6, track.hwAt(i) - 2.4);
+    for (let i = 0; i < N; i++) {
+      const lim = limAt(i);
+      raw[i] = THREE.MathUtils.clamp(-curvS[(i + 8) % N] * 190, -lim, lim);
+    }
     this.line = new Float32Array(N);
     const W2 = 22;
     for (let i = 0; i < N; i++) {
@@ -518,7 +522,7 @@ export class AIDriver {
     if (this.grudge) this.grudge.t -= dt;
     if (this.chase) this.chase.t -= dt;
     const cool = () => cfg.cool[0] + rnd() * (cfg.cool[1] - cfg.cool[0]);
-    const wallOf = (o, side) => (tr.wallL ? (side < 0 ? tr.wallL : tr.wallR)[o.proj.index] : tr.halfWidth) - side * o.proj.d;
+    const wallOf = (o, side) => (tr.wallL ? (side < 0 ? tr.wallL : tr.wallR)[o.proj.index] : tr.hwAt(o.proj.index)) - side * o.proj.d;
 
     // ---- the order of the field: who just got past it (go after them), who it just got past
     // (back across in front of them), how long it has led

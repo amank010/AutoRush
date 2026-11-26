@@ -227,8 +227,10 @@ test('lamps: headlamps off on a clear morning and lit at night, hazards flash wh
   expect(plate.z[0], 'standing just proud of the holder').toBeGreaterThan(0.91);
   await capture(page, info, 'lamps-day');
 
-  // night: the headlamps on, glowing
+  // night: the headlamps on, glowing (the halos follow on the game's next frame, so wait for it:
+  // sampled straight away, one in four runs caught the lamp lit and its halo not yet)
   await page.evaluate(() => window.__game.world.applyPreset('night'));
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const night = await watch();
   expect(night.every((s) => s.head > 3 && s.halos > 0)).toBe(true);
 

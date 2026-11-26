@@ -10,4 +10,8 @@ export const AREAS = {
   // South Mumbai: Marine Drive, Nariman Point, Churchgate, and across Back Bay
   // to Girgaum Chowpatty and Malabar Hill (the skyline over the water)
   mumbai: [18.912, 72.79, 18.962, 72.84],
+  // Indiranagar at 1:1 (the track indiranagar): 100 Feet Road, Double Road and
+  // CMH Road under the Purple Line, the Domlur flyover, Embassy GolfLinks' towers
+  // to the south, the metro out to Halasuru and Swami Vivekananda Road
+  bengaluru: [12.948, 77.624, 12.99, 77.656],
 };

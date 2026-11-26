@@ -359,7 +359,7 @@ export class CrashBody {
     // ---- the corridor's walls (the COM only: good enough for a body this narrow)
     const tr = this.track;
     const d = this.proj.d;
-    const lim = (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.halfWidth) - WALL_GAP;
+    const lim = (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[this.proj.index] : tr.hwAt(this.proj.index)) - WALL_GAP;
     if (Math.abs(d) > lim) {
       const side = d > 0 ? 1 : -1;
       const nx = fr.rx * side;
@@ -432,7 +432,7 @@ export class CrashBody {
     const yaw = Math.atan2(fr.tx, fr.tz);
     this.toQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     // back inside the lanes, clear of the kerb
-    const lim = this.track.halfWidth - 1.4;
+    const lim = this.track.hwAt(this.proj.index) - 1.4;
     const d = THREE.MathUtils.clamp(this.proj.d, -lim, lim);
     const gx = fr.x + fr.rx * d;
     const gz = fr.z + fr.rz * d;

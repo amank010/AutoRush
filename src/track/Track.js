@@ -18,6 +18,51 @@ export function smootherstep(t) {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
+// The one standard cross-section a road is built to (roadMesh.js and
+// corridor.js have the same numbers): the kerb's width, the median's and the
+// footpath's. Track.warpD maps it onto a track's real one (layout.sections).
+const SECTION_REF = { CURB: 0.35, MEDIAN: 3.0, WALK: 4.15 };
+// m: how far one street's cross-section takes to become the next's
+const SECTION_EASE = 24;
+
+/**
+ * Per sample: the carriageway's half-width, the median's width and the
+ * footpath's (layout.sections: [{ from, to, hw, median, walk }] by control
+ * point and metres; outside them the layout's halfWidth and the standard
+ * median and footpath), eased from one section to the next.
+ */
+function sectionsOf(track, sections) {
+  const N = track.N;
+  const hws = new Float32Array(N).fill(track.halfWidth);
+  const meds = new Float32Array(N).fill(SECTION_REF.MEDIAN);
+  const walks = new Float32Array(N).fill(SECTION_REF.WALK);
+  if (!sections?.length) return { hws, meds, walks, varied: false };
+  const raw = [hws.slice(), meds.slice(), walks.slice()];
+  for (const sc of sections) {
+    const s0 = track.cpS[sc.from[0]] + sc.from[1];
+    const s1 = track.cpS[sc.to[0]] + sc.to[1];
+    for (let i = 0; i < N; i++) {
+      if (!track.inRange(i * track.ds, s0, s1)) continue;
+      if (sc.hw != null) raw[0][i] = sc.hw;
+      if (sc.median != null) raw[1][i] = sc.median;
+      if (sc.walk != null) raw[2][i] = sc.walk;
+    }
+  }
+  // (a moving average SECTION_EASE long: each section's own numbers through
+  // its middle, a straight change across its ends)
+  const R = Math.max(1, Math.round(SECTION_EASE / 2 / track.ds));
+  const out = [hws, meds, walks];
+  raw.forEach((arr, q) => {
+    let acc = 0;
+    for (let k = -R; k <= R; k++) acc += arr[(k + N) % N];
+    for (let i = 0; i < N; i++) {
+      out[q][i] = acc / (2 * R + 1);
+      acc += arr[(i + R + 1) % N] - arr[(i - R + N) % N];
+    }
+  });
+  return { hws, meds, walks, varied: true };
+}
+
 // A ramp down off a deck: the share of it spent in the sag at the bottom,
 // and how sharply the crest at the top breaks over (vertical curvature,
 // 1/m): an auto faster than sqrt(9.81 / CREST_K) ~ 28.6 m/s leaves the road.
@@ -188,6 +233,17 @@ export class Track {
       this.zoneIndex[i] = found;
     }
 
+    // the road's own cross-section along the lap (layout.sections: a real
+    // city's streets aren't all one width, Indiranagar's 100 Feet Road is wider
+    // than CMH Road under the metro): per sample, the carriageway's half-width,
+    // the median's width beside it and the footpath's. A track without
+    // sections keeps the one cross-section everywhere (roadMesh CROSS)
+    const sec = sectionsOf(this, layout.sections);
+    this.hws = sec.hws;
+    this.meds = sec.meds;
+    this.walks = sec.walks;
+    this.varWidth = sec.varied;
+
     // the expressway the race road runs beside (NH-48): how far its centre line
     // is off to the driver's right, per sample (0: not beside it). See corridor.js
     this.exD = expresswayOffsets(this, layout.highway);
@@ -234,6 +290,54 @@ export class Track {
 
   zoneAt(s) {
     return this.zones[this.zoneIndex[this.indexAt(s)]];
+  }
+
+  /** The carriageway's half-width at sample i (layout.sections; else layout.halfWidth). */
+  hwAt(i) {
+    return this.hws[i % this.N];
+  }
+
+  /**
+   * A lateral offset in the track's one standard cross-section (the layout's
+   * halfWidth, roadMesh's kerb, median and footpath widths) -> the same place
+   * in the real cross-section at sample i (layout.sections): the carriageway
+   * stretched to its own width, the kerbs kept as they are, the median and
+   * the footpaths stretched to theirs, everything beyond moved out or in with
+   * them. On the right of a divided road, past the median, the other
+   * carriageway (as wide as this one) and its footpath. Without sections it
+   * is d itself, so every other track's road is drawn exactly as before.
+   */
+  warpD(i, d) {
+    if (!this.varWidth) return d;
+    const k = ((i % this.N) + this.N) % this.N;
+    const H = this.halfWidth;
+    const h = this.hws[k];
+    const a = d < 0 ? -d : d;
+    if (a <= H) return (d * h) / H;
+    const w = this.walks[k];
+    const C = SECTION_REF.CURB;
+    const W = SECTION_REF.WALK;
+    // (the far footpath, the kerbs and the ground beyond: their own widths, moved)
+    const walkOut = (a0, b0) => {
+      if (a <= a0 + C) return b0 + (a - a0);
+      if (a <= a0 + C + W) return b0 + C + ((a - a0 - C) * w) / W;
+      return b0 + C + w + (a - a0 - C - W);
+    };
+    let out;
+    if (d > 0 && this.divided?.[k]) {
+      const M = SECTION_REF.MEDIAN;
+      const m = this.meds[k];
+      if (a <= H + C) out = h + (a - H);
+      else if (a <= H + C + M) out = h + C + ((a - H - C) * m) / M;
+      else if (a <= H + 2 * C + M) out = h + C + m + (a - H - C - M);
+      else {
+        const opp0 = H + 2 * C + M;
+        const opp0r = h + 2 * C + m;
+        if (a <= opp0 + 2 * H) out = opp0r + ((a - opp0) * h) / H;
+        else out = walkOut(opp0 + 2 * H, opp0r + 2 * h);
+      }
+    } else out = walkOut(H, h);
+    return d < 0 ? -out : out;
   }
 
   wrapS(s) {

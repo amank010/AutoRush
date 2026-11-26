@@ -266,6 +266,44 @@ function rainTree(lo = false) {
   return b.toGeometry();
 }
 
+// An avenue's rain tree (Indiranagar's 100 Feet Road and Double Road): grown
+// out over the road, its trunk leaning a little that way (local +x), most of
+// its crown spread out over the carriageway, little of it on the buildings'
+// side. Planted facing the road (world/bengaluru.js); AVENUE.off is how far
+// out its crown's middle is from the trunk, AVENUE.r the crown's radius.
+export const AVENUE = { off: 3.6, r: 7.4 };
+function avenueTree(lo = false) {
+  const b = new GeoBuilder();
+  const bark = '#584535';
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  b.addGeometry(tube([V(0, -0.2, 0), V(0.35, 1.7, 0.05), V(1.0, 3.3, 0)], 0.56, 0.36, lo ? 5 : 7, bark, bark), mat(0, 0, 0));
+  // the limbs: out from the fork, most of them over the road, two back over the footpath
+  const limbs = lo ? [[0, 5.6], [0.9, 5.2], [-0.9, 5.2], [2.6, 3.0]] : [[0, 6.0], [0.55, 5.6], [-0.55, 5.6], [1.15, 5.0], [-1.15, 5.0], [2.5, 3.2], [-2.5, 3.2]];
+  for (const [a, reach] of limbs) {
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const p0 = V(1.0 + dx * 0.1, 3.0, dz * 0.1);
+    const p1 = V(1.0 + dx * reach * 0.45, 4.6, dz * reach * 0.45);
+    const p2 = V(1.0 + dx * reach, 6.6, dz * reach);
+    b.addGeometry(tube(lo ? [p0, p2] : [p0, p1, p2], 0.28, 0.09, lo ? 3 : 5, bark, bark), mat(0, 0, 0));
+  }
+  // the crown: a wide flat spread, its middle out over the road
+  const blobs = [];
+  const ring = lo ? 7 : 11;
+  const O = AVENUE.off;
+  for (let k = 0; k < ring; k++) {
+    const a = (k / ring) * Math.PI * 2;
+    // (shallower on the buildings' side: its rim there pulled in)
+    const R = (5.1 + (k % 3) * 0.45) * (Math.cos(a) < -0.4 ? 0.72 : 1);
+    blobs.push([O + Math.cos(a) * R, -0.2 + (k % 2) * 0.4, Math.sin(a) * R, 2.4 + (k % 2) * 0.35]);
+  }
+  if (!lo) for (let k = 0; k < 5; k++) blobs.push([O + Math.cos(k * 1.3) * 2.6, 1.2, Math.sin(k * 1.3) * 2.6, 2.3]);
+  const col = { top: '#7fb24a', bottom: '#25501d', seed: 83 };
+  b.addGeometry(canopy(blobs, { ...col, detail: lo ? 0 : 1 }), mat(0, 7.2, 0, 1, 0.66, 1));
+  b.addGeometry(canopy([[O, 0.5, 0, 3.8]], { ...col, detail: lo ? 0 : 1 }), mat(0, 7.2, 0, 1, 0.66, 1));
+  return b.toGeometry();
+}
+
 /**
  * A clipped cone (thuja, clipped into a spire) as Madame Cama Road plants
  * them down its median among the shrubs: dense, dark, about 2.5 m tall.
@@ -623,7 +661,7 @@ const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view off
 export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
-  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [] };
+  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
   const fr = {};
@@ -669,7 +707,7 @@ export function buildVegetation(world) {
   const onLap = (x, z) => {
     world.trackGrid ||= new TrackGrid(track);
     const hit = world.trackGrid.nearest(x, z, lapNear);
-    return !!hit && hit.dist < track.halfWidth + 1.2;
+    return !!hit && hit.dist < track.hwAt(hit.i) + 1.2;
   };
 
   for (let s = 0; s < track.length; s += 1) {
@@ -683,7 +721,7 @@ export function buildVegetation(world) {
     const k = Math.round(s);
     // footpath trees (between lamp posts)
     // (Delhi: Lutyens' avenues are lined with neem and jamun every few metres)
-    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000, mdTurn: 100000, mdSB: 100000, mdNB: 100000, vnRoad: 15, oval: 19, madameCama: 17 }[zone] || 16;
+    const spacing = { bazaar: 34, greenbelt: 10, expressway: 12, lutyens: 11, protest: 13, govt: 13, rajpath: 10, hexagon: 12, fortGreen: 12, oldDelhi: 40, paharganj: 40, cpOuter: 22, cpInner: 26, cpEdge: 18, station: 30, parliament: 14, cpcOuter: 13, cpcRadial: 17, cpcInner: 100000, mdTurn: 100000, mdSB: 100000, mdNB: 100000, vnRoad: 15, oval: 19, madameCama: 17, hft: 100000, cmh: 100000, double: 100000 }[zone] || 16;
     // (none beside an underpass's cutting where its wall tops have a railing or a hedge, not trees)
     if (k % spacing === 8 && !track.underpasses?.some((u) => u.tops && track.inRange(s, u.s0 - 6, u.s1 + 6))) {
       const [x, z] = P(-(CROSS.walkEnd - 1.0));
@@ -712,7 +750,7 @@ export function buildVegetation(world) {
       }
     }
     // median planting (not where the median has a fence: Marine Drive's)
-    if (track.divided[i] && !track.medianFence?.[i]) {
+    if (track.divided[i] && !track.medianFence?.[i] && !track.medianBare?.[i]) {
       // (a walled median, Veer Nariman Road's: a hedge close along its top)
       const walled = track.medianWall?.[i];
       if (k % (walled ? 2 : 3) === 0) {
@@ -740,6 +778,8 @@ export function buildVegetation(world) {
     const it = lists[r.type][lists[r.type].length - 1];
     // a tree asked for inside a plot on purpose (a bungalow's lawn) may stand there
     if (r.lawn) it.lawn = true;
+    // (one planted facing a way: an avenue's, its crown out over the road)
+    if (r.r !== undefined) it.r = r.r;
     // (the way along its street, to make room for a lamp post or a building's wall)
     if (r.tx !== undefined) [it.tx, it.tz] = [r.tx, r.tz];
   }
@@ -761,6 +801,13 @@ export function buildVegetation(world) {
 
   const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry(), almond: almondTree(), rain: rainTree(), cone: coneShrub() };
   const geosLo = { round: roundTree(true), peepal: peepalTree(true), ashoka: ashokaTree(true), palm: palmTree(true), bush: bushGeometry(true), almond: almondTree(true), rain: rainTree(true), cone: coneShrub(true) };
+  // (the avenue's trees only where a city plants them: Bengaluru's)
+  if (lists.avenue.length) {
+    geos.avenue = avenueTree();
+    geosLo.avenue = avenueTree(true);
+  }
+  // where a tree's crown is: over its trunk, or (an avenue's) out over the road
+  const crownAt = (type, it) => (type === 'avenue' ? [it.x + Math.cos(it.r) * AVENUE.off * it.s, it.z - Math.sin(it.r) * AVENUE.off * it.s] : [it.x, it.z]);
 
   // Only the trunk spot was checked above, but a canopy spreads 2-3 m: a
   // footpath tree beside a building (value 3 in the occupancy grid) would
@@ -787,7 +834,7 @@ export function buildVegetation(world) {
   const onCarriageway = (x, z) => {
     world.trackGrid ||= new TrackGrid(track);
     const hit = world.trackGrid.nearest(x, z, nearest);
-    return !!hit && hit.dist < track.halfWidth + 1;
+    return !!hit && hit.dist < track.hwAt(hit.i) + 1;
   };
   // No crown grows into a building (world.buildMask: the buildings' own
   // outlines, Mumbai's; a margin for their balconies and fins): a tree with
@@ -801,7 +848,7 @@ export function buildVegetation(world) {
     for (const [type, g] of Object.entries(geos)) {
       g.computeBoundingBox();
       const bb = g.boundingBox;
-      crownR[type] = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
+      crownR[type] = type === 'avenue' ? AVENUE.r : Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
     }
     const LOOK = 13;
     // m from (x, z) to the nearest building cell, up to LOOK
@@ -819,11 +866,11 @@ export function buildVegetation(world) {
       return best;
     };
     const fits = (type, s, r) => crownR[type] * s + MARGIN <= r;
-    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null };
+    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null, avenue: null };
     for (const [type, list] of Object.entries(lists)) {
-      if (type === 'bush') continue;
+      if (type === 'bush' || !geos[type]) continue;
       lists[type] = list.filter((it) => {
-        let r = room(it.x, it.z);
+        let r = room(...crownAt(type, it));
         if (fits(type, it.s, r)) return true;
         const k = (r - MARGIN) / (crownR[type] * it.s);
         if (k >= 0.62) {
@@ -839,7 +886,7 @@ export function buildVegetation(world) {
           const x = it.x + it.tx * off;
           const z = it.z + it.tz * off;
           if (occ.get(x, z) >= 2 && !it.lawn) continue;
-          r = room(x, z);
+          r = room(...crownAt(type, { ...it, x, z }));
           if (fits(type, it.s * 0.8, r)) {
             it.x = x;
             it.z = z;
@@ -855,20 +902,25 @@ export function buildVegetation(world) {
   // no tree may grow up through a flyover, the metro viaduct, a canopy or a building
   for (const [type, list] of Object.entries(lists)) {
     const g = geos[type];
+    if (!g) continue; // (a kind nobody planted here: the avenue's, outside Bengaluru)
     g.computeBoundingBox();
     const bb = g.boundingBox;
     const height = bb.max.y;
     const radius = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4;
+    const R0 = type === 'avenue' ? AVENUE.r * 0.8 : radius;
     lists[type] = list.filter((it) => {
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
-      if (type !== 'bush' && it.y < 0.5 && !it.lawn && hitsBuilding(it.x, it.z, radius * it.s)) return false;
+      const [cx, cz] = crownAt(type, it);
+      if (type !== 'bush' && it.y < 0.5 && !it.lawn && hitsBuilding(cx, cz, R0 * it.s)) return false;
 
-      if (world.clear.blocked(it.x, it.z, it.y, it.y + height * sy, radius * it.s)) return false;
+      if (world.clear.blocked(cx, cz, it.y, it.y + height * sy, R0 * it.s)) return false;
       // … and nothing tall stands up through its crown: it moves along the road
       // for a lamp post, a gantry's leg or a signal mast, or isn't planted
       const poles = world.solids;
       if (type !== 'bush' && inFunnel(it.x, it.z)) return false;
-      if (type === 'bush' || !poles?.poleNear(it.x, it.z, radius * it.s)) return true;
+      // (an avenue's crown roofs the road: the street lights stand among its leaves, as
+      // they do on 100 Feet Road; only a post through its trunk moves it)
+      if (type === 'bush' || !poles?.poleNear(it.x, it.z, type === 'avenue' ? 1.2 : radius * it.s)) return true;
       for (const off of [2, -2, 4, -4, 6, -6]) {
         const x = it.x + it.tx * off;
         const z = it.z + it.tz * off;
@@ -880,6 +932,52 @@ export function buildVegetation(world) {
       }
       return false;
     });
+  }
+  // every tree its own crown (layout.env.distinctCrowns, Bengaluru's): no two
+  // crowns grown into each other, nor meeting over the road from either side
+  // (as one green roof they read as one shapeless mass); the biggest planted
+  // first, a crown that would run into one already there shrunk to fit (to
+  // 0.7 of its size), else not planted
+  if (track.layout.env?.distinctCrowns) {
+    const crownR = {};
+    for (const [type, g] of Object.entries(geos)) {
+      if (type === 'bush' || type === 'cone') continue;
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      crownR[type] = type === 'avenue' ? AVENUE.r : Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) * 0.86;
+    }
+    const GAP = 0.9; // m left between two crowns
+    const all = [];
+    for (const [type, list] of Object.entries(lists)) if (crownR[type]) for (const it of list) all.push([type, it]);
+    all.sort((a, b) => crownR[b[0]] * b[1].s - crownR[a[0]] * a[1].s);
+    const kept = [];
+    const cell = 12;
+    const grid = new Map();
+    const key = (x, z) => Math.floor(x / cell) + ',' + Math.floor(z / cell);
+    const drop = new Set();
+    for (const [type, it] of all) {
+      const [cx, cz] = crownAt(type, it);
+      let room = Infinity;
+      for (let i = -2; i <= 2; i++) {
+        for (let j = -2; j <= 2; j++) {
+          for (const o of grid.get(Math.floor(cx / cell) + i + ',' + (Math.floor(cz / cell) + j)) || []) room = Math.min(room, Math.hypot(o.x - cx, o.z - cz) - o.r - GAP);
+        }
+      }
+      const r = crownR[type] * it.s;
+      if (room < r) {
+        if (room >= r * 0.7) it.s *= room / r;
+        else {
+          drop.add(it);
+          continue;
+        }
+      }
+      const o = { x: cx, z: cz, r: crownR[type] * it.s };
+      kept.push(o);
+      const k = key(cx, cz);
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(o);
+    }
+    for (const type of Object.keys(lists)) if (crownR[type]) lists[type] = lists[type].filter((it) => !drop.has(it));
   }
   const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.5, grime: 0, rim: 1.2, leaf: true });
   // foliage by place (layout.env.foliage): Lutyens' deep green, dusty villages
@@ -904,7 +1002,7 @@ export function buildVegetation(world) {
   world.groves = groves;
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
-  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55 };
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56 };
   for (const [type, list] of Object.entries(lists)) {
     if (!TRUNK[type]) continue;
     for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');

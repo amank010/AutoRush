@@ -26,6 +26,7 @@ const SLUGS = {
   redfort: 'red-fort',
   cpc: 'connaught-place', // the real-size CP circles
   marine: 'marine-drive',
+  indiranagar: 'indiranagar',
 };
 
 const W = 760; // drawn width in px; the height follows the lap's shape
@@ -37,7 +38,7 @@ const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2' };
 const CASE = ['#e3a93c', '#d8d2c6', '#ddd7cb', '#e2ddd3', '#e6e1d8'];
 const FILL = ['#fbd472', '#ffffff', '#ffffff', '#ffffff', '#fbfaf7'];
 const WID = [5.2, 4.2, 3.4, 2.5, 1.4];
-const LINE = { yellow: '#e7b416', rapid: '#2f6fd6', airport: '#f08a24', magenta: '#c2338f', metro: '#7a7f8c', rail: '#8a8f99', violet: '#8e44ad', blue: '#1d5fc4' };
+const LINE = { yellow: '#e7b416', rapid: '#2f6fd6', airport: '#f08a24', magenta: '#c2338f', metro: '#7a7f8c', rail: '#8a8f99', violet: '#8e44ad', blue: '#1d5fc4', purple: '#7b2d8e' };
 
 const decode = (enc, from, f) => {
   const pts = [];

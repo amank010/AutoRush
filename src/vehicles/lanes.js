@@ -82,6 +82,11 @@ export class Lanes {
     return !this.farFree || !!this.farFree[i * this.count + k];
   }
 
+  /** The race road's half width at sample i (a street of its own widths: layout.sections). */
+  hwAt(i) {
+    return this.track.hwAt(i);
+  }
+
   /** Lane k (from the left) on a carriageway of half width hw: its offset from that carriageway's centre. */
   offset(k, hw = this.hw) {
     return -hw + ((k + 0.5) * 2 * hw) / this.count;
@@ -161,7 +166,7 @@ export class LanePlan {
       const dk = d + (d1 - d) * smooth(Math.min(1, a / len));
       // over a median only by an opening in it (no driving through its hedges)
       const ik = tr.indexAt(s + a);
-      if (tr.divided?.[ik] && dk > L.hw && dk < L.hw + MEDIAN_SPAN && !tr.medianCut?.[ik]) return false;
+      if (tr.divided?.[ik] && dk > L.hwAt(ik) && dk < L.hwAt(ik) + MEDIAN_SPAN && !tr.medianCut?.[ik]) return false;
       if (solids) {
         tr.pointAt(s + a, dk, P);
         if (!solids.clearAt(P.x, P.z, P.y, BODY)) return false;
@@ -180,7 +185,7 @@ export class LanePlan {
     const tr = L.track;
     const i = v.proj.index;
     const k = tr.indexAt(s + look);
-    if (this.lane < 0) this.lane = Math.min(L.count - 1, Math.max(0, Math.floor(((v.proj.d + L.hw) * L.count) / (2 * L.hw))));
+    if (this.lane < 0) this.lane = Math.min(L.count - 1, Math.max(0, Math.floor(((v.proj.d + L.hwAt(i)) * L.count) / (2 * L.hwAt(i)))));
     if (this.cross) {
       const c = this.cross;
       const u = Math.min(1, tr.deltaS(c.s0, s + look) / c.len);
@@ -199,7 +204,7 @@ export class LanePlan {
       const mustBack = this.onFar && room < SIDE_ROOM;
       if (want !== this.onFar && L.farC[k] && this.check <= 0 && (mustBack || this.since > this.dwell)) {
         this.check = CHECK;
-        const d1 = want ? L.farC[k] + L.offset(this.lane, L.farHW[k]) : L.offset(this.lane);
+        const d1 = want ? L.farC[k] + L.offset(this.lane, L.farHW[k]) : L.offset(this.lane, L.hwAt(k));
         if (this._tryCross(v, s, v.proj.d, d1, want)) this.since = 0;
       }
       if (this.cross) return this.update(0, v, s, look);
@@ -213,10 +218,10 @@ export class LanePlan {
           }
         }
       }
-      this.d = this.onFar && L.farC[k] ? L.farC[k] + L.offset(this.lane, L.farHW[k]) : L.offset(this.lane);
+      this.d = this.onFar && L.farC[k] ? L.farC[k] + L.offset(this.lane, L.farHW[k]) : L.offset(this.lane, L.hwAt(k));
     }
     this.c0 = this.onFar && L.farC[k] ? L.farC[k] : 0;
-    this.chw = this.onFar && L.farC[k] ? L.farHW[k] : L.hw;
+    this.chw = this.onFar && L.farC[k] ? L.farHW[k] : L.hwAt(k);
     return this.d;
   }
 

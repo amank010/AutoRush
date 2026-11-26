@@ -288,6 +288,7 @@ class Skyline {
     ctx.clearRect(0, 0, W, H);
     if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
+    if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);
     let x = 0;
     while (x < W) {
       const w = 20 + rnd() * 70;
@@ -324,6 +325,48 @@ class Skyline {
     g.addColorStop(1, color);
     ctx.fillStyle = g;
     ctx.fillRect(0, H * 0.72, W, H * 0.28);
+  }
+
+  /**
+   * Bengaluru from Indiranagar: the Garden City's canopy over low roofs, flats
+   * of six to twelve floors here and there, the odd office tower, water tanks
+   * and mobile masts on the roofs.
+   */
+  paintBengaluru(layer, color, windowCol) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 1537);
+    ctx.fillStyle = color;
+    let x = 0;
+    while (x < W) {
+      const w = 26 + rnd() * 70;
+      const t = rnd();
+      const h = (t < 0.1 ? 70 + rnd() * 60 : t < 0.3 ? 40 + rnd() * 30 : 16 + rnd() * 26) * (0.8 + dense * 0.2);
+      ctx.fillRect(x, H - h, w, h);
+      // a tank or a mast on the roof
+      if (rnd() < 0.5) ctx.fillRect(x + w * (0.2 + rnd() * 0.5), H - h - 6, 7, 6);
+      if (rnd() < 0.08) ctx.fillRect(x + w * 0.5, H - h - 26, 2, 26);
+      ctx.fillStyle = windowCol;
+      for (let wy = H - h + 6; wy < H - 6; wy += 8) {
+        for (let wx = x + 4; wx < x + w - 4; wx += 7) if (rnd() < 0.13) ctx.fillRect(wx, wy, 2.5, 3);
+      }
+      ctx.fillStyle = color;
+      x += w + (rnd() < 0.3 ? rnd() * 24 : 0);
+    }
+    // the canopy: rounded crowns over everything low
+    for (let k = 0; k < W / 9; k++) {
+      const cx = rnd() * W;
+      const r = 9 + rnd() * 22;
+      const cy = H - 14 - rnd() * 22;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.arc(cx + r * 0.8, cy + r * 0.25, r * 0.75, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
   }
 
   /** Delhi: low roofs, domes on drums, minaret pairs, chhatris, a tower here and there. */

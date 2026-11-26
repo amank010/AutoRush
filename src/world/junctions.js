@@ -171,8 +171,10 @@ export function buildJunctions(world) {
   // junction is: the corridor's wall a few metres in still keeps the race on
   // the lap, and nothing stands across a real road)
   const unblocked = new Set(track.layout.openMouths || []);
+  // (env.junctions 'open': every side street left open, as Indiranagar's are)
+  const allOpen = track.layout.env?.junctions === 'open';
   for (const j of track.junctions) {
-    if (!j.open && j.name && unblocked.has(j.name)) continue;
+    if (!j.open && ((j.name && unblocked.has(j.name)) || allOpen)) continue;
     if (j.open) {
       // a shortcut's way in: a yellow SHORTCUT board just before it
       const item = j.entry && world.atlas.get(j.side < 0 ? 'shortcut_l' : 'shortcut_r');

@@ -6,6 +6,7 @@ import { Track, wrapAngle } from '../track/Track.js';
 import { TRACKS } from '../track/layouts/index.js';
 import { MAHIPALPUR } from '../track/layouts/mahipalpur.js';
 import { LIVERIES } from '../vehicles/liveries.js';
+import { buildCorridor } from '../world/corridor.js';
 
 function setup() {
   const track = new Track(TRACKS[0]);
@@ -206,4 +207,49 @@ test('back on its wheels after a flip, poses sent during the flip do not drag th
   driver.update(1 / 60, 3033);
   assert.ok(Math.hypot(v.pos.x - x, v.pos.z - z) < 0.2);
   assert.ok(v.pos.z > z);
+});
+
+// A friend at 25 m/s swerving for the left-hand wall, 30 degrees off the
+// road, hitting it and stopping dead against it (in their own browser), each
+// pose landing 290 ms after it was sent. Returns what this browser draws.
+function intoTheWall() {
+  const { v, driver, track } = setup();
+  buildCorridor(track);
+  const speed = 25;
+  const angle = 0.52;
+  const s0 = 100;
+  const i0 = track.indexAt(s0);
+  const stop = track.wallL[i0] - v.halfW; // (as far out as an auto gets, Vehicle.step)
+  const hitT = stop / (speed * Math.sin(angle));
+  const at = (t) => {
+    const run = Math.min(t, hitT);
+    const f = track.frameAt(s0 + speed * Math.cos(angle) * run);
+    const d = -speed * Math.sin(angle) * run;
+    const moving = t < hitT;
+    const vx = moving ? (f.tx * Math.cos(angle) - f.rx * Math.sin(angle)) * speed : 0;
+    const vz = moving ? (f.tz * Math.cos(angle) - f.rz * Math.sin(angle)) * speed : 0;
+    return { x: f.x + f.rx * d, y: f.y, z: f.z + f.rz * d, h: moving ? Math.atan2(vx, vz) : f.heading, vx, vz, sp: moving ? speed : 0 };
+  };
+  const poses = [];
+  for (let t = 0; t <= 3000; t += 50) {
+    const p = at(t / 1000);
+    poses.push({ landed: t + 290, d: [t, p.x, p.y, p.z, p.h, p.vx, p.vz, p.sp, 0, 0, 0, p.sp ? FLAG.throttle : FLAG.brake, 0, 0] });
+  }
+  const frames = [];
+  let k = 0;
+  for (let T = 0; T <= 3290; T += 1000 / 60) {
+    while (k < poses.length && poses[k].landed <= T) driver.push(poses[k++].d, T);
+    driver.update(1 / 60, T);
+    if (driver.pose) frames.push({ T, x: v.pos.x, z: v.pos.z, d: v.proj.d, wall: track.wallL[v.proj.index] - v.halfW, truth: at(T / 1000) });
+  }
+  return { frames, hitT };
+}
+
+test('a friend who hits a wall is never drawn through it, while the pose saying so is on its way', () => {
+  const { frames, hitT } = intoTheWall();
+  for (const f of frames) assert.ok(-f.d <= f.wall + 0.02, `drawn ${(-f.d - f.wall).toFixed(2)} m through the wall at ${f.T.toFixed(0)} ms`);
+  // and where they really are, stopped against it, once the poses say so
+  for (const f of frames.filter((f) => f.T > hitT * 1000 + 700)) {
+    assert.ok(Math.hypot(f.x - f.truth.x, f.z - f.truth.z) < 0.5, `${Math.hypot(f.x - f.truth.x, f.z - f.truth.z).toFixed(2)} m from where the friend is`);
+  }
 });

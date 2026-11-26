@@ -84,6 +84,8 @@ export function buildRoad(track, mats, occ) {
   const walledM = (track.medianWall = new Uint8Array(N));
   // (a median planted with clipped cones among its shrubs: Madame Cama Road's)
   const coned = (track.medianCones = new Uint8Array(N));
+  // (a bare one: a concrete divider, or the metro's piers in a barrier; nothing planted on it)
+  const bare = (track.medianBare = new Uint8Array(N));
   // the median's kerbs: as high as the layout says (Marine Drive's stand
   // higher than an ordinary kerb), a walled median's its wall's height
   // (only beside a median nobody crosses: an auto is walled in at its kerb,
@@ -98,6 +100,7 @@ export function buildRoad(track, mats, occ) {
       if (r.closed) closed[i] = 1;
       if (r.median === 'fence') fenced[i] = 1;
       if (r.median === 'cones') coned[i] = 1;
+      if (r.median === 'bare') bare[i] = 1;
       if (r.closed && r.median === 'wall') {
         walledM[i] = 1;
         kerbH[i] = MEDIAN_WALL_H;
@@ -155,9 +158,12 @@ export function buildRoad(track, mats, occ) {
 
   const rx = (i) => -track.tz[i % N];
   const rz = (i) => track.tx[i % N];
+  // (d: across the one standard cross-section; a track with streets of
+  // their own widths, layout.sections, maps it onto each sample's: Track.warpD)
   const P = (i, d, h) => {
     const k = i % N;
-    return [track.x[k] + rx(k) * d, track.y[k] + h, track.z[k] + rz(k) * d];
+    const w = track.warpD(k, d);
+    return [track.x[k] + rx(k) * w, track.y[k] + h, track.z[k] + rz(k) * w];
   };
   const style = (i) => track.zones[track.zoneIndex[i % N]].style;
 
@@ -244,7 +250,8 @@ export function buildRoad(track, mats, occ) {
   // ---- absolute heights (an underpass: the road sinks, the ground stays put)
   const PA = (i, d, y) => {
     const k = i % N;
-    return [track.x[k] + rx(k) * d, y, track.z[k] + rz(k) * d];
+    const w = track.warpD(k, d);
+    return [track.x[k] + rx(k) * w, y, track.z[k] + rz(k) * w];
   };
   // Wall at lateral d from h0 above the road up to absolute height yTop.
   const wallTo = (key, i, d, h0, yTop, facesRight, color) => {
@@ -310,7 +317,10 @@ export function buildRoad(track, mats, occ) {
     const isSunk = sunk[i] || sunk[next];
 
     // ---- carriageway
-    flat(st === 'bazaar' ? 'roadOld' : 'road', i, -HW, HW, 0, 'road', white);
+    // (a zone's own surface: an old bazaar's worn asphalt, or a street's worn
+    // and patched with no lane lines left on it, Indiranagar's)
+    const surf = st === 'bazaar' || st === 'worn' ? 'roadOld' : 'road';
+    flat(surf, i, -HW, HW, 0, 'road', white);
 
     if (isSunk) {
       // ---- an underpass: retaining walls up to the ground (and a parapet),
@@ -407,7 +417,7 @@ export function buildRoad(track, mats, occ) {
       if (mR) flat('roadOld', i, HW, out, 0.004, 'street', white);
       else if (open) {
         flat('roadOld', i, HW, CROSS.oppStart, 0.004, 'street', white);
-        flat('road', i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
+        flat(surf, i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
         wall('curb', i, CROSS.oppEnd, 0, CURB_H, false, white);
         flat('curb', i, CROSS.oppEnd, CROSS.oppEnd + CURB, CURB_H, 'curb', white);
         flat('paver', i, CROSS.oppEnd + CURB, CROSS.farWalkEnd, CURB_H, 'paver', white);
@@ -444,7 +454,7 @@ export function buildRoad(track, mats, occ) {
         flat('grass', i, m0, m1, walledM[i] ? mh - 0.06 : mh === CURB_H ? CURB_H + 0.04 : mh + 0.02, 'grass', white);
         flat('curb', i, m1, m1 + CURB, mh, 'curb', white);
         wall('curb', i, m1 + CURB, 0, mh, true, white);
-        flat('road', i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
+        flat(surf, i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);
         wall('curb', i, CROSS.oppEnd, 0, CURB_H, false, white);
         flat('curb', i, CROSS.oppEnd, CROSS.oppEnd + CURB, CURB_H, 'curb', white);
         flat('paver', i, CROSS.oppEnd + CURB, CROSS.farWalkEnd, CURB_H, 'paver', white);
@@ -537,7 +547,8 @@ export function buildRoad(track, mats, occ) {
 
   // ---- road studs (cat's eyes) between the lane dashes, amber along the
   // median edge: dull by day, they shine back at the headlights by night
-  {
+  // (none where the layout's road has none: env.studs false)
+  if (layout.env?.studs !== false) {
     const lanes = laneCount(HW * 2, layout.lanes);
     const laneW = (HW * 2) / lanes;
     const half = texLen / 2; // (the dashes repeat every half texture)
@@ -549,7 +560,8 @@ export function buildRoad(track, mats, occ) {
       if (turnNear[i] === 1) continue; // (none across a junction)
       const f = track.frameAt(s, {});
       const y = f.y + 0.02;
-      const put = (d, col) => {
+      const put = (d0, col) => {
+        const d = track.warpD(i, d0);
         const x = f.x + f.rx * d;
         const z = f.z + f.rz * d;
         cb.get(x, z, 'stud').box(x, y, z, 0.16, 0.04, 0.1, f.heading, col, { faces: '+y+z-z' });

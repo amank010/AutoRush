@@ -139,7 +139,7 @@ export class PoliceDriver {
     const room = 3.6; // m from the middle of anything else
     for (const ahead of [0, 7, 14, 21, 28]) {
       for (const d of [d0, 0, -2.6, 2.6, -4.5, 4.5]) {
-        if (Math.abs(d) > tr.halfWidth - u.halfW - 0.3) continue;
+        if (Math.abs(d) > tr.hwAt(tr.indexAt(s + dir * ahead)) - u.halfW - 0.3) continue;
         tr.pointAt(s + dir * ahead, d, tmp);
         const busy = [...others, p].some((o) => o && o !== u && !o.absent && (o.pos.x - tmp.x) ** 2 + (o.pos.z - tmp.z) ** 2 < room * room);
         if (busy) continue;
@@ -194,7 +194,7 @@ export class PoliceDriver {
     const fx = Math.sin(u.heading);
     const fz = Math.cos(u.heading);
     const heads = fx * tr.tx[i] + fz * tr.tz[i]; // (1: nose the usual way round the lap, -1: back the other way)
-    const wallAt = (d) => (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[i] : tr.halfWidth);
+    const wallAt = (d) => (tr.wallL ? (d < 0 ? tr.wallL : tr.wallR)[i] : tr.hwAt(i));
     const roadD = (d) => clamp(d, -wallAt(-1) + u.halfW + 0.3, wallAt(1) - u.halfW - 0.3);
     // (the racing line is for the usual way round: going back the other way, the middle)
     const line = dir > 0 ? this.data.line[tr.indexAt(s + 7 + speed * 0.42)] : 0;
@@ -207,7 +207,7 @@ export class PoliceDriver {
     const vSide = p.vx * -tr.tz[pi] + p.vz * tr.tx[pi];
     const reach = clamp(Math.abs(tr.deltaS(s, p.proj.s)) / Math.max(8, Math.abs(speed - pv) + 10), 0, 1.1);
     // (over on the far carriageway of a two-way road, it follows; down a lane, it can't)
-    const pd = p.sc ? clamp(p.proj.d, -tr.halfWidth + 1, tr.halfWidth - 1) : clamp(p.proj.d + vSide * reach * T.lead, -wallAt(-1) + 1, wallAt(1) - 1);
+    const pd = p.sc ? clamp(p.proj.d, -tr.hwAt(pi) + 1, tr.hwAt(pi) - 1) : clamp(p.proj.d + vSide * reach * T.lead, -wallAt(-1) + 1, wallAt(1) - 1);
     let dT = u.proj.d;
     let vT = 0;
     let look = 6 + speed * 0.4;
@@ -394,7 +394,7 @@ export class PoliceDriver {
       if (lanes.isFar(pi, ls.d) === plan.onFar && !plan.cross && dir * tr.deltaS(s, ls.s) > 0) dT = THREE.MathUtils.lerp(dT, ls.d, 0.5);
       vT = ctx.cruise * 0.98;
     } else if (mode === 'leave') {
-      dT = plan.onFar ? plan.c0 + plan.chw - 1.6 : u.proj.d >= 0 ? tr.halfWidth - 1.6 : -tr.halfWidth + 1.6;
+      dT = plan.onFar ? plan.c0 + plan.chw - 1.6 : u.proj.d >= 0 ? tr.hwAt(i) - 1.6 : -tr.hwAt(i) + 1.6;
       vT = speed > 6 ? speed - 4 : 0;
     }
 
@@ -466,7 +466,7 @@ export class PoliceDriver {
     const corner = profile[tr.indexAt(s + dir * 4)] * this.cfg.corner * Math.sqrt(PHYS.surfaceGrip * (p.stats.handling ?? 1)) * (u.kind === 'bike' ? 1.05 : 1) * (this.driftT > 0 ? 1.14 : 1 + T.lead * 0.03);
     vT = Math.min(vT, corner, follow);
     // over a median (grass, kerbs, tree trunks), or making for one, it takes it steady
-    const crossing = Math.abs(roadD(dT) - u.proj.d) > 4.5 && Math.max(dT, u.proj.d) > tr.halfWidth;
+    const crossing = Math.abs(roadD(dT) - u.proj.d) > 4.5 && Math.max(dT, u.proj.d) > tr.hwAt(i);
     // (a planned way over is clear of trunks: it needn't crawl)
     if (u.ground === 'grass' || crossing) vT = Math.min(vT, plan.cross ? CROSS_SPEED : 15);
     // nitro on a straight, when it has ground to make up

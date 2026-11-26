@@ -2152,7 +2152,7 @@ export class Game {
     const cam = this.camera.position;
     const tp = (this._camProj ||= { index: 0, s: 0, d: 0, y: 0 });
     this.track.project(cam.x, cam.z, p.proj.index, tp, cam.y);
-    const under = !!this.track.roofed?.[tp.index] && cam.y < tp.y + 4.6 && Math.abs(tp.d) < this.track.halfWidth + 1;
+    const under = !!this.track.roofed?.[tp.index] && cam.y < tp.y + 4.6 && Math.abs(tp.d) < this.track.hwAt(tp.index) + 1;
     this.tunnelK = (this.tunnelK || 0) + ((under ? 1 : 0) - (this.tunnelK || 0)) * Math.min(1, realDt * 4);
     if (this.exposureBase !== undefined) pp.exposure = this.exposureBase * (1 - 0.2 * this.tunnelK);
     if (this.headlight) this.headlight.intensity = Math.max(this.headBase || 0, 34 * this.tunnelK);
@@ -2500,7 +2500,7 @@ export class Game {
       const x = p.pos.x + Math.sin(a) * r;
       const z = p.pos.z + Math.cos(a) * r;
       tr.project(x, z, p.proj.index, pj);
-      const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.halfWidth;
+      const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.hwAt(pj.index);
       return Math.abs(pj.d) < wall - 0.3 && (!solids || solids.clearLine(x, p.pos.y + h, z, p.pos.x, p.pos.y + 1, p.pos.z));
     };
     for (const off of [0.85, -0.85, 0.5, -0.5, 1.2, -1.2, 0.2, -0.2, 2.5, -2.5, 2.1, -2.1]) {

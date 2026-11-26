@@ -380,7 +380,10 @@ export function buildPropsPhase2(world) {
       }
     }
   }
-  for (let s = 4; s < track.length; s += heritage ? 26 : 32) {
+  // (Bengaluru's, env.lamps 'bengaluru': a galvanised pole at the kerb with
+  // a short arm, every 36 m or so along the left footpath, none in the medians)
+  const blr = world.env?.lamps === 'bengaluru';
+  for (let s = 4; s < track.length; s += heritage ? 26 : blr ? 36 : 32) {
     const i = track.indexAt(s);
     if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
     if (marine && marineZones.has(track.zones[track.zoneIndex[i]].kind)) continue; // (Marine Drive's own, above)
@@ -388,7 +391,11 @@ export function buildPropsPhase2(world) {
     track.frameAt(s, fr);
     const y = track.y[i];
     const zone = track.zones[track.zoneIndex[i]].style;
-    const P = (d) => [fr.x + fr.rx * d, fr.z + fr.rz * d];
+    // (d across the standard cross-section: a street of its own widths, layout.sections, maps it onto its own)
+    const P = (d) => {
+      const w = track.warpD(i, d);
+      return [fr.x + fr.rx * w, fr.z + fr.rz * w];
+    };
     if (track.elevated[i]) {
       // lamps on the parapets, staggered
       const side = Math.round(s / 32) % 2 ? 1 : -1;
@@ -397,11 +404,12 @@ export function buildPropsPhase2(world) {
       continue;
     }
     if (zone === 'bazaar') continue; // handled by electric poles below
-    const [lx, lz] = P(-(CROSS.walkEnd - 0.6));
-    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], 3.2, 9, fr.heading);
+    const [lx, lz] = P(blr ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
+    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : 3.2, 9, fr.heading);
     const underMetro = !!metroCfg && track.inRange(s, metroS0, metroS1);
     const [mx0, mz0] = P(CROSS.medianCentre);
-    const medianFree = !clear.blocked(mx0, mz0, 0.2, 10.5, 3.2) && !track.medianClear?.[i];
+    // (and a divider too narrow for a pole's base, 100 Feet Road's in Indiranagar, has none)
+    const medianFree = !clear.blocked(mx0, mz0, 0.2, 10.5, 3.2) && !track.medianClear?.[i] && (track.meds ? track.meds[i] : 3) >= 1;
     if (track.divided[i] && !underMetro && medianFree && heritage) {
       // a pair of heritage posts' lanterns on one iron standard in the median
       const [mx, mz] = P(CROSS.medianCentre);
@@ -409,7 +417,7 @@ export function buildPropsPhase2(world) {
         heritageBody(mx, mz, 0.22, [fr.rx, fr.rz], fr.heading);
         heritageBody(mx, mz, 0.22, [-fr.rx, -fr.rz], fr.heading);
       });
-    } else if (track.divided[i] && !underMetro && medianFree) {
+    } else if (track.divided[i] && !underMetro && medianFree && !blr) {
       // double-arm pole in the median
       const [mx, mz] = P(CROSS.medianCentre);
       breakable({ ...LAMP_SPEC(mx, 0.22, mz, Math.atan2(fr.rx, fr.rz)), strength: 8, mass: 0.35 }, () => {
@@ -484,11 +492,54 @@ export function buildPropsPhase2(world) {
     });
   }
 
+  // ------------------------- arrow boards across a closed median's gaps
+  // (layout.openings in a closed median: the asphalt runs across a
+  // crossroads there but nobody turns through, the wall stays; so a row of
+  // the turn boards' arrows stands in the gap, each pointing left, keep
+  // left, to the lap's traffic and the other carriageway's, and it never
+  // looks like a way over)
+  if (track.closedMedian && track.openings?.length) {
+    const item = atlas.get('chevron');
+    const q = (item.uv[2] - item.uv[0]) / 4; // (one of its four arrows, turned round)
+    const one = { uv: [item.uv[0] + q, item.uv[1], item.uv[0], item.uv[3]] };
+    for (const o of track.openings) {
+      const k0 = Math.round(o.s / track.ds);
+      if (!track.closedMedian[(k0 + (o.n >> 1)) % track.N]) continue;
+      const len = o.n * track.ds;
+      const n = Math.max(2, Math.round((len - 2) / 2.6));
+      for (let k = 0; k < n; k++) {
+        const s = o.s + 1 + ((k + 0.5) / n) * (len - 2);
+        const i = track.indexAt(s);
+        track.frameAt(s, fr);
+        const med = track.meds?.[i] ?? CROSS.MEDIAN;
+        const w = Math.min(0.9, Math.max(0.45, 2 * CROSS.CURB + med - 0.4));
+        const d = track.warpD(i, CROSS.medianCentre);
+        const x = fr.x + fr.rx * d;
+        const z = fr.z + fr.rz * d;
+        const base = track.y[i];
+        if (clear.blocked(x, z, base, base + 1.8, 0.4)) continue;
+        cb.get(x, z, 'plain').box(x, base + 0.5, z, 0.08, 1.0, 0.08, fr.heading, METAL);
+        cb.get(x, z, 'plain').box(x, base + 1.0 + w / 2, z, w + 0.06, w + 0.06, 0.04, fr.heading, C('#1b1233'));
+        for (const f of [-1, 1]) {
+          const ox = x + fr.tx * f * 0.03;
+          const oz = z + fr.tz * f * 0.03;
+          addSignQuad(cb.get(ox, oz, 'chevron'), one, ox, base + 1.0 + w / 2, oz, w, w, fr.heading + (f < 0 ? Math.PI : 0));
+        }
+      }
+    }
+  }
+
   // ------------------------------------------------ start / finish gantry
   {
     track.frameAt(1.5, fr);
-    const posts = [-(CROSS.walkEnd - 1.2), track.twin?.[track.indexAt(1.5)] ? track.twinD[track.indexAt(1.5)] / 2 : CROSS.medianCentre];
+    // (on the street's own cross-section where it has one: layout.sections, Track.warpD)
+    const i0 = track.indexAt(1.5);
+    const posts = [track.warpD(i0, -(CROSS.walkEnd - 1.2)), track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre)];
     const POST = 1.0;
+    // (layout.startGantry.hang: no posts, the beam hung on straps from
+    // something over the line, its underside that high: Indiranagar's
+    // station, the line under its concourse)
+    const hang = track.layout.startGantry?.hang;
     const item = atlas.get(world.festival === 'diwali' ? 'banner_diwali' : track.layout.startBanner || 'banner_start');
     // the banner between the posts' inner faces, as tall as its picture makes
     // it; the beam behind it a frame's width bigger all round, held between
@@ -496,14 +547,24 @@ export function buildPropsPhase2(world) {
     const inner = posts[1] - posts[0] - POST;
     const bannerW = inner - 0.3;
     const bannerH = bannerW / item.aspect;
-    const BEAM_Y = 7.8;
     const beamH = bannerH + 0.3;
+    const BEAM_Y = hang ? hang - 0.5 - beamH / 2 : 7.8;
     const postTop = BEAM_Y + beamH / 2 + 0.25;
-    for (const d of posts) {
-      const x = fr.x + fr.rx * d;
-      const z = fr.z + fr.rz * d;
-      cb.get(x, z, 'plain').box(x, postTop / 2, z, POST, postTop, POST, fr.heading, C('#f4f1ea'));
-      cb.get(x, z, 'plain').box(x, 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
+    if (hang) {
+      for (const t of [0.06, 0.35, 0.65, 0.94]) {
+        const d = posts[0] + POST / 2 + t * inner;
+        const x = fr.x + fr.rx * d;
+        const z = fr.z + fr.rz * d;
+        const y0 = BEAM_Y + beamH / 2;
+        cb.get(x, z, 'plain').box(x, (y0 + hang) / 2, z, 0.08, hang - y0, 0.08, fr.heading, C('#3a3f45'));
+      }
+    } else {
+      for (const d of posts) {
+        const x = fr.x + fr.rx * d;
+        const z = fr.z + fr.rz * d;
+        cb.get(x, z, 'plain').box(x, postTop / 2, z, POST, postTop, POST, fr.heading, C('#f4f1ea'));
+        cb.get(x, z, 'plain').box(x, 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
+      }
     }
     const mid = (posts[0] + posts[1]) / 2;
     const x = fr.x + fr.rx * mid;

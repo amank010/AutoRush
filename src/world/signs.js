@@ -4,6 +4,9 @@ import { makeCanvas, canvasTexture } from './textures.js';
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const HINDI = '"Baloo 2", "Kohinoor Devanagari", "Devanagari Sangam MN", sans-serif';
 const TEKO = '"Teko", "Arial Narrow", sans-serif';
+// (Bengaluru's signs: Baloo Tamma 2 is Baloo 2's Kannada sibling; world/bengaluru.js loads it first)
+const KANNADA = '"Baloo Tamma 2", "Noto Sans Kannada", "Kannada Sangam MN", "Tunga", sans-serif';
+const isKn = (t) => /[\u0C80-\u0CFF]/.test(t);
 const SERIF = 'Georgia, "Times New Roman", serif';
 
 /**
@@ -180,7 +183,7 @@ function boardText(lines, { bg = '#1d4fa8', fg = '#ffffff', border = '#ffffff', 
     lines.forEach((ln, i) => {
       const t = typeof ln === 'string' ? { text: ln } : ln;
       const isHindi = /[ऀ-ॿ]/.test(t.text);
-      const fam = t.family || (isHindi ? HINDI : family);
+      const fam = t.family || (isHindi ? HINDI : isKn(t.text) ? KANNADA : family);
       const slot = (h * 0.84) / n;
       const size = fitFont(ctx, t.text, w * 0.86, slot * (t.scale || 0.78), t.weight || 700, fam);
       ctx.font = `${t.weight || 700} ${size}px ${fam}`;
@@ -249,8 +252,9 @@ function directionSign(rows, bg = '#1a56b8') {
       ctx.font = `700 ${s1}px ${SANS}`;
       ctx.fillText(r.en, 95, cy - rh * 0.17);
       if (r.hi) {
-        const s2 = fitFont(ctx, r.hi, w - 130, rh * 0.36, 700, HINDI);
-        ctx.font = `700 ${s2}px ${HINDI}`;
+        const fam = isKn(r.hi) ? KANNADA : HINDI;
+        const s2 = fitFont(ctx, r.hi, w - 130, rh * 0.36, 700, fam);
+        ctx.font = `700 ${s2}px ${fam}`;
         ctx.fillText(r.hi, 95, cy + rh * 0.22);
       }
       if (i < n - 1) {
@@ -713,6 +717,7 @@ export function registerSigns(atlas, city = 'gurugram') {
     atlas.add('banner_nh48', 1536, 200, neonText('NH-48  DELHI – GURUGRAM', { color: '#ffd27a', weight: 900 }));
     atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
   } else if (city === 'mumbai') registerMumbaiSigns(atlas);
+  else if (city === 'bengaluru') registerBengaluruSigns(atlas);
   else registerDelhiSigns(atlas);
   registerBillboards(atlas, gurugram, city);
 }
@@ -732,6 +737,7 @@ function registerGurugramStations(atlas) {
 /** Billboards (fictional ads), every city. */
 function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'delhi') {
   const mumbai = city === 'mumbai';
+  const blr = city === 'bengaluru';
   // Billboards (fictional ads)
   atlas.add('bb_chai', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, h);
@@ -769,7 +775,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.font = `400 ${h * 0.22}px "Bangers", Impact, sans-serif`;
     ctx.fillText('from ₹4.99 Cr*', w * 0.06, h * 0.52);
     ctx.font = `600 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'Golf Course Extension' : mumbai ? 'Worli Sea Face' : 'Greater Kailash'}  •  Possession 2031`, w * 0.06, h * 0.7);
+    ctx.fillText(`${gurugram ? 'Golf Course Extension' : mumbai ? 'Worli Sea Face' : blr ? 'Off Outer Ring Road' : 'Greater Kailash'}  •  Possession 2031`, w * 0.06, h * 0.7);
     ctx.fillStyle = '#9fb3d9';
     ctx.font = `500 ${h * 0.06}px ${SANS}`;
     ctx.fillText('*Terms, conditions & traffic apply', w * 0.06, h * 0.86);
@@ -813,7 +819,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.fillText('BOLLYWOOD NIGHTS', w / 2, h * 0.45);
     ctx.fillStyle = '#fff';
     ctx.font = `700 ${h * 0.11}px ${SANS}`;
-    ctx.fillText(`LIVE @ ${gurugram ? 'CYBER' : mumbai ? 'BANDRA' : 'CP'} ADDA  •  EVERY FRIDAY`, w / 2, h * 0.7);
+    ctx.fillText(`LIVE @ ${gurugram ? 'CYBER' : mumbai ? 'BANDRA' : blr ? '12TH MAIN' : 'CP'} ADDA  •  EVERY FRIDAY`, w / 2, h * 0.7);
   }));
   atlas.add('bb_autorush', 1024, 512, billboard((ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -832,7 +838,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';
@@ -844,10 +850,10 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     });
     ctx.fillStyle = '#1b1233';
     ctx.textAlign = 'center';
-    ctx.font = `800 ${h * 0.26}px ${HINDI}`;
-    ctx.fillText(gurugram ? 'नमस्ते गुरुग्राम' : mumbai ? 'नमस्कार मुंबई' : 'नमस्ते दिल्ली', w * 0.54, h * 0.48);
+    ctx.font = `800 ${h * 0.26}px ${blr ? KANNADA : HINDI}`;
+    ctx.fillText(gurugram ? 'नमस्ते गुरुग्राम' : mumbai ? 'नमस्कार मुंबई' : blr ? 'ನಮಸ್ಕಾರ ಬೆಂಗಳೂರು' : 'नमस्ते दिल्ली', w * 0.54, h * 0.48);
     ctx.font = `700 ${h * 0.1}px ${SANS}`;
-    ctx.fillText(gurugram ? 'The Millennium City welcomes you' : mumbai ? 'The city of dreams welcomes you' : 'The heart of India welcomes you', w * 0.54, h * 0.74);
+    ctx.fillText(gurugram ? 'The Millennium City welcomes you' : mumbai ? 'The city of dreams welcomes you' : blr ? 'The Garden City welcomes you' : 'The heart of India welcomes you', w * 0.54, h * 0.74);
   }));
 }
 
@@ -1486,3 +1492,715 @@ export const MUMBAI_STOPS = [
 const MUMBAI_SLOGANS = [{ key: 'mb_slow', text: 'SLOW DOWN  •  सावकाश चला' }];
 /** Marine Drive's pick-up zones, south to north (world/mumbai.js pickUpZone). */
 export const PICKUP_LETTERS = 'ABCDEFGHIJKLM'.split('');
+
+// ------------------------------------------------------------- Bengaluru
+
+/** A Kannada-over-English board (Bengaluru's shops: Kannada first, by the city's rule, 2024). */
+function knBoard(kn, en, bg, fg) {
+  return (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, bg);
+    g.addColorStop(1, shade(bg, -0.22));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+    const s1 = fitFont(ctx, kn, w * 0.9, h * 0.5, 800, KANNADA);
+    ctx.font = `800 ${s1}px ${KANNADA}`;
+    ctx.fillText(kn, w / 2, h * 0.38);
+    const s2 = fitFont(ctx, en, w * 0.9, h * 0.26, 700, SANS);
+    ctx.font = `700 ${s2}px ${SANS}`;
+    ctx.fillText(en.toUpperCase(), w / 2, h * 0.78);
+  };
+}
+
+/**
+ * Invented shops for Indiranagar's streets, by what the map says each real
+ * one is (world/bengaluru.js puts a pub's name on a pub): [Kannada, English,
+ * board, letters]. No real brand among them.
+ */
+export const BLR_SHOPS = {
+  pub: [['ಪೀಕ್ ಹಾಪ್ಸ್ ಬ್ರೂಪಬ್', 'Peak Hops Brewpub', '#2b1d14', '#f2c14e'], ['ಬೈಟ್ ಅಂಡ್ ಬ್ಯಾರೆಲ್', 'Byte & Barrel', '#14213d', '#fca311'], ['100 ಅಡಿ ಟ್ಯಾಪ್‌ರೂಮ್', '100 Feet Taproom', '#1e3d2f', '#f1e3c6'], ['ಗಾರ್ಡನ್ ಸಿಟಿ ಬ್ರೂಯಿಂಗ್', 'Garden City Brewing', '#264d2a', '#ffffff'], ['ಸಿಲ್ಕ್ ಬೋರ್ಡ್ ಟಾವರ್ನ್', 'The Silk Board Tavern', '#5a1a1a', '#ffd27a'], ['ಮಾನ್ಸೂನ್ ಮಾಲ್ಟ್ ಹೌಸ್', 'Monsoon Malt House', '#1f2f4a', '#9fd3ff']],
+  bar: [['ಕಮಿಟ್ ಅಂಡ್ ಪುಶ್', 'Commit & Push Bar', '#111111', '#39ff88'], ['ನಮ್ಮ ಬಾರ್ ಅಂಡ್ ಕಿಚನ್', 'Namma Bar & Kitchen', '#3b0d2e', '#ffb3de'], ['ಸ್ಪ್ರಿಂಟ್ ಲೌಂಜ್', 'Sprint Lounge', '#0f1c2e', '#7ff3ff'], ['ಇಂದಿರಾ ಸೋಶಿಯಲ್', 'Indira Social', '#202020', '#ffcc00']],
+  cafe: [['ಫಿಲ್ಟರ್ ಕಾಫಿ ಕಂಪನಿ', 'Filter Kaapi Co.', '#5b3a1e', '#f6e7c8'], ['ಥರ್ಡ್ ವೇವ್ ಕಾಫಿ ಮನೆ', 'Third Wave Kaapi Mane', '#e9e1d3', '#3a2a1a'], ['ಸ್ಟ್ಯಾಂಡ್-ಅಪ್ ಕೆಫೆ', 'Stand-Up Café', '#f4d35e', '#1d1d1d'], ['ಸ್ಟಾರ್ಟ್‌ಅಪ್ ಬ್ರೂ ಕೆಫೆ', 'Startup Brew Café', '#0b6e4f', '#ffffff'], ['ಕಬ್ಬನ್ ಕೆಫೆ', 'Cubbon Café', '#2d4a22', '#f0e6c8']],
+  restaurant: [['ಉಡುಪಿ ಉಪಹಾರ', 'Udupi Upahara', '#7a1f1f', '#ffe08a'], ['ಬೆಣ್ಣೆ ದೋಸೆ ಮನೆ', 'Benne Dose Mane', '#f3c623', '#7a1f1f'], ['ಕರಾವಳಿ ಕಿಚನ್', 'Karavali Kitchen', '#0e4d64', '#ffffff'], ['ಬಿರಿಯಾನಿ ಜಂಕ್ಷನ್', 'Biryani Junction', '#5c1d4a', '#ffd166'], ['ಹೊಸ ರುಚಿ', 'Hosa Ruchi', '#e85d04', '#ffffff'], ['ನಾಟಿ ಊಟ', 'Naati Oota', '#3d2b1f', '#f4e2b8']],
+  fast_food: [['ಮಸಾಲೆ ಪುರಿ ಪಾಯಿಂಟ್', 'Masala Puri Point', '#d62828', '#fcbf49'], ['ಮೋಮೋ ಎಕ್ಸ್‌ಪ್ರೆಸ್', 'Momo Express', '#003049', '#fcbf49'], ['ಚಾಟ್ ಕಾರ್ನರ್', 'Chaat Corner', '#f77f00', '#ffffff']],
+  sweets: [['ಮೈಸೂರು ಪಾಕ್ ಮಹಲ್', 'Mysore Pak Mahal', '#8a1c1c', '#ffd166'], ['ಐಸ್ ಕ್ರೀಮ್ ಪಾರ್ಲರ್', 'Ice Cream Parlour', '#ff99c8', '#5a189a']],
+  clothes: [['ಸಿಲ್ಕ್ ರೂಟ್ ಎಥ್ನಿಕ್', 'Silk Route Ethnic', '#6a0d47', '#f3d9a4'], ['ಗಾರ್ಡನ್ ಸಿಟಿ ಫ್ಯಾಷನ್ಸ್', 'Garden City Fashions', '#111111', '#ffffff'], ['ಇಂದಿರಾ ಥ್ರೆಡ್ಸ್', 'Indira Threads', '#e5e5e5', '#222222'], ['ಡೆನಿಮ್ ಲೇನ್', 'Denim Lane', '#1d3557', '#f1faee'], ['ಮೈಸೂರು ಸಿಲ್ಕ್ ಹೌಸ್', 'Mysore Silk House', '#7b2d26', '#f6d55c']],
+  shoes: [['ಸ್ಟ್ರೈಡ್ ಸ್ಟುಡಿಯೋ', 'Stride Studio', '#222222', '#ff5c39'], ['ಫುಟ್‌ಪ್ರಿಂಟ್ ಶೂಸ್', 'Footprint Shoes', '#f2f2f2', '#c1121f']],
+  jewellery: [['ಲಕ್ಷ್ಮಿ ಜ್ಯುವೆಲರ್ಸ್', 'Lakshmi Jewellers', '#4a1c1c', '#f2c14e']],
+  electronics: [['ಕಿಲೋಬೈಟ್ ಎಲೆಕ್ಟ್ರಾನಿಕ್ಸ್', 'Kilobyte Electronics', '#0a2463', '#3e92cc']],
+  phones: [['ಮೊಬೈಲ್ ಮಹಲ್', 'Mobile Mahal', '#c1121f', '#ffffff']],
+  optician: [['ಕ್ಲಿಯರ್‌ವ್ಯೂ ಆಪ್ಟಿಕಲ್ಸ್', 'ClearView Opticals', '#ffffff', '#1d3557']],
+  beauty: [['ಗ್ಲೋ ಸ್ಟುಡಿಯೋ', 'Glow Studio', '#ffe5ec', '#9d0208']],
+  salon: [['ಮಲ್ಲಿಗೆ ಸಲೂನ್', 'Mallige Salon', '#2b2d42', '#edf2f4']],
+  bakery: [['ಅಯ್ಯಂಗಾರ್ ಬೇಕರಿ', 'Iyengar Bakery', '#f4a261', '#3d1f0f']],
+  grocery: [['ಹಸಿರು ಮಾರ್ಟ್', 'Hasiru Mart', '#2a9d8f', '#ffffff'], ['ನಮ್ಮ ಸೂಪರ್ ಮಾರ್ಕೆಟ್', 'Namma Supermarket', '#e63946', '#ffffff']],
+  furniture: [['ಟೀಕ್ ಅಂಡ್ ರೋಸ್‌ವುಡ್', 'Teak & Rosewood', '#3e2723', '#d7ccc8']],
+  bank: [['ಕಾವೇರಿ ಬ್ಯಾಂಕ್', 'Kaveri Bank', '#003566', '#ffd60a'], ['ಗಾರ್ಡನ್ ಸಿಟಿ ಬ್ಯಾಂಕ್', 'Garden City Bank', '#1b4332', '#ffffff']],
+  atm: [['ಎಟಿಎಂ 24x7', 'ATM 24x7', '#023e8a', '#ffffff']],
+  pharmacy: [['ಆರೋಗ್ಯ ಮೆಡಿಕಲ್ಸ್', 'Arogya Medicals', '#2d6a4f', '#ffffff']],
+  clinic: [['ಇಂದಿರಾ ಕ್ಲಿನಿಕ್', 'Indira Clinic', '#ffffff', '#0077b6']],
+  hospital: [['ದೊಮ್ಮಲೂರು ಕೇರ್ ಆಸ್ಪತ್ರೆ', 'Domlur Care Hospital', '#ffffff', '#c1121f']],
+  office: [['ಯೂನಿಕಾರ್ನ್ ಲ್ಯಾಬ್ಸ್', 'Unicorn Labs', '#1d1d1d', '#ff6bd6'], ['10x ಟೆಕ್ ಪಾರ್ಕ್', '10x Tech Park', '#0b132b', '#5bc0be'], ['ಸ್ಕೇಲ್-ಅಪ್ ವರ್ಕ್ಸ್', 'Scale-Up Works', '#f8f9fa', '#3a0ca3']],
+  fuel: [['ಕಾವೇರಿ ಫ್ಯುಯೆಲ್ಸ್', 'Kaveri Fuels', '#0b6e4f', '#ffd60a']],
+  hotel: [['ಹೋಟೆಲ್ ಇಂದಿರಾ ರೆಸಿಡೆನ್ಸಿ', 'Hotel Indira Residency', '#3d348b', '#f7b801']],
+  gym: [['ಐರನ್ ಮಾನ್ಸೂನ್ ಜಿಮ್', 'Iron Monsoon Gym', '#111111', '#f94144']],
+  school: [['ಲಿಟಲ್ ಸ್ಯಾಪ್ಲಿಂಗ್ಸ್ ಶಾಲೆ', 'Little Saplings School', '#ffffff', '#2a9d8f']],
+  books: [['ಪೇಜ್ ಟರ್ನರ್ ಪುಸ್ತಕ', 'Page Turner Books', '#283618', '#fefae0']],
+  sports: [['ಕ್ರಿಕೆಟ್ ಕಾರ್ನರ್', 'Cricket Corner', '#023047', '#ffb703']],
+  gifts: [['ಚನ್ನಪಟ್ಟಣ ಆಟಿಕೆಗಳು', 'Channapatna Toys', '#ffb703', '#7a1f1f']],
+  flowers: [['ಮಲ್ಲಿಗೆ ಹೂವು', 'Mallige Flowers', '#ffffff', '#2d6a4f']],
+  tailor: [['ಪರ್ಫೆಕ್ಟ್ ಫಿಟ್ ಟೈಲರ್ಸ್', 'Perfect Fit Tailors', '#e9ecef', '#212529']],
+  other: [['ಶ್ರೀ ಗಣೇಶ ಸ್ಟೋರ್ಸ್', 'Sri Ganesha Stores', '#ffd166', '#7a1f1f'], ['ನಮ್ಮ ಅಂಗಡಿ', 'Namma Angadi', '#118ab2', '#ffffff']],
+};
+const hash = (s) => {
+  let h = 2166136261;
+  for (let k = 0; k < s.length; k++) h = Math.imul(h ^ s.charCodeAt(k), 16777619);
+  return h >>> 0;
+};
+/** The board for a real place (its kind and the map's name): the same invented shop every time. */
+export function blrShopKey(kind, name) {
+  const list = BLR_SHOPS[kind] || BLR_SHOPS.other;
+  const k = hash(String(name || kind)) % list.length;
+  return `blrshop_${BLR_SHOPS[kind] ? kind : 'other'}_${k}`;
+}
+
+/** BMTC's stops near the lap (the map's names) and in Kannada. */
+export const BLR_STOPS = [
+  // (the Kannada as the map has it, name:kn, where it has one)
+  ['Double Road Indiranagara', 'ಇಂದಿರಾನಗರ ಜೋಡಿ ರಸ್ತೆ'],
+  ['Indira Nagar Double Road', 'ಇಂದಿರಾನಗರ ಜೋಡಿ ರಸ್ತೆ'],
+  ['Indiranagar 6th Main', 'ಇಂದಿರಾನಗರ ೬ನೇ ಮುಖ್ಯ ರಸ್ತೆ'],
+  ['Indiranagar 6th main', 'ಇಂದಿರಾನಗರ ೬ನೇ ಮುಖ್ಯ ರಸ್ತೆ'],
+  ['Indiranagar 12th Main', 'ಇಂದಿರಾನಗರ ೧೨ನೇ ಮುಖ್ಯ ರಸ್ತೆ'],
+  ['HAL 2nd Stage', 'ಎಚ್ಎಎಲ್ ೨ನೇ ಹಂತ'],
+  ['Chinmaya Mission Hospital', 'ಚಿನ್ಮಯ ಮಿಷನ್ ಆಸ್ಪತ್ರೆ'],
+  ['CMH Hospital', 'ಚಿನ್ಮಯ ಮಿಷನ್ ಆಸ್ಪತ್ರೆ'],
+  ['Indiranagar Police Station', 'ಇಂದಿರಾನಗರ ಆರಕ್ಷಕ ಠಾಣೆ'],
+  ['Indira Nagar Police Station', 'ಇಂದಿರಾನಗರ ಆರಕ್ಷಕ ಠಾಣೆ'],
+  ['New Horizon School Indiranagar', 'ನ್ಯೂ ಹಾರಿಜ಼ೋನ್ ಕಾಲೇಜ್, ಇಂದಿರಾನಗರ'],
+  ['New Horizon School', 'ನ್ಯೂ ಹಾರಿಜ಼ೋನ್ ಕಾಲೇಜ್'],
+  ['Domlur Bridge', 'ದೊಮ್ಮಲೂರ್ ಬ್ರಿಜ್'],
+  ['Domlur Flyover', 'ದೊಮ್ಮಲೂರು ಮೇಲ್ಸೇತುವೆ'],
+  ['Domlur', 'ಡೊಮಲೂರು'],
+  ['Binnamangala', 'ಬಿನ್ನಮಂಗಲ'],
+  ['Indiranagar BMTC Depot', 'ಇಂದಿರಾನಗರ ಬಿಎಂಟಿಸಿ ಘಟಕ'],
+];
+
+/** Bengaluru's own signs (the Indiranagar track). */
+function registerBengaluruSigns(atlas) {
+  atlas.add('banner_start_bengaluru', 1536, 200, startBanner('BENGALURU GRAND PRIX'));
+  // Indiranagar station's name over the road, as the 2026 captures show it:
+  // a long blue board, white raised letters, the Kannada over the English
+  // (no Hindi: the metro took it off its boards in 2017), a white panel at
+  // its left end with the metro's mark (here an invented one, not the
+  // operator's logo); the rest of the board plain blue
+  atlas.add('st_indiranagar', 2048, 192, (ctx, w, h) => {
+    ctx.fillStyle = '#3567ad';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#2a5592';
+    ctx.fillRect(0, h * 0.93, w, h * 0.07);
+    ctx.fillStyle = '#4c7cbf';
+    ctx.fillRect(0, 0, w, h * 0.04);
+    // (the panel and the name together, a little right of the board's middle)
+    const kn = 'ಇಂದಿರಾನಗರ';
+    const s1 = fitFont(ctx, kn, w * 0.3, h * 0.38, 700, KANNADA);
+    ctx.font = `700 ${s1}px ${KANNADA}`;
+    const k1 = ctx.measureText(kn).width;
+    const s2 = fitFont(ctx, 'Indiranagar', w * 0.3, h * 0.31, 600, SANS);
+    ctx.font = `600 ${s2}px ${SANS}`;
+    const k2 = ctx.measureText('Indiranagar').width;
+    const ph = h * 0.8;
+    const pw = ph * 0.95;
+    const gap = h * 0.14;
+    const blockW = pw + gap + Math.max(k1, k2);
+    const px = w * 0.53 - blockW / 2;
+    const py = h * 0.1;
+    // the white panel and its mark: a pink ribbon looped once, two green leaves
+    ctx.fillStyle = '#f6f4ef';
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = '#b8336a';
+    ctx.lineWidth = h * 0.06;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(px + pw * 0.22, py + ph * 0.8);
+    ctx.bezierCurveTo(px + pw * 0.05, py + ph * 0.25, px + pw * 0.62, py + ph * 0.08, px + pw * 0.56, py + ph * 0.5);
+    ctx.bezierCurveTo(px + pw * 0.5, py + ph * 0.88, px + pw * 0.95, py + ph * 0.78, px + pw * 0.8, py + ph * 0.28);
+    ctx.stroke();
+    ctx.fillStyle = '#5c9a48';
+    for (const [lx, ly, ang] of [[0.3, 0.3, -0.7], [0.72, 0.72, 0.6]]) {
+      ctx.save();
+      ctx.translate(px + pw * lx, py + ph * ly);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, pw * 0.1, pw * 0.045, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // the letters, white, raised (their shadow on the board under them)
+    const x0 = px + pw + gap;
+    const raised = (text, x, y) => {
+      ctx.fillStyle = '#1d3f73';
+      ctx.fillText(text, x + h * 0.012, y + h * 0.018);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, x, y);
+    };
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 ${s1}px ${KANNADA}`;
+    raised(kn, x0, h * 0.46);
+    ctx.font = `600 ${s2}px ${SANS}`;
+    raised('Indiranagar', x0, h * 0.85);
+  });
+  // a NO PARKING board (the station's entrance steps)
+  atlas.add('blr_noparking', 128, 160, (ctx, w, h) => {
+    ctx.fillStyle = '#f4f1ea';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#c8202a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    const r = w * 0.32;
+    const cy = h * 0.4;
+    ctx.fillStyle = '#1f5fae';
+    ctx.beginPath();
+    ctx.arc(w / 2, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${r * 1.3}px ${SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('P', w / 2, cy + r * 0.05);
+    ctx.strokeStyle = '#c8202a';
+    ctx.lineWidth = r * 0.24;
+    ctx.beginPath();
+    ctx.arc(w / 2, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w / 2 - r * 0.7, cy - r * 0.7);
+    ctx.lineTo(w / 2 + r * 0.7, cy + r * 0.7);
+    ctx.stroke();
+    ctx.fillStyle = '#c8202a';
+    ctx.font = `800 ${fitFont(ctx, 'NO PARKING', w * 0.86, h * 0.14, 800, SANS)}px ${SANS}`;
+    ctx.fillText('NO PARKING', w / 2, h * 0.86);
+  });
+  // over it on the concourse's face: a white board, red letters, the no-horn
+  // sign at either end (the drivers under it, autos most of all, honk anyway)
+  atlas.add('blr_metro_nohorn', 1536, 176, (ctx, w, h) => {
+    ctx.fillStyle = '#f2eee6';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#c8202a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    const icon = (cx) => {
+      const r = h * 0.34;
+      const cy = h / 2;
+      ctx.fillStyle = '#1b1b1f';
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.55, cy - r * 0.14);
+      ctx.lineTo(cx + r * 0.05, cy - r * 0.14);
+      ctx.lineTo(cx + r * 0.5, cy - r * 0.45);
+      ctx.lineTo(cx + r * 0.5, cy + r * 0.45);
+      ctx.lineTo(cx + r * 0.05, cy + r * 0.14);
+      ctx.lineTo(cx - r * 0.55, cy + r * 0.14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#c8202a';
+      ctx.lineWidth = h * 0.07;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.7, cy + r * 0.7);
+      ctx.lineTo(cx + r * 0.7, cy - r * 0.7);
+      ctx.stroke();
+    };
+    icon(h * 0.6);
+    icon(w - h * 0.6);
+    ctx.fillStyle = '#c8202a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const kn = 'ಮೆಟ್ರೋ ಆವರಣ : ಹಾರ್ನ್ ಮಾಡಬೇಡಿ';
+    ctx.font = `700 ${fitFont(ctx, kn, w - h * 2.6, h * 0.36, 700, KANNADA)}px ${KANNADA}`;
+    ctx.fillText(kn, w / 2, h * 0.33);
+    const en = 'METRO PREMISES : NO HONKING';
+    ctx.font = `800 ${fitFont(ctx, en, w - h * 2.6, h * 0.3, 800, SANS)}px ${SANS}`;
+    ctx.fillText(en, w / 2, h * 0.75);
+  });
+  // the number BMRCL stencils on every column (64 x 64 each)
+  for (let n = 1; n <= 160; n++) {
+    atlas.add('pier_' + n, 96, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#f3f1ea';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#16161a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${h * 0.62}px ${SANS}`;
+      ctx.fillText(String(n), w / 2, h * 0.54);
+    });
+  }
+  // BMTC's stops: the stop's name on its shelter's fascia
+  const stop = (kn, en) => (ctx, w, h) => {
+    ctx.fillStyle = '#1c5d3a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const s1 = fitFont(ctx, kn, w * 0.46, h * 0.6, 700, KANNADA);
+    ctx.font = `700 ${s1}px ${KANNADA}`;
+    ctx.fillText(kn, w * 0.03, h * 0.54);
+    ctx.textAlign = 'right';
+    const s2 = fitFont(ctx, en, w * 0.46, h * 0.46, 800, SANS);
+    ctx.font = `800 ${s2}px ${SANS}`;
+    ctx.fillText(en, w * 0.97, h * 0.54);
+  };
+  for (const [en, kn] of BLR_STOPS) atlas.add('blr_stop_' + en.toLowerCase().replace(/[^a-z0-9]+/g, '_'), 1024, 64, stop(kn, en.toUpperCase()));
+  // the city's road boards (blue, Kannada over English)
+  const road = (kn, en) => boardText([{ text: kn, scale: 0.7 }, { text: en, scale: 0.56, weight: 800 }], { bg: '#1f4fa6', fg: '#ffffff', border: '#ffffff', radius: 8 });
+  atlas.add('blr_rd_cmh', 640, 200, road('ಚಿನ್ಮಯ ಆಸ್ಪತ್ರೆ ರಸ್ತೆ', 'C.M.H. ROAD'));
+  atlas.add('blr_rd_double', 640, 200, road('ಇಂದಿರಾನಗರ ಜೋಡಿ ರಸ್ತೆ', 'INDIRANAGAR DOUBLE ROAD'));
+  atlas.add('blr_rd_hft', 640, 200, road('೧೦೦ ಅಡಿ ರಸ್ತೆ', '100 FEET ROAD'));
+  atlas.add('blr_rd_12th', 640, 200, road('೧೨ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '12TH MAIN ROAD'));
+  atlas.add('blr_rd_13th', 640, 200, road('೧೩ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '13TH MAIN ROAD'));
+  // the shops' boards
+  for (const [kind, list] of Object.entries(BLR_SHOPS)) list.forEach(([kn, en, bg, fg], k) => atlas.add(`blrshop_${kind}_${k}`, 512, 140, knBoard(kn, en, bg, fg)));
+  // the brewpub at Pillar 62: its own name, in lights (invented, for a real place)
+  atlas.add('blr_pillar62', 1024, 176, neonText('PILLAR 62 BREWING CO.', { color: '#ffcf7a', weight: 900 }));
+  registerIndiranagarStreet(atlas);
+}
+
+/**
+ * What Indiranagar's streets have painted and lettered on them (the 2026
+ * Street View captures, world/indiranagarStreet.js): every brand on them
+ * swapped for an invented one, every real notice for a made-up one.
+ */
+function registerIndiranagarStreet(atlas) {
+  const road = (kn, en) => boardText([{ text: kn, scale: 0.7 }, { text: en, scale: 0.56, weight: 800 }], { bg: '#1f4fa6', fg: '#ffffff', border: '#ffffff', radius: 8 });
+  // the hoarding along the Domlur skywalk (an orange one there: a home brand's)
+  atlas.add('blr_skywalk_ad', 1024, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#f47b20';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const s1 = fitFont(ctx, 'NESTWELL', w * 0.42, h * 0.46, 900, SANS);
+    ctx.font = `900 ${s1}px ${SANS}`;
+    ctx.fillText('NESTWELL', w * 0.04, h * 0.36);
+    ctx.font = `600 ${h * 0.13}px ${SANS}`;
+    ctx.fillText('INTERIORS  •  MODULAR KITCHENS  •  WARDROBES', w * 0.04, h * 0.68);
+    ctx.fillStyle = '#2b1606';
+    roundRect(ctx, w * 0.5, h * 0.14, w * 0.46, h * 0.44, 14);
+    ctx.fill();
+    ctx.fillStyle = '#ffe1c4';
+    ctx.textAlign = 'center';
+    const t = 'Done before your cab clears Silk Board.';
+    const s2 = fitFont(ctx, t, w * 0.42, h * 0.16, 700, SANS);
+    ctx.font = `italic 700 ${s2}px ${SANS}`;
+    ctx.fillText(t, w * 0.73, h * 0.36);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${h * 0.11}px ${KANNADA}`;
+    ctx.fillText('ನಿಮ್ಮ ಮನೆ, ನಿಮ್ಮ ಶೈಲಿ', w * 0.73, h * 0.84);
+  });
+  // the Domlur flyover's parapets: red and white flowers on green
+  atlas.add('blr_fly_band', 512, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#3f9a74';
+    ctx.fillRect(0, 0, w, h);
+    for (let k = 0; k < 8; k++) {
+      const cx = (k + 0.5) * (w / 8);
+      const cy = h / 2 + (k % 2 ? 4 : -4);
+      ctx.fillStyle = '#2b6d4f';
+      ctx.fillRect(cx - 30, h * 0.5 - 2, 60, 4);
+      for (let p = 0; p < 6; p++) {
+        const a = (p / 6) * Math.PI * 2;
+        ctx.fillStyle = k % 2 ? '#f5f3ee' : '#d23a3a';
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#f2c230';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  // the station's columns: a purple skirt, a wavy top, orange and white honeycomb dots rising from its foot (alpha above the wave)
+  atlas.add('blr_pier_skirt', 512, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#5b2a86';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let x = 0; x <= w; x += 4) ctx.lineTo(x, h * 0.18 + Math.sin((x / w) * Math.PI * 12) * h * 0.08);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+    const hex = (cx, cy, r) => {
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) ctx.lineTo(cx + Math.cos((k / 6) * Math.PI * 2) * r, cy + Math.sin((k / 6) * Math.PI * 2) * r);
+      ctx.closePath();
+      ctx.fill();
+    };
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 24; col++) {
+        const cx = (col + (row % 2 ? 0.5 : 0)) * (w / 24);
+        const cy = h - 10 - row * 18;
+        ctx.fillStyle = (row + col) % 3 ? '#f08a2a' : '#f6efe2';
+        hex(cx, cy, 6 - row * 0.8);
+      }
+    }
+  });
+  // the viaduct's columns from the 100 Feet Road junction to the station: blue dots and a zig-zag on mustard
+  atlas.add('blr_pier_dots', 512, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#d99a2b';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#1f4fa6';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.35);
+    for (let k = 0; k <= 16; k++) ctx.lineTo((k / 16) * w, h * (k % 2 ? 0.22 : 0.35));
+    ctx.lineTo(w, h * 0.42);
+    for (let k = 16; k >= 0; k--) ctx.lineTo((k / 16) * w, h * (k % 2 ? 0.29 : 0.42));
+    ctx.closePath();
+    ctx.fill();
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 20; col++) {
+        ctx.beginPath();
+        ctx.arc((col + (row % 2 ? 0.5 : 0)) * (w / 20), h * 0.56 + row * 15, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  });
+  // the timber road-name arches at the junctions (cream, brown letters, Kannada over English)
+  const arch = (kn, en) => (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const path = (m) => {
+      ctx.beginPath();
+      ctx.moveTo(m, h - m);
+      ctx.lineTo(m, h * 0.34);
+      ctx.quadraticCurveTo(w / 2, -h * 0.12 + m * 1.4, w - m, h * 0.34);
+      ctx.lineTo(w - m, h - m);
+      ctx.closePath();
+    };
+    ctx.fillStyle = '#6b4424';
+    path(0);
+    ctx.fill();
+    ctx.fillStyle = '#f2e6c4';
+    path(10);
+    ctx.fill();
+    ctx.fillStyle = '#5a3418';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, kn, w * 0.8, h * 0.26, 700, KANNADA);
+    ctx.font = `700 ${s1}px ${KANNADA}`;
+    ctx.fillText(kn, w / 2, h * 0.46);
+    const s2 = fitFont(ctx, en, w * 0.8, h * 0.2, 800, SANS);
+    ctx.font = `800 ${s2}px ${SANS}`;
+    ctx.fillText(en, w / 2, h * 0.75);
+  };
+  atlas.add('blr_arch_hft', 384, 192, arch('೧೦೦ ಅಡಿ ರಸ್ತೆ', '100 FEET ROAD'));
+  atlas.add('blr_arch_12th', 384, 192, arch('೧೨ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '12TH MAIN ROAD'));
+  atlas.add('blr_arch_13th', 384, 192, arch('೧೩ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '13TH MAIN ROAD'));
+  atlas.add('blr_arch_7th', 384, 192, arch('೭ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '7TH MAIN ROAD'));
+  atlas.add('blr_arch_10th', 384, 192, arch('೧೦ನೇ ಮುಖ್ಯ ರಸ್ತೆ', '10TH MAIN ROAD'));
+  // Doopanahalli Park's golden arch over its gate
+  atlas.add('blr_park_arch', 640, 200, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#e3b23c';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, h * 0.4);
+    ctx.quadraticCurveTo(w / 2, -h * 0.25, w, h * 0.4);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#8a5a12';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.fillStyle = '#5a2d0c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, 'ದೂಪನಹಳ್ಳಿ ಉದ್ಯಾನವನ', w * 0.8, h * 0.3, 800, KANNADA);
+    ctx.font = `800 ${s1}px ${KANNADA}`;
+    ctx.fillText('ದೂಪನಹಳ್ಳಿ ಉದ್ಯಾನವನ', w / 2, h * 0.5);
+    const s2 = fitFont(ctx, 'DOOPANAHALLI PARK', w * 0.8, h * 0.22, 900, SANS);
+    ctx.font = `900 ${s2}px ${SANS}`;
+    ctx.fillText('DOOPANAHALLI PARK', w / 2, h * 0.8);
+  });
+  // Double Road's own name, yellow at the 7th Main corner, the city's blue at the baking school's
+  atlas.add('blr_name_pyr', 640, 160, boardText([{ text: 'ಪರಮಹಂಸ ಯೋಗಾನಂದ ರಸ್ತೆ', scale: 0.72 }, { text: 'PARAMAHANSA YOGANANDA ROAD', scale: 0.56, weight: 800 }], { bg: '#f2b632', fg: '#1d1d22', border: '#1d1d22', radius: 6 }));
+  atlas.add('blr_rd_pyr', 640, 200, road('ಪರಮಹಂಸ ಯೋಗಾನಂದ ರಸ್ತೆ', 'PARAMAHANSA YOGANANDA RD'));
+  // the green boards over the junctions (Kannada under English)
+  atlas.add('blr_dir_cmh', 768, 256, directionSign([{ dir: 'left', en: 'M.G. ROAD  •  ULSOOR', hi: 'ಎಂ.ಜಿ. ರಸ್ತೆ  •  ಹಲಸೂರು' }, { dir: 'up', en: 'OLD MADRAS ROAD', hi: 'ಹಳೆ ಮದ್ರಾಸ್ ರಸ್ತೆ' }], '#1c6b3a'));
+  atlas.add('blr_dir_double', 768, 256, directionSign([{ dir: 'up', en: 'M.G. ROAD  •  ULSOOR', hi: 'ಎಂ.ಜಿ. ರಸ್ತೆ  •  ಹಲಸೂರು' }, { dir: 'left', en: 'E.S.I. HOSPITAL', hi: 'ಇ.ಎಸ್.ಐ. ಆಸ್ಪತ್ರೆ' }], '#1c6b3a'));
+  atlas.add('blr_dir_7th', 768, 256, directionSign([{ dir: 'right', en: 'INDIRANAGAR 100 FEET ROAD', hi: 'ಇಂದಿರಾನಗರ ೧೦೦ ಅಡಿ ರಸ್ತೆ' }, { dir: 'left', en: 'ULSOOR ROAD', hi: 'ಹಲಸೂರು ರಸ್ತೆ' }], '#1c6b3a'));
+  // the school-zone signs (a yellow triangle, children crossing) and the 25 under them
+  atlas.add('blr_school_sign', 256, 224, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#c62828';
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 6);
+    ctx.lineTo(w - 6, h - 6);
+    ctx.lineTo(6, h - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd22e';
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 34);
+    ctx.lineTo(w - 32, h - 22);
+    ctx.lineTo(32, h - 22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1d1d22';
+    for (const [x, sc] of [[w * 0.43, 1], [w * 0.58, 0.8]]) {
+      ctx.beginPath();
+      ctx.arc(x, h * 0.5, 9 * sc, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(x - 6 * sc, h * 0.55, 12 * sc, 34 * sc);
+      ctx.fillRect(x - 10 * sc, h * 0.55 + 32 * sc, 7 * sc, 22 * sc);
+      ctx.fillRect(x + 3 * sc, h * 0.55 + 32 * sc, 7 * sc, 22 * sc);
+    }
+  });
+  atlas.add('blr_speed25', 256, 256, speedLimit(25));
+  // the red wall on Double Road: a band of low-poly triangles, a white swoosh,
+  // a court notice painted on it (an invented one: names and all)
+  atlas.add('blr_mural_legal', 1024, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#7a1f1c';
+    ctx.fillRect(0, 0, w, h);
+    const tri = ['#e8b93a', '#5f9a4a', '#efe3c4', '#d98a2b'];
+    for (let k = 0; k < 40; k++) {
+      ctx.fillStyle = tri[k % 4];
+      const x = (k / 40) * w;
+      ctx.beginPath();
+      ctx.moveTo(x, h * 0.08);
+      ctx.lineTo(x + w / 40, h * (k % 2 ? 0.08 : 0.3));
+      ctx.lineTo(x + w / 80, h * (k % 2 ? 0.3 : 0.08));
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#f6f2ea';
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.62, h * 0.95);
+    ctx.bezierCurveTo(w * 0.72, h * 0.3, w * 0.86, h * 0.9, w * 0.98, h * 0.4);
+    ctx.stroke();
+    ctx.fillStyle = '#f6f2ea';
+    ctx.fillRect(w * 0.04, h * 0.4, w * 0.52, h * 0.5);
+    ctx.fillStyle = '#121214';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const lines = ['THIS PROPERTY BELONGS TO THE LEGAL HEIRS', 'OF LATE SRI M. K. NANJUNDAPPA.', "MATTER PENDING BEFORE THE HON'BLE COURT.", 'TRESPASSERS AND AUTOS WILL BE PROSECUTED.'];
+    lines.forEach((t, k) => {
+      const sz = fitFont(ctx, t, w * 0.48, h * 0.1, 800, SANS);
+      ctx.font = `800 ${sz}px ${SANS}`;
+      ctx.fillText(t, w * 0.06, h * (0.44 + k * 0.11));
+    });
+  });
+  // the coral restaurant's tiger, licking an ice cream (an invented parlour's)
+  atlas.add('blr_mural_tiger', 512, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#f07a6a';
+    ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.36;
+    const cy = h * 0.52;
+    ctx.fillStyle = '#f39a2b';
+    ctx.beginPath();
+    ctx.arc(cx, cy, h * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    for (const sd of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx + sd * h * 0.26, cy - h * 0.28, h * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#1d1d22';
+    ctx.lineWidth = 9;
+    for (const [a, b] of [[-0.9, -0.55], [-0.3, 0.05], [0.35, 0.7]]) {
+      for (const sd of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + sd * h * 0.32, cy + a * h * 0.3);
+        ctx.lineTo(cx + sd * h * 0.16, cy + b * h * 0.3);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#fff6ea';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + h * 0.12, h * 0.15, h * 0.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1d1d22';
+    for (const sd of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx + sd * h * 0.11, cy - h * 0.06, h * 0.035, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#e05a7a';
+    ctx.beginPath();
+    ctx.ellipse(cx + h * 0.05, cy + h * 0.2, h * 0.04, h * 0.07, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    // the cone
+    ctx.fillStyle = '#d8a35a';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.62, h * 0.48);
+    ctx.lineTo(w * 0.74, h * 0.48);
+    ctx.lineTo(w * 0.68, h * 0.92);
+    ctx.closePath();
+    ctx.fill();
+    for (const [dx, col] of [[0, '#ffd1e0'], [0.04, '#8be0c8'], [-0.04, '#fff3c4']]) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(w * (0.68 + dx), h * (0.42 - Math.abs(dx) * 2), h * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = `900 ${h * 0.13}px ${SANS}`;
+    ctx.fillText('TIGER SCOOPS', w * 0.8, h * 0.16);
+  });
+  // the wall at the 3rd Cross corner: a red dragon breathing fire
+  atlas.add('blr_mural_dragon', 768, 256, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#b3161b');
+    g.addColorStop(1, '#6d0c10');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#f2a51f';
+    for (let k = 0; k < 26; k++) {
+      const t = k / 25;
+      const x = w * (0.08 + t * 0.62);
+      const y = h * (0.55 + Math.sin(t * Math.PI * 2.2) * 0.2);
+      ctx.beginPath();
+      ctx.arc(x, y, h * (0.08 - t * 0.02), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = k % 2 ? '#f2a51f' : '#e8731c';
+    }
+    ctx.fillStyle = '#f2c230';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.7, h * 0.32);
+    ctx.lineTo(w * 0.8, h * 0.4);
+    ctx.lineTo(w * 0.7, h * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    for (let k = 0; k < 9; k++) {
+      ctx.fillStyle = k % 2 ? '#ffd65c' : '#ff8a1f';
+      ctx.beginPath();
+      ctx.ellipse(w * (0.83 + k * 0.018), h * (0.4 + Math.sin(k) * 0.06), h * (0.05 + k * 0.012), h * 0.035, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  // the school wall on Double Road: children in yellow and blue
+  atlas.add('blr_mural_school', 768, 192, (ctx, w, h) => {
+    ctx.fillStyle = '#f2e6c8';
+    ctx.fillRect(0, 0, w, h);
+    for (let k = 0; k < 9; k++) {
+      const x = (k + 0.5) * (w / 9);
+      ctx.fillStyle = k % 2 ? '#1f5fb8' : '#f2b632';
+      ctx.beginPath();
+      ctx.arc(x, h * 0.28, h * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillRect(x - h * 0.05, h * 0.36, h * 0.1, h * 0.28);
+      const kick = k % 3 === 0;
+      ctx.save();
+      ctx.translate(x, h * 0.62);
+      ctx.rotate(kick ? -0.9 : 0.25);
+      ctx.fillRect(-h * 0.02, 0, h * 0.045, h * 0.3);
+      ctx.restore();
+      ctx.save();
+      ctx.translate(x, h * 0.62);
+      ctx.rotate(-0.25);
+      ctx.fillRect(-h * 0.02, 0, h * 0.045, h * 0.3);
+      ctx.restore();
+    }
+  });
+  // festival flex banners on bamboo frames (greetings, no faces)
+  const banner = (kn, en, bg, fg) => (ctx, w, h) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    for (let k = 0; k < 12; k++) {
+      ctx.fillStyle = k % 2 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.12)';
+      ctx.beginPath();
+      ctx.moveTo(w / 2, h * 0.42);
+      ctx.arc(w / 2, h * 0.42, w * 0.9, (k / 12) * Math.PI * 2, ((k + 1) / 12) * Math.PI * 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffd65c';
+    ctx.beginPath();
+    ctx.arc(w / 2, h * 0.42, w * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, kn, w * 0.86, h * 0.1, 800, KANNADA);
+    ctx.font = `800 ${s1}px ${KANNADA}`;
+    ctx.fillText(kn, w / 2, h * 0.76);
+    const s2 = fitFont(ctx, en, w * 0.86, h * 0.07, 800, SANS);
+    ctx.font = `800 ${s2}px ${SANS}`;
+    ctx.fillText(en, w / 2, h * 0.88);
+  };
+  atlas.add('blr_banner_1', 256, 340, banner('ಹಬ್ಬದ ಶುಭಾಶಯಗಳು', 'FESTIVAL GREETINGS', '#c2185b', '#ffffff'));
+  atlas.add('blr_banner_2', 256, 340, banner('ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವದ ಶುಭಾಶಯಗಳು', 'HAPPY RAJYOTSAVA', '#d32f2f', '#ffe14d'));
+  atlas.add('blr_banner_3', 256, 340, banner('ಶ್ರೀ ಗಣೇಶ ಉತ್ಸವ', 'GANESHA UTSAVA', '#f57c00', '#ffffff'));
+  // the shops the captures single out, their names invented
+  atlas.add('blr_kfc', 640, 160, knBoard('ಕರ್ನಾಟಕ ಫ್ರೈಡ್ ಚಿಕನ್', 'KARNATAKA FRIED CHICKEN', '#1f7a3a', '#ffe14d'));
+  atlas.add('blr_burger', 512, 140, knBoard('ಬರ್ಗರ್ ಭವನ', 'BURGER BHAVAN', '#1f4fa6', '#ffb347'));
+  atlas.add('blr_hopscotch', 768, 192, neonText('HOPSCOTCH', { color: '#f2c14e', weight: 900 }));
+  atlas.add('blr_knockout', 768, 160, neonText('KNOCKOUT CLUB', { color: '#ffffff', weight: 900 }));
+  atlas.add('blr_eye', 640, 160, knBoard('ದೃಷ್ಟಿ ಕಣ್ಣಿನ ಆಸ್ಪತ್ರೆ', 'DRISHTI EYE HOSPITAL', '#ffffff', '#c62828'));
+  atlas.add('blr_megastore', 640, 160, knBoard('ಪೈಸಾ ವಸೂಲ್ ಎಲೆಕ್ಟ್ರಾನಿಕ್ಸ್', 'PAISA VASOOL ELECTRONICS', '#e8531c', '#ffffff'));
+  atlas.add('blr_bakery', 512, 140, knBoard('ಸಕ್ಕರೆ ಬೇಕರಿ', 'SAKKARE BAKERY', '#2e7d4f', '#fff3c4'));
+  atlas.add('blr_traffic', 512, 140, knBoard('ಸಂಚಾರ ಪೊಲೀಸ್ ಠಾಣೆ', 'TRAFFIC POLICE STATION', '#1f4fa6', '#ffffff'));
+  atlas.add('blr_school1', 640, 160, knBoard('ಶಿಶು ವಿಕಾಸ ಪಬ್ಲಿಕ್ ಶಾಲೆ', 'SHISHU VIKAS PUBLIC SCHOOL', '#1f4fa6', '#ffffff'));
+  atlas.add('blr_school2', 640, 160, knBoard('ಕಾವೇರಿ ವಿದ್ಯಾ ಮಂದಿರ', 'KAVERI VIDYA MANDIRA', '#7a1f1c', '#ffe14d'));
+  atlas.add('blr_toilet', 384, 120, knBoard('ಇ-ಶೌಚಾಲಯ ₹2', 'e-TOILET  ₹2', '#1f8f8c', '#ffffff'));
+  // the temples' names over their gates (the one on Double Road by the service road the map names after it)
+  atlas.add('blr_temple_mun', 640, 120, knBoard('ಶ್ರೀ ಮುನೇಶ್ವರ ಸ್ವಾಮಿ ದೇವಸ್ಥಾನ', 'SRI MUNESHWARA SWAMY TEMPLE', '#b8432f', '#ffe14d'));
+  atlas.add('blr_temple_vin', 640, 120, knBoard('ಶ್ರೀ ವಿನಾಯಕ ದೇವಸ್ಥಾನ', 'SRI VINAYAKA TEMPLE', '#b8432f', '#ffe14d'));
+  atlas.add('blr_tea', 384, 120, knBoard('ಶ್ರೀ ಮಂಜುನಾಥ ಟೀ ಸ್ಟಾಲ್', 'SRI MANJUNATHA TEA STALL', '#1f5fb8', '#ffe14d'));
+  // the city's humour on the hoardings, the bus shelters' roofs
+  const ad = (head, sub, bg, fg, accent) => (ctx, w, h) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, h * 0.78, w, h * 0.22);
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const s1 = fitFont(ctx, head, w * 0.92, h * 0.34, 900, SANS);
+    ctx.font = `900 ${s1}px ${SANS}`;
+    ctx.fillText(head, w * 0.04, h * 0.32);
+    const s2 = fitFont(ctx, sub, w * 0.92, h * 0.16, 700, SANS);
+    ctx.font = `700 ${s2}px ${SANS}`;
+    ctx.fillText(sub, w * 0.04, h * 0.62);
+  };
+  atlas.add('blr_ad_1', 768, 192, ad('SILK BOARD SURVIVORS CLUB', 'Membership: two hours, every evening. Snacks not included.', '#12355b', '#ffd65c', '#ffd65c'));
+  atlas.add('blr_ad_2', 768, 192, ad('FILTER KAAPI AS A SERVICE', '99.9% uptime since 1942. Strong. Always.', '#4e2a12', '#fff1d6', '#c8893a'));
+  atlas.add('blr_ad_3', 768, 192, ad('PG FOR TECHIES', 'Wi-Fi first. Walls later. 2 min to the metro.', '#1d6b3a', '#ffffff', '#ffd65c'));
+  atlas.add('blr_ad_4', 768, 192, ad('100 FT ROAD PUB CRAWL', 'Finish before the last metro. We mean it.', '#4a1a6b', '#ffcf7a', '#e0457b'));
+  atlas.add('blr_ad_5', 768, 192, ad('1BHK, INDIRANAGAR', 'Rent negotiable. (It is not.) Brokerage: one month.', '#ffffff', '#1d1d22', '#e8531c'));
+  // the welded mesh on CMH Road's median past the station (cut out between its wires)
+  atlas.add('blr_mesh', 128, 96, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = '#2f5d3a';
+    ctx.lineWidth = 3;
+    for (let x = 2; x < w; x += 12) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 2; y < h; y += 16) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+  });
+  // the Kannada flag (yellow over red) on a pole at the junctions
+  atlas.add('blr_kn_flag', 96, 64, (ctx, w, h) => {
+    ctx.fillStyle = '#f2c81e';
+    ctx.fillRect(0, 0, w, h / 2);
+    ctx.fillStyle = '#d32f2f';
+    ctx.fillRect(0, h / 2, w, h / 2);
+  });
+}

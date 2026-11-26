@@ -1894,7 +1894,7 @@ function realBuildings(ctx) {
 }
 
 /** The outline's edges with their outward normals: [ax, az, bx, bz, nx, nz, len]. */
-function edgesOf(P) {
+export function edgesOf(P) {
   const n = P.length / 2;
   let area = 0;
   for (let k = 0; k < n; k++) {
@@ -2096,7 +2096,7 @@ function roofTop(ctx, P, h, tint) {
 }
 
 /** Walls round an outline (flat [x, z, ...]) to height h, and its roof. */
-function prismOf(cb, P, h, key, col, tile, uOff) {
+export function prismOf(cb, P, h, key, col, tile, uOff) {
   const n = P.length / 2;
   let area = 0;
   for (let k = 0; k < n; k++) {
@@ -2148,7 +2148,7 @@ function prismOf(cb, P, h, key, col, tile, uOff) {
 }
 
 /** A band round an outline at height y (a slab's edge, a parapet), standing `out` proud. */
-function ringBand(cb, P, y, th, col, out = 0.08, key = 'plain') {
+export function ringBand(cb, P, y, th, col, out = 0.08, key = 'plain') {
   for (const [ax, az, bx, bz, nx, nz, L] of edgesOf(P)) {
     const mx = (ax + bx) / 2 + nx * out;
     const mz = (az + bz) / 2 + nz * out;
@@ -2157,7 +2157,7 @@ function ringBand(cb, P, y, th, col, out = 0.08, key = 'plain') {
   }
 }
 
-function inside(P, x, z) {
+export function inside(P, x, z) {
   let c = false;
   const n = P.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -2170,7 +2170,7 @@ function inside(P, x, z) {
   return c;
 }
 
-function edgeDist(P, x, z) {
+export function edgeDist(P, x, z) {
   let best = Infinity;
   const n = P.length / 2;
   for (let i = 0; i < n; i++) {
@@ -2187,7 +2187,7 @@ function edgeDist(P, x, z) {
 }
 
 /** Something built (a shelter, a canopy, a memorial): an oriented rectangle in world.buildMask, no tree's crown in it. */
-function markStructure(world, x, z, w, d, ry) {
+export function markStructure(world, x, z, w, d, ry) {
   const m = world.buildMask;
   if (!m) return;
   const c = Math.cos(ry);
@@ -2198,7 +2198,7 @@ function markStructure(world, x, z, w, d, ry) {
 }
 
 /** A building's outline: in the occupancy grid (with its margin) and in world.buildMask (just its own cells). */
-function markBuilding(world, ring) {
+export function markBuilding(world, ring) {
   markPoly(world.occ, ring, 3);
   const m = world.buildMask;
   if (!m) return;
@@ -2214,7 +2214,7 @@ function markBuilding(world, ring) {
 }
 
 /** Mark a polygon's whole area in the occupancy grid. */
-function markPoly(occ, ring, v) {
+export function markPoly(occ, ring, v) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const [x, z] of ring) {
     x0 = Math.min(x0, x);

@@ -107,7 +107,8 @@ export function buildStreets(world) {
   // (occupancy 3 and up: landmarks, temples, hoardings, already standing there)
   const blocked = (x, z, half) => grid.onRoad(x, z, half) || (world.highwayY && world.highwayY(x, z) !== null) || occ.get(x, z) >= 3;
   for (const road of geo.roads) {
-    if (road.cls > maxCls || road.tunnel) continue;
+    // (a city that builds its flyovers up off the map, layout.mapBridges: Bengaluru's Domlur flyover, world/bengaluru.js)
+    if (road.cls > maxCls || road.tunnel || (road.bridge && track.layout.mapBridges)) continue;
     const w = streetWidth(track.layout, road);
     const half = w / 2;
     const y = STREET_Y[road.cls];

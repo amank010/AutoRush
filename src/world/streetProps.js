@@ -384,7 +384,9 @@ export function buildStreetProps(world) {
   const BUS_D = 2.3;
   const BUS_H = 3.2;
   const stops = [];
-  for (let s = 80; !seaface && s < track.length - 60; s += 9) {
+  // (env.busStops false: the layout's city builds the real ones, world/bengaluru.js)
+  const ownStops = track.layout.env?.busStops === false;
+  for (let s = 80; !seaface && !ownStops && s < track.length - 60; s += 9) {
     if (stops.length >= 2 || stops.some((t) => Math.abs(track.deltaS(t, s)) < track.length / 3)) continue;
     let straight = true;
     for (let ds = -10; ds <= 10; ds += 2) if (Math.abs(track.curv[track.indexAt(s + ds)]) > 1 / 300) straight = false;

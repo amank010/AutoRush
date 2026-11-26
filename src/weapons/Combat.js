@@ -636,7 +636,8 @@ export class Combat {
     const fr = tr.frameAt(p.proj.s, (this._fa ||= {}));
     const along = p.vx * fr.tx + p.vz * fr.tz;
     const across = p.vx * fr.rx + p.vz * fr.rz;
-    const d = clamp(p.proj.d + across * t * 0.5, -tr.halfWidth + 1, tr.halfWidth - 1);
+    const hw = tr.hwAt(tr.indexAt(p.proj.s + along * t));
+    const d = clamp(p.proj.d + across * t * 0.5, -hw + 1, hw - 1);
     return tr.pointAt(p.proj.s + along * t, d, out);
   }
 
@@ -1013,7 +1014,7 @@ export class Combat {
       const pj = (p.pj ||= { index: 0, s: 0, d: 0, y: 0 });
       tr.project(p.pos.x, p.pos.z, pj.index || -1, pj, p.pos.y);
       const groundY = pj.y;
-      const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.halfWidth + 4;
+      const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.hwAt(pj.index) + 4;
       if (p.pos.y < groundY + 0.12) {
         if (p.kind === 'rocket') boom = p.pos;
         else {

@@ -2,8 +2,8 @@
 //
 // Real coordinates are metres east (+x) and south (+z) of 28.47° N, 77.07° E
 // (near IFFCO Chowk), the same frame as the OpenStreetMap extracts in
-// src/track/geo/ (see scripts/geo/); Mumbai's are of 18.94° N, 72.82° E
-// (GEO_FRAMES). A track maps them into game space with a
+// src/track/geo/ (see scripts/geo/); Mumbai's are of 18.94° N, 72.82° E,
+// Bengaluru's of 12.97° N, 77.64° E (GEO_FRAMES). A track maps them into game space with a
 // uniform scale about an origin, so its shape matches the real map while a
 // lap stays a few kilometres long.
 
@@ -20,6 +20,7 @@ const KZ = 110574; // metres per degree of latitude
 export const GEO_FRAMES = {
   north: { lat0: GEO_LAT0, lon0: GEO_LON0 },
   mumbai: { lat0: 18.94, lon0: 72.82 }, // (between Churchgate and the Marine Drive sea face)
+  bengaluru: { lat0: 12.97, lon0: 77.64 }, // (Indiranagar, between 100 Feet Road and Double Road)
 };
 
 /** Real metres for a latitude / longitude in a frame (used by the map extract script). */

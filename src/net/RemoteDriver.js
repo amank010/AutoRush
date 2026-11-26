@@ -101,7 +101,7 @@ const RP = {};
 /** Inside the race road's walls (on it, or up on its footpath), as Vehicle keeps an auto. */
 function onRoad(track, proj, halfW) {
   const d = proj.d;
-  const wall = track.wallL ? (d < 0 ? track.wallL : track.wallR)[proj.index] : track.halfWidth;
+  const wall = track.wallL ? (d < 0 ? track.wallL : track.wallR)[proj.index] : track.hwAt(proj.index);
   return Math.abs(d) <= wall - halfW;
 }
 
@@ -190,7 +190,7 @@ export class RemoteDriver {
     // right deck at a crossing), to follow the road over a longer gap
     const tr = this.track;
     const pr = tr.project(p.x, p.z, this.placed ? this.v.proj.index : -1, this.poseProj, p.y);
-    if (!this.sc && Math.abs(pr.d) <= tr.halfWidth + ROAD_EDGE) {
+    if (!this.sc && Math.abs(pr.d) <= tr.hwAt(pr.index) + ROAD_EDGE) {
       const fr = tr.frameAt(pr.s, FR);
       p.road = { s: pr.s, d: pr.d, along: p.vx * fr.tx + p.vz * fr.tz, side: p.vx * fr.rx + p.vz * fr.rz, angle: wrapAngle(p.heading - fr.heading) };
     }
@@ -270,6 +270,8 @@ export class RemoteDriver {
     // on the ground (the road, or up on the footpath; a shortcut's lane, at
     // street level), or flying over a crest (falling from where the pose had it)
     const lane = this._lane(snap);
+    // (and never through the race road's walls)
+    const wall = lane ? 0 : this._inside();
     v.air = !!(p.flags & FLAG.air);
     const ground = lane ? 0 : v.proj.y + surfaceAt(this.track, v.proj.index, v.proj.d);
     v.groundY = ground;
@@ -279,6 +281,15 @@ export class RemoteDriver {
     const fade = age > AHEAD ? Math.exp((AHEAD - age) / COAST) : 1;
     v.vx = P.vx * fade;
     v.vz = P.vz * fade;
+    if (wall) {
+      // (up against a wall: not still going into it)
+      const fr = this.track.frameAt(v.proj.s, FR);
+      const vn = (v.vx * fr.rx + v.vz * fr.rz) * wall;
+      if (vn > 0) {
+        v.vx -= fr.rx * wall * vn;
+        v.vz -= fr.rz * wall * vn;
+      }
+    }
     v.speed = p.speed * fade;
     v.steerSmooth = p.steer;
     v.slip = p.slip;
@@ -293,6 +304,33 @@ export class RemoteDriver {
     v.progress = p.progress + Math.max(0, p.speed) * ahead;
     if (!v.finished) v.lapsDone = p.laps;
     v.snapRender();
+  }
+
+  /**
+   * Keeps the drawn auto inside the race road's walls, as its driver's own
+   * browser keeps it (Vehicle.step: the back of the footpath, a closed
+   * median's kerb, a flyover's parapets; further out where a shortcut opens
+   * off the road). Only the prediction can carry it through one: on along
+   * the arc it was on, into a wall it has in fact just hit, while the pose
+   * saying so is still on its way. Returns the side it was stopped on (-1
+   * left, 1 right), or 0.
+   */
+  _inside() {
+    const v = this.v;
+    const tr = this.track;
+    if (!tr.wallL) return 0;
+    const d = v.proj.d;
+    const i = v.proj.index;
+    const side = d < 0 ? -1 : 1;
+    const open = (side < 0 ? tr.openL : tr.openR)?.[i] || 0;
+    const edge = Math.max((side < 0 ? tr.wallL : tr.wallR)[i] - v.halfW, open - v.halfW);
+    if (Math.abs(d) <= edge) return 0;
+    const fr = tr.frameAt(v.proj.s, FR);
+    const pen = Math.abs(d) - edge;
+    v.pos.x -= fr.rx * side * pen;
+    v.pos.z -= fr.rz * side * pen;
+    v.proj.d = side * edge;
+    return side;
   }
 
   /**

@@ -478,8 +478,8 @@ export class Crashes {
       // a spot down the road, looking back at the smoke the autos burst out of
       const w = c.victim;
       const tr = g.track;
-      const hw = tr.halfWidth;
       c.camS = tr.wrapS(w.proj.s + Math.max(14, tr.deltaS(w.proj.s, g.player.proj.s) + 14));
+      const hw = tr.hwAt(tr.indexAt(c.camS));
       c.camD = THREE.MathUtils.clamp(w.proj.d * 0.35, -hw + 1.5, hw - 1.5);
       g.audio.whoosh();
     } else if (name === 'exit') {
@@ -553,7 +553,7 @@ export class Crashes {
     const tr = g.track;
     const w = c.victim;
     const p = g.player;
-    const hw = tr.halfWidth;
+    const hw = tr.hwAt(w.proj.index);
     const focus = w.crash ? w.crash.renderPos : this._w.copy(w.renderPos).add(this._v.set(0, 0.8, 0));
     const pos = this._v;
     let look;
