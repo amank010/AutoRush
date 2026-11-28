@@ -48,6 +48,42 @@ const walkOf = (track, i) => (track.walks ? track.walks[i] : WALK);
 export const SURF = { kind: 'road' };
 
 /**
+ * A mountain road's edges (track.edgeL / edgeR by sample, world/manali.js):
+ * what's beside the asphalt on that side. A snow bank an auto can run up
+ * onto, slowing and slewing in the soft snow, but not over (it's the ploughed
+ * snow against the hill); a crash barrier along a drop; a tunnel's walkway; a
+ * bridge's truss.
+ */
+export const EDGE = { BANK: 0, RAIL: 1, WALKWAY: 2, BRIDGE: 3, OPEN: 4 };
+// (how far out from the asphalt's edge an auto's side can get on each)
+// (EDGE.OPEN: level paving beyond the asphalt, as far as track.openL / openR say, by sample)
+const EDGE_REACH = [1.35, 0.22, 0.2, 0.18, 0];
+const BANK_SHOULDER = 0.35; // m of packed snow at the asphalt's edge before the bank rises
+const BANK_RISE = 1.9; // m the bank takes to rise to its crest
+const BANK_H = 0.95;
+const WALKWAY_H = 0.25;
+
+/** The ground beside a mountain road (relative to the road's height), sets SURF.kind. */
+function mountainSurface(track, i, d, a, HW) {
+  const kind = (d < 0 ? track.edgeL : track.edgeR)[i];
+  const e = a - HW;
+  // (an open side: the road's own level, a plaza's or a yard's paving, out to the wall)
+  if (kind === EDGE.OPEN) return 0;
+  if (kind === EDGE.WALKWAY) {
+    SURF.kind = 'kerb';
+    return e < 0.08 ? (WALKWAY_H * e) / 0.08 : WALKWAY_H;
+  }
+  if (kind !== EDGE.BANK) {
+    SURF.kind = 'kerb';
+    return 0;
+  }
+  SURF.kind = 'snow';
+  if (e < BANK_SHOULDER) return (0.06 * e) / BANK_SHOULDER;
+  const t = Math.min(1, (e - BANK_SHOULDER) / BANK_RISE);
+  return 0.06 + (BANK_H - 0.06) * t * t * (3 - 2 * t);
+}
+
+/**
  * The stretch of road from sample i to the next is a flyover's deck or
  * ramp, or down in an underpass: walled in (as roadMesh draws it, from
  * either end being up or down).
@@ -92,7 +128,13 @@ export function surfaceAt(track, i, d) {
   const MED = medOf(track, i);
   const a = d < 0 ? -d : d;
   SURF.kind = 'road';
-  if (a <= HW) return 0;
+  // (a mountain road's outer metre: packed snow and slush the plough left; not in a tunnel)
+  if (a <= HW) {
+    if (track.edgeL && a > HW - 0.9 && !track.roofed?.[i] && (d < 0 ? track.edgeL : track.edgeR)[i] !== EDGE.OPEN) SURF.kind = 'slush';
+    return 0;
+  }
+  // (a mountain road: snow banks, barriers, a tunnel's walkways: its own edges)
+  if (track.edgeL) return mountainSurface(track, i, d, a, HW);
   // walled in (a flyover's deck, an underpass): nothing out there to stand on
   if (walled(track, i)) return 0;
   // a side street's mouth: the asphalt runs on into it
@@ -187,11 +229,20 @@ export const GROUNDS = {
   walk: { speed: 0.93, grip: 0.95, drag: 0.6 }, // paving stones
   grass: { speed: 0.8, grip: 0.82, drag: 2.6 }, // the planted median
   off: { speed: 0.8, grip: 0.82, drag: 2.6 },
+  // a mountain road's snow bank: soft, it drags and it slides (EDGE.BANK)
+  snow: { speed: 0.7, grip: 0.62, drag: 3.4 },
+  // its outer metre of asphalt under packed snow and slush
+  slush: { speed: 0.95, grip: 0.84, drag: 0.7 },
 };
 
 /** The widest the corridor can be at sample i on side (-1 left, +1 right), before anything narrows it. */
 export function openWall(track, i, side) {
   const HW = hwOf(track, i);
+  // (a mountain road: a little way up onto a snow bank, not over it; up to a barrier, a walkway's kerb)
+  if (track.edgeL) {
+    const kind = (side < 0 ? track.edgeL : track.edgeR)[i];
+    return HW + (kind === EDGE.OPEN ? (side < 0 ? track.openL : track.openR)?.[i] || 0 : EDGE_REACH[kind]);
+  }
   if (walled(track, i)) return HW;
   if (side > 0 && median(track, i)) return HW + CURB + medOf(track, i) + CURB + 2 * HW + ROADSIDE;
   if (side > 0 && besideExpressway(track, i)) return track.exD[i] - EX_BARRIER;
@@ -342,6 +393,11 @@ export function clearMedianEnds(track) {
  * [{ s, side, d0, d1 }] a face across the footpath at s from d0 out to
  * d1, for the caller to make solid (an auto on the footpath stops there).
  */
+/** Round a shuttle's turning bay (Track.bay): where its two ways part round the island. */
+function bayHere(track, i) {
+  return !!track.bay?.[i];
+}
+
 export function buildCorridor(track, people = []) {
   const N = track.N;
   const wallL = new Float32Array(N);
@@ -369,6 +425,9 @@ export function buildCorridor(track, people = []) {
   const steps = [];
   for (let i = 0; i < N; i++) {
     const j = (i + 1) % N;
+    // (not round a shuttle's turning bay, where its two ways part: a face out
+    // from one way's island would stand across the other's asphalt)
+    if (bayHere(track, i)) continue;
     for (const [walls, side] of [[wallL, -1], [wallR, 1]]) {
       const a = walls[i];
       const b = walls[j];

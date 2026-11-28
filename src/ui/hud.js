@@ -68,6 +68,7 @@ export class HUD {
       tags: $('nameTags'),
       // weapons
       fireBtn: $('fireBtn'),
+      rearBtn: $('rearBtn'),
       fireRing: $('fireRing'),
       fireWord: $('fireWord'),
       fireAmmo: $('fireAmmo'),
@@ -82,6 +83,7 @@ export class HUD {
     this._r = new THREE.Vector3();
     this.compact = matchMedia(COMPACT_QUERY);
     this._buildMinimap();
+    this._lapLabel(); // (the game can start straight on a sprint: its box says TO GO from the first race)
     this.last = {};
     this.tagEls = new Map();
     // the call-out line: one at a time, quickly one after another (see callouts.js)
@@ -112,13 +114,13 @@ export class HUD {
     ].map(([sel, fixed, pad = [0, 0]]) => ({ el: document.querySelector(sel), fixed, pad, shift: 0 }));
     const all = (sels) => sels.map((sel) => document.querySelector(sel)).filter(Boolean);
     // what a banner up in the strip along the top keeps clear of, either side (_fitBanner)
-    this.sides = all(['.race-info', '#minimap', '#ptsBox', '#pauseBtn', '#hudChat', '#hudMic', '#chatFeed']);
+    this.sides = all(['.race-info', '#minimap', '#ptsBox', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#chatFeed']);
     // the siren pill's neighbours along the top (_fitPolice), the chat feed's on the right (_fitChat)
-    this.polSides = all(['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#minimap', '#ptsBox']);
-    this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic']);
-    this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn']);
+    this.polSides = all(['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#minimap', '#ptsBox']);
+    this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic']);
+    this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn', '#rearBtn']);
     // what a centre pop (3-2-1, BUSTED!…) must not cover (_fitPop)
-    this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn']);
+    this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn', '#rearBtn']);
   }
 
   show(on) {
@@ -138,6 +140,7 @@ export class HUD {
    */
   restack() {
     if (!document.body.classList.contains('racing')) return;
+    this._fitMusic();
     this._fitPolice();
     this._fitChat();
     this._fitBanner();
@@ -232,6 +235,44 @@ export class HUD {
     }
     this._unfitBanner();
     this._unfitPolice();
+  }
+
+  /**
+   * ♪ (the next song) sits in the row along the top, left of pause and, in a
+   * room, of CHAT and MIC. On a narrow screen that row would run into the
+   * race info, or leave the siren pill too little room between them even at
+   * its smallest (POL_MIN_SCALE; on a phone held upright the pill is in its
+   * corner, so only the race info counts). Then ♪ steps down a row, just
+   * left of the minimap.
+   */
+  _fitMusic() {
+    const m = this.musicEl || (this.musicEl = $('hudMusic'));
+    const info = document.querySelector('.race-info');
+    const map = $('minimap');
+    if (!m || !info || !map) return;
+    // (measured again only when something it depends on has changed)
+    const key = [innerWidth, innerHeight, info.offsetWidth, $('hudChat')?.className, $('hudMic')?.className, m.className, this.root.className].join();
+    if (key === this._musicKey) return;
+    this._musicKey = key;
+    const pol = this.polEl || (this.polEl = $('police'));
+    const size = `${innerWidth}x${innerHeight}`;
+    if (pol && this._polSize !== size) {
+      // (the pill's own width here, shown or not: ♪ mustn't jump when the police turn up)
+      this._unfitPolice();
+      const hidden = pol.classList.contains('hidden');
+      pol.classList.remove('hidden');
+      this._polW = pol.offsetWidth;
+      if (hidden) pol.classList.add('hidden');
+      this._polSize = size;
+    }
+    m.style.top = m.style.right = '';
+    if (!this._shown(m)) return;
+    const r = m.getBoundingClientRect();
+    const need = matchMedia(POL_CORNER_QUERY).matches ? 10 : (this._polW || 0) * POL_MIN_SCALE + 20;
+    if (r.left - info.getBoundingClientRect().right >= need) return;
+    const mr = map.getBoundingClientRect();
+    m.style.top = `${Math.round(mr.top)}px`;
+    m.style.right = `${Math.round(innerWidth - mr.left + 8)}px`;
   }
 
   /**
@@ -434,6 +475,13 @@ export class HUD {
   setTrack(track) {
     this.track = track;
     this._buildMinimap();
+    this._lapLabel();
+  }
+
+  /** A sprint has no laps: its box says how far is left to go. */
+  _lapLabel() {
+    const label = document.querySelector('.ri-lap .ri-label');
+    if (label) label.textContent = this.track?.sprint ? 'TO GO' : 'LAP';
   }
 
   /** Forget cached sizes (after a resize, the CSS may have changed them). */
@@ -556,7 +604,7 @@ export class HUD {
     const c = this.el.countdown;
     c.textContent = text;
     c.className = 'countdown';
-    c.style.fontSize = c.style.marginTop = '';
+    c.style.fontSize = c.style.marginTop = c.style.marginLeft = '';
     void c.offsetWidth; // restart animation
     c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
     this._popUntil = this._clock + (hold ? Infinity : POP_TIME); // (call-outs wait for it: it covers the middle of the screen)
@@ -573,7 +621,7 @@ export class HUD {
    */
   _fitPop(c) {
     if (!c.textContent || this.root.classList.contains('hidden')) return; // (#hud is fixed: no offsetParent to test)
-    c.style.fontSize = c.style.marginTop = '';
+    c.style.fontSize = c.style.marginTop = c.style.marginLeft = '';
     const base = parseFloat(getComputedStyle(c).fontSize);
     // (and a banner showing must have somewhere to be: above the letters, where
     // the stack has it without them, or under them, short of the buttons along
@@ -610,14 +658,32 @@ export class HUD {
         for (let f = 1; f > FIT_MIN - 1e-6; f *= 0.88) {
           c.style.fontSize = f < 1 ? `${Math.round(base * f)}px` : '';
           if (!hits(below)) return;
-          if (!fallback && banner && !hits(below, true)) fallback = [c.style.marginTop, c.style.fontSize];
+          if (!fallback && banner && !hits(below, true)) fallback = [c.style.marginTop, c.style.fontSize, ''];
           if (drop === 0 && f < 0.7) break; // (not tiny up there: try lower down first)
+        }
+      }
+    }
+    // (still on the HUD's own parts: a column down one side of a small window
+    // taller than the room above it or below it (the minimap, the points, the
+    // siren pill under them), and the letters wider than the gap beside it.
+    // Further down the screen; then over towards the other side, before
+    // settling for the fallback. Only ever tried where nothing above fitted)
+    for (const below of banner ? [false, true] : [false]) {
+      for (const drop of [0.24, 0.32, 0, 0.08, 0.16, -0.08]) {
+        for (const side of drop >= 0.24 ? [0, -0.1, 0.1] : [-0.1, 0.1, -0.18, 0.18]) {
+          c.style.marginTop = drop ? `${Math.round(innerHeight * drop)}px` : '';
+          c.style.marginLeft = side ? `${Math.round(innerWidth * side)}px` : '';
+          for (let f = 1; f > FIT_MIN - 1e-6; f *= 0.88) {
+            c.style.fontSize = f < 1 ? `${Math.round(base * f)}px` : '';
+            if (!hits(below)) return;
+            if (!fallback && banner && !hits(below, true)) fallback = [c.style.marginTop, c.style.fontSize, c.style.marginLeft];
+          }
         }
       }
     }
     // (nowhere clear of everything: off the HUD at least, the banner under it;
     // else as small as it goes, where it belongs)
-    [c.style.marginTop, c.style.fontSize] = fallback || ['', `${Math.round(base * FIT_MIN)}px`];
+    [c.style.marginTop, c.style.fontSize, c.style.marginLeft] = fallback || ['', `${Math.round(base * FIT_MIN)}px`, ''];
   }
 
   /**
@@ -777,7 +843,9 @@ export class HUD {
     const pos = standings.indexOf(p) + 1;
     this._set('pos', this.el.posNum, String(pos));
     this._set('suf', this.el.posSuffix, ordinal(pos));
-    this._set('lap', this.el.lap, `${Math.min(this.laps, p.lapsDone + 1)}/${this.laps}`);
+    // (a sprint: what's left of the run, not a lap count)
+    const tr = p.track;
+    this._set('lap', this.el.lap, tr?.sprint ? `${Math.max(0, (tr.raceLength - p.progress) / 1000).toFixed(1)} KM` : `${Math.min(this.laps, p.lapsDone + 1)}/${this.laps}`);
     this._set('time', this.el.time, fmtTime(race.time));
     this._set('best', this.el.best, fmtTime(p.bestLap));
 
@@ -811,6 +879,7 @@ export class HUD {
     this.el.brakeBtn.classList.toggle('pressed', input.brake > 0);
     this.el.steerL.classList.toggle('pressed', input.left);
     this.el.steerR.classList.toggle('pressed', input.right);
+    this.el.rearBtn?.classList.toggle('pressed', input.lookBack);
 
     this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
     if (combat) this._combat(combat, camera, width, height);
@@ -974,6 +1043,7 @@ export class HUD {
     const tr = this.track;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < tr.N; i++) {
+      if (tr.hidden?.[i]) continue; // (a sprint's hidden end, underground: not on the map)
       minX = Math.min(minX, tr.x[i]);
       maxX = Math.max(maxX, tr.x[i]);
       minZ = Math.min(minZ, tr.z[i]);
@@ -1035,7 +1105,7 @@ export class HUD {
         ctx.fill();
       }
       // parks, golf courses, water
-      const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2' };
+      const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2', forest: '#c3dcbd' };
       for (const g of geo.green) {
         poly(g.pts, true);
         ctx.fillStyle = GREEN[g.kind];
@@ -1088,12 +1158,22 @@ export class HUD {
       }
       ctx.stroke();
     };
-    // the race route: ink casing, then the route colour
-    path(0, tr.N, '#1b1233', geo ? 7.5 : 11);
-    path(0, tr.N, geo ? '#3d7dff' : '#fff4e8', geo ? 4 : 6);
-    // flyovers in orange (drawn last so they sit "above" any crossing)
-    const runs = [];
+    // the race route: ink casing, then the route colour (a sprint's run only:
+    // its hidden end, underground, isn't drawn)
+    const shown = [];
     for (let i = 0; i < tr.N; i++) {
+      if (tr.hidden?.[i]) continue;
+      const last = shown[shown.length - 1];
+      if (last && last[1] === i - 1) last[1] = i;
+      else shown.push([i, i]);
+    }
+    if (shown.length === 1 && shown[0][0] === 0 && shown[0][1] === tr.N - 1) shown[0][1] = tr.N;
+    for (const [a, b] of shown) path(a, b, '#1b1233', geo ? 7.5 : 11);
+    for (const [a, b] of shown) path(a, b, geo ? '#3d7dff' : '#fff4e8', geo ? 4 : 6);
+    // flyovers in orange (drawn last so they sit "above" any crossing; a
+    // mountain road climbs everywhere and has none)
+    const runs = [];
+    for (let i = 0; i < tr.N && tr.layout.road !== 'mountain'; i++) {
       if (tr.y[i] <= 0.3) continue;
       const last = runs[runs.length - 1];
       if (last && last[1] === i - 1) last[1] = i;
@@ -1129,18 +1209,30 @@ export class HUD {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    // start line
-    const sx = toX(tr.x[0]);
-    const sy = toY(tr.z[0]);
-    ctx.save();
-    ctx.translate(sx, sy);
-    ctx.rotate(Math.atan2(tr.tz[0], tr.tx[0]));
-    ctx.fillStyle = '#ff4f8b';
-    ctx.strokeStyle = '#1b1233';
-    ctx.lineWidth = 1.2 * dpr;
-    ctx.fillRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
-    ctx.strokeRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
-    ctx.restore();
+    // start line (and a sprint's finish line: chequered)
+    const line = (k, fill) => {
+      ctx.save();
+      ctx.translate(toX(tr.x[k]), toY(tr.z[k]));
+      ctx.rotate(Math.atan2(tr.tz[k], tr.tx[k]));
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = '#1b1233';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.fillRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
+      ctx.strokeRect(-2 * dpr, -7 * dpr, 4 * dpr, 14 * dpr);
+      ctx.restore();
+    };
+    line(0, '#ff4f8b');
+    // (a sprint's finish; a shuttle's other end, where every odd lap ends)
+    if (tr.sprint || tr.shuttle) {
+      const k = tr.indexAt(tr.raceLength);
+      line(k, '#ffffff');
+      ctx.save();
+      ctx.translate(toX(tr.x[k]), toY(tr.z[k]));
+      ctx.rotate(Math.atan2(tr.tz[k], tr.tx[k]));
+      ctx.fillStyle = '#1b1233';
+      for (let q = 0; q < 4; q++) ctx.fillRect((q % 2 ? 0 : -2) * dpr, (-7 + q * 3.5) * dpr, 2 * dpr, 3.5 * dpr);
+      ctx.restore();
+    }
     // place names (left out where the map is too small to read them)
     const roomy = !this.compact.matches;
     this._mapCompact = this.compact.matches;

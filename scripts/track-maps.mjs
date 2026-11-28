@@ -27,6 +27,7 @@ const SLUGS = {
   cpc: 'connaught-place', // the real-size CP circles
   marine: 'marine-drive',
   indiranagar: 'indiranagar',
+  atal: 'atal-tunnel', // one way along the road (a shuttle's lap): start to the end in Lahaul, through the tunnel
 };
 
 const W = 760; // drawn width in px; the height follows the lap's shape
@@ -34,7 +35,7 @@ const PAD = 0.1; // map round the lap, as a share of its size
 const MAX_TALL = 1.15; // height / width the map may have, at most…
 const MIN_TALL = 0.55; // … and at least
 
-const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2' };
+const GREEN = { park: '#cfe7c2', golf: '#d9eccb', water: '#b6daf2', forest: '#c3dcbd' };
 const CASE = ['#e3a93c', '#d8d2c6', '#ddd7cb', '#e2ddd3', '#e6e1d8'];
 const FILL = ['#fbd472', '#ffffff', '#ffffff', '#ffffff', '#fbfaf7'];
 const WID = [5.2, 4.2, 3.4, 2.5, 1.4];
@@ -57,8 +58,14 @@ function draw(layout) {
   const frame = geoFrame(layout.geo);
   const raw = JSON.parse(readFileSync(new URL(`../src/track/geo/${layout.id}.json`, import.meta.url)));
 
+  // (a sprint: the race from its start to its finish, nothing of the hidden way back;
+  // a shuttle: the way up, its way back being the same road)
+  const oneWay = track.sprint || track.shuttle;
+  const end = oneWay ? Math.min(track.N - 1, Math.floor(track.raceLength / track.ds)) : track.N;
+  const mountain = layout.road === 'mountain';
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < track.N; i++) {
+    if (oneWay && i > end) continue;
     minX = Math.min(minX, track.x[i]);
     maxX = Math.max(maxX, track.x[i]);
     minZ = Math.min(minZ, track.z[i]);
@@ -98,7 +105,12 @@ function draw(layout) {
 
   for (const g of raw.green) {
     const pts = decode(g, 1, frame);
-    if (inView(pts)) out.push(`<path d="${d(pts, true)}" fill="${GREEN[['park', 'water', 'golf'][g[0]]]}"/>`);
+    if (inView(pts)) out.push(`<path d="${d(pts, true)}" fill="${GREEN[['park', 'water', 'golf', 'forest'][g[0]]]}"/>`);
+  }
+  // a mountain map's rivers
+  for (const r of raw.rivers || []) {
+    const pts = decode(r, 1, frame);
+    if (inView(pts)) out.push(`<path d="${d(pts)}" stroke="#8cc4e6" stroke-width="${r[0] ? 2 : 5}"/>`);
   }
   const roads = raw.roads.map((r) => ({ cls: r[0], pts: decode(r, 3, frame) })).filter((r) => inView(r.pts)).sort((a, b) => b.cls - a.cls);
   for (const pass of [0, 1]) {
@@ -117,10 +129,11 @@ function draw(layout) {
   }
 
   // the race route, then what stands out on it
-  out.push(`<path d="${route(0, track.N)}" stroke="#1b1233" stroke-width="14"/>`);
-  out.push(`<path d="${route(0, track.N)}" stroke="#3d7dff" stroke-width="8"/>`);
+  out.push(`<path d="${route(0, end)}" stroke="#1b1233" stroke-width="14"/>`);
+  out.push(`<path d="${route(0, end)}" stroke="#3d7dff" stroke-width="8"/>`);
   const runs = [];
-  for (let i = 0; i < track.N; i++) {
+  // (flyovers: a city road off the ground; a mountain road's height is the mountain's)
+  for (let i = 0; i < track.N && !mountain; i++) {
     if (track.y[i] <= 0.3) continue;
     const last = runs[runs.length - 1];
     if (last && last[1] === i - 1) last[1] = i;
@@ -130,7 +143,7 @@ function draw(layout) {
     out.push(`<path d="${route(a - 2, b + 2)}" stroke="#1b1233" stroke-width="17"/>`);
     out.push(`<path d="${route(a - 2, b + 2)}" stroke="#ff8a3d" stroke-width="10"/>`);
   }
-  for (let i = 0; i < track.N; i++) {
+  for (let i = 0; i < end; i++) {
     if (!track.roofed?.[i] || track.roofed[i - 1]) continue;
     let e = i;
     while (track.roofed[e + 1]) e++;
@@ -151,6 +164,12 @@ function draw(layout) {
   const f0 = track.frameAt(0);
   const deg = (Math.atan2(f0.tz, f0.tx) * 180) / Math.PI;
   out.push(`<g transform="translate(${X(f0.x)} ${Y(f0.z)}) rotate(${deg.toFixed(1)})"><rect x="-4" y="-14" width="8" height="28" fill="#ff4f8b" stroke="#1b1233" stroke-width="2.4"/></g>`);
+  // (a sprint's finish line, a shuttle's end in Lahaul: chequered)
+  if (oneWay) {
+    const ff = track.frameAt(track.raceLength);
+    const fdeg = (Math.atan2(ff.tz, ff.tx) * 180) / Math.PI;
+    out.push(`<g transform="translate(${X(ff.x)} ${Y(ff.z)}) rotate(${fdeg.toFixed(1)})"><rect x="-5" y="-15" width="10" height="30" fill="#fff" stroke="#1b1233" stroke-width="2.4"/><rect x="-5" y="-15" width="5" height="7.5" fill="#1b1233"/><rect x="0" y="-7.5" width="5" height="7.5" fill="#1b1233"/><rect x="-5" y="0" width="5" height="7.5" fill="#1b1233"/><rect x="0" y="7.5" width="5" height="7.5" fill="#1b1233"/></g>`);
+  }
   const fa = track.frameAt(Math.min(90, track.length * 0.04));
   const adeg = (Math.atan2(fa.tz, fa.tx) * 180) / Math.PI;
   out.push(`<g transform="translate(${X(fa.x)} ${Y(fa.z)}) rotate(${adeg.toFixed(1)})"><path d="M-9 -10 L9 0 L-9 10 Z" fill="#fff4e8" stroke="#1b1233" stroke-width="2.4" stroke-linejoin="round"/></g>`);
@@ -183,7 +202,9 @@ ${out.join('\n')}
 }
 
 mkdirSync(new URL('../public/tracks/', import.meta.url), { recursive: true });
-for (const layout of TRACKS) {
+// (node scripts/track-maps.mjs atal: only those)
+const only = process.argv.slice(2);
+for (const layout of TRACKS.filter((t) => !only.length || only.includes(t.id))) {
   const { svg, signals } = draw(layout);
   writeFileSync(new URL(`../public/tracks/${SLUGS[layout.id]}-map.svg`, import.meta.url), svg);
   console.log(`${SLUGS[layout.id]}-map.svg  ${(svg.length / 1024).toFixed(0)} kB, ${signals} signals`);

@@ -101,7 +101,8 @@ export class WeaponPickups {
       root.add(show);
       this.group.add(root);
       const proj = { index: 0, s: 0, d: 0, y: 0 };
-      track.project(root.position.x, root.position.z, -1, proj, fr.y);
+      // (from its own place round the lap: a shuttle's way back runs over the same road)
+      track.project(root.position.x, root.position.z, track.indexAt(s), proj, fr.y);
       this.items.push({ kind, root, show, spin, glow, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
     }
   }
@@ -122,7 +123,8 @@ export class WeaponPickups {
     for (const it of this.items) {
       const dx = camera.position.x - it.root.position.x;
       const dz = camera.position.z - it.root.position.z;
-      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE && (at === null || Math.abs(this.track.deltaS(at, it.s)) < DRAW_DISTANCE * 1.4);
+      // (only the ones on the way being driven: a shuttle's other way's lie on the same road, not to be had)
+      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE && (at === null || (Math.abs(this.track.deltaS(at, it.s)) < DRAW_DISTANCE * 1.4 && this.track.wayAt(it.s) === this.track.wayAt(at)));
       const near = dx * dx + dz * dz < 2.4 * 2.4 && Math.abs(camera.position.y - it.y - 2.1) < 3.5;
       it.beam.visible = !near;
       if (it.glow) it.glow.visible = !near;
@@ -131,10 +133,11 @@ export class WeaponPickups {
 
   /**
    * Spin them, and hand one to anyone driving through it. Returns [{ vehicle, kind, pos }].
-   * noUse(vehicle, item): true for a rival with no use for it, where it is in the race
-   * (AIDriver._worth): it drives over it and leaves it.
+   * Through one is taken, by anyone, wanted or not (the user's rule, 28 Nov 2026: a rival
+   * that drove through and came out unarmed looked like a bug). A rival with no use for
+   * one, or that would rather keep its own, steers round it instead (AIDriver._shun).
    */
-  update(dt, vehicles, time, noUse = null) {
+  update(dt, vehicles, time) {
     const events = [];
     for (const it of this.items) {
       if (!it.active) {
@@ -156,10 +159,6 @@ export class WeaponPickups {
         if (v.absent || v.crash || v.wrecked || Math.abs(v.pos.y - it.y) > 2.5) continue;
         const ds = Math.abs(this.track.deltaS(v.proj.s, it.s));
         if (ds < 2 && Math.abs(v.proj.d - it.d) < 1.8) {
-          // a rival leaves one while it already has a weapon of its own, or one it has no use for:
-          // in front of the player a gun fires the wrong way, behind it a grenade does (the
-          // user's rule: in front, a rival is after nitro; behind, a weapon to hit the player with)
-          if (!v.isPlayer && !v.remote && v.arms && (v.arms.weapon !== 'mg' || noUse?.(v, it))) continue;
           it.active = false;
           it.timer = RESPAWN;
           it.root.visible = false;

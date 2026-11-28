@@ -6,7 +6,7 @@ import { test, expect, boot, capture } from './helpers.js';
 // words in the middle) never on top of each other; and the start banner
 // holding still while 3-2-1 counts down.
 
-const FIXED = ['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#minimap', '#ptsBox', '#police', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn'];
+const FIXED = ['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#minimap', '#ptsBox', '#police', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn'];
 const COMING = ['#notify', '#toast', '#ptsFeed', '#chatFeed', '#driftTag', '#wrongWay'];
 
 /** Two racers in a room: `me` measured (touch or not, sized w x h), and a friend on a laptop. */

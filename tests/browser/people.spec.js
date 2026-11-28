@@ -8,7 +8,9 @@ const raceOn = (page, track) => page.evaluate(async (track) => {
   g.profile.cities.add('mumbai');
   g.profile.cityPurchases.bengaluru = { price: 1, at: 1 };
   g.profile.cities.add('bengaluru');
-  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : track === 'marine' ? 'mumbai' : track === 'indiranagar' ? 'bengaluru' : 'delhi';
+  g.profile.cityPurchases.manali = { price: 1, at: 1 };
+  g.profile.cities.add('manali');
+  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' })[track] || 'delhi';
   g.params.set('track', track);
   g.startRace();
   for (let i = 0; i < 2400 && g.state !== 'race' && g.state !== 'countdown'; i++) await new Promise((r) => setTimeout(r, 50));
@@ -397,7 +399,7 @@ test.describe('people', () => {
 
   test('nobody and nothing stands on the road, on any track', async ({ page }) => {
     test.setTimeout(300_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const on = await page.evaluate(() => {
@@ -420,6 +422,8 @@ test.describe('people', () => {
         const so = g.world.solids;
         for (const c of so.colliders) {
           tr.project(c.x, c.z, -1, pj);
+          // (a sprint's road beyond its barricades is closed: they stand across it, as they should)
+          if (tr.isClosed?.(pj.s)) continue;
           const ground = tr.y[pj.index];
           if (Math.abs(pj.d) < tr.halfWidth - 0.4 && c.y0 < ground + 1.9 && c.y1 > ground + 0.3 && !(c.br >= 0)) out.push(['solid', c.mat, Math.round(c.x), Math.round(c.z), +pj.d.toFixed(1), +pj.s.toFixed(0)]);
         }
@@ -541,7 +545,7 @@ test.describe('people', () => {
     // (a player judges by what they see: a kerb, a footpath or a strip of grass in the way is no way at all,
     // even where an auto could bump over it)
     test.setTimeout(420_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal']) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const r = await page.evaluate(() => {

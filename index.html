@@ -121,6 +121,14 @@
       .load-fill.boot { animation: bootFill 5s cubic-bezier(0.1, 0.7, 0.3, 1) forwards; }
       @keyframes bootFill { from { width: 2%; } to { width: 22%; } }
       @media (max-width: 800px) { #loading .logo-main { font-size: 110px; } }
+      /* The race clip behind the logo, faded down over plain black (the
+         purple gradient under it turned its blacks lilac: hazy, and the logo
+         lost its pull). .has-video is set before the first paint, so the
+         screen is black from the start; the clip fades in over it once its
+         first frame is up. z-index -1: over the black, under the logo. */
+      #loading.has-video { background: #000; }
+      #loading .load-video { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.8s ease; pointer-events: none; }
+      #loading .load-video.on { opacity: 0.22; }
     </style>
   </head>
   <body class="hud-clean">
@@ -176,6 +184,11 @@
         <path d="M12 1.6v5.2M12 17.2v5.2M1.6 12h5.2M17.2 12h5.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
         <circle cx="12" cy="12" r="1.9" fill="currentColor" />
       </symbol>
+      <!-- look back (the REAR button): an arrow turning round to point behind -->
+      <symbol id="i-rear" viewBox="0 0 24 24">
+        <path d="M8.2 4.2 3.6 8.8l4.6 4.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        <path d="M4.4 8.8h9.4a5.6 5.6 0 0 1 0 11.2H9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
+      </symbol>
       <symbol id="i-shield" viewBox="0 0 24 24">
         <path d="M12 2.2 4 5.3v6.1c0 5 3.4 8.9 8 10.4 4.6-1.5 8-5.4 8-10.4V5.3z" fill="currentColor" />
         <path d="M12 5.4v13.1c-2.9-1.3-5-4-5-7.2V7.5z" fill="#fff" opacity="0.28" />
@@ -227,6 +240,10 @@
         <path d="M4.2 3.8h15.6a2.2 2.2 0 0 1 2.2 2.2v9.2a2.2 2.2 0 0 1-2.2 2.2h-9.1l-4.9 3.9v-3.9H4.2A2.2 2.2 0 0 1 2 15.2V6a2.2 2.2 0 0 1 2.2-2.2z" fill="currentColor" />
         <circle cx="7.8" cy="10.6" r="1.45" fill="#1b1233" /><circle cx="12" cy="10.6" r="1.45" fill="#1b1233" /><circle cx="16.2" cy="10.6" r="1.45" fill="#1b1233" />
       </symbol>
+      <symbol id="i-peak" viewBox="0 0 24 24">
+        <path d="M1.8 20.5 9 7.2l3.6 6.1 2.6-3.9 7 11.1z" fill="currentColor" />
+        <path d="M9.2 20.5v-2.6a2.8 2.8 0 0 1 5.6 0v2.6z" fill="#1b1233" />
+      </symbol>
       <symbol id="i-sea" viewBox="0 0 24 24">
         <path d="M4.5 12V8.6l3-2.4 3 2.4V12M13 12V5.4l3.2-2.4 3.3 2.4V12" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
         <path d="M2 16c2.2 0 2.2-1.5 4.4-1.5S8.6 16 10.8 16s2.2-1.5 4.4-1.5 2.2 1.5 4.4 1.5 1.9-.9 2.4-1.2M2 20.5c2.2 0 2.2-1.5 4.4-1.5s2.2 1.5 4.4 1.5 2.2-1.5 4.4-1.5 2.2 1.5 4.4 1.5 1.9-.9 2.4-1.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
@@ -269,14 +286,16 @@
         <h1>Auto Rush — Gurugram Grand Prix</h1>
         <p>
           Auto Rush is a free browser racing game. You drive an Indian auto-rickshaw against seven
-          CPU rivals on tracks that follow real roads in four cities. In Gurugram: down through the
+          CPU rivals on tracks that follow real roads in five cities. In Gurugram: down through the
           glass office towers of Cyber City, along MG Road under the Yellow Line metro, over the
           IFFCO Chowk flyover onto NH-48, and through the lanes of Mahipalpur village. In Delhi:
           from the Jantar Mantar dharna down to Parliament and back up Sansad Marg, round the
           Connaught Place circles past Palika Bazar to New Delhi station, down Kartavya Path to
           India Gate, and round the walls of the Red Fort. In Mumbai: up Marine Drive by the sea and
           round Churchgate and the Oval Maidan. In Bengaluru: up 100 Feet Road in Indiranagar under
-          its rain trees, through Indiranagar metro station and down Double Road to Domlur.
+          its rain trees, through Indiranagar metro station and down Double Road to Domlur. In
+          Manali: up the Dhundi hairpins in the snow, through the Atal Tunnel under the
+          Rohtang Pass and over the Chandra into Lahaul, and back down again.
         </p>
         <p>
           Steer with the arrow keys, hold Shift to drift, collect N₂O canisters from the road for a nitro boost, and pick
@@ -288,6 +307,7 @@
 
     <!-- Loading -->
     <div id="loading" class="screen">
+      <video id="loadVideo" class="load-video" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
       <div class="logo">
         <div class="logo-top">AUTO</div>
         <div class="logo-main">RUSH</div>
@@ -317,6 +337,50 @@
         try {
           sessionStorage.setItem('autorush.loaderCity', name);
         } catch (e) {}
+      })();
+      // The race clip behind the logo (public/video): one video, cut twice.
+      // An upright screen gets the tall cut (the middle of the picture, where
+      // the auto is), anything else the wide one, so a phone only downloads
+      // what it shows. Both fill the screen and crop what doesn't fit. Each
+      // cut comes twice: HEVC where the browser plays it (Safari, and Chrome
+      // with a hardware decoder: same picture at ~60% of the bytes), else
+      // H.264, which also takes over if the HEVC copy fails to play.
+      // Nobody gets it who asked for less motion or less data, or is on a
+      // slow connection: there it would only slow the game's own download.
+      (function () {
+        var video = document.getElementById('loadVideo');
+        var loader = document.getElementById('loading');
+        var net = navigator.connection;
+        var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (still || (net && (net.saveData || /2g|3g/.test(net.effectiveType || '')))) {
+          video.remove(); // (the loader keeps its purple gradient)
+          return;
+        }
+        loader.classList.add('has-video');
+        var play = function () {
+          var p = video.play();
+          if (p && p.catch) p.catch(function () {}); // (blocked: plain black stays)
+        };
+        video.muted = true;
+        video.addEventListener('playing', function () {
+          video.classList.add('on');
+        });
+        var cut = 'video/intro2-' + (window.innerHeight > window.innerWidth ? 'tall' : 'wide');
+        if (video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
+          video.addEventListener('error', function fallBack() {
+            video.removeEventListener('error', fallBack);
+            video.src = cut + '.mp4';
+            play();
+          });
+          video.src = cut + '.hevc.mp4';
+        } else video.src = cut + '.mp4';
+        play();
+        // Off while the game is up; on a city switch the loader comes back
+        // and the clip carries on from where it stopped.
+        new MutationObserver(function () {
+          if (loader.classList.contains('hidden')) video.pause();
+          else play();
+        }).observe(loader, { attributes: true, attributeFilter: ['class'] });
       })();
     </script>
 
@@ -376,7 +440,7 @@
         </div>
         <div class="opt city-opt home-city">
           <div class="seg city-tabs" data-opt="city" role="group" aria-label="City">
-            <button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai">Mumbai</button><button data-v="bengaluru">Bengaluru<i class="new-tag">NEW</i></button>
+            <button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai">Mumbai</button><button data-v="bengaluru">Bengaluru</button><button data-v="manali">Manali<i class="new-tag">NEW</i></button>
           </div>
         </div>
         <!-- the city's tracks (ui/tracks.js): owned ones are picked, locked ones open the unlock box -->
@@ -495,12 +559,12 @@
 
     <!-- "New update" on the home screen, for a few seconds (ui/news.js) -->
     <aside id="news" class="news hidden" role="status" aria-live="polite" aria-labelledby="newsTitle">
-      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-sea"><svg><use href="#i-globe" /></svg></i><i class="news-ico ni-2"><svg><use href="#i-friends" /></svg></i></span>
+      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-snow"><svg><use href="#i-peak" /></svg></i><i class="news-ico ni-2"><svg><use href="#i-friends" /></svg></i></span>
       <div class="news-head">
-        <div class="news-kicker"><b class="news-new">NEW</b>MODE</div>
-        <div class="news-title" id="newsTitle">PLAY ONLINE</div>
+        <div class="news-kicker"><b class="news-new">NEW</b>CITY</div>
+        <div class="news-title" id="newsTitle">MANALI</div>
       </div>
-      <p class="news-text">Race players anywhere. Tap Online, then FIND RACE.</p>
+      <p class="news-text">Race through the Atal Tunnel in the snow. Online with friends too.</p>
       <div class="news-foot"><a class="news-support" id="newsSupport" href="support.html">Support Auto Rush<i class="support-dot" aria-hidden="true"></i></a></div>
       <button class="news-x" id="newsClose" aria-label="Close">×</button>
       <i class="news-timer" id="newsTimer" aria-hidden="true"></i>
@@ -591,7 +655,7 @@
           <div class="options room-opts" id="roomOpts">
             <div class="opt wide" id="mpCityOpt">
               <span class="opt-label">City</span>
-              <div class="seg" data-mp="city"><button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai" data-needs="mumbai">Mumbai</button><button data-v="bengaluru" data-needs="bengaluru">Bengaluru<i class="new-tag">NEW</i></button></div>
+              <div class="seg" data-mp="city"><button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai" data-needs="mumbai">Mumbai</button><button data-v="bengaluru" data-needs="bengaluru">Bengaluru</button><button data-v="manali" data-needs="manali">Manali<i class="new-tag">NEW</i></button></div>
             </div>
             <div class="opt wide">
               <span class="opt-label">Track</span>
@@ -626,6 +690,7 @@
       <!-- online: chat and the mic, left of pause (ui/comms.js) -->
       <button class="hud-chip hud-chat hidden" id="hudChat" aria-label="Chat"><svg><use href="#i-chat" /></svg><b class="badge hidden" id="hudChatBadge"></b></button>
       <button class="hud-chip hud-mic hidden" id="hudMic" aria-label="Join voice chat"><svg class="vi-on"><use href="#i-mic" /></svg><svg class="vi-off"><use href="#i-mic-off" /></svg><svg class="vi-ear"><use href="#i-headset" /></svg></button>
+      <button class="hud-chip hud-music" id="hudMusic" aria-label="Next song" title="Next song (Q)"><svg><use href="#i-music" /></svg></button>
       <ol class="chat-feed" id="chatFeed" aria-live="polite"></ol>
 
       <div class="race-info">
@@ -669,6 +734,12 @@
         <b class="fire-ammo hidden" id="fireAmmo"></b>
         <div class="key-hint">F</div>
       </div>
+      <!-- held: look out of the back, as B on a keyboard (touch screens only: styles.css) -->
+      <div class="hud-btn rear" id="rearBtn" role="button" aria-label="Look back">
+        <svg viewBox="0 0 100 100" class="ring"><circle cx="50" cy="50" r="44" class="ring-bg" /></svg>
+        <div class="rear-icon"><svg><use href="#i-rear" /></svg><span>REAR</span></div>
+        <div class="key-hint">B</div>
+      </div>
       <div class="hud-btn brake" id="brakeBtn"><div class="chev down"></div><div class="key-hint">↓</div></div>
       <div class="hud-btn gas" id="gasBtn"><div class="chev up"></div><div class="key-hint">↑</div></div>
       <div class="steer-zone left" id="steerL"></div>
@@ -702,7 +773,7 @@
         <div class="pause-note"><svg class="coin"><use href="#i-coin" /></svg><span id="pausePts">0</span> points banked when you finish</div>
         <div class="pause-note mp-only">The race goes on while this menu is open!</div>
         <!-- the soundtrack is CC BY: its credit has to be somewhere in the game -->
-        <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em>CC BY 3.0</em></div>
+        <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em id="pauseSongLic">CC BY 3.0</em></div>
         <button class="big-btn" id="resumeBtn" data-pad-back>RESUME</button>
         <div class="pause-row">
           <button class="btn sec-btn sp-only" id="restartBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" /><path d="M20.5 3.5v5h-5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" /></svg><span>Restart</span></button>
@@ -892,11 +963,13 @@
               <dt>Nitro</dt><dd><kbd>Space</kbd> or <kbd>N</kbd></dd>
               <dt>Drift (hold)</dt><dd><kbd>Shift</kbd></dd>
               <dt>Fire (hold)</dt><dd><kbd>F</kbd></dd>
+              <dt>Look behind (hold)</dt><dd><kbd>B</kbd></dd>
               <dt>Horn</dt><dd><kbd>H</kbd></dd>
               <dt>Camera</dt><dd><kbd>C</kbd></dd>
               <dt>Back on the road</dt><dd><kbd>R</kbd></dd>
               <dt>Pause</dt><dd><kbd>P</kbd> or <kbd>Esc</kbd></dd>
               <dt>Mute</dt><dd><kbd>M</kbd></dd>
+              <dt>Next song</dt><dd><kbd>Q</kbd></dd>
               <dt>Start / next race</dt><dd><kbd>Enter</kbd></dd>
               <dt>Chat (online)</dt><dd><kbd>T</kbd> or <kbd>Enter</kbd> in a race</dd>
               <dt>Mic on / off (online)</dt><dd><kbd>V</kbd></dd>
@@ -919,8 +992,10 @@
               <dt>Nitro</dt><dd><b class="pb xx">X</b></dd><dd><b class="pb ps square"><svg><use href="#i-ps-square" /></svg></b></dd>
               <dt>Drift (hold)</dt><dd><b class="pb sh">RB</b></dd><dd><b class="pb sh">R1</b></dd>
               <dt>Fire (hold)</dt><dd><b class="pb sh">LB</b></dd><dd><b class="pb sh">L1</b></dd>
+              <dt>Look behind (hold)</dt><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>R</b> pull back or click</dd><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>R</b> pull back or <b class="pb sh">R3</b></dd>
               <dt>Horn</dt><dd><b class="pb sh"><svg><use href="#i-stick" /></svg>L</b> click or <b class="pb sh">▲</b></dd><dd><b class="pb sh">L3</b> or <b class="pb sh">▲</b></dd>
               <dt>Camera</dt><dd><b class="pb xy">Y</b></dd><dd><b class="pb ps tri"><svg><use href="#i-ps-tri" /></svg></b></dd>
+              <dt>Next song</dt><dd><b class="pb sh">▼</b></dd><dd><b class="pb sh">▼</b></dd>
               <dt>Back on the road</dt><dd><b class="pb sh">View</b></dd><dd><b class="pb sh">Create</b></dd>
               <dt>Pause</dt><dd><b class="pb sh">Menu</b></dd><dd><b class="pb sh">Options</b></dd>
             </dl>
@@ -936,7 +1011,7 @@
             <div class="touch-map" aria-hidden="true">
               <i class="tm-pause"></i>
               <i class="tm-btn tm-left">◀</i><i class="tm-btn tm-right">▶</i>
-              <i class="tm-btn tm-fire">FIRE</i>
+              <i class="tm-btn tm-fire">FIRE</i><i class="tm-btn tm-rear">REAR</i>
               <i class="tm-btn tm-nitro">N₂O</i><i class="tm-btn tm-drift">DRIFT</i><i class="tm-btn tm-brake">BRAKE</i><i class="tm-btn tm-gas">GAS</i>
             </div>
             <dl class="ctl-list">
@@ -945,9 +1020,11 @@
               <dt>Brake / reverse</dt><dd><b class="pb sh">BRAKE</b> beside GAS</dd>
               <dt>Nitro</dt><dd><b class="pb sh">N₂O</b> above GAS, once it glows</dd>
               <dt>Drift</dt><dd><b class="pb sh">DRIFT</b> above BRAKE: hold it and steer</dd>
-              <dt>Fire</dt><dd><b class="pb sh">FIRE</b> above ◀ ▶: steer at a target, hold it</dd>
+              <dt>Fire</dt><dd><b class="pb sh">FIRE</b> above ◀: steer at a target, hold it</dd>
+              <dt>Look behind</dt><dd><b class="pb sh">REAR</b> above ▶, beside FIRE: hold it</dd>
               <dt>Pause</dt><dd><b class="pb sh">❚❚</b> top right</dd>
-              <dt>Chat, mic (online)</dt><dd>left of <b class="pb sh">❚❚</b></dd>
+              <dt>Next song</dt><dd><b class="pb sh">♪</b> left of <b class="pb sh">❚❚</b></dd>
+              <dt>Chat, mic (online)</dt><dd>beside <b class="pb sh">♪</b></dd>
             </dl>
             <p class="set-note">Hold your phone sideways to see more of the road.</p>
           </div>

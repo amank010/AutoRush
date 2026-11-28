@@ -35,13 +35,16 @@ const LAYERS = {
   // what the shops and offices along a street are (only fetched where an area
   // asks for it): every shop, eatery, pub, bank, office and clinic with a name,
   // for the shop fronts on the buildings they are in
+  // a mountain road's map (only where an area asks for it): its service roads
+  // and tracks, the rivers and streams it crosses, the glaciers above it
+  mountain: '(way["highway"~"^(service|track)$"];way["waterway"~"^(river|stream)$"];way["natural"~"^(glacier|scree|bare_rock)$"];)',
   places: '(nwr["shop"];nwr["amenity"~"^(pub|bar|biergarten|nightclub|restaurant|cafe|fast_food|ice_cream|bank|atm|pharmacy|clinic|doctors|dentist|hospital|cinema|theatre|school|college|post_office|police|fuel|bureau_de_change|marketplace|place_of_worship|community_centre|library|events_venue)$"];nwr["office"];nwr["craft"~"^(brewery|bakery|tailor)$"];nwr["tourism"~"^(hotel|guest_house|hostel|attraction|artwork)$"];nwr["leisure"~"^(fitness_centre|sports_centre)$"];);',
 };
-const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'] };
+const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'], manali: ['major', 'minor', 'green', 'mountain', 'detail'] };
 // (detail is `out geom;`, not `out geom tags;`: without the body a relation
 // comes with no members, and a building mapped as a multipolygon, such as
 // Statesman House, would have no outline)
-const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;', detail: 'out geom;', places: 'out center tags;' };
+const OUT = { pois: 'out center tags;', sights: 'out geom tags;', signals: 'out;', detail: 'out geom;', places: 'out center tags;', mountain: 'out geom;' };
 
 async function fetchLayer(area, layer) {
   const bbox = AREAS[area].join(',');
@@ -66,7 +69,7 @@ const [onlyArea, onlyLayer] = process.argv.slice(2);
 mkdirSync(CACHE, { recursive: true });
 for (const area of Object.keys(AREAS)) {
   if (onlyArea && area !== onlyArea) continue;
-  for (const layer of AREA_LAYERS[area] || Object.keys(LAYERS).filter((l) => l !== 'sights' && l !== 'detail' && l !== 'places' && l !== 'coast')) {
+  for (const layer of AREA_LAYERS[area] || Object.keys(LAYERS).filter((l) => l !== 'sights' && l !== 'detail' && l !== 'places' && l !== 'coast' && l !== 'mountain')) {
     if (onlyLayer && layer !== onlyLayer) continue;
     const file = join(CACHE, `${area}-${layer}.json`);
     if (existsSync(file) && !onlyLayer) {

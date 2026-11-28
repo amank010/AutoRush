@@ -78,7 +78,8 @@ const MAX_GUNS = 9; // gunshots sounding at once (the quietest wait)
  * tyre, nitro, coin and impact effects augment them (public/sfx/CREDITS.txt):
  * every knock sounds like what was hit (metal, concrete, wood, glass,
  * plastic, another auto's body), louder and heavier the harder it was.
- * Three CC BY songs are streamed and shuffled by the Jukebox.
+ * Creative Commons songs are streamed by the Jukebox: a round of race songs
+ * (the newest first), and one looped song outside races.
  *
  * Browsers only let a page make sound after the visitor has interacted with
  * it, so the context is resumed on the very first click / tap / key press
@@ -1110,20 +1111,27 @@ export class AudioEngine {
 
   // ------------------------------------------------------------------ music
   /**
-   * 'menu': a random song, kept going while the player moves between the
-   * menu and the garage. 'race': a fresh random song for every race, or with
-   * reshuffle = false the same one carrying on (after a pause). Either way the
-   * next song follows when one ends. Returns the credit for "now playing".
+   * 'menu': the menu song (looped), kept going while the player moves between
+   * the menu and the garage, and picking up where it was after a race.
+   * 'race': the next race song for every race, or with reshuffle = false the
+   * same one carrying on (after a pause); the next follows when one ends.
+   * Returns the credit for "now playing".
    */
   startMusic(mode = 'race', reshuffle = true) {
     if (!this.ready) return null;
     const jb = this.jukebox;
-    const fresh = mode === 'race' ? reshuffle || !jb.song : !(this.musicOn && this.musicMode === mode);
+    const fresh = mode === 'race' ? reshuffle || !jb.song || jb.song.loop : !(this.musicOn && this.musicMode === mode);
     this.musicOn = true;
     this.musicMode = mode;
     this.music.gain.setTargetAtTime(mode === 'menu' ? MUSIC_MENU : MUSIC_RACE, this.now, 0.3);
-    jb.play(fresh ? jb.pick() : undefined);
+    jb.play(fresh ? jb.pick(mode) : undefined);
     return credit(jb.song);
+  }
+
+  /** The race's "next song" (♪ button, Q, D-pad down): the new song's credit, or null when no race music is on. */
+  nextSong() {
+    if (!this.ready || !this.musicOn || this.musicMode !== 'race') return null;
+    return credit(this.jukebox.next());
   }
 
   stopMusic() {
@@ -1131,9 +1139,14 @@ export class AudioEngine {
     this.jukebox?.stop();
   }
 
-  /** "Cyberpunk — Alex Productions": the song playing, or paused, or last heard. */
+  /** "Cyberpunk — jiglr": the song playing, or paused, or last heard. */
   get songCredit() {
     return credit(this.jukebox?.song);
+  }
+
+  /** That song's licence ("CC BY 3.0"), for the pause screen's credit. */
+  get songLicence() {
+    return this.jukebox?.song?.licence || null;
   }
 
   // ---------------------------------------------------------------- crashes
@@ -1333,6 +1346,34 @@ export class AudioEngine {
     this.rainLevel = level;
     this.rainBed.gain.gain.setTargetAtTime(level * 0.3, this.now, 0.4);
     this.rainLow.gain.gain.setTargetAtTime(level * 0.4, this.now, 0.4);
+  }
+
+  /**
+   * Snowfall (a mountain track set to rain): near silent, so what you hear is
+   * the wind off the mountain, a low hollow rush that gusts and dies away.
+   */
+  setSnow(level) {
+    if (!this.ready) return;
+    if (!this.snowWind) {
+      this.snowWind = this._loopNoise('bandpass', 360, 0.9, this.ambient, this.brownBuf);
+      // the gusts: a slow wobble in its pitch and its level
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 0.09;
+      const pitch = this.ctx.createGain();
+      pitch.gain.value = 140;
+      lfo.connect(pitch).connect(this.snowWind.filter.frequency);
+      const swell = this.ctx.createGain();
+      swell.gain.value = 0.35;
+      const level0 = this.ctx.createGain();
+      level0.gain.value = 0;
+      this.snowWind.gain.disconnect();
+      this.snowWind.gain.connect(level0).connect(this.ambient);
+      lfo.connect(swell).connect(level0.gain);
+      lfo.start();
+      this.snowLevel = level0;
+    }
+    this.snowWind.gain.gain.setTargetAtTime(level * 0.26, this.now, 0.8);
+    this.snowLevel.gain.setTargetAtTime(level ? 0.7 : 0, this.now, 0.8);
   }
 
   /** Thunder: a crack, then a long low rumble. */

@@ -123,7 +123,7 @@ export function reachable(page, root) {
 /** Any of the race HUD's parts on top of each other. Returns the clashing pairs. */
 export function hudClashes(page) {
   return page.evaluate(() => {
-    const parts = ['#pauseBtn', '#hudChat', '#hudMic', '#minimap', '.race-info', '#ptsBox', '#police', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#steerL', '#steerR'];
+    const parts = ['#pauseBtn', '#hudChat', '#hudMic', '#minimap', '.race-info', '#ptsBox', '#police', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#steerL', '#steerR', '#fireBtn', '#rearBtn'];
     const boxes = [];
     for (const sel of parts) {
       for (const el of document.querySelectorAll(sel)) {

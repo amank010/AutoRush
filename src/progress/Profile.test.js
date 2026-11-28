@@ -130,7 +130,7 @@ test('future cities default to locked and support their own configured price', (
 test('city and track unlocks appear as progress goals, cheapest first, and disappear after purchase', () => {
   // (every upgrade maxed, the guns and armour too: only the unlocks are left to go for)
   const levels = { classic: { topSpeed: MAX_LEVEL, accel: MAX_LEVEL, handling: MAX_LEVEL, gun: MAX_LEVEL, armour: MAX_LEVEL } };
-  const { profile } = saved({ profile: { v: 4, points: 50000, owned: LIVERIES.map((lv) => lv.id), levels, cities: ['gurugram'] } });
+  const { profile } = saved({ profile: { v: 4, points: 85000, owned: LIVERIES.map((lv) => lv.id), levels, cities: ['gurugram'] } });
   const goals = [];
   for (let goal = profile.nextGoal('classic'); goal; goal = profile.nextGoal('classic')) {
     goals.push(`${goal.kind}:${goal.id}:${goal.cost}`);
@@ -138,9 +138,9 @@ test('city and track unlocks appear as progress goals, cheapest first, and disap
   }
   assert.deepEqual(goals, [
     'track:nh48:1500', 'track:mahipalpur:2500', 'city:delhi:5000',
-    'track:cp:2000', 'track:kartavya:2500', 'track:redfort:3000', 'track:cpc:3500', 'city:mumbai:6000', 'city:bengaluru:20000',
+    'track:cp:2000', 'track:kartavya:2500', 'track:redfort:3000', 'track:cpc:3500', 'city:mumbai:6000', 'city:bengaluru:20000', 'city:manali:35000',
   ]);
-  assert.equal(profile.points, 50000 - 46000);
+  assert.equal(profile.points, 85000 - 81000);
 });
 
 test('malformed balances cannot accidentally unlock a city', () => {

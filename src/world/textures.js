@@ -1270,3 +1270,125 @@ export function waveNormals(size = 256, seed = 71) {
   ctx.putImageData(img, 0, 0);
   return canvasTexture(c, { srgb: false, aniso: 4 });
 }
+
+// ---------------------------------------------------------------------------
+// A Himalayan highway in winter (the Manali track, track/mountainRoad.js): one
+// way of the road, its shoulder at u = 0 (the road's real edge, the snow bank
+// beyond it), the centre line at u = 1; v along MOUNTAIN_ROAD.len metres.
+// Ploughed asphalt, dark and wet in the two wheel paths, grey slush and packed
+// snow between them and over the shoulder, a worn white edge line.
+// ---------------------------------------------------------------------------
+export const MOUNTAIN_ROAD = { width: 5.2, shoulder: 1.3, len: 18 };
+export function mountainRoadTexture(seed = 7) {
+  const W = 512;
+  const H = 1024;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(seed);
+  const { width, shoulder, len } = MOUNTAIN_ROAD;
+  const pxM = W / width;
+  const pxV = H / len;
+  // asphalt: dark, a little blue from the wet
+  ctx.fillStyle = '#3a3d44';
+  ctx.fillRect(0, 0, W, H);
+  blotches(ctx, W, H, rnd, ['rgba(26,28,34,ALPHA)', 'rgba(78,80,90,ALPHA)', 'rgba(58,56,62,ALPHA)'], 80, 20, 110, 0.32);
+  strokes(ctx, W, H, rnd, ['rgba(18,20,26,0.18)', 'rgba(110,112,124,0.1)'], 450, 26, 5, Math.PI / 2, 0.25);
+  speckle(ctx, W, H, rnd, ['rgba(150,150,160,0.35)', 'rgba(12,12,18,0.4)', 'rgba(120,115,120,0.3)'], 4500, 1, 2.5);
+  // the shoulder: gravel and grit over old asphalt
+  ctx.fillStyle = 'rgba(120,116,110,0.55)';
+  ctx.fillRect(0, 0, shoulder * pxM, H);
+  speckle(ctx, shoulder * pxM, H, rnd, ['rgba(170,165,155,0.6)', 'rgba(70,66,62,0.6)', 'rgba(200,198,194,0.5)'], 2600, 1, 3);
+  // the wheel paths: wet, near black, polished
+  const laneMid = shoulder + (width - shoulder) / 2;
+  for (const off of [-0.85, 0.9]) {
+    const x = (laneMid + off) * pxM;
+    const g = ctx.createLinearGradient(x - 34, 0, x + 34, 0);
+    g.addColorStop(0, 'rgba(14,15,20,0)');
+    g.addColorStop(0.5, 'rgba(14,15,20,0.42)');
+    g.addColorStop(1, 'rgba(14,15,20,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 34, 0, 68, H);
+  }
+  // cracks and patches
+  ctx.strokeStyle = 'rgba(12,12,16,0.5)';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 16; i++) {
+    let x = rnd() * W;
+    let y = rnd() * H;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      x += (rnd() - 0.5) * 30;
+      y += rnd() * 25;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  // the edge line: white, worn, under snow in places
+  const ex = shoulder * pxM;
+  ctx.fillStyle = 'rgba(238,238,232,0.85)';
+  ctx.fillRect(ex, 0, 0.15 * pxM, H);
+  for (let i = 0; i < 60; i++) {
+    ctx.fillStyle = `rgba(60,60,70,${0.3 + rnd() * 0.5})`;
+    ctx.fillRect(ex + rnd() * 0.15 * pxM - 2, rnd() * H, 3 + rnd() * 6, 3 + rnd() * 14);
+  }
+  // packed snow and slush: over the shoulder, in a ridge between the wheel
+  // paths, and along the centre where the plough's blade leaves a lip
+  const snowBand = (u0, u1, alpha, count) => {
+    for (let i = 0; i < count; i++) {
+      const x = (u0 + rnd() * (u1 - u0)) * pxM;
+      const y = rnd() * H;
+      const rw = 6 + rnd() * 22;
+      const rh = 20 + rnd() * 120;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(rw, rh));
+      g.addColorStop(0, `rgba(226,230,236,${alpha * (0.5 + rnd() * 0.5)})`);
+      g.addColorStop(1, 'rgba(226,230,236,0)');
+      ctx.fillStyle = g;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(rw / Math.max(rw, rh), rh / Math.max(rw, rh));
+      ctx.translate(-x, -y);
+      ctx.fillRect(x - Math.max(rw, rh), y - Math.max(rw, rh), Math.max(rw, rh) * 2, Math.max(rw, rh) * 2);
+      ctx.restore();
+    }
+  };
+  snowBand(0, shoulder * 0.85, 0.75, 120);
+  snowBand(laneMid - 0.25, laneMid + 0.25, 0.4, 50);
+  snowBand(width - 0.45, width - 0.02, 0.55, 60);
+  // grit sprayed over everything by the trucks
+  speckle(ctx, W, H, rnd, ['rgba(90,84,78,0.35)', 'rgba(40,38,36,0.3)'], 3000, 1, 2);
+  return canvasTexture(c);
+}
+
+/** The strip between the race's two ways: the dashed centre line, the cones on it (world/manali.js). */
+export function mountainCentreTexture(seed = 11) {
+  const W = 64;
+  const H = 1024;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(seed);
+  const pxV = H / MOUNTAIN_ROAD.len;
+  ctx.fillStyle = '#3c3e45';
+  ctx.fillRect(0, 0, W, H);
+  speckle(ctx, W, H, rnd, ['rgba(150,150,160,0.35)', 'rgba(12,12,18,0.4)'], 600, 1, 2.5);
+  // the centre line: 3 m dashes, 6 m gaps (every road in the hills), worn
+  for (let y = 0; y < H; y += 9 * pxV) {
+    ctx.fillStyle = 'rgba(236,236,230,0.85)';
+    ctx.fillRect(W * 0.3, y, W * 0.4, 3 * pxV);
+    for (let i = 0; i < 18; i++) {
+      ctx.fillStyle = `rgba(60,60,70,${0.3 + rnd() * 0.5})`;
+      ctx.fillRect(W * 0.3 + rnd() * W * 0.4 - 2, y + rnd() * 3 * pxV, 3 + rnd() * 5, 3 + rnd() * 10);
+    }
+  }
+  // slush along both sides
+  for (let i = 0; i < 60; i++) {
+    const x = rnd() < 0.5 ? rnd() * W * 0.22 : W - rnd() * W * 0.22;
+    const y = rnd() * H;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 30);
+    g.addColorStop(0, `rgba(220,224,230,${0.3 + rnd() * 0.3})`);
+    g.addColorStop(1, 'rgba(220,224,230,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 30, y - 30, 60, 60);
+  }
+  return canvasTexture(c);
+}

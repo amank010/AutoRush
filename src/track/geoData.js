@@ -56,7 +56,10 @@ export async function loadGeo(layout) {
       const [gx, gz] = g(x, z);
       return { name, line, x: gx, z: gz };
     }),
-    green: raw.green.map((r) => ({ kind: ['park', 'water', 'golf'][r[0]], pts: decode(r, 1, f) })),
+    // (3: a mountain area's forests and woods)
+    green: raw.green.map((r) => ({ kind: ['park', 'water', 'golf', 'forest'][r[0]], pts: decode(r, 1, f) })),
+    // rivers and streams (a mountain track's map): { kind: 'river' | 'stream', pts }
+    rivers: (raw.rivers || []).map((r) => ({ kind: r[0] ? 'stream' : 'river', pts: decode(r, 1, f) })),
     places: raw.pois.map(([k, x, z]) => {
       const [gx, gz] = g(x, z);
       return { kind: raw.poiKinds[k], x: gx, z: gz };

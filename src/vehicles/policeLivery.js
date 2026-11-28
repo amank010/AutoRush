@@ -637,7 +637,7 @@ function paintBar(ctx) {
 
 /**
  * The registration plates, by the city the race is in: Delhi Police's DL
- * series, Gurugram's Haryana HR 26, Mumbai Police's MH 01, Bengaluru's KA 01. (A city change repaints just the plates:
+ * series, Gurugram's Haryana HR 26, Mumbai Police's MH 01, Bengaluru's KA 01, Manali's HP 58. (A city change repaints just the plates:
  * repaintJeepPlates, repaintBikePlate.)
  */
 export const PLATES = {
@@ -645,6 +645,8 @@ export const PLATES = {
   mumbai: { jeep: 'MH 01 PC 100', bike: 'MH 01 PS 100' },
   // (Bengaluru City Police: Karnataka's KA 01, the government's G series)
   bengaluru: { jeep: 'KA 01 G 1537', bike: 'KA 01 G 2011' },
+  // (Himachal Pradesh: HP 58 is Manali's own registration office; the series is made up)
+  manali: { jeep: 'HP 58 P 0112', bike: 'HP 58 P 0100' },
   gurugram: { jeep: 'HR 26 PC 112', bike: 'HR 26 PS 112' },
 };
 const platesOf = (city) => PLATES[city] || PLATES.gurugram;

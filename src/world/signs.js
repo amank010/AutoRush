@@ -8,6 +8,7 @@ const TEKO = '"Teko", "Arial Narrow", sans-serif';
 const KANNADA = '"Baloo Tamma 2", "Noto Sans Kannada", "Kannada Sangam MN", "Tunga", sans-serif';
 const isKn = (t) => /[\u0C80-\u0CFF]/.test(t);
 const SERIF = 'Georgia, "Times New Roman", serif';
+const MONO_LED = '"Courier New", Courier, monospace';
 
 /**
  * All signage text lives in one canvas atlas so that every sign in the city
@@ -718,6 +719,7 @@ export function registerSigns(atlas, city = 'gurugram') {
     atlas.add('welcome', 1536, 200, boardText([{ text: 'WELCOME TO MILLENNIUM CITY', scale: 0.55 }, { text: 'GURUGRAM  •  गुरुग्राम', scale: 0.8 }], { bg: '#0f7a3c', fg: '#fff', border: '#fff' }));
   } else if (city === 'mumbai') registerMumbaiSigns(atlas);
   else if (city === 'bengaluru') registerBengaluruSigns(atlas);
+  else if (city === 'manali') registerManaliSigns(atlas);
   else registerDelhiSigns(atlas);
   registerBillboards(atlas, gurugram, city);
 }
@@ -1591,6 +1593,367 @@ export const BLR_STOPS = [
   ['Binnamangala', 'ಬಿನ್ನಮಂಗಲ'],
   ['Indiranagar BMTC Depot', 'ಇಂದಿರಾನಗರ ಬಿಎಂಟಿಸಿ ಘಟಕ'],
 ];
+
+/**
+ * Manali's own signs (the Atal Tunnel track): the South Portal's name over
+ * its mouth (as the drives show it: SOUTH PORTAL small over ATAL TUNNEL,
+ * ROHTANG, cream letters on the timber gable's dark band, the mountain mark
+ * at its end), Border Roads' yellow boards with their safety lines (our own
+ * lines, in their manner), the hairpin warning, the milestone, the green
+ * direction board.
+ */
+function registerManaliSigns(atlas) {
+  atlas.add('banner_start_manali', 1536, 200, startBanner('MANALI GRAND PRIX'));
+  atlas.add('banner_finish_manali', 1536, 200, startBanner('FINISH • LAHAUL'));
+  // the portals' names: letters fixed straight onto the timber (cut out of
+  // the atlas: drawn with world.signMats.cut, no board behind them), as the
+  // photos show them. A mountain in a triangle beside them: our own mark, in
+  // the manner of the one there (not a copy of it)
+  const mark = (ctx, cx, cy, s) => {
+    const tri = (k) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s * 0.55 * k);
+      ctx.lineTo(cx + s * 0.62 * k, cy + s * 0.45 * k);
+      ctx.lineTo(cx - s * 0.62 * k, cy + s * 0.45 * k);
+      ctx.closePath();
+    };
+    tri(1);
+    ctx.fillStyle = '#2c4f9e';
+    ctx.fill();
+    tri(0.86);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    // the peaks (grey), the red ground under them
+    ctx.fillStyle = '#c62b2b';
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.5, cy + s * 0.37);
+    ctx.lineTo(cx + s * 0.5, cy + s * 0.37);
+    ctx.lineTo(cx + s * 0.34, cy + s * 0.12);
+    ctx.lineTo(cx - s * 0.2, cy + s * 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#5d6673';
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.36, cy + s * 0.2);
+    ctx.lineTo(cx - s * 0.06, cy - s * 0.3);
+    ctx.lineTo(cx + s * 0.08, cy - s * 0.08);
+    ctx.lineTo(cx + s * 0.18, cy - s * 0.2);
+    ctx.lineTo(cx + s * 0.4, cy + s * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.06, cy - s * 0.3);
+    ctx.lineTo(cx + s * 0.03, cy - s * 0.14);
+    ctx.lineTo(cx - s * 0.1, cy - s * 0.17);
+    ctx.closePath();
+    ctx.fill();
+  };
+  // raised letters: a dark copy under them for their depth, then the face
+  const raised = (ctx, text, x, y, size, align, face, depth = '#2d3138') => {
+    ctx.font = `800 ${size}px ${SANS}`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = depth;
+    ctx.fillText(text, x + size * 0.04, y + size * 0.05);
+    ctx.fillStyle = face(y - size * 0.75, y);
+    ctx.fillText(text, x, y);
+  };
+  const steelFace = (ctx) => (y0, y1) => {
+    const g = ctx.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0, '#eef2f6');
+    g.addColorStop(0.55, '#b9c2cc');
+    g.addColorStop(1, '#8e98a4');
+    return g;
+  };
+  // SOUTH PORTAL (ALT. 10,040 FT.) over ATAL TUNNEL, ROHTANG, the mark at its end (steel letters on the canopy's fascia)
+  atlas.add('portal_atal', 2048, 360, (ctx, w, h) => {
+    const main = 'ATAL TUNNEL, ROHTANG';
+    const size = fitFont(ctx, main, w * 0.74, h * 0.4, 800, SANS);
+    ctx.font = `800 ${size}px ${SANS}`;
+    const mw = ctx.measureText(main).width;
+    const x0 = w * 0.42 - mw / 2;
+    raised(ctx, main, x0, h * 0.9, size, 'left', steelFace(ctx));
+    const right = x0 + mw;
+    raised(ctx, 'SOUTH PORTAL', right, h * 0.38, size * 0.58, 'right', steelFace(ctx));
+    raised(ctx, 'ALT. 10,040 FT.', right, h * 0.5, size * 0.22, 'right', steelFace(ctx));
+    mark(ctx, w * 0.9, h * 0.56, h * 0.8);
+  });
+  // the North Portal's gable: the mark, BORDER ROADS ORGANISATION, ATAL TUNNEL, ROHTANG (ALT 10,075 FT.), NORTH PORTAL (white letters on the timber)
+  atlas.add('portal_atal_n', 1536, 1152, (ctx, w, h) => {
+    const white = () => '#f7f7f4';
+    mark(ctx, w * 0.5, h * 0.13, h * 0.22);
+    let size = fitFont(ctx, 'BORDER ROADS ORGANISATION', w * 0.6, h * 0.07, 800, SANS);
+    raised(ctx, 'BORDER ROADS ORGANISATION', w * 0.5, h * 0.37, size, 'center', white, '#3a2414');
+    const main = 'ATAL TUNNEL, ROHTANG';
+    size = fitFont(ctx, main, w * 0.97, h * 0.15, 800, SANS);
+    ctx.font = `800 ${size}px ${SANS}`;
+    const mw = ctx.measureText(main).width;
+    raised(ctx, main, w * 0.5, h * 0.58, size, 'center', white, '#3a2414');
+    raised(ctx, 'ALT 10,075 FT.', w * 0.5 + mw / 2, h * 0.645, size * 0.22, 'right', white, '#3a2414');
+    size = fitFont(ctx, 'NORTH PORTAL', w * 0.42, h * 0.09, 800, SANS);
+    raised(ctx, 'NORTH PORTAL', w * 0.5, h * 0.8, size, 'center', white, '#3a2414');
+  });
+  // the entry gate 92 m before the South Portal (Street View, Oct 2025): white
+  // letters on its navy gable, the mark at the apex, ALT. 10,040 FT under the
+  // name's end (laid out to fit the gable's triangle: wide and low)
+  atlas.add('gate_atal', 2048, 512, (ctx, w, h) => {
+    const white = () => '#f7f7f4';
+    mark(ctx, w * 0.5, h * 0.2, h * 0.3);
+    let size = fitFont(ctx, 'BORDER ROADS ORGANISATION', w * 0.3, h * 0.08, 800, SANS);
+    raised(ctx, 'BORDER ROADS ORGANISATION', w * 0.5, h * 0.52, size, 'center', white, '#0b1222');
+    const main = 'ATAL TUNNEL, ROHTANG';
+    size = fitFont(ctx, main, w * 0.86, h * 0.26, 800, SANS);
+    ctx.font = `800 ${size}px ${SANS}`;
+    const mw = ctx.measureText(main).width;
+    raised(ctx, main, w * 0.5, h * 0.8, size, 'center', white, '#0b1222');
+    raised(ctx, 'ALT. 10,040 FT', w * 0.5 + mw / 2, h * 0.93, size * 0.24, 'right', white, '#0b1222');
+  });
+  // the board on the plaza: what the tunnel is (the facts BRO puts on its boards)
+  atlas.add('gate_info', 768, 512, boardText([{ text: 'अटल सुरंग  •  ATAL TUNNEL', scale: 0.62 }, { text: '9.02 KM  •  10,040 FT', scale: 0.5 }, { text: "WORLD'S LONGEST HIGHWAY TUNNEL", scale: 0.42 }, { text: 'ABOVE 10,000 FT', scale: 0.42 }, { text: 'BORDER ROADS ORGANISATION', scale: 0.34 }], { bg: '#f3f1ea', fg: '#1c2a52', border: '#1c2a52', radius: 6 }));
+  // its middle pillar: अटल / टनल / रोहतांग, a word cut into each of its top
+  // three stone courses (between the red-brown bands), the letters dark in
+  // the grey stone, as the drives show them (2021, 2024)
+  ['अटल', 'टनल', 'रोहतांग'].forEach((t, i) => {
+    atlas.add(`gate_hi_${i}`, 512, 128, (ctx, w, h) => {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const size = fitFont(ctx, t, w * 0.84, h * 0.82, 700, HINDI);
+      ctx.font = `700 ${size}px ${HINDI}`;
+      // (cut in: a lighter lip under each stroke, the stroke dark)
+      ctx.fillStyle = 'rgba(214,212,205,0.85)';
+      ctx.fillText(t, w / 2 + 2, h * 0.53 + 3);
+      ctx.fillStyle = '#26221f';
+      ctx.fillText(t, w / 2, h * 0.53);
+    });
+  });
+  // Border Roads' turn boards on the hill roads: black chevrons on yellow (pointing right; flipped for left)
+  atlas.add('chevron_bro', 512, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#f4c20d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#121212';
+    const n = 4;
+    const cw = w / n;
+    for (let i = 0; i < n; i++) {
+      const x = i * cw + cw * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(x, h * 0.12);
+      ctx.lineTo(x + cw * 0.34, h * 0.12);
+      ctx.lineTo(x + cw * 0.72, h * 0.5);
+      ctx.lineTo(x + cw * 0.34, h * 0.88);
+      ctx.lineTo(x, h * 0.88);
+      ctx.lineTo(x + cw * 0.38, h * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#121212';
+    ctx.lineWidth = h * 0.06;
+    ctx.strokeRect(h * 0.03, h * 0.03, w - h * 0.06, h - h * 0.06);
+  });
+  // the North Portal's police check post (the 2024 drive: booths, a boom, boards on stands)
+  atlas.add('police_check', 512, 320, boardText([{ text: 'POLICE CHECK POST', scale: 0.62, color: '#c4161c' }, { text: 'पुलिस जाँच चौकी', scale: 0.55, color: '#1c2a52' }, { text: 'STOP FOR CHECKING', scale: 0.5 }], { bg: '#ffffff', fg: '#141414', border: '#c4161c', radius: 6 }));
+  // the stalls' boards along the walk: tea, and the numbered ones the snow-gear sellers carry
+  atlas.add('tea_board', 384, 448, boardText([{ text: 'चाय', scale: 0.8, color: '#7a1f12' }, { text: 'HOT TEA', scale: 0.62 }, { text: 'COFFEE • SOUP', scale: 0.46 }, { text: 'MOMOS', scale: 0.5, color: '#7a1f12' }], { bg: '#fff6dc', fg: '#141414', border: '#7a1f12', radius: 10 }));
+  for (const n of [17, 18]) {
+    atlas.add(`stall_${n}`, 256, 320, (ctx, w, h) => {
+      ctx.fillStyle = '#f4c20d';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#c4161c';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 ${h * 0.5}px ${SANS}`;
+      ctx.fillText(String(n), w / 2, h * 0.42);
+      ctx.fillStyle = '#141414';
+      ctx.font = `800 ${h * 0.09}px ${SANS}`;
+      ctx.fillText('SNOW BOOTS', w / 2, h * 0.78);
+      ctx.fillText('JACKETS', w / 2, h * 0.89);
+    });
+  }
+  // the green board on its stand by the gate
+  atlas.add('gate_green', 512, 384, boardText([{ text: 'धीरे चलें', scale: 0.8 }, { text: 'DRIVE SLOWLY', scale: 0.6 }, { text: 'BORDER ROADS', scale: 0.38 }], { bg: '#17663a', fg: '#ffffff', border: '#ffffff', radius: 8 }));
+  // the LED board over the North Portal's mouth (amber dots on black)
+  const ledBoard = (lines, { header = null } = {}) => (ctx, w, h) => {
+    ctx.fillStyle = '#121314';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#ffae2a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const all = header ? [header, ...lines] : lines;
+    const slot = (h * 0.86) / all.length;
+    all.forEach((t, i) => {
+      const size = fitFont(ctx, t, w * 0.9, slot * 0.78, 700, MONO_LED);
+      ctx.font = `700 ${size}px ${MONO_LED}`;
+      ctx.fillStyle = header && i === 0 ? '#ff7a1a' : '#ffae2a';
+      ctx.fillText(t, w / 2, h * 0.07 + slot * (i + 0.5));
+    });
+    // the dot matrix: dark lines between the LEDs
+    const p = Math.max(3, Math.round(h / 40));
+    ctx.fillStyle = 'rgba(10,10,10,0.75)';
+    for (let x = 0; x < w; x += p) ctx.fillRect(x, 0, 1, h);
+    for (let y = 0; y < h; y += p) ctx.fillRect(0, y, w, 1);
+    ctx.strokeStyle = '#3a3c40';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+  };
+  atlas.add('led_atal', 1024, 224, ledBoard(['WELCOME TO', 'ATAL TUNNEL ROHTANG']));
+  // inside: the message boards on the walls, ATAL TUNNEL over the message
+  atlas.add('led_tunnel', 512, 256, ledBoard(['NO OVERTAKING', 'NO STOPPING'], { header: 'ATAL TUNNEL' }));
+  atlas.add('led_tunnel2', 512, 256, ledBoard(['KEEP DISTANCE', 'HEADLIGHTS ON'], { header: 'ATAL TUNNEL' }));
+  // the speed limit (a red ring, cut out round)
+  atlas.add('speed_40', 256, 256, (ctx, w, h) => {
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.48, 0, Math.PI * 2);
+    ctx.fillStyle = '#d6202a';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w * 0.37, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.fillStyle = '#111111';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${w * 0.38}px ${SANS}`;
+    ctx.fillText('40', w / 2, h * 0.53);
+  });
+  // the boards on stands at the South Portal's mouth
+  atlas.add('no_stopping', 256, 320, (ctx, w, h) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#d6202a';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+    ctx.fillStyle = '#c4161c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ['NO', 'STOPPING', 'HERE'].forEach((t, i) => {
+      const size = fitFont(ctx, t, w * 0.8, h * 0.2, 800, SANS);
+      ctx.font = `800 ${size}px ${SANS}`;
+      ctx.fillText(t, w / 2, h * (0.27 + i * 0.24));
+    });
+  });
+  // the race's closed road: on the barricades behind the grid and past the finish
+  atlas.add('road_closed', 512, 256, boardText([{ text: 'ROAD CLOSED', scale: 0.8, color: '#c4161c' }, { text: 'सड़क बंद', scale: 0.62, color: '#c4161c' }], { bg: '#ffffff', fg: '#141414', border: '#c4161c', radius: 6 }));
+  // (the Atal Tunnel race's two ends: round the turning bay and back)
+  atlas.add('turn_back', 640, 320, boardText([{ text: 'END', scale: 0.9, color: '#c4161c' }, { text: 'TURN BACK', scale: 0.62 }, { text: 'वापस मुड़ें', scale: 0.56 }], { bg: '#ffffff', fg: '#141414', border: '#c4161c', radius: 6 }));
+  atlas.add('bro_caution', 512, 384, boardText([{ text: 'BORDER ROADS ORGANISATION', scale: 0.5, color: '#c4161c' }, { text: 'CAUTION', scale: 0.8, color: '#c4161c' }, { text: 'DRIVE SLOWLY AND', scale: 0.55 }, { text: 'BE ALERT IN THE TUNNEL', scale: 0.55 }], { bg: '#ffffff', fg: '#141414', border: '#c4161c', radius: 4 }));
+  // inside the bore: the lit exit sign (a figure running for the door), the SOS telephone
+  atlas.add('exit_run', 256, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#12924a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffffff';
+    ctx.fillStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = h * 0.09;
+    const x = w * 0.3;
+    const y = h * 0.5;
+    ctx.beginPath();
+    ctx.arc(x + h * 0.08, y - h * 0.28, h * 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - h * 0.02, y - h * 0.14);
+    ctx.lineTo(x - h * 0.08, y + h * 0.08);
+    ctx.lineTo(x - h * 0.22, y + h * 0.3);
+    ctx.moveTo(x - h * 0.08, y + h * 0.08);
+    ctx.lineTo(x + h * 0.1, y + h * 0.18);
+    ctx.lineTo(x + h * 0.14, y + h * 0.36);
+    ctx.moveTo(x - h * 0.02, y - h * 0.12);
+    ctx.lineTo(x + h * 0.16, y - h * 0.02);
+    ctx.moveTo(x - h * 0.03, y - h * 0.12);
+    ctx.lineTo(x - h * 0.2, y - h * 0.04);
+    ctx.stroke();
+    // the arrow to the door
+    ctx.beginPath();
+    ctx.moveTo(w * 0.55, y);
+    ctx.lineTo(w * 0.85, y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.92, y);
+    ctx.lineTo(w * 0.8, y - h * 0.16);
+    ctx.lineTo(w * 0.8, y + h * 0.16);
+    ctx.closePath();
+    ctx.fill();
+  });
+  atlas.add('sos_phone', 256, 128, boardText([{ text: 'SOS', scale: 0.9 }, { text: 'TELEPHONE', scale: 0.55 }], { bg: '#e8731c', fg: '#ffffff', border: null, radius: 6 }));
+  // the name again in Hindi, on the green plaque beside the mouth
+  atlas.add('portal_atal_hi', 768, 288, boardText(['अटल सुरंग', { text: 'ATAL TUNNEL', scale: 0.62 }, { text: '9.02 KM  •  3,060 M', scale: 0.5 }], { bg: '#17663a', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+  // Border Roads' boards: black letters on yellow, the organisation's name small under them
+  const bro = (line1, line2) => (ctx, w, h) => {
+    ctx.fillStyle = '#f6c90e';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#1a1a1a';
+    ctx.lineWidth = h * 0.05;
+    ctx.strokeRect(h * 0.05, h * 0.05, w - h * 0.1, h - h * 0.1);
+    ctx.fillStyle = '#141414';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let size = fitFont(ctx, line1, w * 0.88, h * 0.3, 800, SANS);
+    ctx.font = `800 ${size}px ${SANS}`;
+    ctx.fillText(line1, w / 2, line2 ? h * 0.3 : h * 0.42);
+    if (line2) {
+      size = fitFont(ctx, line2, w * 0.88, h * 0.3, 800, SANS);
+      ctx.font = `800 ${size}px ${SANS}`;
+      ctx.fillText(line2, w / 2, h * 0.6);
+    }
+    size = fitFont(ctx, 'BORDER ROADS', w * 0.5, h * 0.12, 700, SANS);
+    ctx.font = `700 ${size}px ${SANS}`;
+    ctx.fillText('BORDER ROADS', w / 2, h * 0.85);
+  };
+  atlas.add('bro_slow', 1024, 384, bro('SNOW ON ROAD', 'DRIVE SLOW'));
+  atlas.add('bro_curves', 1024, 384, bro('BE PATIENT', 'ON MY BENDS'));
+  atlas.add('bro_ice', 1024, 384, bro('ICE IS NICE', 'NOT UNDER YOUR WHEELS'));
+  atlas.add('bro_hurry', 1024, 384, bro('THE MOUNTAINS WAIT', 'SO CAN YOU'));
+  atlas.add('bro_horn', 1024, 384, bro('HAIRPIN AHEAD', 'BLOW HORN'));
+  // over the bridge's way in (as the photos read it)
+  atlas.add('bro_deepak', 1536, 288, bro('PROJECT DEEPAK WELCOMES YOU', 'TO CHANDRA BRIDGE'));
+  // the hairpin warning: a red-ringed triangle, the bend in black
+  atlas.add('warn_hairpin', 512, 448, (ctx, w, h) => {
+    const tri = (pad) => {
+      ctx.beginPath();
+      ctx.moveTo(w / 2, pad);
+      ctx.lineTo(w - pad, h - pad * 0.8);
+      ctx.lineTo(pad, h - pad * 0.8);
+      ctx.closePath();
+    };
+    ctx.fillStyle = '#d6202a';
+    tri(6);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    tri(58);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 30;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.42, h * 0.84);
+    ctx.lineTo(w * 0.42, h * 0.55);
+    ctx.arc(w * 0.5, h * 0.55, w * 0.08, Math.PI, 0);
+    ctx.lineTo(w * 0.58, h * 0.72);
+    ctx.stroke();
+  });
+  // the milestone's face: NH 3, Manali this far (the road from Manali to the South Portal is ~25 km)
+  for (let km = 21; km <= 25; km++) {
+    atlas.add(`km_${km}`, 256, 384, (ctx, w, h) => {
+      ctx.fillStyle = '#f4f4f0';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f2c80f';
+      ctx.fillRect(0, 0, w, h * 0.34);
+      ctx.fillStyle = '#141414';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${h * 0.14}px ${SANS}`;
+      ctx.fillText('NH 3', w / 2, h * 0.18);
+      ctx.font = `700 ${h * 0.11}px ${SANS}`;
+      ctx.fillText('MANALI', w / 2, h * 0.5);
+      ctx.font = `800 ${h * 0.2}px ${SANS}`;
+      ctx.fillText(String(km), w / 2, h * 0.72);
+    });
+  }
+  // the green board on the gantry before the portal
+  atlas.add('dir_atal', 1536, 512, boardText([{ text: 'ATAL TUNNEL  ↑', scale: 0.7 }, { text: 'KEYLONG  •  LEH', scale: 0.6 }, { text: 'अटल सुरंग  •  केलांग  •  लेह', scale: 0.58 }], { bg: '#17663a', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+  // at the junction past the bridge: NH-3 on to Sissu and Keylong (the race's way), NH-505 to Gramphu
+  atlas.add('dir_sissu', 1536, 512, boardText([{ text: '←  SISSU 5 KM  •  KEYLONG', scale: 0.62 }, { text: 'GRAMPHU  •  KAZA  →', scale: 0.62 }, { text: 'सिस्सू  •  केलांग  •  ग्राम्फू', scale: 0.58 }], { bg: '#17663a', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+  atlas.add('dir_manali', 1536, 384, boardText([{ text: 'MANALI  ↓', scale: 0.7 }, { text: 'मनाली  •  SOLANG', scale: 0.55 }], { bg: '#17663a', fg: '#ffffff', border: '#ffffff', radius: 10 }));
+}
 
 /** Bengaluru's own signs (the Indiranagar track). */
 function registerBengaluruSigns(atlas) {

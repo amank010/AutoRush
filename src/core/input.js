@@ -8,7 +8,7 @@ import { Gamepads, PAD } from './gamepad.js';
 export class Input {
   constructor() {
     this.keys = new Set();
-    this.touch = { gas: false, brake: false, nitro: false, drift: false, left: false, right: false, fire: false };
+    this.touch = { gas: false, brake: false, nitro: false, drift: false, left: false, right: false, fire: false, rear: false };
     this.actions = [];
     this.onAction = null;
     this.onPadMenu = null; // ('up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'start' | 'prev' | 'next')
@@ -32,8 +32,8 @@ export class Input {
       KeyB: 'back',
       KeyF: 'fire',
     };
-    // (T and V only do something in an online room: chat, and the voice chat mic)
-    const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter', KeyT: 'chat', KeyV: 'mic' };
+    // (T and V only do something in an online room: chat, and the voice chat mic; Q is the next song)
+    const actions = { KeyH: 'horn', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyM: 'mute', KeyR: 'reset', Enter: 'enter', KeyT: 'chat', KeyV: 'mic', KeyQ: 'song' };
     // in a portal's iframe these would scroll the page around the game
     const scrollKeys = new Set(['PageUp', 'PageDown', 'Home', 'End']);
 
@@ -84,6 +84,7 @@ export class Input {
     bind('nitroBtn', 'nitro');
     bind('driftBtn', 'drift');
     bind('fireBtn', 'fire');
+    bind('rearBtn', 'rear');
     bind('steerL', 'left');
     bind('steerR', 'right');
     if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
@@ -109,6 +110,7 @@ export class Input {
     if (driving) {
       // (LB fires: the horn is on the left stick's click, and D-pad up)
       if (hit(PAD.L3) || hit(PAD.UP)) this.onAction?.('horn');
+      if (hit(PAD.DOWN)) this.onAction?.('song'); // (the next song)
       if (hit(PAD.Y)) this.onAction?.('camera');
       if (hit(PAD.VIEW)) this.onAction?.('reset');
       if (hit(PAD.MENU)) this.onAction?.('pause');
@@ -152,9 +154,9 @@ export class Input {
   get drift() {
     return this.keys.has('drift') || this.touch.drift || this._pad.held.has(PAD.RB);
   }
-  /** Held: look out of the back, at what is chasing you (B, or the controller's right stick). */
+  /** Held: look out of the back, at what is chasing you (B, the controller's right stick, REAR on a touch screen). */
   get lookBack() {
-    return this.keys.has('back') || this._pad.held.has(PAD.R3) || this._pad.lookY > 0.6;
+    return this.keys.has('back') || this.touch.rear || this._pad.held.has(PAD.R3) || this._pad.lookY > 0.6;
   }
   /** Steering target: -1 (left) .. +1 (right); a controller's stick is analogue. */
   get steer() {

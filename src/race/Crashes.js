@@ -157,7 +157,7 @@ export class Crashes {
       return;
     }
     const init = CrashBody.launch(victim, striker, closing, Math.random);
-    const left = g.laps * g.track.length - g.player.progress;
+    const left = g.track.progressAtLap(g.laps) - g.player.progress;
     const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !this.wreckCine.active && !(g.frameTime > SLOWEST);
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);

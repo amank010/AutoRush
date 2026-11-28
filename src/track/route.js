@@ -21,6 +21,7 @@ export const GEO_FRAMES = {
   north: { lat0: GEO_LAT0, lon0: GEO_LON0 },
   mumbai: { lat0: 18.94, lon0: 72.82 }, // (between Churchgate and the Marine Drive sea face)
   bengaluru: { lat0: 12.97, lon0: 77.64 }, // (Indiranagar, between 100 Feet Road and Double Road)
+  manali: { lat0: 32.36, lon0: 77.13 }, // (Dhundi, below the Atal Tunnel's South Portal)
 };
 
 /** Real metres for a latitude / longitude in a frame (used by the map extract script). */

@@ -417,7 +417,9 @@ test('a roadblock plan: every jeep between the walls, one gap at least as wide a
 });
 
 test('a roadblock on every track: each jeep, corner to corner, stands on the road between its kerbs', () => {
-  for (const layout of TRACKS) {
+  // (but a two-lane mountain road: 8.8 m between its edges leaves no room for
+  // two jeeps and a gap, so the Atal Tunnel's chase has none)
+  for (const layout of TRACKS.filter((t) => t.road !== 'mountain')) {
     const track = new Track(layout);
     // (the walls as buildCorridor lays them, with no flyovers or medians: the browser suite has the real ones)
     track.exD.fill(0);
@@ -1100,7 +1102,10 @@ test('a unit gets past an auto stopped in its way that nothing can shove (a frie
     for (const [way, [back, beside, v0, yaw, pair, atWall]] of Object.entries(ways)) {
       for (const k of [0, 1]) {
         for (const off of [-1.5, 1.5]) {
-          const s0 = track.length * (k + 0.37) / 2;
+          // (on the race's own road: a sprint's hidden end is closed, nothing goes there;
+          // and off a narrow bridge's deck, where two autos abreast leave no room to get by)
+          let s0 = track.raceLength * (k + 0.37) / 2;
+          while (track.hwAt(track.indexAt(s0 - 10)) < 4 || track.hwAt(track.indexAt(s0 + 10)) < 4) s0 += 10;
           const { game, p, police } = fakeGame({ track });
           p.place(s0 + 40, 0);
           const wall = track.wallL ? Math.min(track.wallL[track.indexAt(s0)], track.wallR[track.indexAt(s0)]) : track.hwAt(track.indexAt(s0));

@@ -98,6 +98,18 @@ export class CityAmbient {
   build(world) {
     const { track, content, scene } = world;
     const r = this.renderer;
+    // (a mountain track: no city round it; the hills would read as towers)
+    if (track.layout.road === 'mountain') {
+      const prevRt = r.getRenderTarget();
+      const prevColor = r.getClearColor(new THREE.Color());
+      const prevAlpha = r.getClearAlpha();
+      r.setClearColor(0x000000, 0);
+      r.setRenderTarget(this.rtMap);
+      r.clear(true, false, false);
+      r.setRenderTarget(prevRt);
+      r.setClearColor(prevColor, prevAlpha);
+      return;
+    }
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
     for (let i = 0; i < track.N; i++) {
       x0 = Math.min(x0, track.x[i]);

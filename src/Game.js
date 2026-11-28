@@ -54,7 +54,7 @@ import { PadNav } from './ui/padnav.js';
 import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { ChatLog } from './net/chatlog.js';
 import { VoiceChat } from './net/Voice.js';
-import { CommsUI } from './ui/comms.js';
+import { CommsUI, onTap } from './ui/comms.js';
 import { NewsCard } from './ui/news.js';
 import { departureNote, nameList } from './ui/departures.js';
 import { linkMode } from './core/siteLinks.js';
@@ -68,9 +68,14 @@ import { mulberry32 } from './world/textures.js';
 import { wrapAngle } from './track/Track.js';
 import { WORLD_FX } from './world/materials.js';
 
+/** A snowflake: six arms with their side twigs (the setup's Snow, the snowfall banners). */
+const SNOW_SVG = '<svg viewBox="0 0 24 24"><path d="M12 2.6v18.8M3.9 7.3l16.2 9.4M3.9 16.7l16.2-9.4M9.6 3.8 12 6l2.4-2.2M9.6 20.2 12 18l2.4 2.2M3.6 10.4l3.2-.9-.7-3.2M20.4 13.6l-3.2.9.7 3.2M3.6 13.6l3.2.9-.7 3.2M20.4 10.4l-3.2-.9.7-3.2"/></svg>';
+const RAIN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z" /><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8" /></svg>';
+
 const ICONS = {
   diya: '<svg viewBox="0 0 24 24"><path class="fill" d="M3 13h18c-.8 4.6-4.4 7-9 7s-8.2-2.4-9-7z"/><path class="fill" d="M12 2.5c2.3 3 3.3 4.7 3.3 6.3a3.3 3.3 0 0 1-6.6 0c0-1.6 1-3.3 3.3-6.3z"/></svg>',
   rain: '<svg viewBox="0 0 24 24"><path class="cloud" d="M7 15.5h10.2a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.2A3.4 3.4 0 0 0 7 15.5z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/></svg>',
+  snow: SNOW_SVG,
   music: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle class="fill" cx="6.5" cy="18" r="2.6"/><circle class="fill" cx="17.5" cy="16" r="2.6"/></svg>',
   road: '<svg viewBox="0 0 24 24"><path d="M9 3 6 21M15 3l3 18"/><path d="M12 5v3M12 11v3M12 17v3"/></svg>',
   unlock: '<svg viewBox="0 0 24 24"><rect class="fill" x="4.5" y="10.5" width="15" height="10.5" rx="2.4"/><path d="M8 10.5V7.8a4 4 0 0 1 7.6-1.7"/></svg>',
@@ -194,7 +199,14 @@ export class Game {
     $('soundHint').classList.add('hidden');
     if (this.state === 'menu') this.audio.startMusic('menu');
     else if ((this.state === 'race' || this.state === 'countdown') && !this.paused) this.audio.startMusic('race', false);
-    this.audio.setRain(this.world?.raining ? 1 : 0);
+    this._weatherAudio();
+  }
+
+  /** The weather's sound: rain on the canopy, or on a snowy track the wind (World.setRain). */
+  _weatherAudio() {
+    const w = this.world;
+    this.audio.setRain(w?.raining && !w.snowing ? 1 : 0);
+    this.audio.setSnow(w?.snowing ? 1 : 0);
   }
 
   async init() {
@@ -239,17 +251,20 @@ export class Game {
     const HEAD = { intensity: 60, distance: 45, angle: 0.55, penumbra: 0.6, decay: 1.2 };
     this.world.onPreset = (p) => {
       for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts']) this.post.params[k] = p.post?.[k] ?? postBase[k];
+      // (a track whose far distance is mountains, not a city's haze: less of the far blur, env.dofScale)
+      this.post.params.dof *= this.world.env?.dofScale ?? 1;
       // the air and the sun, for the camera passes
       const pp = this.post.params;
       pp.sunDir.set(...p.sunDir).normalize();
       pp.sunColor.set(p.sunColor);
       pp.hazeColor.set(p.hazeColor || p.fogColor);
       pp.hazeSun.set(p.hazeSun || p.sunColor);
-      pp.hazeDensity = p.hazeDensity ?? 0;
+      pp.hazeDensity = (p.hazeDensity ?? 0) * (this.world.env?.fogScale ?? 1);
       // the player's headlight: a broad soft beam at night, off by day
       if (this.headlight) Object.assign(this.headlight, HEAD, p.headlight || {});
       // (what an underpass's gloom eases away from, see frame())
       this.exposureBase = this.post.params.exposure;
+      this.bloomBase = this.post.params.bloomStrength;
       this.headBase = this.headlight?.intensity ?? 0;
       // smoke and dust are unlit sprites: dim them with the light
       this.particles?.setLight(p.particleLight ?? 1);
@@ -345,7 +360,7 @@ export class Game {
     this.world.setRain(this.settings.weather === 'rain', true);
     PHYS.surfaceGrip = this.world.raining ? PHYS.wetGrip : 1;
     this.world.onThunder = (delay, strength) => this.audio.thunder(delay, strength);
-    this.audio.setRain(this.world.raining ? 1 : 0);
+    this._weatherAudio();
 
     // ---- race systems
     this.racing = new RacingData(this.track);
@@ -487,7 +502,7 @@ export class Game {
     // the "new update" card goes first: the rain's banner waits until it has
     // gone (and is dropped if the player has left the home screen by then: a
     // race in the rain says so itself)
-    this._afterNews(() => this.state === 'menu' && this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`));
+    this._afterNews(() => this.state === 'menu' && (this.world.snowing ? this._rainNote('FRESH SNOW!', `It’s snowing in ${cityOf(this.settings.city).name} — roads are slippery`) : this._rainNote('MONSOON SHOWER!', `It’s raining in ${cityOf(this.settings.city).name} — roads are slippery`)));
   }
 
   /**
@@ -603,6 +618,14 @@ export class Game {
     $('nextAuto').addEventListener('click', () => this.cycleLivery(1));
     $('startBtn').addEventListener('click', () => this.startRace());
     $('pauseBtn').addEventListener('click', () => this.togglePause());
+    // ♪: the next song (on the finger's lift, so it works while another finger holds GAS)
+    // (it never keeps the focus: a focused button would take Space, the nitro;
+    // a tap's late mousedown would focus it after the blur)
+    $('hudMusic').addEventListener('mousedown', (e) => e.preventDefault());
+    onTap($('hudMusic'), null, (b) => {
+      b.blur();
+      this.nextSong();
+    });
     $('resumeBtn').addEventListener('click', () => this.togglePause(false));
     $('restartBtn').addEventListener('click', () => this.startRace());
     $('quitBtn').addEventListener('click', () => this.enterMenu());
@@ -751,6 +774,8 @@ export class Game {
     this.trackIdx = idx;
     this.track = new Track(layout);
     await this.world.buildTrack(this.track, (p) => (loadFill.style.width = `${Math.round(p * 100)}%`));
+    // (a race set to rain is snow on a snowy track: its sound goes with it)
+    this._weatherAudio();
     this.racing = new RacingData(this.track);
     for (const v of this.vehicles) {
       v.track = this.track;
@@ -859,14 +884,31 @@ export class Game {
     $('raceLineText').textContent = `RACE ${n}/${len} · ${(track?.short || '').toUpperCase()}`;
     $('raceCity').textContent = `${city.name} ▾`;
     const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[s.difficulty] || 'Normal';
-    const summary = `${s.laps} lap${s.laps === 1 ? '' : 's'} · ${diff}`;
+    // (a sprint is one run, start to finish, whatever the laps are set to: the laps set aside for it)
+    const sprint = !!track?.sprint;
+    const summary = sprint ? `Sprint · ${diff}` : `${s.laps} lap${s.laps === 1 ? '' : 's'} · ${diff}`;
     $('setupSummary').textContent = summary;
-    $('setupBtn').setAttribute('aria-label', `Race setup: ${summary}, ${s.time}, ${s.weather === 'rain' ? 'rain' : 'clear weather'}`);
+    const lapsSeg = document.querySelector('.seg[data-opt="laps"]');
+    if (lapsSeg) {
+      lapsSeg.classList.toggle('sprint', sprint);
+      lapsSeg.toggleAttribute('aria-disabled', sprint);
+      lapsSeg.title = sprint ? `${track.short}: a sprint, one run from start to finish` : '';
+    }
+    // (on a snowy track the same setting is a snowfall: the button says so)
+    const snowy = !!track?.env?.snow;
+    const rainBtn = document.querySelector('.seg[data-opt="weather"] button[data-v="rain"]');
+    if (rainBtn && rainBtn.dataset.snowy !== String(snowy)) {
+      rainBtn.dataset.snowy = String(snowy);
+      rainBtn.innerHTML = (snowy ? SNOW_SVG.replace('<svg ', '<svg aria-hidden="true" ') : RAIN_SVG) + (snowy ? 'Snow' : 'Rain');
+      rainBtn.setAttribute('aria-label', snowy ? 'Snow' : 'Rain');
+    }
+    $('setupBtn').setAttribute('aria-label', `Race setup: ${summary}, ${s.time}, ${s.weather === 'rain' ? (snowy ? 'snow' : 'rain') : 'clear weather'}`);
   }
 
   _bestKey(kind) {
     const id = recordId(TRACKS[this.trackIdx]);
-    return kind === 'lap' ? `bestLap.${id}` : `bestRace.${id}.${this.settings.laps}`;
+    // (a sprint's race is the same whatever the laps are set to)
+    return kind === 'lap' ? `bestLap.${id}` : `bestRace.${id}.${TRACKS[this.trackIdx].sprint ? 1 : this.settings.laps}`;
   }
 
   /** Best lap on the current track. */
@@ -877,7 +919,8 @@ export class Game {
   setWeather(rain) {
     this.settings.weather = rain ? 'rain' : 'clear';
     this._applyLook(this.world.presetName, rain);
-    if (rain) this._rainNote('MONSOON MODE', 'Rain on — wet roads, brake early');
+    if (rain && this.world.snowing) this._rainNote('SNOWFALL ON', 'Snow on the road — slippery, brake early');
+    else if (rain) this._rainNote('MONSOON MODE', 'Rain on — wet roads, brake early');
   }
 
   /** Time of day and rain (rain also takes grip off the road). */
@@ -885,13 +928,13 @@ export class Game {
     if (this.world.raining !== rain) {
       this.world.setRain(rain);
       PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
-      this.audio.setRain(rain ? 1 : 0);
+      this._weatherAudio();
     }
     if (this.world.presetName !== time) this.world.applyPreset(time);
   }
 
   _rainNote(title, text) {
-    this.notify({ icon: 'rain', cls: 'rain', title, text });
+    this.notify({ icon: this.world.snowing ? 'snow' : 'rain', cls: 'rain', title, text });
   }
 
   /** Queue a small game notification banner (weather, now playing…). */
@@ -906,6 +949,7 @@ export class Game {
     if (this.noteHeld) return;
     clearTimeout(this.noteTimer);
     this.noteTimer = 0;
+    this.noteNow = null;
     $('notify').classList.remove('show');
     this.hud?.restack();
   }
@@ -927,12 +971,14 @@ export class Game {
   releaseNote() {
     if (!this.noteHeld) return;
     this.noteHeld = false;
+    this.noteNow = null;
     $('notify').classList.remove('show');
     this.hud?.restack();
     if (this.notes.length) this.noteTimer = setTimeout(() => this._nextNote(), 350);
   }
 
   _showNote(n) {
+    this.noteNow = n; // (the banner on screen, till it goes)
     $('notifyIcon').innerHTML = ICONS[n.icon] || '';
     $('notifyTitle').textContent = n.title;
     $('notifyText').textContent = n.text;
@@ -945,6 +991,7 @@ export class Game {
     const n = this.notes.shift();
     if (!n) {
       el.classList.remove('show');
+      this.noteNow = null;
       this.noteTimer = 0;
       return;
     }
@@ -954,6 +1001,7 @@ export class Game {
     const hold = racing && this.notes.length ? Math.min(n.duration, NOTE_QUICK) : n.duration;
     this.noteTimer = setTimeout(() => {
       el.classList.remove('show');
+      this.noteNow = null;
       this.hud.restack();
       this.noteTimer = setTimeout(() => this._nextNote(), racing && this.notes.length ? 220 : 350);
     }, hold * 1000);
@@ -1250,7 +1298,7 @@ export class Game {
       v.isPlayer = false;
       v.stats = v.livery.stats; // rivals always race the stock auto
       const drv = new AIDriver(v, this.track, this.racing, rnd, s.difficulty);
-      drv.laps = s.laps;
+      drv.laps = this.track.sprint ? 1 : s.laps; // (a sprint is one run, whatever the setup's laps)
       this.ai.set(v, drv);
     });
     this.autopilot = null;
@@ -1272,6 +1320,8 @@ export class Game {
     order.forEach((v, k) => {
       v.reset();
       v.hazard = false; // (the hazards off: it's going racing)
+      v.hold = false; // (and the handbrake: AIDriver._park)
+      v.parkSlot = undefined; // (a sprint's finish grid: given out at the line)
       const at = this._gridSpot(k);
       v.place(at.s, at.d);
       v.frozen = true;
@@ -1294,7 +1344,8 @@ export class Game {
     this.wreckage.clear();
     this.particles.clear();
     this.skids.clear();
-    this.laps = laps;
+    // (a sprint, the Atal Tunnel's: one run start to finish, whatever the setup or the room says)
+    this.laps = this.track.sprint ? 1 : laps;
     this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
     this.state = 'countdown';
     this.comms?.setMode(this.net ? 'race' : 'off');
@@ -1307,11 +1358,13 @@ export class Game {
     this.lastCount = 4;
     this.finishTimer = 0;
     this.finishOrbit = 0;
+    this._parkLook = null;
     this.hud.setupRace(this.vehicles, this.player, this.laps);
     this.hud.show(true);
     this.pointsHud.reset();
     this.rewards = new RaceRewards({
-      laps: this.laps,
+      // (a sprint, or a shuttle's long laps, pays as the laps it is worth: about one for every 2 km)
+      laps: this.track.sprint || this.track.shuttle ? Math.max(1, Math.round(this.track.progressAtLap(this.laps) / 2000)) : this.laps,
       difficulty,
       onReward: (r) => {
         this.pointsHud.add(r);
@@ -1332,18 +1385,39 @@ export class Game {
     const friends = this.net ? ` — vs ${order.length - 1} ${others}${order.length > 2 ? 's' : ''}` : '';
     const cupRace = !this.net && this.cup ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
     this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
-    if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
+    if (this.world.snowing) this._rainNote('SNOW RACE!', 'Snow on the road — less grip, brake early');
+    else if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
     this._nowPlaying(song);
   }
 
-  /** The song's credit; on a phone the track banner is enough (the pause menu credits it). */
-  _nowPlaying(song) {
-    if (song && !this.hud.compact.matches) this.notify({ icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8 });
+  /**
+   * The song's credit. On a phone the track banner is enough (the pause menu
+   * credits it), unless the player changed the song (`asked`). A song changed
+   * again takes over its banner, shown or waiting: it never queues behind it.
+   */
+  _nowPlaying(song, asked = false) {
+    if (!song || (!asked && this.hud.compact.matches)) return;
+    const note = { icon: 'music', title: 'NOW PLAYING', text: song, duration: 2.8, song: true };
+    const waiting = this.notes.find((n) => n.song);
+    if (waiting) waiting.text = song;
+    else if (this.noteNow?.song) {
+      clearTimeout(this.noteTimer);
+      this.notes.unshift(note);
+      this._nextNote();
+    } else this.notify(note);
+  }
+
+  /** ♪, Q or D-pad down in a race: on to the next song. */
+  nextSong() {
+    this.audio.init();
+    const song = this.audio.nextSong();
+    if (song) this._nowPlaying(song, true);
   }
 
   _pauseSong() {
     const song = this.audio.songCredit;
     $('pauseSong').textContent = song || '';
+    $('pauseSongLic').textContent = this.audio.songLicence || '';
     $('pauseSongRow').classList.toggle('hidden', !song);
   }
 
@@ -1445,6 +1519,8 @@ export class Game {
         this.hud.comic('PAA PAA!', at, this.camera, this.width, this.height);
         if (this.net) this.mp.horn(); // friends hear it too
       }
+    } else if (a === 'song') {
+      this.nextSong();
     } else if (a === 'camera') {
       const name = this.chase.cycle();
       this._setCamera(this.chase.mode);
@@ -1702,8 +1778,10 @@ export class Game {
     if (this.params.get('view')) {
       if (this.camera.view?.enabled) this.camera.clearViewOffset();
       this.pickups.focusS = null;
+      this.weaponPickups.focusS = null;
       const focus = this.debugCamera(this.time);
       this.pickups.hideNear(this.camera);
+      this.weaponPickups.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
       return;
@@ -1721,9 +1799,10 @@ export class Game {
   updateMenu(dt) {
     const v = this.fleet[this.settings.livery];
     this.showroomAngle += dt * 0.18;
-    const a = v.heading + this.showroomAngle;
     const cam = this.camera;
-    this._frameAuto(v, a, 50, this.state === 'lobby' ? this._lobbyRegion() : this._menuRegion());
+    const region = this.state === 'lobby' ? this._lobbyRegion() : this._menuRegion();
+    const a = this._showroomYaw(v, this._frameDist(region, 50), dt);
+    this._frameAuto(v, a, 50, region);
     this._showroomPose(v, dt);
     for (const veh of this.vehicles) veh.syncModel(dt);
     this.world.update(dt, cam, v.pos);
@@ -1841,11 +1920,12 @@ export class Game {
     this._smashes();
 
     // ---- laps & finishing
-    const L = this.track.length;
+    // (where a lap ends, Track.lapsAt: at the line; a sprint's at its finish; a
+    // shuttle's, the Atal Tunnel's, at its two ends in turn)
     for (const v of this.vehicles) {
       if (v.remote) continue; // their laps come from their own browser
       if (v === p && race.timeUp) continue; // (out of time: the cool-down lap doesn't finish the race)
-      const done = Math.max(0, Math.floor(v.progress / L));
+      const done = Math.max(0, this.track.lapsAt(v.progress));
       while (done > v.lapsDone && !v.finished) {
         v.lapsDone++;
         const lapTime = race.time - v.lapStart;
@@ -1859,6 +1939,9 @@ export class Game {
         if (v.lapsDone >= this.laps) {
           v.finished = true;
           v.finishTime = race.time;
+          // (a finish grid: its place on it, by the order over the line, friends' autos
+          // online counted too, whoever drives them; AIDriver parks it there)
+          if (this._finishGrid()) v.parkSlot = this.vehicles.filter((o) => o !== v && o.finished).length;
         }
         if (v === p) this._onPlayerLap(lapTime);
       }
@@ -1912,8 +1995,7 @@ export class Game {
         this.particles.burst(ev.pos, new THREE.Color(0.3, 1.6, 2.2), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
     }
-    this._noUse ||= (v, it) => this.ai.get(v)?._worth(it) === 0; // (a rival leaves what it has no use for)
-    for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time, this._noUse)) {
+    for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time)) {
       if (ev.vehicle.remote) continue; // (a friend's: their game hands it over)
       this.combat.pickup(ev.vehicle, ev.kind);
       if (ev.vehicle === p) {
@@ -2109,6 +2191,21 @@ export class Game {
       const want = tmp.set(rp.x + Math.sin(a) * view.r, rp.y + view.h, rp.z + Math.cos(a) * view.r);
       this.camera.position.lerp(want, this.state === 'busted' && this.bustT < 1.2 ? 1 - Math.exp(-realDt * 3) : 1);
       this.camera.lookAt(rp.x, rp.y + 0.8, rp.z);
+    } else if (this._finishGrid() && (this.state === 'finished' || this.state === 'results') && !race.timeUp) {
+      // a finish grid: the field lining up on it, seen from in front of
+      // it, up a little, drifting slowly across (the camera on the road, clear of
+      // the banks; the player's auto driving in to its own place)
+      this.finishOrbit += dt;
+      const fr = (this._parkFr ||= {});
+      const front = this.track.parkSpot(0, this.laps).s;
+      this.track.frameAt(front + 7, fr);
+      const sway = Math.sin(this.finishOrbit * 0.18) * 1.2;
+      const want = tmp.set(fr.x + fr.rx * sway, fr.y + 2.5, fr.z + fr.rz * sway);
+      this.camera.position.lerp(want, this.state === 'finished' ? 1 - Math.exp(-realDt * 2.5) : 1 - Math.exp(-realDt * 6));
+      this.track.frameAt(front - 11, fr);
+      const look = (this._parkLook ||= new THREE.Vector3(fr.x, fr.y + 0.9, fr.z));
+      look.lerp(tmp.set(fr.x, fr.y + 0.9, fr.z), 1 - Math.exp(-realDt * 4));
+      this.camera.lookAt(look);
     } else if (this.state === 'finished' || this.state === 'results') {
       this.finishOrbit += dt * 0.35;
       const a = p.renderHeading + Math.PI * 0.75 + this.finishOrbit;
@@ -2124,6 +2221,10 @@ export class Game {
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
     this.pickups.focusS = p.proj.s;
     this.pickups.hideNear(this.camera);
+    // (the weapons too: on a shuttle the way back's lie on the same road, and
+    // from the way up they were drawn but couldn't be taken)
+    this.weaponPickups.focusS = p.proj.s;
+    this.weaponPickups.hideNear(this.camera);
     // nothing on the road ever vanishes just because it is coming past (or is the
     // star of a takedown): right at the lens it dissolves (LENS_FADE), and only
     // one the lens has ended up inside isn't drawn
@@ -2153,10 +2254,26 @@ export class Game {
     const tp = (this._camProj ||= { index: 0, s: 0, d: 0, y: 0 });
     this.track.project(cam.x, cam.z, p.proj.index, tp, cam.y);
     const under = !!this.track.roofed?.[tp.index] && cam.y < tp.y + 4.6 && Math.abs(tp.d) < this.track.hwAt(tp.index) + 1;
-    this.tunnelK = (this.tunnelK || 0) + ((under ? 1 : 0) - (this.tunnelK || 0)) * Math.min(1, realDt * 4);
-    if (this.exposureBase !== undefined) pp.exposure = this.exposureBase * (1 - 0.2 * this.tunnelK);
+    // (a long tunnel, layout.tunnels: the daylight reaches in some way from
+    // each portal, so it goes by how deep in the camera is; an underpass in
+    // town is dark straight away)
+    const deep = under && this.track.layout.tunnels ? THREE.MathUtils.smoothstep(this._roofDepth(tp.index), 4, 40) : under ? 1 : 0;
+    this.tunnelK = (this.tunnelK || 0) + (deep - (this.tunnelK || 0)) * Math.min(1, realDt * 4);
+    // the eye (the camera) adapting: slow into the dark (the mouth's black
+    // hole for a moment), quick back out of it; still dark-adapted as the exit
+    // comes near, the daylight in it and beyond blows out white, then clears
+    // to the sky and the snow
+    {
+      const A = this.eyeAdapt || 0;
+      this.eyeAdapt = A + (this.tunnelK - A) * Math.min(1, realDt * (this.tunnelK > A ? 0.9 : 1.1));
+      const glare = this.track.layout.tunnels ? Math.max(0, this.eyeAdapt - this.tunnelK) : 0;
+      const gloom = Math.max(0, this.tunnelK - this.eyeAdapt);
+      if (this.exposureBase !== undefined) pp.exposure = this.exposureBase * (this.track.layout.tunnels ? 1 + 1.25 * glare - 0.35 * gloom : 1 - 0.2 * this.tunnelK);
+      if (this.bloomBase !== undefined) pp.bloomStrength = this.bloomBase * (1 + 1.6 * glare);
+    }
     if (this.headlight) this.headlight.intensity = Math.max(this.headBase || 0, 34 * this.tunnelK);
     this.audio.setTunnel(this.tunnelK);
+    this.world.setTunnelLight(this.tunnelK);
     // the headlight's beam on the road ahead (at night, and in an underpass)
     const beam = (this.world.preset?.beam ?? 0) + this.tunnelK * 2.4;
     this.beam.update(p, this.track, this.state === 'results' ? 0 : beam);
@@ -2194,15 +2311,23 @@ export class Game {
       const pos = race.standings.indexOf(p) + 1;
       this.hud.countdown(pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()}!`, pos === 1);
       this.audio.fanfare(pos <= 3);
-      // hand the wheel to an autopilot for the cool-down lap
+      // hand the wheel to an autopilot for the cool-down lap (a sprint's: the run-out, to a stop)
       this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
+      this.autopilot.laps = this.laps;
       this._saveBests();
       if (this.net) this.mp.finish(this.net.id, p.finishTime, p.bestLap);
     }
     if (this.state === 'finished') {
       this.finishTimer += dt;
-      // a moment to see the WINNER / 4TH! pop, then the leaderboard
-      if (this.finishTimer > 1.5) this._showResults();
+      // a moment to see the WINNER / 4TH! pop, then the leaderboard. With a
+      // finish grid (single player): first the field lining up on it as it
+      // started, the player's auto driving in to its own place (AIDriver._park),
+      // the leaderboard once it's parked and the rest are in (or have had their time)
+      if (this._finishGrid() && !this.net && !race.timeUp) {
+        const parked = (v) => v.hazard && v.finished;
+        const rest = this.vehicles.every((v) => v === p || parked(v));
+        if ((parked(p) && (rest || this.finishTimer > 12)) || this.finishTimer > 16) this._showResults();
+      } else if (this.finishTimer > 1.5) this._showResults();
     }
     // caught: a moment to see it, then the results (online: back to the start line, racing on)
     if (this.state === 'busted' && (this.bustT += realDt) > (this.net ? BUST_VIEW_NET : 2.8)) {
@@ -2426,6 +2551,16 @@ export class Game {
     if (p.lapsDone < this.laps && this.race.standings[0] === p) this.rewards.lapLeader();
     if (p.lapsDone === this.laps - 1) msg = 'FINAL LAP!';
     if (p.lapsDone < this.laps) this.hud.toast(msg);
+    // a shuttle (the Atal Tunnel): the road ends here, round the turning bay and back the way you came
+    if (this.track.shuttle && p.lapsDone < this.laps) {
+      const top = p.lapsDone % 2 === 1;
+      this.notify({
+        icon: 'road',
+        title: `LAP ${p.lapsDone} DONE · TURN BACK`,
+        text: top ? 'Round the turning bay, back through the tunnel to the start' : 'Round the turning bay below hairpin 4, back up to Lahaul',
+        duration: 3.4,
+      });
+    }
   }
 
   /**
@@ -2559,6 +2694,11 @@ export class Game {
   }
 
   /** The k-th place on the grid, front to back (two abreast, just behind the start line). */
+  /** Whether finishers pull up on the track's finish grid (the Atal Tunnel's, at the end in Lahaul). */
+  _finishGrid() {
+    return !!this.track?.finishGrid;
+  }
+
   _gridSpot(k) {
     return { s: this.track.length - 8 - Math.floor(k / 2) * 7.5 - (k % 2) * 2.5, d: (k % 2 ? 1 : -1) * 2.7 };
   }
@@ -2577,13 +2717,13 @@ export class Game {
     this.comms?.setMode(this.net ? 'results' : 'off');
     this.hud.show(false);
     const race = this.race;
-    const L = this.track.length;
+    const goal = this.track.progressAtLap(this.laps);
     // estimate finish times for CPUs still racing
     const rows = race.standings.map((v) => {
       let t = v.finishTime;
       if (!v.finished) {
         const avg = Math.max(8, v.progress / Math.max(1, race.time));
-        t = race.time + (this.laps * L - v.progress) / avg;
+        t = race.time + (goal - v.progress) / avg;
       }
       return { v, t };
     });
@@ -3143,21 +3283,118 @@ export class Game {
     const cam = this.camera;
     const W = this.width;
     const H = this.height;
-    const rw = Math.max(80, region.r - region.l);
-    const rh = Math.max(80, region.b - region.t);
-    // the auto is ~3.2 m long and ~2.2 m tall seen three-quarter on
-    const pxPerM = Math.min((0.82 * rh) / 2.3, (0.86 * rw) / 3.4, H / 4.4);
-    const tanH = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-    const D = THREE.MathUtils.clamp(H / (pxPerM * 2 * tanH), 4.5, 18);
+    const D = this._frameDist(region, fov);
     const cx = v.pos.x;
     const cy = v.pos.y + 0.95;
     const cz = v.pos.z;
     cam.position.set(cx + Math.sin(yaw) * D, cy + 0.55 + D * 0.08, cz + Math.cos(yaw) * D);
+    // (never down in the ground: a mountain road's slopes, while it eases between views)
+    const ground = this.world.groundAt?.(cam.position.x, cam.position.z);
+    if (ground !== undefined && Number.isFinite(ground)) cam.position.y = Math.max(cam.position.y, ground + 1.0);
     cam.lookAt(cx, cy, cz);
     if (cam.fov !== fov) cam.fov = fov;
     const ox = W / 2 - (region.l + region.r) / 2;
     const oy = H / 2 - (region.t + region.b) / 2;
     cam.setViewOffset(W, H, ox, oy, W, H); // also updates the projection
+  }
+
+  /** How far from the auto the showroom camera stands for the auto to fill region (m). */
+  _frameDist(region, fov) {
+    const H = this.height;
+    const rw = Math.max(80, region.r - region.l);
+    const rh = Math.max(80, region.b - region.t);
+    // the auto is ~3.2 m long and ~2.2 m tall seen three-quarter on
+    const pxPerM = Math.min((0.82 * rh) / 2.3, (0.86 * rw) / 3.4, H / 4.4);
+    const tanH = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    return THREE.MathUtils.clamp(H / (pxPerM * 2 * tanH), 4.5, 18);
+  }
+
+  /**
+   * Which way the showroom camera looks at the auto from (a world yaw). Round
+   * and round it as a rule; but where something stands in the way on some
+   * sides (a mountain road's snow banks and the hillside: world.groundAt,
+   * track.bankTop), to and fro across the widest arc it has a clear view
+   * from, so it never sits behind a bank or inside the slope.
+   */
+  _showroomYaw(v, D, dt) {
+    const base = v.heading + this.showroomAngle;
+    if (!this.world.groundAt) return base;
+    const place = `${this.track.layout.id}|${v.pos.x.toFixed(1)}|${v.pos.z.toFixed(1)}`;
+    const key = `${place}|${D.toFixed(1)}`;
+    if (this._arcKey !== key) {
+      this._arcKey = key;
+      this._arc = this._clearArc(v, D);
+    }
+    const arc = this._arc;
+    if (!arc) {
+      this.showYaw = undefined;
+      return base;
+    }
+    // (sweeping 80% of the arc at about the orbit's own pace)
+    const half = arc.w * 0.4;
+    this.showSway = (this.showSway || 0) + (dt * 0.18) / Math.max(0.3, half);
+    const want = arc.mid + Math.sin(this.showSway) * half;
+    // (eased there: a resize or another arc never jumps; a new place starts there)
+    if (this.showYaw === undefined || this._showPlace !== place) this.showYaw = want;
+    else {
+      const d = Math.atan2(Math.sin(want - this.showYaw), Math.cos(want - this.showYaw));
+      this.showYaw += d * Math.min(1, dt * 2.5);
+    }
+    this._showPlace = place;
+    return this.showYaw;
+  }
+
+  /** The widest arc (world yaw: { mid, w }) the showroom camera sees the auto clear from at D m; null if clear all round, or nothing worth it. */
+  _clearArc(v, D) {
+    const BINS = 72;
+    const step = (Math.PI * 2) / BINS;
+    const clear = [];
+    for (let b = 0; b < BINS; b++) clear.push(this._showroomClear(v, b * step, D));
+    if (clear.every(Boolean)) return null;
+    // (the runs of clear bins, round the circle)
+    let best = null;
+    for (let b = 0; b < BINS; b++) {
+      if (!clear[b] || clear[(b - 1 + BINS) % BINS]) continue;
+      let n = 0;
+      while (n < BINS && clear[(b + n) % BINS]) n++;
+      if (!best || n > best.n) best = { b, n };
+    }
+    // (a sliver is no view to sway across: round and round as before)
+    if (!best || best.n * step < THREE.MathUtils.degToRad(25)) return null;
+    return { mid: (best.b + (best.n - 1) / 2) * step, w: (best.n - 1) * step };
+  }
+
+  /** Does the showroom camera at yaw, D m out, see the auto: above the ground, and over the ground and the banks between? */
+  _showroomClear(v, yaw, D) {
+    const g = this.world.groundAt;
+    const t = this.track;
+    const ax = v.pos.x;
+    const az = v.pos.z;
+    const ay = v.pos.y;
+    const px = ax + Math.sin(yaw) * D;
+    const pz = az + Math.cos(yaw) * D;
+    const py = ay + 0.95 + 0.55 + D * 0.08;
+    if (g(px, pz) > py - 1.0) return false;
+    const pj = (this._clearPj ||= { index: 0, s: 0, d: 0, y: 0 });
+    // (the sight lines to its middle and to its roof: both must be clear)
+    for (const ty of [0.75, 1.7]) {
+      let hint = v.proj?.index ?? -1;
+      for (let k = 1; k < 24; k++) {
+        const f = k / 24;
+        const x = ax + (px - ax) * f;
+        const z = az + (pz - az) * f;
+        const y = ay + ty + (py - ay - ty) * f;
+        if (g(x, z) > y - 0.15) return false;
+        if (!t.bankTop) continue;
+        t.project(x, z, hint, pj);
+        hint = pj.index;
+        const e = Math.abs(pj.d) - t.hwAt(pj.index);
+        if (e < 0.3 || e > 4.5) continue;
+        const crest = (pj.d < 0 ? t.bankTop.L : t.bankTop.R)[pj.index];
+        if (crest && t.y[pj.index] + crest > y - 0.1) return false;
+      }
+    }
+    return true;
   }
 
   /** Rect of an element (CSS px) or null when it is not laid out. */
@@ -3628,10 +3865,10 @@ export class Game {
     p.stats = this.profile.statsFor(p.livery.id); // with the player's upgrades
     p.skill = 1;
     p.gripMul = 1;
-    this.laps = m.laps;
+    this.laps = this.track.sprint ? 1 : m.laps;
     // Play Online: the bots this browser drives for the room (told while the city was built)
     if (this.netBots?.race === m.race) this._driveBots(this.netBots.own);
-    this._startGrid(this.vehicles, m.laps, 'normal');
+    this._startGrid(this.vehicles, this.laps, 'normal');
   }
 
   /**
@@ -3720,7 +3957,7 @@ export class Game {
         const skill = ['easy', 'normal', 'hard'].includes(bot.skill) ? bot.skill : 'normal';
         const drv = new AIDriver(v, this.track, this.racing, Math.random, skill);
         drv.applyPersona({ ...persona, skill });
-        drv.laps = this.laps;
+        drv.laps = this.track.sprint ? 1 : this.laps;
         drv.t = Math.max(0, this.race?.time || 0);
         this.ai.set(v, drv);
       } else if (!bot && v.netBot) {
@@ -4003,6 +4240,29 @@ export class Game {
   debugGround(i, d) {
     surfaceAt(this.track, i, d);
     return SURF.kind;
+  }
+
+  /** How far a roofed sample is from the nearest open one (m along the road): how deep into a tunnel. */
+  _roofDepth(i) {
+    const t = this.track;
+    if (t._roofDepthFor !== t.roofed) {
+      const N = t.N;
+      const d = new Float32Array(N).fill(1e9);
+      // (two sweeps round the lap, each way: the distance to the nearest sample without a roof)
+      for (let pass = 0; pass < 2; pass++) {
+        for (let k = 0; k < 2 * N; k++) {
+          const j = pass ? (2 * N - 1 - k) % N : k % N;
+          if (!t.roofed[j]) d[j] = 0;
+          else {
+            const prev = pass ? (j + 1) % N : (j - 1 + N) % N;
+            d[j] = Math.min(d[j], d[prev] + t.ds);
+          }
+        }
+      }
+      t._roofDepth = d;
+      t._roofDepthFor = t.roofed;
+    }
+    return t._roofDepth[i] ?? 0;
   }
 
   /** Debug hook: override URL params at runtime, e.g. __game.setView({ s: 300 }) */

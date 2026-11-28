@@ -36,9 +36,10 @@ export class CityUnlockUI {
       this.buttons.set(city.id, button);
       return button;
     }));
-    // (four cities still in one row, their names a little smaller; past four, two rows)
-    tabs.classList.toggle('four', CITIES.length === 4);
-    tabs.classList.toggle('many', CITIES.length > 4);
+    // (four or five cities still in one row, their names a little smaller, five's smaller still; past five, two rows)
+    tabs.classList.toggle('four', CITIES.length === 4 || CITIES.length === 5);
+    tabs.classList.toggle('five', CITIES.length === 5);
+    tabs.classList.toggle('many', CITIES.length > 5);
     for (const id of ['cityUnlockClose', 'cityUnlockBack']) $(id).addEventListener('click', () => this.close());
     $('cityUnlockBuy').addEventListener('click', () => this.buy());
     this.root.addEventListener('click', (e) => { if (e.target === this.root) this.close(); });

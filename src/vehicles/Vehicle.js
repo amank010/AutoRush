@@ -123,6 +123,7 @@ export class Vehicle {
   reset() {
     this.vx = 0;
     this.vz = 0;
+    this.hold = false;
     this.nitro = 0;
     this.nitroActive = false;
     this.progress = 0;
@@ -213,7 +214,8 @@ export class Vehicle {
     this.upset = this.yawKick = 0;
     this._ground();
     this.sc = null;
-    this.track.project(this.pos.x, this.pos.z, -1, this.proj, fr.y);
+    // (on the lap where it's put: a shuttle's way back runs over the same road)
+    this.track.project(this.pos.x, this.pos.z, this.track.shuttle ? this.track.indexAt(s) : -1, this.proj, fr.y);
     this._settle();
     this.progress = this.track.deltaS(0, this.proj.s);
     this.snapRender();
@@ -292,6 +294,13 @@ export class Vehicle {
 
     let vfNew = vf + a * dt;
     if (throttle === 0 && brake === 0 && vf !== 0 && Math.sign(vfNew) !== Math.sign(vf)) vfNew = 0;
+    // parked (hold: set by AIDriver._park on the finish grid): the handbrake on,
+    // it stops where it is and stays, neither rolling down the slope nor backing
+    // off (the brake at a standstill is reverse: that rocked it 0-1 km/h)
+    if (this.hold && !this.air) {
+      const stop = P.brake * dt;
+      vfNew = Math.abs(vf) <= stop ? 0 : vf - Math.sign(vf) * stop;
+    }
 
     // ---- drift: held at speed, the rear lets go (eases in fast, grips back slower)
     const absV = Math.abs(vfNew);

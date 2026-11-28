@@ -286,6 +286,11 @@ class Skyline {
     const H = canvas.height;
     const rnd = mulberry32(seed);
     ctx.clearRect(0, 0, W, H);
+    // (Manali: no city on the horizon; the real mountains stand there: world/terrain.js)
+    if (this.style === 'manali') {
+      layer.tex.needsUpdate = true;
+      return;
+    }
     if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);

@@ -111,7 +111,8 @@ export class NitroPickups {
       root.add(show);
       this.group.add(root);
       const proj = { index: 0, s: 0, d: 0, y: 0 };
-      track.project(root.position.x, root.position.z, -1, proj, fr.y);
+      // (from its own place round the lap: a shuttle's way back runs over the same road)
+      track.project(root.position.x, root.position.z, track.indexAt(s), proj, fr.y);
       this.items.push({ root, show, spin, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
     }
   }
@@ -140,7 +141,7 @@ export class NitroPickups {
       const dz = camera.position.z - it.root.position.z;
       // only on the stretch being driven: from another leg of the lap, seen across the
       // city or the expressway, one looks like a can on a road you can't get to
-      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE && (at === null || Math.abs(this.track.deltaS(at, it.s)) < DRAW_DISTANCE * 1.4);
+      it.show.visible = dx * dx + dz * dz < DRAW_DISTANCE * DRAW_DISTANCE && (at === null || (Math.abs(this.track.deltaS(at, it.s)) < DRAW_DISTANCE * 1.4 && this.track.wayAt(it.s) === this.track.wayAt(at)));
       const near = dx * dx + dz * dz < r * r && Math.abs(camera.position.y - it.y - 2.5) < 3.5;
       it.beam.visible = !near;
       it.spin.children[1].visible = !near; // glow sprite

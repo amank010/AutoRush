@@ -80,6 +80,8 @@ export const WORLD_FX = {
   uPaintMul: { value: 1 }, // scales every material's brush paint (daylight realism: less)
   uBrush: { value: null },
   uWet: { value: 0 },
+  // fresh snow falling (a snowy track, set to rain: World.setRain): it settles on what faces up
+  uSnow: { value: 0 },
   uSea: { value: 0 }, // 1 where the city has a sea (world/mumbai.js): PostFX mirrors it
   uSkyRefl: { value: new THREE.Color('#f7a879') },
   uSkyTex: { value: null }, // the painted dome (world/sky.js), for what reflects it
@@ -374,7 +376,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         varying vec3 vWPos;
         varying vec3 vWNorm;
         uniform sampler2D uBrush;
-        uniform float uWet, uPaint, uGrime, uRim, uPaintMul;
+        uniform float uWet, uPaint, uGrime, uRim, uPaintMul, uSnow;
         uniform vec3 uSkyRefl;
         ${CITY_AO}
         ${leaf ? 'uniform vec3 uSunDirW; uniform float uDaylight; float leafMask = 0.0;\n#define uDaylightTree uDaylight' : ''}`
@@ -410,7 +412,13 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         ${leaf ? LEAF_COLOR : ''}
         // monsoon: everything a little darker, flat ground much darker
         float flatG = smoothstep(0.55, 0.9, wn.y);
-        diffuseColor.rgb *= 1.0 - uWet * (0.16 + 0.3 * flatG);`
+        diffuseColor.rgb *= 1.0 - uWet * (0.16 + 0.3 * flatG);
+        ${road ? '' : `// fresh snow (snowing on a mountain track): a white crust on whatever faces up
+        if (uSnow > 0.001) {
+          float sn = texture2D(uBrush, vWPos.xz * 0.37 + 0.13).r;
+          float lie = smoothstep(0.62, 0.9, wn.y) * smoothstep(0.25, 0.55, sn + uSnow * 0.35);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 0.99), lie * uSnow * 0.9);
+        }`}`
       )
       .replace(
         '#include <lights_fragment_end>',

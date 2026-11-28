@@ -12,8 +12,8 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * offered one that is due goes first. Each announcement keeps its own count
  * of showings.
  */
-// (a fresh id on 25 Nov 2026, when it came back after the sign-in announcement: three more showings for everyone)
-export const NEWS = { id: 'online-2026-11b', until: '2026-12-31', shows: 3, ms: 4000 };
+// (Manali, from 28 Nov 2026: a new id, so everyone sees it three times, whatever they saw before)
+export const NEWS = { id: 'manali-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
 const KEY = 'autorush.news';
 const IST = 5.5 * 3600e3;
 

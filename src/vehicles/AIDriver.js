@@ -114,6 +114,8 @@ const RETHINK = 25; // m off, at least, for it to change its mind about what it'
 const FAVOUR = 0.3; // x the cost of the pickup its place in the race calls for (the other one, at a station: only failing that)
 const FLEE_CLEAR = 30; // m past RIVAL.flee.near the player has to drop back before it lets the nitro go
 const HOME = 600; // m from the finish: in front or not, it spends what nitro it has
+const SHUN = 2.6; // m from a weapon's middle that it passes one it doesn't want (WeaponPickups takes one within 1.8)
+const SHUN_LOOK = 34; // m ahead it starts to edge away from one
 
 /**
  * Was a driving into b (rather than b into a)? Whichever was moving into the
@@ -685,7 +687,70 @@ export class AIDriver {
     return out(d, follow);
   }
 
+  /**
+   * A weapon lying on its line that it doesn't want: driving through one takes it
+   * (WeaponPickups.update), so a rival that would rather keep its own (armed with
+   * another kind: the same kind is more rounds, welcome) or has no use for it where
+   * it is in the race (_worth 0: a gun in front of the player, grenades behind) goes
+   * round it, its line SHUN m clear of the weapon's middle by 18 m short of it, on
+   * whichever side leaves road (c0, chw: its carriageway). Returns the line, d.
+   */
+  _shun(s, dTarget, weapons, c0, chw) {
+    const v = this.v;
+    if (!weapons || v.isPlayer) return dTarget;
+    const tr = this.track;
+    const own = v.arms && v.arms.weapon !== 'mg' ? v.arms.weapon : null;
+    const way = tr.wayAt(s);
+    const lo = c0 - chw + 1.3;
+    const hi = c0 + chw - 1.3;
+    for (const it of weapons.items) {
+      if (!it.active || it === this.goal) continue;
+      const gap = tr.deltaS(s, it.s);
+      if (gap < -1.5 || gap > SHUN_LOOK || tr.wayAt(it.s) !== way) continue;
+      if (own ? it.kind === own : this._worth(it) > 0) continue;
+      if (Math.abs(dTarget - it.d) >= SHUN) continue;
+      // (past it on the side it's already on, unless there's no road there)
+      const goLeft = dTarget <= it.d ? it.d - SHUN >= lo || it.d + SHUN > hi : it.d + SHUN > hi && it.d - SHUN >= lo;
+      const d = goLeft ? it.d - SHUN : it.d + SHUN;
+      dTarget += (d - dTarget) * (1 - THREE.MathUtils.smoothstep(gap, 18, SHUN_LOOK));
+    }
+    return dTarget;
+  }
+
   /** pickups: the nitro canisters (NitroPickups); weapons: the weapons in the road (WeaponPickups). */
+  /** Over the line (a track with a finish grid): on at a crawl to its place on the grid, then stopped there, square, hazards on. */
+  _park(v, c, spot) {
+    const tr = this.track;
+    c.nitro = false;
+    c.drift = false;
+    // (how far it still has to go: the spot's distance past the line less its own since it)
+    const left = spot.ahead - (v.progress - tr.progressAtLap(this.laps));
+    const speed = v.speed;
+    const i = v.proj.index;
+    // (its heading against the road's: + is turned to the left of it)
+    let yaw = v.heading - Math.atan2(tr.tx[i], tr.tz[i]);
+    yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    // (on its spot, or past it: stopped there and held, the handbrake on. Not
+    // brake = 1 once still: at a standstill the brake is reverse, and it rocked
+    // back and forth over its spot at 0-1 km/h. Shoved well off it, it drives back.)
+    if (v.hold && Math.abs(left) > 4) v.hold = false;
+    if (v.hold || left < 0.35) {
+      c.throttle = speed < -0.5 ? 0.5 : 0; // (rolling back: the throttle brakes it)
+      c.brake = speed > 0.5 ? 1 : 0;
+      c.steer = 0;
+      if (Math.abs(speed) < 0.5) {
+        v.hold = true;
+        v.hazard = true;
+      }
+      return;
+    }
+    // (a speed it can stop from in what's left: 3.5 m/s² of braking, no more than 13 m/s)
+    const want = Math.min(13, Math.sqrt(2 * 3.5 * left));
+    c.throttle = speed < want - 0.6 ? Math.min(1, (want - speed) * 0.25 + 0.2) : 0;
+    c.brake = speed > want + 0.4 ? Math.min(1, (speed - want) * 0.3 + 0.15) : 0;
+    c.steer = THREE.MathUtils.clamp((spot.d - v.proj.d) * 0.22 + yaw * 0.9, -0.5, 0.5);
+  }
+
   update(dt, vehicles, player, onHorn, pickups = null, weapons = null) {
     const v = this.v;
     const tr = this.track;
@@ -707,6 +772,19 @@ export class AIDriver {
     if (this.mind) this.t += dt;
     this.player = player;
     if (v.sc) return this._followLane(v.sc, c); // (the player's auto, finished in a shortcut)
+    // a sprint's run-out: past the finish line each auto drives on to its own
+    // place on the finish grid (Track.parkSpot, by the order they finished in)
+    // and parks there, lined up as they started; the lap a sprint needs closes
+    // underground beyond it, never driven
+    if (tr.finishGrid && v.finished && v.parkSlot !== undefined) return this._park(v, c, tr.parkSpot(v.parkSlot, this.laps));
+    if (tr.sprint && v.progress > tr.raceLength + 60) {
+      c.throttle = 0;
+      c.nitro = false;
+      c.drift = false;
+      c.brake = Math.max(0, v.speed) > 0.5 ? 0.85 : 0;
+      c.steer = THREE.MathUtils.clamp(-v.proj.d * 0.15, -0.4, 0.4);
+      return;
+    }
     const s = v.proj.s;
     const speed = Math.max(0, v.speed);
     // nosed up against something: back off a little, wheels turned to swing the nose out
@@ -790,6 +868,31 @@ export class AIDriver {
         if (wreck && gap < 9 && Math.abs(lat) < 1.9) followSpeed = Math.min(followSpeed, 9 + gap * 1.6);
       }
     }
+    // ---- a road raced both ways (a shuttle, the Atal Tunnel): someone coming
+    // the other way, up ahead on the same road, is met keeping left (as they
+    // do), and slowed for if it's square in the way
+    let keepLeft = Infinity;
+    if (tr.shuttle && !plan.cross) {
+      const i = v.proj.index;
+      const fx = Math.sin(v.heading);
+      const fz = Math.cos(v.heading);
+      const rx = -tr.tz[i];
+      const rz = tr.tx[i];
+      const way = tr.wayAt(s);
+      for (const o of vehicles) {
+        if (o === v || o.absent || tr.wayAt(o.proj.s) === way || Math.abs(o.pos.y - v.pos.y) > 3) continue;
+        const ex = o.pos.x - v.pos.x;
+        const ez = o.pos.z - v.pos.z;
+        const ahead = ex * fx + ez * fz;
+        const close = speed + Math.max(0, o.speed);
+        if (ahead < -2 || ahead > 18 + close * 2.2) continue;
+        // (where it is across this road, its d)
+        const od = v.proj.d + ex * rx + ez * rz;
+        if (Math.abs(od) > tr.hwAt(i) + 3) continue;
+        keepLeft = Math.min(keepLeft, od - 2.4, -1.8);
+        if (ahead < 6 + close * 0.9 && Math.abs(od - v.proj.d) < v.halfW + o.halfW + 0.4) followSpeed = Math.min(followSpeed, Math.max(4, speed * 0.5));
+      }
+    }
     if (threading) {
       dTarget = block.d;
       followSpeed = Math.min(followSpeed, 15 + Math.max(0, toBlock) * 0.35);
@@ -801,6 +904,9 @@ export class AIDriver {
       dTarget = craft.d;
       followSpeed = craft.follow;
     } else this.driftT = 0;
+    // (a weapon on its line it doesn't want: round it, or it would be its, _shun)
+    if (!plan.cross && !threading) dTarget = this._shun(s, dTarget, weapons, c0, chw);
+    dTarget = Math.min(dTarget, keepLeft); // (whatever it's up to, it meets the other way keeping left)
     if (this.honk) {
       this.honk = false;
       onHorn?.(v);
@@ -870,7 +976,7 @@ export class AIDriver {
     this.nitroTimer -= dt;
     this.fleeCool -= dt;
     const F = this.cfg.flee;
-    const home = this.laps * tr.length - v.progress < HOME;
+    const home = tr.progressAtLap(this.laps) - v.progress < HOME;
     const chased = mind && this.vsPlayer > 0 && this.playerBack < F.near + (this.fleeing ? FLEE_CLEAR : 0) && !player.crash && !player.wrecked;
     if (!chased) {
       this.chasedT = 0;

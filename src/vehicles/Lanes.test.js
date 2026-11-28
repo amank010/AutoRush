@@ -410,37 +410,54 @@ test('at a station a rival in front of the player takes the can, one behind it t
   assert.equal(lone.goal, can, 'behind with no weapon about: the can');
 });
 
-test('a rival drives over a weapon it has no use for and leaves it: a gun in front of the player, grenades behind it', () => {
+test('driving through a weapon takes it, wanted or not (the user rule, 28 Nov): a rival with no use for one steers round it instead', () => {
   const tr = new Track(TRACKS.find((l) => l.id === 'nh48'));
   const data = new RacingData(tr);
   const wp = new WeaponPickups(new THREE.Scene(), tr, () => new THREE.Group(), null);
   const rifle = wp.items.find((it) => it.kind === 'rifle');
   const grenade = wp.items.find((it) => it.kind === 'grenade');
-  const ais = new Map();
-  const noUse = (v, it) => ais.get(v)?._worth(it) === 0; // (as Game hands it over)
-  const over = (it, vs, player = false) => {
-    const v = { proj: { s: it.s, d: it.d }, pos: { y: it.y }, isPlayer: player, arms: { weapon: 'mg' }, stats: {} };
-    if (!player) {
-      const ai = new AIDriver(v, tr, data, () => 0.1, 'normal');
-      ai.vsPlayer = vs;
-      ais.set(v, ai);
-    }
-    return v;
-  };
+  const over = (it, arms = 'mg', player = false) => ({ proj: { s: it.s, d: it.d }, pos: { y: it.y }, isPlayer: player, arms: { weapon: arms }, stats: {} });
   const takes = (v, it) => {
-    const evs = wp.update(0.016, [v], 0, noUse);
+    const evs = wp.update(0.016, [v], 0);
     return evs.length === 1 && evs[0].vehicle === v && evs[0].item === it;
   };
-  assert.equal(takes(over(rifle, 1), rifle), false, 'in front of the player: it leaves the rifle');
-  assert.ok(rifle.active, 'still there');
-  assert.equal(takes(over(rifle, 0, true), rifle), true, 'for the player behind to have');
+  assert.equal(takes(over(rifle), rifle), true, 'a rival through the rifle has it');
+  assert.equal(rifle.active, false, 'gone till it comes back');
   wp.reset();
-  assert.equal(takes(over(rifle, -1), rifle), true, 'behind the player: it takes the rifle');
-  assert.equal(takes(over(grenade, -1), grenade), false, 'but leaves the grenades');
-  assert.equal(takes(over(grenade, 1), grenade), true, 'which one in front takes, to throw back');
+  assert.equal(takes(over(grenade, 'rocket'), grenade), true, 'one already armed takes it too (its own swapped for it)');
   wp.reset();
-  const online = { proj: { s: rifle.s, d: rifle.d }, pos: { y: rifle.y }, isPlayer: false, arms: { weapon: 'mg' } };
-  assert.equal(wp.update(0.016, [online], 0, null).length, 1, 'with nobody to say otherwise, anyone takes one');
+  assert.equal(takes(over(rifle, 'mg', true), rifle), true, 'and the player');
+  wp.reset();
+
+  // the rivals' side of it: round what they don't want, through what they do
+  const s0 = rifle.s - 30;
+  const rival = (vs, arms = 'mg') => {
+    const v = { proj: { s: s0, d: rifle.d }, pos: { y: rifle.y }, isPlayer: false, arms: { weapon: arms }, stats: {}, halfW: 0.7 };
+    const ai = new AIDriver(v, tr, data, () => 0.1, 'normal');
+    ai.vsPlayer = vs;
+    return ai;
+  };
+  const list = { items: [rifle] };
+  const c0 = 0;
+  const chw = tr.halfWidth;
+  const near = (ai, gap) => ai._shun(rifle.s - gap, rifle.d, list, c0, chw);
+  // in front of the player a gun is no use to it: by 18 m short of it, its line is clear of it
+  const front = rival(1);
+  assert.ok(Math.abs(near(front, 15) - rifle.d) >= 2.5, 'in front of the player: round the rifle');
+  assert.ok(Math.abs(near(front, 10) - rifle.d) >= 2.5);
+  assert.ok(Math.abs(near(front, 15) - rifle.d) - 1.8 > 0.5, 'well outside where it would be taken');
+  const lineAt = near(front, 15);
+  assert.ok(lineAt >= c0 - chw + 1.3 - 1e-6 && lineAt <= c0 + chw - 1.3 + 1e-6, 'on its own carriageway');
+  assert.equal(near(front, 60), rifle.d, 'far off: no change yet');
+  // behind the player it's the one to take: straight through
+  assert.equal(near(rival(-1), 10), rifle.d, 'behind the player: through it');
+  // armed: round another kind, through more of its own
+  assert.ok(Math.abs(near(rival(-1, 'rocket'), 10) - rifle.d) >= 2.5, 'with a rocket: round the rifle');
+  assert.equal(near(rival(-1, 'rifle'), 10), rifle.d, 'with a rifle: more rounds');
+  // the one it is going for: never round that
+  const going = rival(1);
+  going.goal = rifle;
+  assert.equal(near(going, 10), rifle.d);
 });
 
 test('when the player goes by (or it goes by the player), a rival thinks again about what it was going for', () => {

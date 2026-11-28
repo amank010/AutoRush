@@ -3,8 +3,9 @@ import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight } from './materials
 import { roadTexture, curbTexture } from './textures.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
-import { PRESETS, RAIN } from './palette.js';
+import { PRESETS, RAIN, SNOW } from './palette.js';
 import { Rain } from '../fx/Rain.js';
+import { Snow } from '../fx/Snow.js';
 import { SignAtlas, registerSigns } from './signs.js';
 import { buildRoad, setCross } from '../track/roadMesh.js';
 import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
@@ -25,12 +26,18 @@ import { findJunctions, buildJunctions } from './junctions.js';
 import { buildDiwali, registerDiwaliSigns } from './diwali.js';
 import { buildShortcuts } from './shortcuts.js';
 import { loadGeo } from '../track/geoData.js';
+import { loadDem } from '../track/demData.js';
+import { buildManali } from './manali.js';
 import { staleFile } from '../core/updates.js';
 import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
 import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
-import { setAutoSelfLight, setAutoWipers, setAutoLamps } from '../vehicles/autoModel.js';
+import { setAutoSelfLight, setAutoWipers, setAutoLamps, setAutoSnow } from '../vehicles/autoModel.js';
+
+// (the bore's lamps: what lights an auto in the tunnel)
+const TUNNEL_LAMPS = new THREE.Color('#fff1d8');
+const TUNNEL_FLOOR = new THREE.Color('#5a5650');
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 /** FogExp2 has covered 99.6% of a surface at this many 1/density of view depth. */
@@ -90,8 +97,26 @@ export class World {
         return null;
       });
     }
+    // a mountain track's real ground (track/demData.js), fetched on demand too
+    if (track.layout.road === 'mountain' && track.dem === undefined) {
+      track.dem = await loadDem(track.layout).catch((e) => {
+        console.warn('elevation data', e);
+        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
+        return null;
+      });
+    }
     this.track = track;
     this.trackGrid = null;
+    // (a long tunnel's bore: world/manali.js sets these; deep inside it the outside isn't drawn)
+    this.boreDepth = null;
+    this.boreHides = null;
+    // (a mountain track's ground as drawn and as carved, and the terrain itself: world/manali.js
+    // sets them; any other track has none, whatever was built before it)
+    this.groundAt = null;
+    this.carvedAt = null;
+    this.terrain = null;
+    this._deepInBore = false;
+    this.snowFx.setCut(null);
     WORLD_FX.uSea.value = 0; // (world/mumbai.js sets it for its sea)
     // (a long lap, Marine Drive's, takes a bigger grid than the usual 1.4 km square)
     const gb = track.layout.gridBounds;
@@ -158,7 +183,7 @@ export class World {
       this.mats.curb.needsUpdate = true;
     }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
-    const city = ['delhi', 'mumbai', 'bengaluru'].includes(track.layout.city) ? track.layout.city : 'gurugram';
+    const city = ['delhi', 'mumbai', 'bengaluru', 'manali'].includes(track.layout.city) ? track.layout.city : 'gurugram';
     this.sky.setSkyline(city);
     // (Bengaluru's signs are lettered in Kannada: its font first, Baloo Tamma 2)
     if (city === 'bengaluru') await loadKannada();
@@ -175,9 +200,13 @@ export class World {
     // whatever the builders put where an auto can drive becomes solid
     // (the road itself, laid first, is not: see solids.js)
     const solids = () => this.solids;
+    // (a mountain track: no city round it; the mountains, the snow and the
+    // road's own furniture are world/manali.js's)
+    const mountain = L.road === 'mountain';
     const steps = [
       ['Laying the roads', () => {
-        findJunctions(track); // (the side streets open the footpaths)
+        if (mountain) track.mouth = track.mouthReach = null;
+        else findJunctions(track); // (the side streets open the footpaths)
         add(buildRoad(track, this.mats, this.occ));
         clearMedianEnds(track);
         add(this._groundFor(track));
@@ -196,16 +225,22 @@ export class World {
       ...(L.mumbai ? [['Walking the sea face', () => (solids().material('concrete'), add(buildMumbai(this)))]] : []),
       // Indiranagar: the Purple Line and its station, every building, shop and tree from the map
       ...(L.bengaluru ? [['Strolling down 100 Feet Road', () => (solids().material('concrete'), add(buildBengaluru(this)))]] : []),
+      // Manali: the mountains from the elevation model, the snow, the deodars, the Atal Tunnel's South Portal
+      ...(L.manali ? [['Raising the Pir Panjal', () => (solids().material('concrete'), add(buildManali(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
-      ['Mapping the side streets', () => {
-        solids().material('concrete');
-        add(buildShortcuts(this)); // (first: the map's street there gives way to the lane)
-        add(buildStreets(this));
-        add(buildJunctions(this));
-      }],
-      // bins, carts, bus stops, signals, road works: knocked flat by a real hit
-      ['Setting out the stalls', () => add(buildStreetProps(this))],
-      ['Building ' + L.short, () => (solids().material('concrete'), add(buildBuildings(this)))],
+      ...(mountain
+        ? []
+        : [
+            ['Mapping the side streets', () => {
+              solids().material('concrete');
+              add(buildShortcuts(this)); // (first: the map's street there gives way to the lane)
+              add(buildStreets(this));
+              add(buildJunctions(this));
+            }],
+            // bins, carts, bus stops, signals, road works: knocked flat by a real hit
+            ['Setting out the stalls', () => add(buildStreetProps(this))],
+            ['Building ' + L.short, () => (solids().material('concrete'), add(buildBuildings(this)))],
+          ]),
       // (lamps and gantries first: the trees are planted clear of them)
       ['Switching on streetlights', () => (solids().material('pole'), add(buildPropsPhase2(this)))],
       ['Planting neem trees', () => (solids().material('wood'), add(buildVegetation(this)))],
@@ -223,11 +258,18 @@ export class World {
     // bollards across it
     const faces = buildCorridor(track, this.people);
     this.solids.addSteps(faces);
-    add(buildBollards(this, faces));
+    // (a city's footpaths end at bollards; a mountain road's paving ends in its own snow heaps: world/manali.js)
+    if (track.layout.road !== 'mountain') add(buildBollards(this, faces));
     add(buildFunnels(this));
     this._collectStatics();
+    if (this.boreHides) {
+      const veg = this.content.getObjectByName('vegetation');
+      if (veg) this.boreHides.push(veg);
+    }
     this.ambient.build(this);
-    if (this.presetName) this.applyPreset(this.presetName);
+    // (the weather as this track has it: a set-to-rain race is snow on a snowy track, rain elsewhere)
+    if (this.raining !== undefined && this.snowing !== (this.raining && !!this.env?.snow)) this.setRain(this.raining, true);
+    else if (this.presetName) this.applyPreset(this.presetName);
   }
 
   /**
@@ -360,6 +402,7 @@ export class World {
     this.sunDir = new THREE.Vector3(-1, 0.3, 0).normalize();
     scene.fog = new THREE.FogExp2(0xffffff, 0.0025);
     this.rainFx = new Rain(scene);
+    this.snowFx = new Snow(scene);
   }
 
   _buildGround() {
@@ -387,6 +430,11 @@ export class World {
    * cut out of it.
    */
   _groundFor(track) {
+    // a mountain (Manali): the real ground, world/manali.js's
+    if (track.layout.road === 'mountain') {
+      this.ground.visible = false;
+      return null;
+    }
     // a coast (Marine Drive): the land as the map has it, the sea cut out of it
     const land = track.geo?.sea ? landFor(track, this.mats) : null;
     if (land) {
@@ -423,11 +471,22 @@ export class World {
     return m;
   }
 
-  /** Monsoon on/off: overcast sky, mist, wet roads, falling rain. */
+  /**
+   * Monsoon on/off: overcast sky, mist, wet roads, falling rain. On a
+   * mountain track that has snow (env.snow, Manali's) the same setting is a
+   * snowfall instead: a white overcast, the mist close, flakes drifting down,
+   * fresh snow settling on everything that faces up (WORLD_FX.uSnow), no
+   * lightning.
+   */
   setRain(on, instant = false) {
     this.raining = on;
-    this.rainFx.setRaining(on, instant);
-    if (instant) WORLD_FX.uWet.value = on ? 1 : 0;
+    this.snowing = on && !!this.env?.snow;
+    this.rainFx.setRaining(on && !this.snowing, instant);
+    this.snowFx.setSnowing(this.snowing, instant);
+    if (instant) {
+      WORLD_FX.uWet.value = on && !this.snowing ? 1 : 0;
+      WORLD_FX.uSnow.value = this.snowing ? 1 : 0;
+    }
     this.lightningTimer = 4 + Math.random() * 6;
     this.applyPreset(this.presetName || 'sunset');
   }
@@ -442,10 +501,28 @@ export class World {
     for (const c of this.crowds || []) c.setMood(mood);
   }
 
+  /**
+   * Inside a long tunnel's bore (layout.tunnels; Game's tunnelK, 0 outside ..
+   * 1 in it): the daylight goes, only the bore's lamps light the autos, a
+   * warm white from above. (An underpass in town keeps its daylight.)
+   */
+  setTunnelLight(k) {
+    const p = this.preset;
+    if (!p || !this.track?.layout?.tunnels) return;
+    if (Math.abs(k - (this._tunnelLight ?? 0)) < 0.002) return;
+    this._tunnelLight = k;
+    this.hemi.intensity = p.hemiIntensity * (1 - 0.35 * k);
+    this.hemi.color.set(p.hemiSky).lerp(TUNNEL_LAMPS, k);
+    this.hemi.groundColor.set(p.hemiGround).lerp(TUNNEL_FLOOR, k);
+    this.sun.intensity = p.sunIntensity * (1 - 0.96 * k);
+  }
+
   applyPreset(name) {
+    this._tunnelLight = 0;
     const base = PRESETS[name] || PRESETS.sunset;
-    const p = this.raining ? { ...base, ...RAIN[name] } : base;
+    const p = this.raining ? { ...base, ...(this.snowing ? SNOW : RAIN)[name] } : base;
     this.rainFx.setNight(name === 'night');
+    this.snowFx.setNight(name === 'night');
     this.preset = p;
     this.presetName = name;
     this.sky.applyPreset(p);
@@ -460,7 +537,8 @@ export class World {
     this.lightDir.y = Math.max(this.lightDir.y, 0.32);
     this.lightDir.normalize();
     this.scene.fog.color.set(p.fogColor);
-    this.scene.fog.density = p.fogDensity;
+    // (a track can see further than a city's haze lets it: Manali's clear mountain air, env.fogScale)
+    this.scene.fog.density = p.fogDensity * (this.env?.fogScale ?? 1);
     WORLD_FX.uSkyRefl.value.set(p.skyReflect || p.fogColor);
     WORLD_FX.uSunDirW.value.copy(this.sunDir);
     WORLD_FX.uDaylight.value = p.stars > 0.1 ? 0 : p.lampGlow > 0.5 ? 0.45 : 1;
@@ -487,7 +565,9 @@ export class World {
     // every auto's (and the police's) running lights: on with the street lights
     // (dusk, night, the rain), off on a clear morning
     setAutoLamps(p.lampGlow >= 0.1);
-    setAutoWipers(this.raining); // (every auto's wiper going in the rain)
+    setAutoWipers(this.raining); // (every auto's wiper going in the rain, and in the snow)
+    // (in the hills a little snow lies on every auto's canopy, more while it snows)
+    setAutoSnow(this.env?.snow ? (this.snowing ? 1 : 0.55) : 0);
     this._streetMood();
     // daylight realism (morning): smooth shading, softer and longer shadows,
     // neutral asphalt; dusk and night keep the painted look
@@ -530,13 +610,23 @@ export class World {
     sun.target.position.copy(c);
     sun.position.copy(c).addScaledVector(z, 300);
     this._cullFogged(camera);
+    // deep in a long tunnel (more than 260 m from either end) nothing outside
+    // can be seen: the ground, the trees and the banks aren't drawn
+    const deep = !!this.boreDepth && this.boreDepth(camera.position) > 260;
+    if (deep !== this._deepInBore) {
+      this._deepInBore = deep;
+      for (const o of this.boreHides || []) o.visible = !deep;
+    }
     for (const a of this.animated) a.update(dt, this.time, camera);
     // weather: roads soak up / dry out gradually, rain eases in and out
-    const wet = this.raining ? 1 : 0;
+    // (snowing: the fresh snow settles slowly, a few seconds to whiten)
+    const wet = this.raining && !this.snowing ? 1 : 0;
     WORLD_FX.uWet.value += (wet - WORLD_FX.uWet.value) * Math.min(1, dt * 0.5);
+    WORLD_FX.uSnow.value += ((this.snowing ? 1 : 0) - WORLD_FX.uSnow.value) * Math.min(1, dt * 0.25);
     this.rainFx.update(dt, camera, focus);
+    this.snowFx.update(dt, camera);
     this.lightning = Math.max(0, this.lightning - dt * 3.2);
-    if (this.raining) {
+    if (this.raining && !this.snowing) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.lightningTimer = 9 + Math.random() * 16;

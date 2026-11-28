@@ -36,10 +36,11 @@ CITIES = {
     "delhi": ("sansad", "cp", "kartavya", "redfort", "cpc"),
     "mumbai": ("marine",),
     "bengaluru": ("indiranagar",),
+    "manali": ("atal",),
 }
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
-CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru"}
+CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali"}
 # builds that changed what a race is: roads2 (road widths, underpasses,
 # jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
 # one with a change and one without would race different roads; police
@@ -89,12 +90,14 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # racer's own auto going over after hitting something solid, sent as a crash
 # whose victim is the sender; "tracks": a host's Random race is on one of the
 # tracks they own, see Player.tracks; "mumbai": this server has the city, so
-# the game offers it; "bengaluru" the same)
+# the game offers it; "bengaluru" and "manali" the same; Manali's Atal Tunnel
+# is a sprint, one run whatever the room's laps: each browser races it once,
+# and a finish there is longer than laps x MIN_LAP_S anyway)
 # "guns": gunfire passed round the room (`gun`: [time, kind, numbers…], a hit
 # sent to its victim alone; each racer's browser keeps its own auto's health)
 # "next": Play Online, someone over the line while others race on asks for the
 # next race now (Lobby.next_race) rather than waiting for them all to finish
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state

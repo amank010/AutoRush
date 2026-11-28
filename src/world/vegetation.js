@@ -527,6 +527,115 @@ function bushGeometry(lo = false) {
   return b.toGeometry();
 }
 
+/**
+ * Deodar (Cedrus deodara), the Himalayan cedar of the Manali hills, in
+ * winter: a tall narrow cone of flat tiers of foliage on a straight trunk,
+ * each tier drooping at its rim, the leader nodding at the top; snow lying
+ * along the top of every tier, the dark blue-green showing beneath and at
+ * the tips. (Fir and spruce grow among them, darker and narrower: `narrow`.)
+ */
+function deodarTree(lo = false, { H = 18, R = 3.7, tiers = 11, seed = 5, narrow = 1 } = {}) {
+  const b = new GeoBuilder();
+  const rnd = mulberry32(seed * 131 + (lo ? 7 : 0));
+  // the trunk: straight, dark grey-brown, from below the ground (it stands on slopes)
+  b.addGeometry(tube([new THREE.Vector3(0, -1.4, 0), new THREE.Vector3(0, H * 0.5, 0), new THREE.Vector3(0.05, H * 0.97, 0)], 0.46, 0.07, lo ? 5 : 7, '#4a3a2f', '#3b2f27'), mat(0, 0, 0));
+  const n = lo ? 7 : 12;
+  const T = lo ? Math.max(5, Math.round(tiers * 0.55)) : tiers;
+  const green = C('#1c3226');
+  const tip = C('#2f4c38');
+  const snow = C('#eef2f6');
+  const shade = C('#b7c3d0');
+  const c = new THREE.Color();
+  for (let t = 0; t < T; t++) {
+    const f = t / (T - 1);
+    const y = 2.1 + (H - 2.8) * Math.pow(f, 0.88);
+    const r = (R * Math.pow(1 - f, 0.8) * (0.88 + rnd() * 0.24) + 0.35) * narrow * (lo ? 1.08 : 1);
+    const thick = (0.6 + 0.6 * (1 - f)) * (lo ? 1.3 : 1);
+    const droop = (0.55 + 0.7 * (1 - f)) * (0.8 + rnd() * 0.4);
+    const turn = rnd() * Math.PI * 2;
+    const pos = [];
+    const col = [];
+    const idx = [];
+    // three rings: the top at the trunk, the rim (lobed, drooping), the underside back at the trunk
+    const rings = [
+      [0.25, y + thick * 0.55, 'top'],
+      [1, y - droop, 'rim'],
+      [0.22, y - thick * 0.45, 'under'],
+    ];
+    // (branches in lobes round the tier: long ones droop further)
+    const wob = [];
+    for (let k = 0; k < n; k++) wob.push(k % 2 ? 0.7 + rnd() * 0.2 : 0.95 + rnd() * 0.3);
+    // snow lies in clumps, the green between (more of it lower down, where the tiers shelter)
+    const clump = [];
+    for (let k = 0; k < n; k++) clump.push(rnd() < 0.62 - 0.25 * (1 - f));
+    for (const [rr, yy, kind] of rings) {
+      for (let k = 0; k <= n; k++) {
+        const a = turn + (k / n) * Math.PI * 2;
+        const w = kind === 'rim' ? wob[k % n] : 1;
+        const rad = kind === 'rim' ? r * w : rr;
+        pos.push(Math.cos(a) * rad, yy - (kind === 'rim' ? (w - 0.85) * 0.9 : 0), Math.sin(a) * rad);
+        if (kind === 'top') c.copy(clump[k % n] ? snow : tip).lerp(shade, rnd() * 0.2);
+        else if (kind === 'rim') c.copy(green).lerp(snow, clump[k % n] && w > 0.9 ? 0.45 + rnd() * 0.3 : rnd() * 0.12);
+        else c.copy(green);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+    const row = n + 1;
+    for (let k = 0; k < n; k++) {
+      // top surface: trunk ring -> rim; underside: rim -> trunk ring below
+      idx.push(k, row + k, k + 1, k + 1, row + k, row + k + 1);
+      idx.push(row + k, 2 * row + k, row + k + 1, row + k + 1, 2 * row + k, 2 * row + k + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    b.addGeometry(g, mat(0, 0, 0));
+  }
+  // the leader, nodding over at the top
+  if (!lo) b.addGeometry(tube([new THREE.Vector3(0, H * 0.94, 0), new THREE.Vector3(0.25, H + 0.6, 0.1), new THREE.Vector3(0.7, H + 0.9, 0.2)], 0.12, 0.03, 4, '#2c4434', '#2c4434'), mat(0, 0, 0));
+  return b.toGeometry();
+}
+
+/**
+ * A broadleaf tree in winter (walnut, horse chestnut, birch along the
+ * Manali-Leh road): bare, grey-brown branches forking up and out, a line of
+ * snow along the top of the big ones.
+ */
+function bareTree(lo = false, seed = 9) {
+  const b = new GeoBuilder();
+  const rnd = mulberry32(seed * 97);
+  const H = 7.5;
+  const bark = '#5e5249';
+  const barkB = '#4d433b';
+  b.addGeometry(tube([new THREE.Vector3(0, -1.2, 0), new THREE.Vector3(0.1, H * 0.45, 0.05), new THREE.Vector3(0, H * 0.62, 0)], 0.34, 0.2, lo ? 5 : 7, bark, barkB), mat(0, 0, 0));
+  const limbs = lo ? 4 : 6;
+  for (let k = 0; k < limbs; k++) {
+    const a = (k / limbs) * Math.PI * 2 + rnd() * 0.6;
+    const y0 = H * (0.45 + rnd() * 0.2);
+    const len = 3.2 + rnd() * 2.2;
+    const up = 2.4 + rnd() * 2.2;
+    const p0 = new THREE.Vector3(0, y0, 0);
+    const p1 = new THREE.Vector3(Math.cos(a) * len * 0.5, y0 + up * 0.6, Math.sin(a) * len * 0.5);
+    const p2 = new THREE.Vector3(Math.cos(a) * len, y0 + up, Math.sin(a) * len);
+    b.addGeometry(tube(lo ? [p0, p2] : [p0, p1, p2], 0.16, 0.05, lo ? 3 : 5, bark, barkB), mat(0, 0, 0));
+    if (lo) continue;
+    // twigs off each limb, and snow along the limb's top
+    for (let q = 0; q < 3; q++) {
+      const t = 0.4 + q * 0.22;
+      const s0 = new THREE.Vector3().lerpVectors(p1, p2, t - 0.2);
+      const da = a + (rnd() - 0.5) * 1.6;
+      const tl = 1 + rnd() * 1.4;
+      const s1 = new THREE.Vector3(s0.x + Math.cos(da) * tl, s0.y + 0.7 + rnd() * 1.2, s0.z + Math.sin(da) * tl);
+      b.addGeometry(tube([s0, s1], 0.05, 0.015, 3, barkB, barkB), mat(0, 0, 0));
+    }
+    const sn = [p0.clone().lerp(p1, 0.3), p1, p2.clone().lerp(p1, 0.15)].map((v) => v.add(new THREE.Vector3(0, 0.1, 0)));
+    b.addGeometry(tube(sn, 0.09, 0.04, 3, '#eef1f5', '#e3e8ee'), mat(0, 0, 0));
+  }
+  return b.toGeometry();
+}
+
 /** Trees whose shadows can land on screen are all within this of the camera. */
 const SHADOW_NEAR = 160;
 /** Re-pick the trees once the camera has moved this far (m) or turned this much (cos). */
@@ -661,7 +770,7 @@ const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view off
 export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
-  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [] };
+  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [], deodar: [], fir: [], bare: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
   const fr = {};
@@ -710,7 +819,9 @@ export function buildVegetation(world) {
     return !!hit && hit.dist < track.hwAt(hit.i) + 1.2;
   };
 
-  for (let s = 0; s < track.length; s += 1) {
+  // (a mountain road: no footpath trees nor medians; its forest is world/manali.js's)
+  const mountainRoad = track.layout.road === 'mountain';
+  for (let s = 0; !mountainRoad && s < track.length; s += 1) {
     const i = track.indexAt(s);
     if (track.elevated[i]) continue;
     track.frameAt(s, fr);
@@ -805,6 +916,19 @@ export function buildVegetation(world) {
   if (lists.avenue.length) {
     geos.avenue = avenueTree();
     geosLo.avenue = avenueTree(true);
+  }
+  // (the mountain's: Manali's deodars, firs among them, and the bare broadleaves of winter)
+  if (lists.deodar.length) {
+    geos.deodar = deodarTree();
+    geosLo.deodar = deodarTree(true);
+  }
+  if (lists.fir.length) {
+    geos.fir = deodarTree(false, { H: 15, R: 2.6, tiers: 13, seed: 9, narrow: 0.85 });
+    geosLo.fir = deodarTree(true, { H: 15, R: 2.6, tiers: 13, seed: 9, narrow: 0.85 });
+  }
+  if (lists.bare.length) {
+    geos.bare = bareTree();
+    geosLo.bare = bareTree(true);
   }
   // where a tree's crown is: over its trunk, or (an avenue's) out over the road
   const crownAt = (type, it) => (type === 'avenue' ? [it.x + Math.cos(it.r) * AVENUE.off * it.s, it.z - Math.sin(it.r) * AVENUE.off * it.s] : [it.x, it.z]);
@@ -1002,7 +1126,7 @@ export function buildVegetation(world) {
   world.groves = groves;
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
-  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56 };
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34 };
   for (const [type, list] of Object.entries(lists)) {
     if (!TRUNK[type]) continue;
     for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');
@@ -1034,7 +1158,10 @@ export function buildVegetation(world) {
       sun.updateMatrixWorld();
       sun.target.updateMatrixWorld();
       sun.shadow.updateMatrices(sun);
-      for (const g of groves) g.pick(_cam, _view, sun.shadow.getFrustum(), world.fogCut(), world.lodNear, _fwd);
+      // (env.treeReach: a track whose air is clear further than its trees need drawing, Manali's)
+      const reach = (world.lite && world.env?.treeReachLite) || world.env?.treeReach || Infinity;
+      const cut = Math.min(world.fogCut(), reach);
+      for (const g of groves) g.pick(_cam, _view, sun.shadow.getFrustum(), cut, world.lodNear, _fwd);
     },
   });
   // World.disposeTrack frees these with the city

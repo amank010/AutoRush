@@ -7649,11 +7649,25 @@ body:has(:is(#settings, #daily, #chalPop, #loading):not(.hidden)) .notify { disp
 @media (max-width: 600px), (max-height: 520px) {
   .home-city .city-tabs.four button { font-size: 14px; }
 }
+/* five in the one row too (Manali the fifth): the switch keeps its height, so
+   the dock does, and the names tighten again; on the narrowest phones the
+   locks go (a locked city is dimmed all the same) */
+.home-city .city-tabs.five button { gap: 2px; padding-inline: 1px; font-size: 15px; letter-spacing: 0; }
+.home-city .city-tabs.five button > svg { width: 10px; height: 10px; }
+@media (max-width: 600px), (max-height: 520px) {
+  .home-city .city-tabs.five button { font-size: 13px; }
+}
+@media (max-width: 350px) {
+  .home-city .city-tabs.five button { font-size: 12px; }
+  .home-city .city-tabs.five button > svg { display: none; }
+}
 /* (phones sideways size the switch to its words: four of them fill the column instead) */
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) {
   .menu-panel .city-opt .seg.four { width: 100%; align-self: stretch; }
   .menu-panel .city-opt .seg.four button { flex: 1 1 0; padding: 6px 2px 4px; }
 }
+/* a sprint (the Atal Tunnel): one run whatever the laps, so the laps are set aside */
+.seg[data-opt="laps"].sprint { opacity: 0.4; pointer-events: none; filter: grayscale(0.6); }
 /* the room's city switch: on to a second line when the four don't fit, as its track switch does */
 .room-opts #mpCityOpt .seg { flex-wrap: wrap; }
 .room-opts #mpCityOpt .seg button { flex: 1 1 22%; min-width: min-content; padding-inline: 6px; }
@@ -7840,9 +7854,9 @@ body:has(#cityUnlock[open]) :is(.notify, .sound-hint) { display: none; }
   body:has(#menu.home:not(.hidden)) .notify-text { -webkit-line-clamp: 1; }
 }
 
-@media (min-width: 761px) and (max-width: 1100px) and (min-height: 521px) {
-  #menu.home[data-home-layout="landscape"] > .wallet-bar { top: max(50px, env(safe-area-inset-top)); }
-}
+/* (medium windows: the wallet stays in the top row as everywhere; where it is
+   wide enough to reach under the centred sound hint, the hint goes below it,
+   lined up with its right end: ui/home.js fitLandscape) */
 
 /* ======================================================= police chase
    The siren pill at the top middle (ui/police.js): the light bar flashing
@@ -9009,6 +9023,19 @@ body.chat-docked #lobby {
 .hud-mic {
   right: 86px;
 }
+/* ♪ the next song: beside pause, or left of the chat and mic in a room */
+.hud-music {
+  right: 86px;
+}
+.hud-chat:not(.hidden) ~ .hud-music {
+  right: 142px;
+}
+.hud-chat:not(.hidden):not(.solo) ~ .hud-music {
+  right: 198px;
+}
+#hud.over .hud-music {
+  display: none;
+}
 .hud-mic .vi-off,
 .hud-mic .vi-ear {
   display: none;
@@ -9166,6 +9193,15 @@ body.chat-docked #lobby {
   }
   .hud-mic {
     right: 62px;
+  }
+  .hud-music {
+    right: 62px;
+  }
+  .hud-chat:not(.hidden) ~ .hud-music {
+    right: 112px;
+  }
+  .hud-chat:not(.hidden):not(.solo) ~ .hud-music {
+    right: 162px;
   }
   .badge {
     top: -7px;
@@ -9333,6 +9369,9 @@ body.news-on-hint #soundHint {
 /* (ni-: not .chat, the chat panel's own class; ni-2 the second icon, overlapping the first) */
 .news-ico.ni-sea {
   background: linear-gradient(90deg, #2bb5e8, #1f6fd6);
+}
+.news-ico.ni-snow {
+  background: linear-gradient(90deg, #7fc4ef, #3b6fd1);
 }
 .news-ico.ni-2 {
   margin: 16px 0 0 -14px;
@@ -9725,20 +9764,29 @@ body.hud-clean:not(.touch) .fire-icon span {
 body.hud-clean:not(.touch) .fire-ammo {
   font-size: 14px;
 }
-body.touch .hud-btn.fire {
-  --s: calc(var(--tb) * 0.95);
+/* on a touch screen FIRE and REAR sit side by side over the steering, FIRE over
+   the left pad, REAR over the right, a row level with DRIFT and N2O over the
+   pedals (the user's layout, 28 Nov 2026) */
+body.touch .hud-btn.fire,
+body.touch .hud-btn.rear {
+  --s: calc(var(--tb) * 0.9);
   top: auto;
   width: var(--s);
   height: var(--s);
-  left: calc(var(--tedge-x) + var(--tb) + var(--tgap) / 2 - var(--s) / 2 + env(safe-area-inset-left));
   right: auto;
-  bottom: calc(var(--tedge-y) + var(--tb) + var(--tgap) * 1.6 + env(safe-area-inset-bottom));
+  bottom: calc(var(--tedge-y) + var(--tb) * 1.15 + var(--tgap) + env(safe-area-inset-bottom));
+}
+body.touch .hud-btn.fire {
+  left: calc(var(--tedge-x) + var(--tb) / 2 - var(--s) / 2 + env(safe-area-inset-left));
+}
+body.touch .hud-btn.rear {
+  left: calc(var(--tedge-x) + var(--tb) * 1.5 + var(--tgap) - var(--s) / 2 + env(safe-area-inset-left));
 }
 body.touch .hud-btn.fire::before {
-  /* a finger-sized hit area */
+  /* a finger-sized hit area (as DRIFT's: REAR is beside it) */
   content: '';
   position: absolute;
-  inset: -8px;
+  inset: -6px;
   border-radius: 50%;
 }
 body.touch .hud-btn.fire .fire-icon {
@@ -9751,6 +9799,50 @@ body.touch .hud-btn.fire .fire-icon span {
 }
 body.touch .hud-btn.fire .fire-ammo {
   font-size: calc(var(--s) * 0.17);
+}
+/* REAR: held, the camera looks out of the back (B on a keyboard, the right
+   stick on a controller): a button only on a touch screen, which has neither */
+.hud-btn.rear {
+  display: none;
+}
+body.touch .hud-btn.rear {
+  display: flex;
+}
+.hud-btn.rear .ring {
+  position: absolute;
+  inset: 0;
+}
+.rear-icon {
+  position: relative;
+  width: 62%;
+  height: 62%;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: linear-gradient(160deg, #9fdcff, #3f86ff 58%, #2846b8);
+  border: calc(var(--s, 90px) * 0.035) solid var(--cream);
+}
+.rear-icon svg {
+  width: 44%;
+  height: 44%;
+  color: #fff;
+  filter: drop-shadow(1px 1px 0 var(--ink));
+}
+.rear-icon span {
+  font: 700 calc(var(--s, 90px) * 0.15) / 1 var(--hud);
+  letter-spacing: 0.04em;
+  color: #fff;
+  text-shadow: 1px 1px 0 var(--ink);
+}
+body.touch .hud-btn.rear::before {
+  /* a finger-sized hit area */
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
 }
 @media (max-height: 520px), (max-aspect-ratio: 4/5) {
   .hud-btn.fire {
@@ -9893,13 +9985,20 @@ body.touch .hud-btn.fire .fire-ammo {
   }
 }
 
-/* settings: where FIRE is on a phone */
+/* settings: where FIRE and REAR are on a phone (over ◀ and ▶, level with DRIFT and N2O) */
 .tm-fire {
-  left: 13.5%;
-  bottom: 50%;
+  left: 5.5%;
+  bottom: 52%;
   width: 14%;
   font-size: 10px;
   background: linear-gradient(180deg, #ff9a6a, #e0301e);
+}
+.tm-rear {
+  left: 22.5%;
+  bottom: 52%;
+  width: 14%;
+  font-size: 10px;
+  background: linear-gradient(180deg, #9fdcff, #2846b8);
 }
 
 /* the garage: DRIVING | WEAPONS, under the auto's name */

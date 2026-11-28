@@ -1143,6 +1143,7 @@ export class Police {
   /** Straight enough, at street level, clear of side streets, lanes and signals. */
   _roadblockSpot(s) {
     const tr = this.game.track;
+    if (tr.isClosed?.(s - 30) || tr.isClosed?.(s + 30)) return false;
     for (let ds = -25; ds <= 25; ds += 5) {
       const i = tr.indexAt(s + ds);
       const hw = tr.hwAt(i);
@@ -1168,6 +1169,8 @@ export class Police {
     }
     if (!u) return null;
     const tr = g.track;
+    // (never past a sprint's barricades, on the closed road: a unit from there couldn't come)
+    if (tr.isClosed?.(s)) return null;
     u.track = tr;
     u.reset();
     u.remote = false;

@@ -6,3 +6,6 @@
 # so it must never come from a cache
 /version.json
   Cache-Control: no-store
+# the loading screen's race clip: its name has no hash, so a day, not forever
+/video/*
+  Cache-Control: public, max-age=86400

@@ -29,7 +29,7 @@ for (const layout of TRACKS) for (const wet of [false, true]) {
         }
         for (const v of vehicles) {
           assert.ok(Number.isFinite(v.pos.x + v.pos.y + v.pos.z + v.speed + v.progress));
-          if (v.progress >= track.length) finished.add(v.livery.id);
+          if (v.progress >= track.raceLength) finished.add(v.livery.id);
         }
       }
       assert.equal(finished.size, 8, 'unfinished: ' + vehicles.filter(v => !finished.has(v.livery.id)).map(v => `${v.livery.id} at ${Math.round(v.progress)}m`).join(', '));

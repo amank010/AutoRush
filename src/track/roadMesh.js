@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { markOpenings } from '../world/corridor.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { ROAD_TEX_LENGTH, laneCount } from '../world/textures.js';
+import { buildMountainRoad } from './mountainRoad.js';
 
 const CURB = 0.35;
 const CURB_H = 0.22;
@@ -64,6 +65,8 @@ const COL = {
  */
 export function buildRoad(track, mats, occ) {
   setCross(track.halfWidth);
+  // (a mountain road, the Manali track's: its own surface, shoulders and no city kerbs: track/mountainRoad.js)
+  if (track.layout.road === 'mountain') return buildMountainRoad(track, mats, occ);
   const HW = CROSS.HW;
   const group = new THREE.Group();
   group.name = 'road';

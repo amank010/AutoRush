@@ -161,7 +161,7 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await boot(page, 'nodaily=1&news=1');
   const news = page.locator('#news');
   await expect(news).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('PLAY ONLINE');
+  await expect(page.locator('#newsTitle')).toHaveText('MANALI');
   await expect(page.locator('#newsSupport')).toHaveAttribute('href', 'support.html');
   await expect(page.locator('#news .support-dot')).toBeVisible();
   // it covers none of the home screen's buttons, chips or the sound hint
@@ -175,7 +175,7 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await expect(news).toBeVisible();
   await page.locator('#newsClose').click();
   await expect(news).toBeHidden();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news'))['online-2026-11b'].closed)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news'))['manali-2026-11'].closed)).toBe(true);
   // anything done elsewhere (a race started) takes it away too
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');

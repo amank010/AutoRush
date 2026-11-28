@@ -264,7 +264,8 @@ export class RemoteDriver {
     if (snap) {
       v.pos.set(P.x, p.y, P.z);
       v.heading = wrapAngle(P.h);
-      this.track.project(P.x, P.z, -1, v.proj, p.y); // y picks the deck at a crossing
+      // (y picks the deck at a crossing; the heading, the way on a road raced both ways)
+      this.track.project(P.x, P.z, -1, v.proj, p.y, Math.sin(P.h), Math.cos(P.h));
       this.placed = true;
     }
     // on the ground (the road, or up on the footpath; a shortcut's lane, at

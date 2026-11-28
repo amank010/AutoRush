@@ -14,4 +14,10 @@ export const AREAS = {
   // CMH Road under the Purple Line, the Domlur flyover, Embassy GolfLinks' towers
   // to the south, the metro out to Halasuru and Swami Vivekananda Road
   bengaluru: [12.948, 77.624, 12.99, 77.656],
+  // the Atal Tunnel (the track atal): Dhundi below the South Portal (the
+  // switchbacks, the bridge over the Solang Nala, the snow gallery, the camp)
+  // and Teling below the North Portal (the bridge over the Chandra, NH-3 down
+  // the valley towards Sissu, NH-505 up it); the game moves the north side
+  // south by what it takes out of the tunnel (layout.geo.shift)
+  manali: [32.33, 77.09, 32.47, 77.21],
 };

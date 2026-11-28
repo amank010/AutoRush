@@ -24,17 +24,17 @@ const OUT = join(HERE, '../../src/track/geo');
 
 // which cached area each track is in, and how far round it the map reaches
 // (game metres past the track and the city bounds)
-const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru' };
+const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' };
 // the real-metre frame each area's map is in (src/track/route.js)
-const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru };
+const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru, manali: GEO_FRAMES.manali };
 const frameOf = (area) => AREA_FRAME[area] || GEO_FRAMES.north;
 // tracks built from a neighbourhood in detail (fetch-osm's `detail` layer):
 // every building's outline, the petrol pumps, the metro's entrances, trees
-const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru' };
+const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' };
 const DETAIL_REACH = 560; // m from the lap's centre the detail goes out to
 // (a long thin lap, Marine Drive: the detail runs this far either side of the
 // lap itself instead; and the towers on the skyline, across the bay, further)
-const DETAIL_BAND = { marine: 330, indiranagar: 300 };
+const DETAIL_BAND = { marine: 330, indiranagar: 300, atal: 600 };
 const SKYLINE_REACH = { marine: 3300 };
 const REACH = 320;
 
@@ -43,6 +43,8 @@ const REACH = 320;
 const ROAD_CLASS = {
   motorway: 0, motorway_link: 0, trunk: 1, trunk_link: 1, primary: 1, primary_link: 1,
   secondary: 2, secondary_link: 2, tertiary: 3, tertiary_link: 3, residential: 4, unclassified: 4, living_street: 4,
+  // (only a mountain area fetches these: its service roads and tracks, fetch-osm's 'mountain' layer)
+  service: 4, track: 4,
 };
 // (new lines go on the end: each track's file carries the list it was built with)
 const LINES = ['yellow', 'rapid', 'airport', 'magenta', 'metro', 'rail', 'violet', 'blue', 'purple'];
@@ -608,14 +610,70 @@ function centroid(P) {
 
 const areaCache = {};
 const lonLatToRealIn = lonLatToReal;
+/**
+ * A map moved in part (layout.geo.shift, the Atal Tunnel's: the north side
+ * brought south by what the game takes out of the tunnel): a point this side
+ * of the seam stays put, one the far side moves by `by`, and one inside the
+ * stretch taken out goes far off the map (nothing of it is kept).
+ */
+const AREA_SHIFT = { manali: TRACKS.find((t) => t.id === 'atal')?.geo.shift };
+function shifter(shift) {
+  if (!shift) return (p) => p;
+  const { from, axis, at, by } = shift;
+  const real = Math.hypot(by[0], by[1]) + at * 2; // the tunnel's real length
+  // (each point says which side it was on, `side`: 0 this side, 1 the far side, -1 taken out)
+  const mark = (p, side) => ((p.side = side), p);
+  return ([x, z]) => {
+    const a = (x - from[0]) * axis[0] + (z - from[1]) * axis[1];
+    if (a <= at) return mark([x, z], 0);
+    if (a >= real - at) return mark([x - by[0], z - by[1]], 1);
+    return mark([1e7, 1e7], -1);
+  };
+}
+/**
+ * A way across a moved map's seam: cut where it goes into the stretch taken
+ * out or jumps across it (two points on either side, now brought together),
+ * each piece a way of its own; a closed one (an area) touching it is dropped.
+ */
+function splitAtSeam(w) {
+  if (!w.pts.some((p) => p.side !== undefined)) return [w];
+  const closed = w.pts.length > 3 && w.pts[0][0] === w.pts[w.pts.length - 1][0] && w.pts[0][1] === w.pts[w.pts.length - 1][1];
+  const sides = new Set(w.pts.map((p) => p.side));
+  if (sides.size === 1 && !sides.has(-1)) return [w];
+  if (closed) {
+    // (an area across it, a forest over the mountain: the part on its larger side, closed straight across the cut)
+    const n0 = w.pts.filter((p) => p.side === 0).length;
+    const n1 = w.pts.filter((p) => p.side === 1).length;
+    const keep = n0 >= n1 ? 0 : 1;
+    const ring = w.pts.filter((p) => p.side === keep);
+    if (ring.length < 3) return [];
+    return [{ ...w, pts: [...ring, ring[0]] }];
+  }
+  const out = [];
+  let run = [];
+  for (const p of w.pts) {
+    if (p.side === -1 || (run.length && run[run.length - 1].side !== p.side)) {
+      if (run.length > 1) out.push({ ...w, pts: run });
+      run = p.side === -1 ? [] : [p];
+      continue;
+    }
+    run.push(p);
+  }
+  if (run.length > 1) out.push({ ...w, pts: run });
+  return out;
+}
 function area(name) {
   if (areaCache[name]) return areaCache[name];
   const frame = frameOf(name);
-  const lonLatToReal = (lon, lat) => lonLatToRealIn(lon, lat, frame);
-  const ways = (els) => els.filter((e) => e.type === 'way' && e.geometry).map((e) => ({ ...e, pts: e.geometry.map((p) => lonLatToReal(p.lon, p.lat)) }));
+  const move = shifter(AREA_SHIFT[name]);
+  const lonLatToReal = (lon, lat) => move(lonLatToRealIn(lon, lat, frame));
+  const ways = (els) => els.filter((e) => e.type === 'way' && e.geometry).flatMap((e) => splitAtSeam({ ...e, pts: e.geometry.map((p) => lonLatToReal(p.lon, p.lat)) }));
   const rail = load(name, 'rail');
+  // (a mountain area: its service roads and tracks, rivers and streams, glaciers)
+  const mountain = ways(load(name, 'mountain'));
   const a = {
-    roads: [...ways(load(name, 'major')), ...ways(load(name, 'minor'))],
+    roads: [...ways(load(name, 'major')), ...ways(load(name, 'minor')), ...mountain.filter((w) => w.tags?.highway)],
+    rivers: mountain.filter((w) => w.tags?.waterway),
     rail: ways(rail),
     stations: rail.filter((e) => e.type === 'node' && e.tags?.name).map((e) => ({ name: e.tags.name, p: lonLatToReal(e.lon, e.lat) })),
     green: ways(load(name, 'green')),
@@ -630,7 +688,9 @@ function area(name) {
   return (areaCache[name] = a);
 }
 
-for (const layout of TRACKS) {
+// (node scripts/geo/build-geo.mjs atal: only those tracks' files)
+const ONLY = process.argv.slice(2);
+for (const layout of TRACKS.filter((t) => !ONLY.length || ONLY.includes(t.id))) {
   const A = area(TRACK_AREA[layout.id]);
   const track = new Track(layout);
   const f = geoFrame(layout.geo);
@@ -698,7 +758,8 @@ for (const layout of TRACKS) {
   for (const w of A.green) {
     const t = w.tags || {};
     if (w.nodes[0] !== w.nodes[w.nodes.length - 1] || !w.pts.some(inBox)) continue;
-    const kind = t.natural === 'water' ? 1 : t.leisure === 'golf_course' ? 2 : 0;
+    // (a mountain area's woods and forests are their own kind: everywhere else they stay parks, as they were)
+    const kind = t.natural === 'water' ? 1 : t.leisure === 'golf_course' ? 2 : TRACK_AREA[layout.id] === 'manali' && (t.landuse === 'forest' || t.natural === 'wood') ? 3 : 0;
     const P = simplifyRing(w.pts, 3);
     if (P.length >= 3) green.push([kind, ...encode(P)]);
   }
@@ -748,6 +809,9 @@ for (const layout of TRACKS) {
     const piers = A.coast.filter((w) => w.tags?.man_made && w.pts.some(inBox)).map((w) => [w.tags.man_made === 'breakwater' ? 1 : 0, ...encode(rdp(w.pts, 1))]);
     coast = { sea, beaches, piers, seaBox: [Math.round(ax0), Math.round(az0), Math.round(ax1), Math.round(az1)] };
   }
+  // rivers and streams (a mountain area's): [0 river | 1 stream, ...points]
+  const rivers = [];
+  for (const w of A.rivers || []) for (const run of clip(w.pts, box)) rivers.push([w.tags.waterway === 'river' ? 0 : 1, ...encode(rdp(run, 2))]);
   const out = {
     attribution: '© OpenStreetMap contributors (ODbL)',
     box: box.map(Math.round),
@@ -764,6 +828,7 @@ for (const layout of TRACKS) {
     sights,
     ...(detail || {}),
     ...(coast || {}),
+    ...(rivers.length ? { rivers } : {}),
   };
   const json = JSON.stringify(out);
   writeFileSync(join(OUT, `${layout.id}.json`), json);

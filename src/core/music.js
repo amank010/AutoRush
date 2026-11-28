@@ -1,27 +1,50 @@
 /**
- * In-game soundtrack: four Creative Commons tracks (CC BY 3.0, credits in
- * public/music/CREDITS.txt), streamed from public/music/ and shuffled.
+ * The soundtrack: Creative Commons songs (credits in public/music/CREDITS.txt),
+ * streamed from public/music/. Races play SONGS; outside a race (the home
+ * screen, the garage, a room's lobby) MENU_SONG plays on a loop.
  *
- * The masters are mixed loud (about -10 LUFS), roughly 9 dB above the
- * synthesised music this replaced. `gain` brings each song's loud sections
- * (95th-percentile short-term loudness, ITU BS.1770) down to -17.6 LUFS, where
- * the old tracks sat, so even a dubstep drop never rises over the engines.
+ * The masters are mixed loud (about -8 to -10 LUFS), far above the
+ * synthesised music the first soundtrack replaced. `gain` brings each song's
+ * loud sections (95th-percentile short-term loudness, ITU BS.1770) down to
+ * -17.6 LUFS, where the old tracks sat, so even a dubstep drop never rises
+ * over the engines. Measure a new song the same way before adding it.
  */
 export const SONGS = [
-  { title: 'Cyberpunk', artist: 'Alex Productions', file: 'music/alex-productions-cyberpunk.m4a', gain: 0.286 },
-  { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356 },
-  { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374 },
-  { title: 'Racing Sport Gaming', artist: 'Alex Productions', file: 'music/alex-productions-racing-sport-gaming.m4a', gain: 0.305 },
+  // the newest songs: every round plays all of these first (see Jukebox._round)
+  { title: 'Meta Demon Disorder', artist: 'Hozgram', file: 'music/hozgram-meta-demon-disorder.m4a', gain: 0.272, licence: 'CC BY 3.0' },
+  { title: 'Lord Of The Riffs', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-lord-of-the-riffs.m4a', gain: 0.378, licence: 'CC BY 4.0' },
+  { title: 'Cyberpunk', artist: 'jiglr', file: 'music/jiglr-cyberpunk.m4a', gain: 0.308, licence: 'CC BY-SA 3.0' },
+  // older ones: one of them closes each round, taking turns
+  { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356, licence: 'CC BY 3.0', old: true },
+  { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374, licence: 'CC BY 3.0', old: true },
 ];
 
-/** "Cyberpunk — Alex Productions" */
+/** Outside a race: one song, looped, carrying on where it was after each race. */
+export const MENU_SONG = {
+  title: 'Overlove (feat. Tellingbass)',
+  artist: 'John Tasoulas',
+  file: 'music/john-tasoulas-overlove.m4a',
+  gain: 0.328,
+  licence: 'CC BY 3.0',
+  loop: true,
+};
+
+/** "Cyberpunk — jiglr" */
 export const credit = (song) => (song ? `${song.title} — ${song.artist}` : null);
 
 const noop = () => {};
 
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 /**
- * Plays the songs one after another in random order through the Web Audio
- * graph (so mute, the slow-motion muffle and ad-break silence apply to it).
+ * Plays the songs through the Web Audio graph (so mute, the slow-motion
+ * muffle and ad-break silence apply to it).
  *
  * One <audio> element plays every song: iOS only lets an element start by
  * itself once it has played inside a tap (see prime()). Streaming it rather
@@ -37,11 +60,14 @@ export class Jukebox {
     ctx.createMediaElementSource(this.el).connect(this.out);
     this.song = null; // the song being heard (or paused)
     this.loaded = null; // the song in the element, once its src is set
-    this.queued = null; // loaded by prime(), not heard yet
     this.want = false; // should be audible
     this.hidden = false; // tab hidden / ad break
-    this.onSong = null; // a song started by itself (the last one ended)
+    this.onSong = null; // a race song started by itself (the last one ended)
     this.fails = 0;
+    this.bag = []; // what is left of this round of race songs
+    this.lastRace = null; // (so a new round never opens with the song just heard)
+    this.oldTurn = Math.floor(Math.random() * 8); // which older song closes the next round
+    this.at = new Map(); // song -> s: where a looped song was left
     this.el.addEventListener('ended', () => {
       if (this.want) this._advance();
     });
@@ -55,30 +81,51 @@ export class Jukebox {
   /**
    * Call from inside a user gesture. iOS Safari refuses play() outside one
    * until the element has played inside one; music starts later, from the
-   * audio context's statechange, so the element is played and paused here.
-   * Harmless to repeat (a pointerdown on a touch screen isn't a gesture yet).
+   * audio context's statechange, so the element is played and paused here
+   * (with the menu song in it: the first tap is nearly always on the home
+   * screen). Harmless to repeat (a pointerdown on a touch screen isn't a
+   * gesture yet).
    */
   prime() {
     if (this.want) return;
-    if (!this.loaded) this._load((this.queued = this.pick()));
+    if (!this.loaded) this._load(MENU_SONG);
     this.el.play().catch(noop);
     this.el.pause();
   }
 
-  /** A random song, never the one just heard (or the one prime() loaded). */
-  pick() {
-    const q = this.queued;
-    this.queued = null;
-    if (q) return q;
-    const pool = SONGS.filter((s) => s !== this.song);
-    return pool[Math.floor(Math.random() * pool.length)];
+  /** The song for a 'menu' (always MENU_SONG) or the next race song in the round. */
+  pick(mode = 'race') {
+    if (mode === 'menu') return MENU_SONG;
+    if (!this.bag.length) this.bag = this._round();
+    return this.bag.shift();
   }
 
-  /** Play `song` from its start, or carry on with the current one. */
+  /**
+   * One round of race songs: the new ones shuffled, then one of the older
+   * ones. Three in four songs heard are new, and no song comes twice in a row.
+   */
+  _round() {
+    const round = shuffle(SONGS.filter((s) => !s.old));
+    const old = SONGS.filter((s) => s.old);
+    if (old.length) round.push(old[this.oldTurn++ % old.length]);
+    if (round[0] === this.lastRace && round.length > 1) [round[0], round[1]] = [round[1], round[0]];
+    return round;
+  }
+
+  /** The player's "next song" in a race: fades across to the next one. */
+  next() {
+    if (!this.want || !this.song || this.song.loop) return null;
+    const song = this.pick('race');
+    this.play(song);
+    return song;
+  }
+
+  /** Play `song` from its start (a looped one from where it was left), or carry on with the current one. */
   play(song = this.song || this.pick()) {
     clearTimeout(this.timer);
     this.want = true;
     this.song = song;
+    if (!song.loop) this.lastRace = song;
     if (song === this.loaded) {
       this._resume();
       return;
@@ -110,14 +157,29 @@ export class Jukebox {
   }
 
   _advance() {
-    const song = this.pick();
+    // (a looped song only "ends" when its file fails: try it again)
+    const song = this.song?.loop ? this.song : this.pick('race');
     this.play(song);
-    this.onSong?.(song);
+    if (!song.loop) this.onSong?.(song);
   }
 
   _load(song) {
+    // the menu song picks up where it was when the player comes back from a race
+    const was = this.loaded;
+    if (was?.loop && this.el.currentTime > 0) this.at.set(was, this.el.currentTime);
     this.loaded = song;
+    this.el.loop = !!song.loop;
     this.el.src = song.file; // also rewinds to 0
+    const t = song.loop && this.at.get(song);
+    if (t) {
+      this.el.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (this.loaded === song && t < this.el.duration - 1) this.el.currentTime = t;
+        },
+        { once: true }
+      );
+    }
   }
 
   _resume() {

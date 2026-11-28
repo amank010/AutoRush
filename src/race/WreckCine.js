@@ -245,7 +245,7 @@ export class WreckCine {
     const p = g.player;
     if (this.rivalDone || g.net || g.state !== 'race' || !g.racing || !v || v === p || v.police || v.remote || this.active || this.crashes.cine) return false;
     if (!p || p.crash || p.wrecked || p.finished || p.sc || v.sc || g.frameTime > SLOWEST) return false;
-    return g.laps * g.track.length - p.progress >= FINISH_CLEAR;
+    return g.track.progressAtLap(g.laps) - p.progress >= FINISH_CLEAR;
   }
 
   /**

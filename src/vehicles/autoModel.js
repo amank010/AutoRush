@@ -50,6 +50,12 @@ export const selfLight = { value: 0.06 };
 export function setAutoSelfLight(v) {
   selfLight.value = v;
 }
+// Snow lying on every auto's canopy (a mountain track: World.applyPreset): a
+// little always in the hills, more while it snows. 0 everywhere else.
+const autoSnow = { value: 0 };
+export function setAutoSnow(v) {
+  autoSnow.value = v;
+}
 
 // the headlamps' lens (every auto's, and the police's): glass over a silvered
 // reflector, shaded by the light of day like the paint, and glowing when lit
@@ -225,6 +231,7 @@ function paintMaterial(livery) {
     uLens: { value: 1 },
     uBlink: { value: new THREE.Vector2() }, // the front indicators' flash: left, right (lamps.js)
     selfLight,
+    autoSnow,
   };
   const m = new THREE.MeshToonMaterial({ gradientMap: RAMP_HARD });
   m.userData.lens = uniforms.uLens;
@@ -243,11 +250,13 @@ function paintMaterial(livery) {
         uniform vec2 uBlink;
         varying vec3 vPaint;
         varying vec3 vObj;
-        varying vec3 vFx;`
+        varying vec3 vFx;
+        varying float vUpN;`
       )
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
+        vUpN = normalize(mat3(modelMatrix) * objectNormal).y;
         int si = int(aSlot + 0.5);
         vPaint = uPalette[si];
         vFx = vec3(uSlotFx[si], (${PATTERN_SLOTS.map((s) => `si == ${s}`).join(' || ')}) ? 1.0 : 0.0);
@@ -268,9 +277,11 @@ function paintMaterial(livery) {
         uniform vec3 uStripe;
         uniform float selfLight;
         uniform float uLens;
+        uniform float autoSnow;
         varying vec3 vPaint;
         varying vec3 vObj;
         varying vec3 vFx;
+        varying float vUpN;
         float hash13(vec3 p) {
           p = fract(p * 0.1031);
           p += dot(p, p.zyx + 31.32);
@@ -326,6 +337,13 @@ function paintMaterial(livery) {
         paint *= 0.9 + 0.2 * n;
         paint *= mix(0.72, 1.0, smoothstep(0.18, 0.62, vObj.y + n * 0.08));
         diffuseColor.rgb *= paint;
+        // snow (a mountain track): lying in clumps on the canopy's top, thicker towards its middle
+        if (autoSnow > 0.001) {
+          float sn = vnoise(vObj * vec3(7.0, 3.0, 7.0)) * 0.65 + vnoise(vObj * 23.0) * 0.35;
+          float lie = smoothstep(0.55, 0.85, vUpN) * smoothstep(1.32, 1.5, vObj.y);
+          lie *= smoothstep(0.62, 0.3, sn - autoSnow * 0.32 + length(vObj.xz) * 0.12);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.94, 0.96, 1.0), clamp(lie * (0.55 + 0.45 * autoSnow), 0.0, 1.0));
+        }
         ${LENS_FADE}`
       )
       .replace(

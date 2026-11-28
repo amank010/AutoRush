@@ -6,7 +6,9 @@ OpenStreetMap): Cyber City's glass towers, MG Road under the Yellow Line, the
 IFFCO Chowk flyover, NH-48 and its U-turn flyovers, the Rapid Metro, and the
 lanes of Mahipalpur village — and through Delhi: Jantar Mantar to Parliament,
 Connaught Place and New Delhi station, Kartavya Path and India Gate, and the Red Fort;
-Mumbai's Marine Drive; and Bengaluru's Indiranagar, under the Purple Line.
+Mumbai's Marine Drive; Bengaluru's Indiranagar, under the Purple Line; and in
+Manali, up the Dhundi hairpins in the snow, through the Atal Tunnel and over the
+Chandra into Lahaul, and back.
 
 Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
 style 3D model, simplified to ~15k triangles and stored as a compressed glTF
@@ -15,7 +17,7 @@ cel shader. People and a few props are compressed models too (see *People and
 converted models* below). The rest of the city, trees, signage and textures are
 generated in code.
 Audio combines synthesised engines and ambience with recorded tyre, nitro and
-coin effects. The music is three Creative Commons tracks (see the credits below).
+coin effects. The music is six Creative Commons songs (see the credits below).
 
 ## Run it
 
@@ -88,6 +90,7 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | B (hold) | Look behind, at what's chasing you |
 | P / Esc | Pause |
 | M | Mute |
+| Q | Next song (in a race; also the ♪ button beside pause) |
 | R | Put the auto back on the road |
 | T (or Enter in a race) | Chat, in an online room |
 | V | Voice chat: mic on / off (joins voice if not in it) |
@@ -103,6 +106,7 @@ and the drift light in the bottom corners; touch screens keep their pads.
 | RB (hold) | R1 (hold) | Drift |
 | LB (hold) | L1 (hold) | Fire |
 | Left stick click or D-pad up | L3 or D-pad up | Horn |
+| D-pad down | D-pad down | Next song |
 | Y | △ | Camera |
 | Right stick: pull back or click (hold) | same | Look behind |
 | View | Create | Put the auto back on the road |
@@ -280,8 +284,8 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
 - **Shortcuts** through real lanes (yellow SHORTCUT boards, dashed yellow on the
   minimap): the galis of Mahipalpur village and a lane across the lawns by the
   Red Fort. Shorter, but tight. Rivals keep to the race road.
-- **Four cities**, picked with the switch over START (saved): **Gurugram** (three tracks),
-  **Delhi** (five), **Mumbai** (one) and **Bengaluru** (one). Under the switch, a **track row** shows every track of the
+- **Five cities**, picked with the switch over START (saved): **Gurugram** (three tracks),
+  **Delhi** (five), **Mumbai** (one), **Bengaluru** (one) and **Manali** (one). Under the switch, a **track row** shows every track of the
   city: START races the one picked there (saved), and after each race it moves on
   to the cup's next suggestion. Tracks are bought one by one (see *Track unlocks*).
 - **Three Gurugram tracks** on real Gurugram roads. Each is traced from OpenStreetMap
@@ -334,6 +338,30 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   (s from the review mark, side). Real median openings (`layout.openings`), no lane
   lines or cat's eyes (zone style `worn`, `env.studs: false`). Shop names are
   invented; the road boards are in Kannada and English.
+- **Atal Tunnel, Manali** (`src/track/layouts/atal.js`, the world in
+  `src/world/manali.js`, `atalPortal.js`, `chandraBridge.js` and `terrain.js`): a
+  **shuttle** (`layout.shuttle`, `Track.shuttle`): a lap is one way along the
+  road, up to the end in Lahaul (laps 1, 3, 5) or back down to the start (2, 4),
+  `Track.lapMarks` / `progressAtLap` / `lapsAt`. Past each end the lap goes round
+  a turning bay with a snow island (`Track.bay`; END board, chevrons, barricades
+  across the closed road beyond) and comes back on the same full-width road: the
+  way back's samples that run over the way up are `Track.mirror` (not drawn nor
+  dressed twice; `mate` / `mateD` pair them, edges copied sides swapped), it goes
+  through the gate's right bay (`ATAL_ROAD.shiftDownAt`), and an auto meeting one
+  from the other way keeps left (AIDriver, `Track.wayAt`). The field parks past
+  the Lahaul end at the finish (`layout.finishGrid`). One way is 5.9 km: up NH-3's
+  last two hairpins above Dhundi (widened), the South Portal, 1.6 km of tunnel
+  (9.02 km for real: Lahaul's side of the map is brought closer, `geo.shift`,
+  and `scripts/geo/build-geo.mjs` cuts map features at the seam), the North
+  Portal, the Chandra bridge, and west along NH-3 to the finish. The road's
+  height is the real profile (`layout.heightAt`); the mountains round it are
+  the real ground (`scripts/geo/build-dem.mjs` bakes `src/track/geo/atal.dem`
+  from the open Terrain Tiles), drawn as nested grids with a fine one along
+  every road (`world/terrain.js`; the coarse grid is cut away under the
+  asphalt by a distance-to-the-edge field). Snow banks an auto can run up
+  onto a little (`corridor.js` EDGE), crash barriers over the drops, the bore
+  hides the outside world when deep inside it. Rain is snowfall on this track
+  (`env.snow`, `fx/Snow.js`).
 - **Real places**: malls, hotels and hospitals stand where the real ones are on
   the map (with made-up names), and the Rapid Metro runs its real loop round
   Cyber City with its stations.
@@ -347,10 +375,15 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   announces it), or switch it on in Race setup. Wet roads mirror
   tail lights and neon, tyres throw spray, grip drops a little, and thunder
   rolls in with the lightning.
-- **Soundtrack**: three CC BY tracks (below), streamed from `public/music/` and
-  shuffled: every race starts a random song (never the one just heard) and the
-  next random one follows when it ends. Each is turned down to the level of the
-  synthesised music it replaced, so drops never rise over the engines.
+- **Soundtrack**: Creative Commons songs (below), streamed from `public/music/`.
+  Races play them in rounds: the newest songs in a shuffled order, then one of
+  the older ones (they take turns), so no song comes twice in a row and three
+  in four are new. Every race starts the next song in the round, and the ♪
+  button beside pause (`Q`, or the D-pad's ▼) skips to the next one mid-race.
+  Outside races (home, garage, a room's lobby) one menu song loops, picking up
+  where it was left after each race. Each song's `gain` brings its loud parts
+  to the level of the synthesised music the first soundtrack replaced, so
+  drops never rise over the engines.
 - Comic ink outlines, cel shading with painted highlights, a hand-painted brush
   grain and weathering on the whole city, bloom, speed lines during nitro, and a
   synthesised auto engine that shifts through its gears.
@@ -836,13 +869,25 @@ Trimmed, looped and levelled for the game.
 
 ## Music credits
 
-All four songs are licensed under
-[Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
-and re-encoded to 96 kbps AAC, otherwise unchanged. The game credits the
-current song in its "now playing" banner and on the pause screen; the full
-list ships with every build as `music/CREDITS.txt`.
+Every song is used under the Creative Commons licence named with it and is
+re-encoded to 96 kbps AAC, otherwise unchanged. The game credits the current
+song in its "now playing" banner and on the pause screen; the full list ships
+with every build as `music/CREDITS.txt`.
 
-- "Cyberpunk" by [Alex Productions](https://www.youtube.com/channel/UCx0_M61F81Nfb-BRXE-SeVA). Music powered by [BreakingCopyright](https://youtu.be/cqvwXeU6rCA)
-- "Sound Architect" by [Glitch](https://soundcloud.com/glitch). Music powered by [BreakingCopyright](https://youtu.be/BlOa7tVJE0I)
-- "Neon Underworld" by [Punch Deck](https://www.youtube.com/channel/UC3M9CX5HWSw25k5QL3FkDEA). Music powered by [BreakingCopyright](https://youtu.be/kbx2guA73N8)
-- "[Racing Sport Gaming](https://youtu.be/YtIAOvjcQ_U)" by [Alex-Productions](https://www.youtube.com/@alexproductionsnocopyright). Music promoted by [onsound.eu](http://onsound.eu/)
+In races:
+
+- "Meta Demon Disorder" by [Hozgram](https://soundcloud.com/hozgram), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music promoted by [BreakingCopyright](https://youtu.be/bun9E1TIo48)
+- "Lord Of The Riffs" by [Alexander Nakarada](https://creatorchords.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Music powered by [BreakingCopyright](https://youtu.be/rLc8fjBip4E)
+- "Cyberpunk" by [jiglr](https://soundcloud.com/jiglrmusic), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) (the file stays under BY-SA; the game is not an adaptation of it). Music powered by [BreakingCopyright](https://youtu.be/b8n_3QVfWAE)
+- "Sound Architect" by [Glitch](https://soundcloud.com/glitch), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/BlOa7tVJE0I)
+- "Neon Underworld" by [Punch Deck](https://www.youtube.com/channel/UC3M9CX5HWSw25k5QL3FkDEA), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/kbx2guA73N8)
+
+Outside races:
+
+- "Overlove (feat. Tellingbass)" by [John Tasoulas](https://soundcloud.com/john-tasoulas), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/Sy6UPrGHGJg)
+
+Left out after a licence check (Nov 2026): Ghostrifter Official "Deflector" and
+Kerosyn "Six Coffin Nails" (CC BY-NC: no commercial use, and the game carries
+ads); Alex Productions "Rebel" and "Reset", plus his "Cyberpunk" and "Racing
+Sport Gaming" that were in the game before (his own terms say video games and
+apps need a paid licence from onsound.eu).

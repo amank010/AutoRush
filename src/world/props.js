@@ -383,7 +383,9 @@ export function buildPropsPhase2(world) {
   // (Bengaluru's, env.lamps 'bengaluru': a galvanised pole at the kerb with
   // a short arm, every 36 m or so along the left footpath, none in the medians)
   const blr = world.env?.lamps === 'bengaluru';
-  for (let s = 4; s < track.length; s += heritage ? 26 : blr ? 36 : 32) {
+  // (env.lamps 'none': a road with no street lights, the Manali track's mountain highway)
+  const noLamps = world.env?.lamps === 'none';
+  for (let s = 4; !noLamps && s < track.length; s += heritage ? 26 : blr ? 36 : 32) {
     const i = track.indexAt(s);
     if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
     if (marine && marineZones.has(track.zones[track.zoneIndex[i]].kind)) continue; // (Marine Drive's own, above)
@@ -457,8 +459,10 @@ export function buildPropsPhase2(world) {
   }
 
   // ------------------------------------------------ neon chevron boards
+  // (a mountain road has its own, the hill roads' yellow and black boards on
+  // each bend's real outer edge, never on the cone line: world/manali.js)
   let acc = 0;
-  for (let s = 0; s < track.length; s += 1) {
+  for (let s = 0; track.layout.road !== 'mountain' && s < track.length; s += 1) {
     const i = track.indexAt(s);
     const k = track.curv[i];
     if (Math.abs(k) < 1 / 70) {
@@ -534,7 +538,13 @@ export function buildPropsPhase2(world) {
     track.frameAt(1.5, fr);
     // (on the street's own cross-section where it has one: layout.sections, Track.warpD)
     const i0 = track.indexAt(1.5);
-    const posts = [track.warpD(i0, -(CROSS.walkEnd - 1.2)), track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre)];
+    // (a mountain road: over both ways of the race, its posts on the ground
+    // either side of the whole road, at the road's own height)
+    const mountain = track.layout.road === 'mountain';
+    const posts = mountain
+      ? [-(CROSS.HW + 1.6), (track.twin?.[i0] ? track.twinD[i0] : 0) + CROSS.HW + 1.6]
+      : [track.warpD(i0, -(CROSS.walkEnd - 1.2)), track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre)];
+    const Y0 = mountain ? fr.y : 0;
     const POST = 1.0;
     // (layout.startGantry.hang: no posts, the beam hung on straps from
     // something over the line, its underside that high: Indiranagar's
@@ -548,7 +558,7 @@ export function buildPropsPhase2(world) {
     const bannerW = inner - 0.3;
     const bannerH = bannerW / item.aspect;
     const beamH = bannerH + 0.3;
-    const BEAM_Y = hang ? hang - 0.5 - beamH / 2 : 7.8;
+    const BEAM_Y = (hang ? hang - 0.5 - beamH / 2 : 7.8) + Y0;
     const postTop = BEAM_Y + beamH / 2 + 0.25;
     if (hang) {
       for (const t of [0.06, 0.35, 0.65, 0.94]) {
@@ -562,8 +572,13 @@ export function buildPropsPhase2(world) {
       for (const d of posts) {
         const x = fr.x + fr.rx * d;
         const z = fr.z + fr.rz * d;
-        cb.get(x, z, 'plain').box(x, postTop / 2, z, POST, postTop, POST, fr.heading, C('#f4f1ea'));
-        cb.get(x, z, 'plain').box(x, 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
+        // (a mountain road: down into the ground as it is drawn there, wherever that
+        // lies, in the snow bank or on the slope beside it; no plinth, which there
+        // stood out of the bank or hung over the drop as a dark block)
+        const ground = mountain && world.groundAt ? Math.min(Y0, world.groundAt(x, z)) : Y0;
+        const foot = mountain ? ground - 1.2 : 0;
+        cb.get(x, z, 'plain').box(x, (postTop + foot) / 2, z, POST, postTop - foot, POST, fr.heading, C('#f4f1ea'));
+        if (!mountain) cb.get(x, z, 'plain').box(x, Y0 + 0.4, z, 1.6, 0.8, 1.6, fr.heading, C('#1b1233'));
       }
     }
     const mid = (posts[0] + posts[1]) / 2;

@@ -46,6 +46,48 @@ test('the loading screen names a grand prix from every city at random, a differe
   await expect(page.locator('#menu .logo-sub')).toHaveText('GURUGRAM GRAND PRIX');
 });
 
+test('the loading screen plays the race clip behind the logo: the tall cut on an upright screen, paused while the game is up', async ({ page }) => {
+  await page.goto('/?nodaily=1&track=cyber&quality=lite&dpr=0.5');
+  const clip = page.locator('#loadVideo');
+  const upright = await page.evaluate(() => innerHeight > innerWidth);
+  const cut = upright ? 'video/intro2-tall' : 'video/intro2-wide';
+  const hevc = await clip.evaluate((el) => !!el.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"'));
+  await expect(clip).toHaveAttribute('src', hevc ? `${cut}.hevc.mp4` : `${cut}.mp4`);
+  expect(await clip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
+  // over plain black, not the purple gradient (it turned the clip lilac)
+  const backdrop = () => page.locator('#loading').evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).backgroundImage]);
+  expect(await backdrop()).toEqual(['rgb(0, 0, 0)', 'none']);
+  // every copy stays about this size: they download while the game does
+  // (CrazyGames allows 20 MB up to the first race on phones)
+  for (const [file, cap] of [['intro2-tall.hevc.mp4', 2.5e6], ['intro2-tall.mp4', 3.6e6], ['intro2-wide.hevc.mp4', 3.5e6], ['intro2-wide.mp4', 6e6]]) {
+    const res = await page.request.get(`/video/${file}`);
+    expect(res.ok(), file).toBe(true);
+    expect((await res.body()).length, `${file} size`).toBeLessThan(cap);
+  }
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  await expect.poll(() => clip.evaluate((el) => el.paused), 'paused once the game is up').toBe(true);
+  // a city switch brings the loader back and the clip carries on, faded well
+  // down so the logo leads (where this browser plays H.264: Playwright's own
+  // Chromium has none)
+  if (await clip.evaluate((el) => !!el.canPlayType('video/mp4; codecs="avc1.640028"'))) {
+    await page.evaluate(() => document.getElementById('loading').classList.remove('hidden'));
+    await expect.poll(() => clip.evaluate((el) => !el.paused && el.classList.contains('on'))).toBe(true);
+    await expect.poll(() => clip.evaluate((el) => +getComputedStyle(el).opacity)).toBeLessThanOrEqual(0.3);
+    await page.evaluate(() => document.getElementById('loading').classList.add('hidden'));
+    await expect.poll(() => clip.evaluate((el) => el.paused)).toBe(true);
+  }
+  // an HEVC copy that won't play hands over to the H.264 one
+  await page.route('**/*.hevc.mp4', (route) => route.fulfill({ status: 404, body: '' }));
+  await page.reload();
+  await expect(clip).toHaveAttribute('src', `${cut}.mp4`);
+  // no clip for someone who asked for less motion, and the loader keeps its gradient
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await expect(page.locator('#loadCity')).not.toBeEmpty();
+  await expect(clip).toHaveCount(0);
+  expect((await backdrop())[1]).toContain('radial-gradient');
+});
+
 test('keyboard buttons and settings focus work without accidentally starting a race', async ({ page }) => {
   await boot(page);
   await page.locator('#nextAuto').focus();
@@ -201,7 +243,25 @@ test('touch pedals release on cancel and focus loss; orientation keeps HUD reach
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   expect(await page.evaluate(() => window.__game.input.steer)).toBe(0);
   await page.mouse.up();
+  // REAR (B on a keyboard): held, the camera looks out of the back; let go, ahead again
+  await page.locator('#rearBtn').hover();
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__game.chase.lookBack)).toBe(true);
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => window.__game.chase.lookBack)).toBe(false);
   await page.setViewportSize({ width: 844, height: 390 });
-  await expectInViewport(page, '#pauseBtn, #gasBtn, #brakeBtn, #steerL, #steerR, #nitroBtn, #driftBtn');
+  await expectInViewport(page, '#pauseBtn, #gasBtn, #brakeBtn, #steerL, #steerR, #nitroBtn, #driftBtn, #fireBtn, #rearBtn');
+  // FIRE and REAR one row over the steering, level with DRIFT and N2O over the pedals
+  // (within a few px: a button just let go eases back from its pressed size)
+  const row = await page.evaluate(() => ['#fireBtn', '#rearBtn', '#driftBtn', '#nitroBtn'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().bottom)));
+  expect(Math.max(...row) - Math.min(...row), `bottoms ${row}`).toBeLessThanOrEqual(3);
   await capture(page, info, 'landscape-touch');
+});
+
+test('the REAR button is a touch screen\'s: a keyboard has B', async ({ page }, info) => {
+  test.skip(['phone', 'tablet'].includes(info.project.name), 'desktop scenario');
+  await boot(page);
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  await expect(page.locator('#rearBtn')).toBeHidden();
 });

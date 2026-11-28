@@ -24,14 +24,19 @@ export function stations(track) {
   const every = (STATION_EVERY * (track.layout.nitroEvery ?? 125)) / 125;
   const off = Math.max(2, Math.min(SIDE, track.halfWidth - 1.8));
   let k = 0;
-  for (let s = 150; s < track.length - 80; s += 10) {
-    let gentle = true;
-    for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
-    if (!gentle) continue;
-    const side = k % 2 ? 1 : -1; // (the canister's side: they take turns)
-    out.push({ s, nitro: side * off, weapon: -side * off, kind: PICKUPS[k % PICKUPS.length] });
-    k++;
-    s += every - 10;
+  // (each leg of the race: the lap; a sprint's up to its finish line, none past it
+  // nor in its hidden end; a shuttle's way up and way back, each its own, never
+  // in a turning bay: only the autos going that way see and take them)
+  for (const [a, b] of track.legs) {
+    for (let s = a + 150; s < b - 80; s += 10) {
+      let gentle = true;
+      for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
+      if (!gentle) continue;
+      const side = k % 2 ? 1 : -1; // (the canister's side: they take turns)
+      out.push({ s, nitro: side * off, weapon: -side * off, kind: PICKUPS[k % PICKUPS.length] });
+      k++;
+      s += every - 10;
+    }
   }
   return out;
 }
