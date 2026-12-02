@@ -25,6 +25,20 @@
     // storage blocked: the dot just stays
   }
 
+  // A visit from the Android app (its links carry utm_source=android_app):
+  // no way to the Support page for the rest of the visit, as in the app
+  // itself. Google Play's Payments policy doesn't let an app lead players to
+  // a payment method outside its billing, even through a page it opens.
+  // (The game's own page reads the same flag: src/main.js.)
+  var fromApp = /[?&]utm_source=android_app(&|$)/.test(location.search);
+  try {
+    if (fromApp) sessionStorage.setItem('autorush.fromApp', '1');
+    fromApp = fromApp || !!sessionStorage.getItem('autorush.fromApp');
+  } catch (err) {
+    // storage blocked: this page only
+  }
+  if (fromApp) document.documentElement.classList.add('from-app');
+
   var ownSite = /^(www\.)?autorush\.autos$/.test(location.hostname) && window.top === window.self;
 
   document.querySelectorAll('aside.ad').forEach(function (slot) {

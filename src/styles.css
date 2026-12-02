@@ -10035,3 +10035,9 @@ body.touch .hud-btn.rear::before {
     padding: 5px 10px 3px;
   }
 }
+
+/* A visit from the Android app: no link to the Support page (main.js) */
+.from-app .support-link,
+.from-app .news-foot {
+  display: none !important;
+}

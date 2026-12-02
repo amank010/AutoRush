@@ -591,3 +591,10 @@ nav.site a.support-link {
   }
 }
 
+/* A visit from the Android app: no link to the Support page (page.js) */
+.from-app a[href^="support.html"],
+.from-app a[href^="/support.html"],
+.from-app a[href*="autorush.autos/support.html"],
+.from-app a[href^="../support.html"] {
+  display: none !important;
+}

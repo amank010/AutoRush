@@ -19,6 +19,15 @@ import { accountsAvailable } from './account/availability.js';
 
 // The menu's links to How to play, Tracks, Support…: as they are on our own
 // site, pointed at autorush.autos on itch.io, gone on other portals.
+// A visit that came from the Android app (public/page.js keeps the flag for
+// the browser tab): no way to the Support page here either, as in the app
+// itself (Google Play's Payments policy). styles.css hides the links.
+try {
+  if (/[?&]utm_source=android_app(&|$)/.test(location.search)) sessionStorage.setItem('autorush.fromApp', '1');
+  if (sessionStorage.getItem('autorush.fromApp')) document.documentElement.classList.add('from-app');
+} catch {
+  // storage blocked: nothing to hide
+}
 setupSiteLinks(document.getElementById('siteLinks'), linkMode(ownSite() || localSite(), location.hostname));
 
 // The CrazyGames SDK has to be ready before anything reads a save or asks for
