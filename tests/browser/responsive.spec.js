@@ -1,13 +1,16 @@
-import { test, expect, boot, capture, reachable, hudClashes, SCREEN_SIZES as SIZES, PORTAL_SIZES } from './helpers.js';
+import { test, expect, boot, capture, reachable, scrollers, hudClashes, SCREEN_SIZES, WINDOW_SIZES, PORTAL_SIZES } from './helpers.js';
 
-/** A screen at every size: every control reachable; a picture of each of the small ones. */
+const SIZES = [...SCREEN_SIZES, ...WINDOW_SIZES];
+
+/** A screen at every size: every control reachable without scrolling; a picture of each of the small ones. */
 async function everySize(page, info, screen, root, sizes = SIZES) {
   const problems = [];
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(width);
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    const bad = await reachable(page, root);
+    // (the scrolling first: reaching a control may scroll to it)
+    const bad = [...await scrollers(page, root), ...await reachable(page, root)];
     if (bad.length) problems.push({ size: `${width}x${height}`, bad });
     if (width <= 844 || width === 1920) await capture(page, info, `${screen}-${width}x${height}`);
   }
@@ -50,11 +53,12 @@ for (const touch of [false, true]) {
       await page.locator('#garBack').click();
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.locator('#settingsBtn').click();
+      await everySize(page, info, `${kind}-settings`, '#settings'); // (phones: the General page)
       for (const name of ['Keyboard', 'Controller', 'Touch']) {
         const tab = page.getByRole('tab', { name, exact: true });
         await page.setViewportSize({ width: 1280, height: 720 });
         await tab.click();
-        await everySize(page, info, `${kind}-settings-${name}`, '#settings', SIZES.slice(0, 7));
+        await everySize(page, info, `${kind}-settings-${name}`, '#settings');
       }
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.locator('#setDone').click();
@@ -266,4 +270,84 @@ test('touch: the small controls have a thumb-sized tap area, and a tap just outs
   await expect(page.locator('#settings')).toBeVisible();
   await page.waitForTimeout(600);
   expect(await short('#settings'), 'settings').toEqual([]);
+});
+
+test('the results fit with every kind of reward in them: the smaller ones in one line on a phone, the total the same', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one engine walks every size');
+  await boot(page);
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  await page.evaluate(() => {
+    const g = window.__game;
+    const kinds = { overtake: 60, throttleKm: 100, lapLeader: 50, bestLap: 100, drift: 19, air: 22, escape: 450, wreck: 120, copDown: 250 };
+    for (const [kind, points] of Object.entries(kinds)) for (let i = 0; i < 2; i++) g.rewards._award(kind, points, kind);
+    g.race.first = true;
+    g.player.progress = g.track.progressAtLap(g.laps) + 1;
+  });
+  await expect(page.locator('#results')).toBeVisible();
+  await expect(page.locator('#upPop')).toBeVisible();
+  await page.locator('#upPopLater').click();
+  const read = () => page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#rwList li:not(.folded)')];
+    const num = (el) => +el.querySelector('b').textContent.replace(/[^0-9]/g, '');
+    return { rows: rows.length, sum: rows.reduce((n, li) => n + num(li), 0), other: document.querySelector('#rwList li.more:not(.folded)')?.textContent ?? null, total: +document.getElementById('rwTotal').textContent.replace(/[^0-9]/g, '') };
+  });
+  await page.setViewportSize({ width: 1728, height: 876 });
+  const desk = await read();
+  expect(desk.rows).toBeGreaterThanOrEqual(11);
+  expect(desk.other).toBe(null);
+  expect(desk.sum).toBe(desk.total);
+  await everySize(page, info, 'full-results', '#results', [...SIZES, ...PORTAL_SIZES]);
+  for (const [width, height] of [[390, 664], [844, 390], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    const phone = await read();
+    expect(phone.other, `${width}x${height}`).toMatch(/^Other bonuses×\d+\+[\d,]+$/);
+    expect(phone.sum, `${width}x${height}: the lines still add up`).toBe(phone.total);
+  }
+});
+
+test('the settings on a phone: a page at a time, turned sideways and on a desktop window too', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one engine is enough');
+  await page.setViewportSize({ width: 390, height: 664 });
+  await boot(page);
+  await page.locator('#settingsBtn').click();
+  const tab = (name) => page.getByRole('tab', { name, exact: true });
+  await expect(tab('General')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.set-sound')).toBeVisible();
+  await expect(page.locator('.set-tab:visible')).toHaveCount(0);
+  await tab('Controller').click();
+  await expect(page.locator('.set-sound')).toBeHidden();
+  await expect(page.locator('#padStatus')).toBeVisible();
+  await expect(tab('General')).toHaveAttribute('aria-selected', 'false');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.locator('.set-sound')).toBeHidden();
+  await expect(page.locator('#padStatus')).toBeVisible();
+  // a desktop window has it all side by side, with no General tab
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(tab('General')).toBeHidden();
+  await expect(page.locator('.set-sound')).toBeVisible();
+  await expect(page.locator('#padStatus')).toBeVisible();
+  // from the General page to a desktop window: the controls tab it had, marked
+  await page.setViewportSize({ width: 390, height: 664 });
+  await tab('General').click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(tab('Controller')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a phone keyboard that shrinks the window leaves the online screen its size, to scroll to the field', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one engine is enough');
+  await page.setViewportSize({ width: 360, height: 640 });
+  await boot(page);
+  await page.locator('#mpBtn').click();
+  await expect(page.locator('#mpPin')).toBeVisible();
+  const size = () => page.evaluate(() => document.querySelector('#mpPin').getBoundingClientRect().height);
+  const before = await size();
+  await page.locator('#mpPin').focus();
+  await page.setViewportSize({ width: 360, height: 330 });
+  await page.waitForTimeout(200);
+  expect(await page.locator('.lobby-panel').evaluate((el) => el.classList.contains('fitted'))).toBe(false);
+  expect(await size()).toBeGreaterThanOrEqual(before - 12); // (the keyboard's own layout may trim it: never a squeeze to two thirds)
+  await page.locator('#mpPin').blur();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect.poll(size).toBe(before);
 });

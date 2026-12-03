@@ -22,7 +22,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Protocol
 
-from . import bots, chatfilter
+from . import bots, chatfilter, moderation
 
 PROTOCOL = 1
 PIN_DIGITS = 4
@@ -97,7 +97,9 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # sent to its victim alone; each racer's browser keeps its own auto's health)
 # "next": Play Online, someone over the line while others race on asks for the
 # next race now (Lobby.next_race) rather than waiting for them all to finish
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali")
+# "report": players can block and report each other (moderation.py; the game
+# shows its ⋯ menu only on a server that lists it)
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state
@@ -162,6 +164,11 @@ CHAT_KEEP = 30  # recent messages a room keeps for anyone joining or coming back
 CHAT_BURST = 5.0  # messages a player can send at once…
 CHAT_REFILL_MS = 1200.0  # …then one more each this often
 CHAT_IDS = 64  # quick-chat ids are 0..63
+REPORT_BURST = 3.0  # reports a player can send at once…
+REPORT_REFILL_MS = 20_000.0  # …then one more each this often
+# where each report goes (main.py: moderation.Reports.add, which keeps it for
+# /admin and sends it on to the website's API); None in tests that don't look
+report_sink: Callable[[dict], None] | None = None
 # voice: the audio goes straight between browsers (WebRTC). The server only
 # keeps who is in voice and passes the setup messages ("rtc") between two
 # players who both are; it never carries a byte of sound.
@@ -284,6 +291,15 @@ class Player:
         self.mic = False  # …with the microphone on (others see who is muted)
         self.color = 0  # the player's colour in the room (chat names): unique among those in it, 0..MAX_PLAYERS-1
         self.chat_limit = Bucket(CHAT_BURST, CHAT_REFILL_MS, now)
+        self.report_limit = Bucket(REPORT_BURST, REPORT_REFILL_MS, now)
+        # blocking and reporting (moderation.py): a hash of the device's own id
+        # (never sent to anyone); the block keys its browser handed back, oldest
+        # first; which players here they match, as last told; and whether its
+        # typed chat is off after reports from two other devices
+        self.dev = moderation.device_hash(None)
+        self.block_keys: dict[str, None] = {}
+        self.told_blocked: tuple[str, ...] | None = None
+        self.chat_off = False
         self.gun_limit = Bucket(GUN_BURST, GUN_REFILL_MS, now)
         self.voice_limit = Bucket(VOICE_BURST, VOICE_REFILL_MS, now)
         # a bot (Play Online, bots.py): no connection, always "online"; the
@@ -372,6 +388,10 @@ class Room:
         self.chat_said: deque[str | None] = deque(maxlen=CHAT_KEEP)
         self.chat_bot: deque[bool] = deque(maxlen=CHAT_KEEP)  # (said by a bot: for /admin only)
         self.chat_seq = 0
+        # reports in this room: the reported device -> {reporting device: reason};
+        # and who left lately, still reportable (and blockable) for a while: pid -> (player, when)
+        self.reports: dict[str, dict[str, str]] = {}
+        self.left_recent: dict[str, tuple[Player, float]] = {}
         # Play Online: what bots are about to say (quick chat): (at, pid, kind, number)
         self.bot_chat: list[tuple[float, str, str, int]] = []
         self.serial = 0  # a number for the operator's chat view (Lobby.recent_chat), not the PIN
@@ -446,7 +466,7 @@ class Room:
         self.broadcast({"t": "room", "room": self.snapshot()})
 
     # -------------------------------------------------------------- members
-    def add(self, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None, bot: bool = False) -> Player:
+    def add(self, name: str, livery: str, conn: Conn | None, now: float, caps: frozenset[str] = frozenset(), tracks: frozenset[str] | None = None, bot: bool = False, dev: str | None = None) -> Player:
         # (Play Online: a person takes a bot's seat first, as if it had left: the room
         # fills up with people, race by race, the operator's rule)
         spare = self._spare_bot() if self.public and not bot else None
@@ -464,6 +484,8 @@ class Room:
         self.next_pid += 1
         player = Player(pid, name, livery, conn, now, caps, tracks)
         player.bot = bot
+        if dev:
+            player.dev = dev
         # (the first colour nobody in the room has: everyone in it reads differently in the chat)
         taken_colors = {p.color for p in self.players.values()}
         player.color = next(c for c in range(MAX_PLAYERS) if c not in taken_colors)
@@ -543,6 +565,8 @@ class Room:
     def remove(self, player: Player, now: float, reason: str = "left") -> None:
         if self.players.pop(player.pid, None) is None:
             return
+        if not player.bot:
+            self.left_recent[player.pid] = (player, now)  # (what they said can still be reported)
         if player.in_race and self.race and player.status == "racing":
             player.status = "left"
         if self.race and player.pid in self.race["racers"]:
@@ -562,6 +586,7 @@ class Room:
             elif not player.bot:
                 self._own_bots(now)  # (whatever this player was driving, someone else does now)
         self.broadcast_room()
+        self._update_blocks()
         self._check_grid(now)
         if self.race:
             self._check_race_over(now)
@@ -624,6 +649,12 @@ class Room:
                 self._chat(actor, msg, now)
         elif t == "voice":
             self._voice(player, msg, now)
+        elif t == "block":
+            self._block(player, msg.get("p"), msg.get("on") is not False)
+        elif t == "blocks":
+            self._set_blocks(player, msg.get("k"))
+        elif t == "report":
+            self._report(player, msg.get("p"), msg.get("r"), now)
         elif t == "rtc":
             self._relay_rtc(player, msg.get("to"), msg.get("d"))
         else:
@@ -1045,6 +1076,10 @@ class Room:
         kind = msg.get("k")
         out: dict = {"t": "chat", "n": 0, "p": player.pid, "name": player.name, "lv": player.livery, "co": player.color, "k": kind}
         said = None
+        if kind == "t" and player.chat_off:
+            # (reported by two other devices: quick chat and emoji only, moderation.py)
+            player.send(dumps({"t": "chatno", "c": cid, "why": "off"}))
+            return
         if kind == "t":
             said = chatfilter.tidy(msg.get("x"))
             text = chatfilter.mask(said) if said else ""
@@ -1071,6 +1106,119 @@ class Room:
         self.chat_said.append(said)
         self.chat_bot.append(player.bot)
         self.broadcast(out)
+
+    # ------------------------------------------------- blocking and reporting
+    def _reportable(self, pid: Any, now: float | None = None) -> Player | None:
+        """Someone in the room, or who left it lately (REPORT_GONE_MS)."""
+        if not isinstance(pid, str):
+            return None
+        here = self.players.get(pid)
+        if here is not None:
+            return here
+        gone = self.left_recent.get(pid)
+        return gone[0] if gone is not None else None
+
+    def _blocked_here(self, player: Player) -> tuple[str, ...]:
+        """The players in the room this player has blocked (their keys match)."""
+        if not player.block_keys:
+            return ()
+        return tuple(q.pid for q in self.players.values() if q is not player and moderation.block_key(player.dev, q.dev) in player.block_keys)
+
+    def _tell_blocked(self, player: Player, extra: dict | None = None) -> None:
+        pids = self._blocked_here(player)
+        player.told_blocked = pids
+        player.send(dumps({"t": "blocked", "pids": list(pids), **(extra or {})}))
+
+    def _update_blocks(self) -> None:
+        """Someone came or went: everyone with blocks hears which of the players here
+        they have blocked, when that changes."""
+        for p in self.players.values():
+            if p.bot or (not p.block_keys and not p.told_blocked):
+                continue
+            if self._blocked_here(p) != p.told_blocked:
+                self._tell_blocked(p)
+
+    def _block(self, player: Player, pid: Any, on: bool) -> None:
+        """Block (or unblock) someone for this player: the answer carries the key
+        their browser keeps, which brings the block back in any room they meet."""
+        target = self._reportable(pid)
+        if target is None or target is player or player.bot:
+            return
+        key = moderation.block_key(player.dev, target.dev)
+        player.block_keys.pop(key, None)
+        if on:
+            player.block_keys[key] = None  # (the newest last)
+            while len(player.block_keys) > moderation.MAX_BLOCKS:
+                player.block_keys.pop(next(iter(player.block_keys)))
+        self._tell_blocked(player, {"p": target.pid, "k": key, "on": on})
+
+    def _set_blocks(self, player: Player, keys: Any) -> None:
+        """A browser's block keys (after every welcome): who here they match, always answered."""
+        if player.bot:
+            return
+        player.block_keys = moderation.clean_keys(keys)
+        self._tell_blocked(player)
+
+    def _report(self, player: Player, pid: Any, reason: Any, now: float) -> None:
+        """A report on someone in the room (or just gone from it): what they said
+        lately goes to the operator (report_sink), once per reporting device. Two
+        different devices reporting them: their typed chat goes off, and a name
+        both reported becomes one of the game's own."""
+        target = self._reportable(pid)
+        if target is None or target is player or player.bot or target.dev == player.dev:
+            return
+        if not player.report_limit.take(now):
+            player.send(dumps({"t": "reported", "p": target.pid, "ok": False, "why": "slow"}))
+            return
+        reason = moderation.clean_reason(reason)
+        by = self.reports.setdefault(target.dev, {})
+        first = player.dev not in by
+        by[player.dev] = reason
+        action: list[str] = []
+        record = self._report_record(player, target, reason, len(by), action, now) if first else None  # (as they were when reported)
+        if not target.bot and target.pid in self.players and len(by) >= moderation.REPORTS_TO_ACT:
+            if not target.chat_off:
+                target.chat_off = True
+                target.send(dumps({"t": "chatoff"}))
+                action.append("chat off")
+            if sum(1 for r in by.values() if r == "name") >= moderation.REPORTS_TO_ACT and target.name not in bots.NAMES:
+                old = target.name
+                target.name = bots.pick_name({p.name.lower() for p in self.players.values()})
+                action.append(f"renamed from {old}")
+                self.broadcast_room()
+        if record is not None and report_sink is not None:
+            record["action"] = ", ".join(action)
+            report_sink(record)
+        player.send(dumps({"t": "reported", "p": target.pid, "ok": True}))
+
+    def _report_record(self, player: Player, target: Player, reason: str, count: int, action: list[str], now: float) -> dict:
+        """What the operator gets: who, why, and the reported player's latest
+        messages in the room, as typed (`said`: before the filter hid words)."""
+        lines = []
+        for m, at, said in zip(self.chat, self.chat_at, self.chat_said):
+            if m.get("p") != target.pid:
+                continue
+            line: dict = {"k": m.get("k"), "ago": round(max(0.0, now - at) / 1000)}
+            if m.get("k") == "t":
+                line["x"] = m.get("x", "")
+                if said and said != line["x"]:
+                    line["said"] = said
+            else:
+                line["i"] = m.get("i")
+            lines.append(line)
+        return {
+            "at": round(time.time() * 1000),
+            "room": self.serial,
+            "public": self.public,
+            "phase": self.phase,
+            "track": (self.race or {}).get("track") or self.settings.get("track"),
+            "reason": reason,
+            "reporter": {"name": player.name, "dev": player.dev[:10]},
+            "reported": {"name": target.name, "dev": target.dev[:10], "bot": target.bot, "left": target.pid not in self.players},
+            "lines": lines[-moderation.REPORT_LINES :],
+            "reports": count,
+            "action": ", ".join(action),
+        }
 
     def _voice(self, player: Player, msg: dict, now: float) -> None:
         """Into or out of the room's voice chat, with the mic on or muted."""
@@ -1326,6 +1474,9 @@ class Room:
     # ----------------------------------------------------------------- time
     def tick(self, now: float) -> bool:
         """Timeouts. Returns False once the room is empty and can be dropped."""
+        for pid, (_, at) in list(self.left_recent.items()):
+            if now - at > moderation.REPORT_GONE_MS:
+                del self.left_recent[pid]
         grace = PUBLIC_OFFLINE_MS if self.public else OFFLINE_GRACE_MS
         for p in list(self.players.values()):
             if not p.online and now - p.offline_since > grace:
@@ -1442,13 +1593,14 @@ class Lobby:
         caps = clean_caps(msg.get("caps"))
         room = self._open_public(caps) or self._new_public(caps, ip, now)
         name = public_name(clean_name(msg.get("name")))
-        player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")))
+        player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.join_public(player, now)
         if room.bots():
             room.bot_says(random.choice(room.bots()), "hello", now + random.uniform(1500.0, 5000.0))
         room.welcome(player)
         room._public_tick(now)  # (eight people now: the race; its own update to the room)
         room.broadcast_room()
+        room._update_blocks()  # (someone here may be blocked by someone else here)
         return room, player
 
     def _open_public(self, caps: frozenset[str]) -> Room | None:
@@ -1491,12 +1643,16 @@ class Lobby:
         """A person from one public room to another: a fresh seat there, its `welcome`
         taking the browser across (Player.moved: main.py follows it), gone from `src`
         (as anyone leaving, with `reason`: what `src` hears)."""
-        seat = into.add(h.name, h.livery, h.conn, now, h.caps, h.tracks)
+        seat = into.add(h.name, h.livery, h.conn, now, h.caps, h.tracks, dev=h.dev)
+        # (their blocks go with them, and chat switched off after reports stays off)
+        seat.block_keys = dict(h.block_keys)
+        seat.chat_off = h.chat_off
         h.moved = (into, seat)
         src.remove(h, now, reason=reason)
         h.conn = None
         into.join_public(seat, now, start_by=start_by)
         into.welcome(seat)
+        into._update_blocks()
         return seat
 
     def next_race(self, room: Room, player: Player, ip: str, now: float) -> tuple[Room, Player]:
@@ -1625,7 +1781,7 @@ class Lobby:
         room.serial = self.serials
         self.creates[ip].append(now)
         self.rooms[room.pin] = room
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.welcome(player)
         return room, player
 
@@ -1638,9 +1794,10 @@ class Lobby:
         if room is None or room.public:  # (a public room is only ever found by searching)
             self._failed(ip, now)
             raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.welcome(player)
         room.broadcast_room()
+        room._update_blocks()
         return room, player
 
     def resume(self, msg: dict, conn: Conn, ip: str, now: float) -> tuple[Room, Player]:

@@ -1,6 +1,7 @@
 import { renderGoogleButton } from '../../account/googleIdentity.js';
 import { fmtPts } from '../points.js';
 import { renderAvatar } from './avatar.js';
+import { watchPanels } from '../fit.js';
 
 /** What the game shows after it restarts for an account change (sessionStorage). */
 export const NOTE_KEY = 'autorush.accountNote';
@@ -64,6 +65,7 @@ export class AccountDialog {
         <div class="acct-body" id="acctBody"></div>
       </div>`;
     document.body.append(this.root);
+    watchPanels(this.root);
     this.body = $(this.root, '#acctBody');
 
     $(this.root, '#acctClose').addEventListener('click', () => !this._guarded() && this.close());

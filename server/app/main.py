@@ -24,6 +24,13 @@ Environment:
   TURN_KEY_ID      optional: a Cloudflare Realtime TURN key, so voice chat
   TURN_KEY_API_TOKEN  also works on networks with no direct path between
                    players (see ice.py). Without them: STUN only.
+  REPORTS_KEY      optional: a password (16+ characters) shared with the
+                   website's API (its REPORTS_KEY secret). Each player report
+                   (moderation.py) is then also sent to the API, which keeps
+                   it for 90 days and lists it on its admin page. Without it,
+                   reports are kept in memory only (/admin, until a restart).
+  REPORTS_URL      optional: where they go (default
+                   https://autorush.autos/api/reports)
   PUBLIC_MAX       optional: at most this many people in Play Online races
                    with other people at once (unset or 0: no limit). Past it,
                    a search gets a race of its own with bots, which the
@@ -39,6 +46,7 @@ import os
 import secrets
 import signal
 import threading
+import time
 from collections import deque
 from fnmatch import fnmatchcase
 from contextlib import asynccontextmanager, suppress
@@ -50,6 +58,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import rooms as rooms_mod
 from .ice import IceServers
+from .moderation import Reports
 from .rooms import GameError, Lobby, Player, Room, dumps, now_ms, seat_of
 
 MAX_MESSAGE = 2048  # bytes; a pose update is ~150 (voice setup is sent in parts below this)
@@ -68,6 +77,7 @@ SHUTDOWN_GRACE_S = float(os.environ.get("SHUTDOWN_GRACE_S", "25"))
 lobby = Lobby()
 lobby.public_max = max(0, int(os.environ.get("PUBLIC_MAX", "0") or 0))
 ice = IceServers()
+reports = Reports.from_env()  # players' reports: kept for /admin, sent on to the API with REPORTS_KEY
 _tasks: set[asyncio.Task] = set()  # (asyncio keeps only weak references to running tasks)
 allowed_origins = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
 proxy_hops = int(os.environ.get("PROXY_HOPS", "1"))
@@ -205,8 +215,12 @@ async def lifespan(_app: FastAPI):
     _watch_shutdown(loop)
     # (lean poses wait a moment for each other, then go together: rooms.POSE_HOLD_S)
     rooms_mod.schedule = loop.call_later
+    # (a report reaches the API from a worker thread: the rooms never wait for it)
+    reports.run = lambda send: loop.run_in_executor(None, send)
+    rooms_mod.report_sink = reports.add
     yield
     rooms_mod.schedule = None
+    rooms_mod.report_sink = None
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
@@ -273,8 +287,10 @@ async def admin_chat(request: Request):
         "publicPeople": sum(r["people"] for r in public),
         "bots": sum(r["bots"] for r in public),
         "publicMax": lobby.public_max,
+        "reports": reports.count,
+        "reportsForwarding": reports.forwarding,
     }
-    return JSONResponse({"rooms": lobby.recent_chat(now), "public": public, "stats": stats}, headers=_PRIVATE)
+    return JSONResponse({"rooms": lobby.recent_chat(now), "public": public, "reports": reports.for_admin(time.time() * 1000), "stats": stats}, headers=_PRIVATE)
 
 
 # (the quick-chat phrases and emoji, by number, as src/net/chatlog.js has them: keep in step)
@@ -301,6 +317,8 @@ ADMIN_PAGE = """<!doctype html>
   .seat { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .seat .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bot { flex: none; padding: 0 6px; border-radius: 6px; background: #22344a; color: #9dd0ff; font-size: 11px; } .person { flex: none; padding: 0 6px; border-radius: 6px; background: #2a3d2a; color: #a8e6a1; font-size: 11px; }
   .seat small { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rep h2 { color: var(--text); } .why { display: inline-block; padding: 0 6px; border-radius: 6px; background: #4a2230; color: #ff9db0; font-size: 11px; font-weight: 700; letter-spacing: .04em; margin-right: 6px; }
+  .act { color: #ffcf7a; font-size: 13px; margin: 2px 0 6px; } .fw { float: right; font-size: 12px; color: var(--dim); }
   @media (max-width: 480px) { .msg { grid-template-columns: 44px 1fr; } .msg .text { grid-column: 1 / -1; } }
 </style></head>
 <body><main>
@@ -308,6 +326,7 @@ ADMIN_PAGE = """<!doctype html>
   <p class="dim">Live counts, and the last 30 messages each open room keeps in memory. Nothing here is saved; it's gone when the room empties. Updates every 4 seconds.</p>
   <form id="f"><input id="pw" type="password" placeholder="ADMIN_TOKEN" autocomplete="current-password"><button>Show</button></form>
   <div id="stats" class="stats" hidden></div>
+  <div id="reports" hidden><h3>Reports</h3><p class="dim" id="reportsNote"></p><div id="reportList"></div></div>
   <div id="public" hidden><h3>Play Online</h3><p class="dim">Public rooms and who is in each seat. Bots are marked BOT here only: players see them as people.</p><div id="publicRooms"></div></div>
   <h3 id="chatHead" hidden>Chat</h3>
   <p id="status" class="dim"></p>
@@ -350,6 +369,31 @@ async function load() {
     return t;
   }));
   $('stats').hidden = false;
+  // players' reports (newest first): who, why, and what the reported player said lately
+  const reps = d.reports || [];
+  $('reports').hidden = false;
+  $('reportsNote').textContent = s.reportsForwarding
+    ? 'Since this server started. Each one is also sent to the website’s API, which keeps them for 90 days (its admin page).'
+    : 'Since this server started, in memory only: REPORTS_KEY is not set, so they are gone after a restart.';
+  const WHY = { abuse: 'ABUSE / HATE', sexual: 'SEXUAL', spam: 'SPAM', name: 'NAME', other: 'OTHER' };
+  $('reportList').replaceChildren(...(reps.length ? reps.map((r) => {
+    const c = el('section', 'room rep');
+    const fw = r.forwarded === true ? 'sent to API' : r.forwarded === false ? 'NOT sent to API' : '';
+    const h = el('h2');
+    if (fw) h.append(el('span', 'fw', fw));
+    h.append(el('span', 'why', WHY[r.reason] || r.reason), document.createTextNode(r.reported.name + (r.reported.bot ? ' · BOT' : '') + (r.reported.left ? ' (left)' : '') + ' · reported by ' + r.reporter.name + ' · ' + ago(r.ago) + ' ago · ' + (r.public ? 'Play Online' : 'friends') + ' room ' + r.room + (r.reports > 1 ? ' · ' + r.reports + ' reports' : '')));
+    c.append(h);
+    if (r.action) c.append(el('div', 'act', 'Done automatically: ' + r.action));
+    for (const m of r.lines || []) {
+      const row = el('div', 'msg');
+      row.append(el('span', 'ago', ago(m.ago)), el('span', 'name', r.reported.name));
+      if (m.k === 't') { const t = el('span', 'text', m.said || m.x); if (m.said) t.append(el('span', 'hid', 'players saw: ' + m.x)); row.append(t); }
+      else row.append(el('span', 'text quick', m.k === 'e' ? (EMOJI[m.i] || 'emoji #' + m.i) : (PHRASES[m.i] || 'quick #' + m.i)));
+      c.append(row);
+    }
+    if (!(r.lines || []).length) c.append(el('p', 'dim', 'No messages from them in the room’s recent chat (a name report, or older than the last 30 messages).'));
+    return c;
+  }) : [el('p', 'dim', 'No reports.')]));
   const pub = d.public || [];
   $('public').hidden = false;
   $('chatHead').hidden = false;

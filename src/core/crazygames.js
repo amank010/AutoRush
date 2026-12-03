@@ -40,7 +40,9 @@ const sdk = () => window.CrazyGames?.SDK;
 /** Resolve once the async SDK <script> has loaded or failed (or timed out). */
 function scriptLoaded() {
   const el = document.getElementById('cg-sdk');
-  if (sdk() || !el) return Promise.resolve();
+  // (already loaded without an SDK in it, or failed, e.g. blocked: its event has been and
+  // gone, and waiting for it held the loading screen up the whole timeout, 15 s)
+  if (sdk() || !el || el.dataset.done) return Promise.resolve();
   return new Promise((resolve) => {
     el.addEventListener('load', resolve, { once: true });
     el.addEventListener('error', resolve, { once: true });

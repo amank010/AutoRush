@@ -41,7 +41,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 
 | Client → server | |
 | --- | --- |
-| `create` / `join {pin}` / `resume {pin, pid, token}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns) |
+| `create` / `join {pin}` / `resume {pin, pid, token}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns, `dev`: the device's own random id, kept here only as a hash, see "Blocking and reporting") |
 | `find` | Play Online: a seat in the public room everyone searching on the same build (`caps`) goes into (see below); same fields as `create` |
 | `next` | Play Online, over the line (or out of the race) while others race on: a seat in the next race now, not once they are all home (the room waiting for its race, or a new one); answered with that room's `welcome` (a room already between races answers with its own again). Only with the `next` feature |
 | `ping {c}` | clock sync / heartbeat (every 2 s) |
@@ -56,6 +56,9 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `chat {k, x \| i, c}` | a message to the room: `k` `t` (typed text `x`, ≤ 120 characters, cleaned and filtered here), `q` (quick phrase number `i`) or `e` (emoji number `i`); `c` is the sender's own number for it (5 at once, then one every 1.2 s) |
 | `voice {on, mic, ice?}` | into / out of voice chat, mic on or muted; `ice: true` asks for the STUN/TURN servers |
 | `rtc {to, d}` | a voice setup message (offer / answer in parts, network candidates, `retry`) for player `to`; passed on only if both are in voice |
+| `block {p, on}` | block (`on: true`) or unblock player `p` (in the room, or gone from it in the last 10 minutes), for me only; answered with `blocked` and the key to keep. Only with the `report` feature |
+| `blocks {k: [...]}` | my block keys (≤ 100), after every `welcome`: answered with `blocked` (who here they match) |
+| `report {p, r}` | report player `p`: `r` = `abuse`, `sexual`, `spam`, `name` or `other`; 3 at once, then one every 20 s |
 
 | Server → client | |
 | --- | --- |
@@ -68,6 +71,9 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place, ends?}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer; `left`: `reason` `left`, `timeout` (seat gone with the connection), `kicked`, `retired` (back to a friends' room) or `next` (Play Online: over the line and on to the next race)) |
 | `results {rows, final}`, `kicked` | after |
 | `chat {n, p, name, lv, k, x \| i, c}` | a room message, numbered `n` in the room's order, to everyone including its sender (that copy is the sender's receipt); `welcome.chat` has the last 30 (Play Online: only those said by people still in the room) |
+| `blocked {pids, p?, k?, on?}` | the players here I have blocked (sent when that changes); after a `block`, also the key for `p` to keep (`on: true`) or forget (`on: false`) |
+| `reported {p, ok, why?}` | the answer to a report (`ok: false, why: "slow"`: too many at once) |
+| `chatoff` | other players' reports switched my typed chat off (quick chat and emoji still go; a typed message gets `chatno {why: "off"}`) |
 | `chatno {c, why}` | one of yours refused: `slow` (too many at once) or `empty` |
 | `ice {servers}` | STUN/TURN servers for voice (after `voice` with `ice: true`) |
 | `rtc {p, d}` | a voice setup message from player `p` |
@@ -343,6 +349,30 @@ Use `server/Dockerfile`. It listens on `$PORT` (default 8000). Point
 `VITE_MP_URL` at `wss://<host>/ws`. On Cloud Run set max instances to 1 and a
 long request timeout (WebSockets count as requests).
 
+### Blocking and reporting (`app/moderation.py`, feature `report`)
+
+Each browser makes a random device id once (`src/net/device.js`) and sends it
+as `dev` when it enters a room. The server keeps only a hash of it
+(`Player.dev`) and never sends it to anyone. Blocking someone answers with a
+key made from both players' hashes (`block_key`): the browser keeps its keys
+(`src/net/blocks.js`) and hands them back after every `welcome`, and the
+server says which players in the room they match. A key means nothing to
+anyone else, so nobody can follow a player from room to room with it. Blocks
+go with a player moved to the next Play Online race.
+
+A report goes to `report_sink`: `Reports.add` keeps the latest 200 in memory
+for `/admin` and, with `REPORTS_KEY`, posts each one (in a thread, tried
+twice) to the website's API. It carries the reason, both names, the reported
+player's last 10 messages in the room as typed (`said`) and as shown, the
+room's number (never its PIN), whether it was Play Online, and the first 10
+characters of both device hashes, so repeat offenders show up. One report
+per reporting device per player per room. Reports from two different
+devices switch the reported player's typed chat off (`chatoff`) for the rest
+of their time online (it goes with them to the next race), and a name both
+reported becomes one of the game's own. Bots are reported like anyone (the
+operator sees `BOT`) but never acted on, and nothing in the answer says it
+was a bot.
+
 ### Environment variables
 
 | Variable | Default | |
@@ -351,7 +381,9 @@ long request timeout (WebSockets count as requests).
 | `PROXY_HOPS` | `1` | Number of trusted reverse proxies in front of the server, used to find each player's address for rate limiting. Match the actual deployment chain; use `0` if clients connect directly. |
 | `STATIC_DIR` | — | Also serve a built game from `/` (single-service deployment: build with `VITE_MP_URL=/ws`). |
 | `SHUTDOWN_GRACE_S` | `25` | Seconds a deploy (SIGTERM) gives the rooms: everyone is told an update is coming, races may finish, then the rooms close and the server stops. Keep it a little under the host's shutdown delay (Render: `maxShutdownDelaySeconds`, 30 by default, up to 300). See "Updating while people play". |
-| `ADMIN_TOKEN` | — | A password (16+ characters) that turns on `/admin`: a live view of the chat messages the open rooms hold in memory (their last 30 each), refreshed every 4 s. Rooms are shown by number, never PIN, and no addresses; nothing is written anywhere. Unset, `/admin` is a 404. The privacy page says the operator can see this. |
+| `ADMIN_TOKEN` | — | A password (16+ characters) that turns on `/admin`: a live view of the chat messages the open rooms hold in memory (their last 30 each), refreshed every 4 s, and the players' reports since the server started. Rooms are shown by number, never PIN, and no addresses; nothing is written anywhere. Unset, `/admin` is a 404. The privacy page says the operator can see this. |
+| `REPORTS_KEY` | — | A password (16+ characters) shared with the website's API (the `REPORTS_KEY` secret of the `autorush` Worker): each player report is then also sent to `REPORTS_URL`, which keeps it for 90 days and lists it on `https://autorush.autos/api/admin`. Unset (or short): reports are kept in memory only, for `/admin`, until the next restart. |
+| `REPORTS_URL` | `https://autorush.autos/api/reports` | Where reports go when `REPORTS_KEY` is set. |
 
 ### One service for everything (optional)
 

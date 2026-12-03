@@ -25,7 +25,8 @@ export default defineConfig({
     {
       command: `${python} -m uvicorn app.main:app --app-dir server --host 127.0.0.1 --port 8765`,
       url: 'http://127.0.0.1:8765/health',
-      env: { PROXY_HOPS: '0' },
+      // (ADMIN_TOKEN: tests read the operator's view, e.g. players' reports: moderation.spec.js)
+      env: { PROXY_HOPS: '0', ADMIN_TOKEN: 'browser-tests-admin-token' },
       reuseExistingServer: false,
     },
     {

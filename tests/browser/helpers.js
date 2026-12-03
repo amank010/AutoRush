@@ -18,10 +18,16 @@ export const test = base.extend({
   },
 });
 
-export async function boot(page, query = '', { renderContinuously = false, daily = false } = {}) {
-  const params = new URLSearchParams('nodaily=1&track=cyber&weather=clear&quality=lite&dpr=0.5');
+/**
+ * starter: a new player's starter races on (progress/starter.js: the first race one lap
+ * and Easy, the controls card…); off by default, so a test's fresh profile races the
+ * setup's own defaults.
+ */
+export async function boot(page, query = '', { renderContinuously = false, daily = false, starter = false } = {}) {
+  const params = new URLSearchParams('nodaily=1&starter=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
   new URLSearchParams(query).forEach((v, k) => params.set(k, v));
   if (daily) params.delete('nodaily');
+  if (starter) params.delete('starter');
   await page.goto('/?' + params);
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await page.waitForFunction(() => window.__game?.booted);
@@ -57,6 +63,8 @@ export async function expectInViewport(page, selector) {
 
 // phones either way up, small tablets, tablets, laptops, a big desktop
 export const SCREEN_SIZES = [[320, 568], [360, 640], [390, 844], [412, 915], [568, 320], [640, 360], [844, 390], [932, 430], [768, 1024], [1024, 768], [1280, 720], [1366, 768], [1920, 1080]];
+// browser windows on laptops and desktops, under their tabs and bookmarks (the results were a scroll too tall at 1728x876), and phones with the address bar up
+export const WINDOW_SIZES = [[1728, 876], [1536, 730], [1470, 800], [1440, 790], [1382, 700], [1366, 650], [1152, 620], [1093, 560], [1024, 600], [960, 600], [390, 664], [375, 667], [667, 375]];
 // the frames CrazyGames shows a game in (docs.crazygames.com/requirements/gameplay: desktop, then fullscreen, mobile, tablet)
 export const PORTAL_SIZES = [[907, 510], [1216, 684], [1077, 606], [821, 462], [1366, 768], [1536, 864], [800, 450], [1080, 607]];
 
@@ -117,6 +125,18 @@ export function reachable(page, root) {
       }
     }
     return out;
+  }, root);
+}
+
+/** Whatever under root would have to be scrolled to be seen whole (ui/fit.js): nothing, bar the chat's messages. */
+export function scrollers(page, root) {
+  return page.evaluate((root) => {
+    const top = document.querySelector(root);
+    return [top, ...top.querySelectorAll('*')].flatMap((el) => {
+      if (el.id === 'chatLog' || !el.checkVisibility()) return [];
+      const over = el.scrollHeight - el.clientHeight;
+      return /auto|scroll/.test(getComputedStyle(el).overflowY) && over > 1 ? [{ why: 'has to be scrolled', name: el.id || el.className, over }] : [];
+    });
   }, root);
 }
 

@@ -46,7 +46,7 @@ for (const dir of ['dist', 'dist-portal']) {
 }
 
 test('portal strips advertising and site navigation while retaining privacy and credits', () => {
-  for (const f of ['ads.txt', 'robots.txt', 'sitemap.xml', 'page.js', 'how-to-play.html', 'about.html', 'terms.html', 'tracks.html', 'tracks', 'changelog.html', 'support.html', 'support.js', 'upi-qr.jpg', 'GpayQR.jpeg']) assert.equal(existsSync(join('dist-portal', f)), false, f);
+  for (const f of ['ads.txt', 'robots.txt', 'sitemap.xml', 'page.js', 'how-to-play.html', 'about.html', 'terms.html', 'tracks.html', 'tracks', 'changelog.html', 'android.html', 'support.html', 'support.js', 'upi-qr.jpg', 'GpayQR.jpeg']) assert.equal(existsSync(join('dist-portal', f)), false, f);
   const privacy = readFileSync('dist-portal/privacy.html', 'utf8');
   assert.ok(!privacy.includes('nav class="site"'));
   for (const f of readdirSync('dist-portal', { recursive: true }).filter(f => /\.(html|js|css)$/.test(f))) {

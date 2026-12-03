@@ -54,17 +54,25 @@ api/
 | PUT | `/api/save` | `{ rev, data, pushId }` | `{ rev }`; 409 `{ error, save }` if another device saved first; 429 if saving more than once a second |
 | DELETE | `/api/account` | | 204 |
 | GET | `/api/admin` | | the admin page (holds no data; asks for the password) |
-| GET | `/api/admin/stats` | | `{ today, totals, daily, latest, top }` with `Authorization: Bearer <ADMIN_TOKEN>` |
+| GET | `/api/admin/stats` | | `{ today, totals, daily, latest, top, reports }` with `Authorization: Bearer <ADMIN_TOKEN>` (`reports`: `{ week, list }`, the newest 100 players' reports) |
+| POST | `/api/reports` | a player's report, as the race server sends it (`server/app/moderation.py`) | 201 `{ id }`, with `Authorization: Bearer <REPORTS_KEY>`; 404 while `REPORTS_KEY` isn't set. Reports older than 90 days are deleted as new ones come in |
 
 The save and account addresses need `Authorization: Bearer <session token>`; the admin stats the admin password instead. Errors are
 `{ error: { code, message } }` with a stable `code` (`signed_out`, `conflict`,
 `too_soon`, `bad_credential`, `not_configured`, `bad_request`, `too_large`…).
 
+The game's own addresses (health, config, sign-in, save, account) also answer
+the Android app, whose pages come from `https://app.autorush.autos`
+(`APP_ORIGIN` in `src/config.js`; `APP_ORIGINS` overrides it): a preflight
+`OPTIONS` gets 204 and every answer carries `Access-Control-Allow-Origin` for
+that origin only. The admin and reports addresses never do.
+
 ## Data
 
-Two tables (`src/db/migrations/0001_players_and_saves.js`, then
-`0002_signin_bonus.js`), plus `schema_migrations`, which records the migrations
-applied:
+Three tables (`src/db/migrations/0001_players_and_saves.js`, then
+`0002_signin_bonus.js` and `0003_reports.js`), plus `schema_migrations`, which
+records the migrations applied (`reports`: players' reports from the race
+server, see `src/db/reports.js`; kept 90 days):
 
 - **players**: `id` (our UUID, the only id the game sees), `google_sub` (Google's
   permanent account id), `email` (only to find an account when a player writes
@@ -152,6 +160,13 @@ button until all three steps are done.
 Then `https://autorush.autos/api/config` says `"signIn": true`, and the button
 appears in the game (a browser that asked in the last 5 minutes may keep the
 old answer until then).
+
+5. **Players' reports** (optional, but needed to keep them): add a secret
+   `REPORTS_KEY` here, 32+ random characters (`openssl rand -hex 24`), and
+   the same value as `REPORTS_KEY` in the race server's environment on Render
+   (*Environment → Add Environment Variable*, then a deploy). Reports then
+   reach the admin page and stay there for 90 days; without it they live only
+   in the race server's memory (its own `/admin`) until it restarts.
 
 ## Running it
 

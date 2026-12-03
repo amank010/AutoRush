@@ -3,6 +3,7 @@ import { json } from '../http.js';
 import { assertAdminOn, requireAdmin } from '../auth/requireAdmin.js';
 import { database } from '../db/index.js';
 import { overview } from '../db/stats.js';
+import { latestReports } from '../db/reports.js';
 import { ADMIN_PAGE } from '../admin/page.js';
 
 const PAGE_HEADERS = {
@@ -21,9 +22,10 @@ export function page(request, { config }) {
   return new Response(ADMIN_PAGE, { headers: PAGE_HEADERS });
 }
 
-/** GET /api/admin/stats (Authorization: Bearer ADMIN_TOKEN): the numbers and lists the page shows. */
+/** GET /api/admin/stats (Authorization: Bearer ADMIN_TOKEN): the numbers and lists the page shows, players' reports too. */
 export async function stats(request, context) {
   await requireAdmin(request, context);
   const db = await database(context.config);
-  return json({ ...(await overview(db)), at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
+  const [numbers, reports] = await Promise.all([overview(db), latestReports(db)]);
+  return json({ ...numbers, reports, at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
 }

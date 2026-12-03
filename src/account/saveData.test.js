@@ -9,14 +9,16 @@ test('a cloud save is the progress, the race setup and the online name: not the 
   const store = memoryStore({
     profile: profile({ points: 120 }),
     challenges: { v: 1, day: 100 },
-    settings: { livery: 2, city: 'delhi', track: 'ndls', laps: 5, difficulty: 'hard', time: 'night', camera: 2, musicVol: 3, sfxVol: 9, rumble: 0.5 },
+    settings: { livery: 2, city: 'delhi', track: 'ndls', laps: 5, difficulty: 'hard', time: 'night', camera: 2, sv: 2, lapsPicked: true, diffPicked: true, musicVol: 3, sfxVol: 9, rumble: 0.5 },
     mpName: 'Rapid Rani',
   });
   const data = collect(store);
   assert.equal(data.v, 1);
   assert.equal(data.profile.points, 120);
   assert.deepEqual(data.challenges, { v: 1, day: 100 });
-  assert.deepEqual(data.setup, { livery: 2, city: 'delhi', track: 'ndls', laps: 5, difficulty: 'hard', time: 'night', camera: 2 });
+  // (with whether the player chose the laps and the rivals: a new player's starter races
+  // are Easy, and that mustn't pass for a choice on the next device)
+  assert.deepEqual(data.setup, { livery: 2, city: 'delhi', track: 'ndls', laps: 5, difficulty: 'hard', time: 'night', camera: 2, sv: 2, lapsPicked: true, diffPicked: true });
   assert.deepEqual(Object.keys(data.setup), SETUP_KEYS);
   assert.equal(data.name, 'Rapid Rani');
 });

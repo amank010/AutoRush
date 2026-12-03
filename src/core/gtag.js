@@ -50,6 +50,8 @@ function live() {
 
 /** An ordinary event, for the Analytics (and, on our site, Google Ads) reports. */
 export function track(name, params) {
+  // (a debug build keeps a list, wherever it runs: the browser tests read it)
+  if (import.meta.env?.VITE_DEBUG) (window.__events ||= []).push([name, params]);
   if (!live()) return;
   gtag('event', name, params);
 }

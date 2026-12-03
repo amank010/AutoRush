@@ -53,6 +53,7 @@ const SITE_ONLY = [
   'tracks.html',
   'tracks', // the track guides, their screenshots and maps
   'changelog.html',
+  'android.html', // joining the Android app's test on Google Play: our own site's business
   'support.html', // UPI payments to the developer: never inside a portal's copy
   'support.js',
   'upi-qr.jpg',
@@ -62,6 +63,10 @@ const SITE_ONLY = [
   '_redirects',
 ];
 for (const f of SITE_ONLY) rmSync(join(out, f), { force: true, recursive: true });
+// The race clip behind the loading logo (public/video, ~14 MB in four cuts): not on CrazyGames,
+// which shows its own loader first and counts every byte up to the first race (20 MB on its
+// mobile homepage). itch.io keeps it.
+if (!itch) rmSync(join(out, 'video'), { force: true, recursive: true });
 
 const ADSENSE_SCRIPT = /\s*<script[^>]*googlesyndication[^>]*>\s*<\/script>/g;
 const ADSENSE_META = /\s*<meta name="google-adsense-account"[^>]*\/?>/g;
@@ -72,6 +77,7 @@ const MENU_SITE_LINKS = /\s*<nav\b[^>]*\bid="siteLinks"[^>]*>[\s\S]*?<\/nav>/g;
 const NEWS_SUPPORT = /\s*<div class="news-foot">[\s\S]*?<\/div>/g;
 const AD_SLOT = /\s*<aside class="ad-slot[\s\S]*?<\/aside>/g;
 const PAGE_JS = /\s*<script src="page\.js"><\/script>/g;
+const LOAD_VIDEO = /\s*<video id="loadVideo"[^>]*><\/video>/g;
 const GOOGLE_TAG = /\s*<!-- google-tag:start[\s\S]*?google-tag:end -->/g;
 const GA_ID = 'G-RT7XD3ME29';
 
@@ -110,7 +116,7 @@ function strip(file, extra = []) {
   writeFileSync(path, html);
 }
 
-strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS, NEWS_SUPPORT]);
+strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS, NEWS_SUPPORT, LOAD_VIDEO]);
 strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
 // Belt and braces: nothing in the shipped build may mention an ad network,
@@ -127,6 +133,9 @@ if (/accounts\.google\.com|\/api\/auth\/google|acct-chip/.test(shipped)) {
 }
 if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
   throw new Error('Google Analytics missing from the portal build');
+}
+if (!itch && (existsSync(join(out, 'video')) || readFileSync(join(out, 'index.html'), 'utf8').includes('id="loadVideo"'))) {
+  throw new Error('the loading clip left in the CrazyGames build');
 }
 if (readFileSync(join(out, 'index.html'), 'utf8').includes('id="siteLinks"') !== itch) {
   throw new Error(itch ? 'the itch.io build lost the menu links' : 'menu links left in the CrazyGames build');

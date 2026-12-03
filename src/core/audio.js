@@ -889,6 +889,45 @@ export class AudioEngine {
     this._sprite(kind === 'heavy' ? 'frame-hard' : 'sheet-soft', vol * (kind === 'heavy' ? 0.45 : 0.38), 1.15 + Math.random() * 0.25, pan, 0.08);
   }
 
+  /**
+   * The player's own round landing (weapons/Combat._impact): a crisp tick,
+   * heard whatever the distance (the ear's hit marker). k 0..1: how worn down
+   * the target already is: the tick climbs as it weakens. heavy: off a police
+   * unit's armour (lower, with a hard clank under it).
+   */
+  hitConfirm(heavy = false, k = 0) {
+    if (!this.live) return;
+    const t = this.now;
+    const f = (heavy ? 1500 : 2100) * (1 + 0.35 * Math.max(0, Math.min(1, k))) * (0.97 + Math.random() * 0.06);
+    this._tone(f, 'triangle', t, 0.05, heavy ? 0.07 : 0.085, this.sfx, f * 0.82);
+    this._noiseBurst(t, 0.025, heavy ? 0.06 : 0.05, 'highpass', 4200, 0.7);
+    if (heavy) this._tone(420, 'square', t, 0.05, 0.03, this.sfx, 300);
+  }
+
+  /** The player's fire has just wrecked something: a deep thud and a bright two-note bell. heavy: a police unit. */
+  killConfirm(heavy = false) {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(70, 'sine', t, 0.32, 0.5, this.sfx, 38);
+    this._noiseBurst(t, 0.12, 0.22, 'lowpass', 700, 0.8);
+    this._tone(heavy ? 990 : 1320, 'triangle', t + 0.03, 0.22, 0.12);
+    this._tone(heavy ? 1320 : 1760, 'triangle', t + 0.1, 0.3, 0.1);
+  }
+
+  /**
+   * The player's own gun going off, felt as well as heard: a short low thump
+   * under the recording (kind: the weapon; a shotgun or a rocket thumps hardest).
+   */
+  gunThump(kind = 'mg') {
+    if (!this.live) return;
+    const t = this.now;
+    if (t - (this._thumpT ?? -1) < 0.06) return;
+    this._thumpT = t;
+    const big = kind === 'shotgun' || kind === 'rocket' ? 1 : kind === 'rifle' ? 0.6 : kind === 'grenade' ? 0.2 : 0.3;
+    this._tone(78 - 18 * big, 'sine', t, 0.06 + 0.1 * big, 0.12 + 0.3 * big, this.sfx, 42);
+    this._noiseBurst(t, 0.03 + 0.04 * big, 0.04 + 0.1 * big, 'lowpass', 1400, 0.7);
+  }
+
   /** A grenade or a rocket going off (size ~1), heard from the camera: the recording, muffled with distance. */
   explosion(size = 1, vol = 1, pan = 0) {
     if (!this.live || vol < 0.02) return;

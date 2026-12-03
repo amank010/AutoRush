@@ -167,6 +167,7 @@ export class VoiceChat {
     this.iceServers = null;
     this.iceWaiters = [];
     this.mutedPids = new Set(); // friends this player has muted (their voice and their chat)
+    this.hushedBy = null; // (pid) => true for a player this player has blocked (net/blocks.js): silent too
     this.volume = 1;
     this.blocked = false; // the browser holds playback back until the next tap
     this.talking = new Set(); // pids talking now (this player's own pid too)
@@ -301,8 +302,18 @@ export class VoiceChat {
     if (muted) this.mutedPids.add(pid);
     else this.mutedPids.delete(pid);
     const p = this.peers.get(pid);
-    if (p?.audio) p.audio.muted = muted;
+    if (p?.audio) p.audio.muted = this._hushed(pid);
     this.onChange('peers');
+  }
+
+  /** Whether a friend's voice is silent here: muted, or blocked. */
+  _hushed(pid) {
+    return this.mutedPids.has(pid) || !!this.hushedBy?.(pid);
+  }
+
+  /** Someone was blocked or unblocked: every voice heard (or not) again by that. */
+  rehush() {
+    for (const p of this.peers.values()) if (p.audio) p.audio.muted = this._hushed(p.pid);
   }
 
   setVolume(v) {
@@ -742,7 +753,7 @@ export class VoiceChat {
       peer.audio = el;
     }
     el.srcObject = stream || new MediaStream([track]);
-    el.muted = this.mutedPids.has(peer.pid);
+    el.muted = this._hushed(peer.pid);
     el.volume = this.volume;
     el.play()
       .then(() => {
@@ -838,7 +849,7 @@ export class VoiceChat {
     this.talking.clear();
     for (const peer of this.peers.values()) {
       const src = peer.receiver?.getSynchronizationSources?.()[0];
-      if (src && src.audioLevel > SPEAK_LEVEL && !this.mutedPids.has(peer.pid)) peer.speakingUntil = now + SPEAK_HOLD;
+      if (src && src.audioLevel > SPEAK_LEVEL && !this._hushed(peer.pid)) peer.speakingUntil = now + SPEAK_HOLD;
       if (peer.state === 'connected' && now < peer.speakingUntil) this.talking.add(peer.pid);
     }
     if (this.meter && this.micLive) {

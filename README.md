@@ -541,6 +541,17 @@ dips while a friend talks (`AudioEngine.talkDuck`). A player without a mic
 joins to listen. Anyone can mute a player for themselves (their chat and
 voice).
 
+**Blocking and reporting** (`src/ui/players.js`, `src/net/blocks.js`, the server's
+`app/moderation.py`, feature `report`): the ⋯ on every other racer's row, or a tap on one
+of their messages, opens BLOCK / REPORT. Blocking hides their chat, emoji, bubbles and
+voice for this player, and the race server hands back a key, kept in localStorage
+`autorush.blocks`, that brings the block back in any later room (it is made from both
+devices' hashed ids, `autorush.device`, so nobody else can use it). REPORT asks why (abuse,
+sexual, spam, name, other), blocks them too unless unticked, and the server sends the
+operator their recent messages (relay `/admin`, and with `REPORTS_KEY` the API's admin
+page, kept 90 days). Two devices reporting one player in a room switch that player's typed
+chat off. "Unblock all" is on the Multiplayer screen.
+
 **Guns online** (`Combat.onNet`, the server's `gun` relay, feature `guns`): each racer's
 browser shoots for its own auto and tells the room: the rounds it fired (in one message
 every 0.1 s, so friends see the tracers from its guns), rockets and grenades launched and

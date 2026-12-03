@@ -65,6 +65,11 @@ const BOOM_SHAKE = 22; // m: an explosion this close shakes the camera
 export const NET = { fire: 1, hit: 2, hp: 3, proj: 4, boom: 5 };
 const W_ID = { mg: 0, rifle: 1, shotgun: 2, grenade: 3, rocket: 4, police: 5, gunner: 6 };
 const HIT_FADE = 4; // 1/s: how fast the screen's red edges fade after a hit (half gone in 0.17 s)
+// the player's own fire, felt (the user's feedback: shooting didn't feel like it hit anything):
+// degrees the camera's view punches in per shot, by weapon (ChaseCamera.punch)
+const KICK = { mg: 0.32, rifle: 0.85, shotgun: 2.2, rocket: 2.6, grenade: 0.5 };
+const TICK_GAP = 0.05; // s (game) between two hit ticks in the ears (a stream of rounds: one each, near enough)
+const MUZZLE_MINE = 1.3; // x the size of the muzzle flashes on the player's own guns
 const W_NAME = Object.fromEntries(Object.entries(W_ID).map(([k, v]) => [v, k]));
 
 const _v = new THREE.Vector3();
@@ -113,6 +118,8 @@ export class Combat {
     this.sentHp = AUTO_HP;
     this.hitFlash = 0;
     this.lastHit = -99;
+    this.mark = null; // the player's last round (or blast) to land: { v, seq, kill, heavy }, for the HUD's cross
+    this.tickT = -9;
     this.ceaseT = 0; // s the guns go on firing into the player's wreck
     this.wrecker = null; // { v, weapon, target }: whoever shot a wreck to pieces (the player, or a rival in its shot), with what
     this.shotAt = new Map(); // online: when the player last hit each friend (their wreck is ours if it follows)
@@ -277,7 +284,8 @@ export class Combat {
   _rivalGuns(dt) {
     const g = this.game;
     const cfg = RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal;
-    const calm = g.race && g.race.time < cfg.calm;
+    // (a new player's starter races: the rivals hold their fire, progress/starter.js)
+    const calm = (g.race && g.race.time < cfg.calm) || !!g.race?.starter;
     const p = g.player;
     const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent ? p : null;
     const ready = (this._ready ||= []); // (rivals with the player in their sights, ready to fire)
@@ -707,11 +715,12 @@ export class Combat {
       if (kind === 'mg') {
         heatUp(a);
         this._mg(v);
-        if (a.hot) break;
       } else if (kind === 'police') this._mg(v, { damage: POLICE_MG.damage * (a.dmgMul ?? 1), acc: a.accMul ?? 0.5, range: 70, weapon: 'police' });
       else if (kind === 'rifle') this._mg(v, { damage: WEAPONS.rifle.damage, acc: WEAPONS.rifle.acc, range: WEAPONS.rifle.range, weapon: 'rifle', both: true });
       else if (kind === 'shotgun') this._shotgun(v);
       else if (kind === 'grenade' || kind === 'rocket') this._launch(v, kind, a.target);
+      if (v === this.game.player) this._kick(kind);
+      if (kind === 'mg' && a.hot) break;
       if (kind !== 'mg' && kind !== 'police' && --a.ammo <= 0) {
         this._empty(v);
         break;
@@ -751,7 +760,8 @@ export class Combat {
     // shared with the rest of the pack firing on the player: the police bring their own)
     const damage = (opts.damage ?? w.damage) * (isRival ? cfg.damage * (opts.weapon === 'rifle' ? 1 : a.share ?? 1) : 1);
     const acc = (opts.acc ?? w.acc) * (isRival ? cfg.acc : 1);
-    this._round(v, from, a.target, { weapon: opts.weapon || 'mg', damage, acc, range: opts.range ?? w.range, flash: opts.weapon === 'rifle' ? 0.5 : 0.62 });
+    const flash = (opts.weapon === 'rifle' ? 0.5 : 0.62) * (v.isPlayer ? MUZZLE_MINE : 1);
+    this._round(v, from, a.target, { weapon: opts.weapon || 'mg', damage, acc, range: opts.range ?? w.range, flash });
     v.guns?.kick(a.side);
     if (opts.both) {
       // (the rifle pickup fires from both guns at once: twice the noise, one round's damage each)
@@ -819,11 +829,13 @@ export class Combat {
       victim.pending = (victim.pending || 0) + owed;
       last = left > 0 && left - owed <= 0;
     }
-    if (flash) this.fx?.flash(from, dir, flash);
+    // (the player's own: the flash drawn over the cab that would hide it, the streak a little wider)
+    const mine = v === g.player;
+    if (flash) this.fx?.flash(from, dir, flash, mine);
     this.fx?.tracer(from, to, {
       target: hit ? victim : null,
       local,
-      width,
+      width: mine ? width * 1.35 : width,
       onArrive: (at) => {
         if (owed) victim.pending = Math.max(0, (victim.pending || 0) - owed);
         if (hit) this._hit(victim, damage, shooter, weapon, at, fromC);
@@ -927,7 +939,7 @@ export class Combat {
         d.y += 0.6;
         vel.copy(d.normalize().multiplyScalar(WEAPONS.rocket.speed)).add(_w.set(v.vx, 0, v.vz));
       }
-      this.fx?.flash(pos, f, 0.9);
+      this.fx?.flash(pos, f, 0.9, v === g.player);
     } else {
       // over the shoulder, back down the road
       pos = new THREE.Vector3(v.pos.x, v.pos.y + 1.6, v.pos.z).addScaledVector(f, -1.2);
@@ -1135,8 +1147,10 @@ export class Combat {
       if (!blast && at) this._ricochet(o, at);
       return;
     }
+    const mine = shooter === g.player && o !== g.player;
+    if (mine) this._impact(o, at, from, blast);
     if (!blast) {
-      g.particles?.sparks(at, o.police ? 3 : 4);
+      if (!mine) g.particles?.sparks(at, o.police ? 3 : 4);
       const near = g.crashes?._near?.(at);
       if (near?.vol > 0.08) g.audio?.bulletHit?.(o.police ? 'heavy' : 'tin', near.vol, near.pan);
     }
@@ -1272,6 +1286,60 @@ export class Combat {
     g.crashes?.debris?.scatter(g.track, 'glass', out, _v.copy(dir).multiplyScalar(9), 3, [GLASS], { spread: 1.6, up: 1.5, size: 0.9, along: 1 });
   }
 
+  /**
+   * One of the player's own rounds (or blasts) landing on `o`, alive: what makes
+   * a hit feel like one (the user's feedback: shooting didn't, before). A flash
+   * where it struck, sized so a hit down the road still reads; a fan of sparks
+   * thrown back off the metal; the body shuddering under it (an auto's nose
+   * slewed a touch, on its springs); a tick in the ears that climbs as it
+   * weakens; and the cross on the screen (this.mark, ui/hud.js). A blast has
+   * its own fireball: just the tick and the cross.
+   */
+  _impact(o, at, from, blast = false) {
+    const g = this.game;
+    const heavy = !!o.police;
+    if (at && !blast) {
+      const cam = g.camera?.position;
+      const d = cam ? cam.distanceTo(at) : 20;
+      const dir = from ? _f.subVectors(at, from) : _f.set(Math.sin(o.heading), 0, Math.cos(o.heading));
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+      dir.normalize();
+      this.fx?.impact?.(at, 0.32 + d * 0.021, heavy);
+      g.particles?.hitSparks?.(at, dir, heavy ? 6 : 8, Math.min(2.4, 0.8 + d / 28));
+      if (!o.remote && !o.ghost && !o.crash) {
+        o.yawKick = (o.yawKick || 0) + (Math.random() < 0.5 ? -1 : 1) * (heavy ? 0.03 : 0.08);
+        if (!heavy) o.suspVel = (o.suspVel || 0) - 0.3;
+      }
+    }
+    if (this.t - this.tickT > TICK_GAP || blast) {
+      this.tickT = this.t;
+      g.audio?.hitConfirm?.(heavy, o.hpMax ? 1 - Math.max(0, o.hp) / o.hpMax : 0);
+    }
+    this.mark = { v: o, seq: (this.mark?.seq || 0) + 1, kill: false, heavy };
+  }
+
+  /**
+   * The player's fire has just wrecked `o`: a red cross and a ring on the
+   * screen, a deep thud and a bell whatever the distance, the camera and the
+   * pad shaken, and (unless its slow-motion shot is taking over) the action
+   * all but stopping for a moment (Game.hitStop).
+   */
+  _killFx(o, shot = false) {
+    const g = this.game;
+    this.mark = { v: o, seq: (this.mark?.seq || 0) + 1, kill: true, heavy: !!o.police };
+    g.audio?.killConfirm?.(!!o.police);
+    g.chase?.addShake?.(0.3);
+    g.haptics?.pulse?.(0.6, 0.85, 240);
+    if (!shot) g.hitStop?.();
+  }
+
+  /** The player's own shot going off (kind: mg, rifle, shotgun, rocket, grenade): the view punches in, the gun thumps. */
+  _kick(kind) {
+    const g = this.game;
+    g.chase?.punch?.(KICK[kind] ?? 0.4);
+    g.audio?.gunThump?.(kind);
+  }
+
   /** The player took a hit: the screen and the pad say so. */
   _playerHit(dmg, shooter, at) {
     const g = this.game;
@@ -1300,10 +1368,13 @@ export class Combat {
     if (o.police) {
       g.police?.knockedOut(o, shooter);
       g.particles?.fireball(_v.copy(o.pos).add(_w.set(0, 1, 0)), _w.set(o.vx, 0, o.vz), 0.8);
-      g.audio?.explosion?.(0.8, g.crashes?._near(o.pos).vol ?? 1, g.crashes?._near(o.pos).pan ?? 0);
+      const near = g.crashes?._near(o.pos);
+      // (the player's own doing is heard, however far down the road)
+      g.audio?.explosion?.(0.8, Math.max(near?.vol ?? 1, shooter === g.player ? 0.45 : 0), near?.pan ?? 0);
       if (shooter === g.player) {
         g.hud?.toast('POLICE UNIT DOWN!', 'cop');
         g.rewards?.wrecked?.(o, true);
+        this._killFx(o);
       }
       return;
     }
@@ -1325,7 +1396,9 @@ export class Combat {
     g.particles?.fireball(_v.copy(o.pos).add(_w.set(0, 0.9, 0)), _w.set(o.vx, 0, o.vz), 1.2);
     if (o !== g.player) {
       const near = g.crashes?._near?.(o.pos);
-      if (near?.vol > 0.04) g.audio?.explosion?.(1, near.vol, near.pan);
+      // (the player's own doing is heard, however far down the road)
+      const vol = Math.max(near?.vol ?? 0, shooter === g.player ? 0.45 : 0);
+      if (vol > 0.04) g.audio?.explosion?.(1, vol, near?.pan ?? 0);
     }
     if (o.netBot) g.botSay?.(o, 'wrecked'); // (a Play Online bot: a word about it, now and then)
     if (o === g.player) {
@@ -1341,7 +1414,11 @@ export class Combat {
         // moment (and nobody else's), the rival's name in the shot's own words
         this.ceaseT = rand(PLAYER_CEASE[0], PLAYER_CEASE[1]);
         this.wrecker = { v: shooter, weapon, target: o };
-      } else g.hud?.toast(`${(o.name || 'RIVAL').toUpperCase()} WRECKED!`, 'gun');
+        this._killFx(o, true);
+      } else {
+        g.hud?.toast(`${(o.name || 'RIVAL').toUpperCase()} WRECKED!`, 'gun');
+        this._killFx(o);
+      }
     }
   }
 
@@ -1388,10 +1465,11 @@ export class Combat {
     const cam = g.camera?.position;
     for (const v of this.targets) {
       if (!v.wrecked) {
-        // badly damaged: smoke from the engine, and flames below a quarter
-        if (v.hp < v.hpMax * 0.5 && !v.crash && cam && v.pos.distanceToSquared(cam) < 90 * 90) {
-          const k = 1 - v.hp / (v.hpMax * 0.5);
-          if (Math.random() < dt * (2 + 8 * k)) g.particles?.smokePuff(this._engine(v, _v), _w.set(v.vx, 0, v.vz), k > 0.5);
+        // damaged: smoke from the engine from the first good few hits (it shows the shooting's
+        // working), thicker and darker the worse it gets, and flames below a quarter
+        if (v.hp < v.hpMax * 0.7 && !v.crash && cam && v.pos.distanceToSquared(cam) < 90 * 90) {
+          const k = 1 - v.hp / (v.hpMax * 0.7);
+          if (Math.random() < dt * (2.5 + 9 * k)) g.particles?.smokePuff(this._engine(v, _v), _w.set(v.vx, 0, v.vz), k > 0.45);
           if (v.hp < v.hpMax * 0.25 && Math.random() < dt * 20) g.particles?.flame?.(this._engine(v, _v), 0.5);
         }
         continue;

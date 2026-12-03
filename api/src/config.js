@@ -7,6 +7,14 @@ import { HttpError } from './http.js';
  */
 export const SIGN_IN_BONUS = 500;
 
+/**
+ * Where the Android app's pages come from (its capacitor.config.json
+ * server.hostname, over https): the app calls the API at
+ * https://autorush.autos/api/…, which is another address, so the browser
+ * inside it needs the API's CORS answer (index.js).
+ */
+export const APP_ORIGIN = 'https://app.autorush.autos';
+
 /** A session secret shorter than this is treated as not set. */
 export const MIN_SECRET_LENGTH = 32;
 
@@ -25,6 +33,13 @@ export const MIN_SECRET_LENGTH = 32;
  *   ADMIN_TOKEN       a secret: the password of the admin page (/api/admin).
  *                     Without one (or a short one) the admin addresses don't
  *                     exist (404).
+ *   REPORTS_KEY       a secret shared with the race server (its REPORTS_KEY):
+ *                     the race server sends players' reports to /api/reports
+ *                     with it. Without one (or a short one) that address
+ *                     doesn't exist (404).
+ *   APP_ORIGINS       optional: the pages allowed to call the API from another
+ *                     address (CORS), comma-separated. Default: the Android
+ *                     app's, https://app.autorush.autos (APP_ORIGIN).
  *
  * Until all three of the first are there, `ready` is false: the game hides
  * its sign-in button and every account address answers 503. So the site can
@@ -42,6 +57,8 @@ export function readConfig(env) {
     googleClientId,
     sessionSecret,
     adminToken: String(env.ADMIN_TOKEN ?? ''),
+    reportsKey: String(env.REPORTS_KEY ?? ''),
+    appOrigins: env.APP_ORIGINS ? String(env.APP_ORIGINS).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean) : [APP_ORIGIN],
     testJwks: env.TEST_JWKS ? String(env.TEST_JWKS) : null,
     missing,
     ready: missing.length === 0,

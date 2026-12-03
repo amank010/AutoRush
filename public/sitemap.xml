@@ -11,6 +11,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://autorush.autos/android.html</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://autorush.autos/tracks.html</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>

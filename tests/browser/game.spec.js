@@ -103,6 +103,9 @@ test('keyboard buttons and settings focus work without accidentally starting a r
   await page.getByRole('button', { name: 'Music quieter' }).click();
   await page.getByRole('tab', { name: 'Controller', exact: true }).click();
   await page.locator('#rumbleSeg [data-v="0"]').click();
+  // (on a phone the sound and the camera are a page of their own: General)
+  const general = page.getByRole('tab', { name: 'General', exact: true });
+  if (await general.isVisible()) await general.click();
   // the view behind the auto: Normal by default, High picked here
   await expect(page.locator('#camSeg [data-v="1"]')).toHaveAttribute('aria-checked', 'true');
   await page.locator('#camSeg [data-v="2"]').click();

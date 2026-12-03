@@ -6,7 +6,8 @@
     <title>Privacy Policy — Auto Rush</title>
     <meta name="description" content="What Auto Rush stores on your device, how Google AdSense advertising and cookies are used, what the multiplayer server does with your name, chat and IP address, how voice chat connects you to your friends, and what the Android app does." />
     <link rel="canonical" href="https://autorush.autos/privacy.html" />
-    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="favicon-96.png" />
     <link rel="stylesheet" href="page.css" />
     <meta name="google-adsense-account" content="ca-pub-9020731041350452" />
     <!-- google-tag:start — the one Google tag, with two destinations:
@@ -44,7 +45,7 @@
   <body>
     <header class="top">
       <div class="wrap">
-        <a class="brand" href="index.html">AUTO <span>RUSH</span> <small>Gurugram Grand Prix</small></a>
+        <a class="brand" href="index.html">AUTO <span>RUSH</span> <small>Auto-Rickshaw Racing</small></a>
         <nav class="site" aria-label="Site">
         <a href="index.html">Play</a>
         <a href="how-to-play.html">How to play</a>
@@ -214,6 +215,27 @@
           messages, not your IP address or the room's PIN, and nothing is
           saved.
         </li>
+        <li id="blocking">
+          <strong>Blocking.</strong> So that a player you block stays blocked in
+          later races, your browser (or the app) makes a random ID for your
+          device the first time you play online and keeps it on your device. It
+          is sent to the race server when you join a room. The server keeps
+          only a scrambled form of it, never shows it to other players, and uses
+          it for nothing else; it is not linked to Analytics or your account.
+          The list of players you have blocked stays on your device. Clearing
+          your browser data (or the app's) makes a new ID and empties the list.
+        </li>
+        <li id="reports">
+          <strong>Reports.</strong> If you report a player, the server sends us
+          the reason you picked, your name and theirs in that room, their last
+          messages in it (as they typed them), the kind of room (friends or Play
+          Online), and the scrambled device IDs of the two of you, so that we
+          can see when the same player is reported again. No IP address and no
+          PIN go with it. We keep reports for 90 days, then they are deleted. A
+          player reported by people on two different devices in one room can't
+          type in chat for the rest of their time online, and a name reported
+          that way is swapped for one of the game's own.
+        </li>
       </ul>
       <h3>Voice chat</h3>
       <p>
@@ -243,8 +265,11 @@
         </li>
       </ul>
       <p>
-        You can mute any player, which hides their chat and silences their voice
-        on your screen only, and the room's host can remove a player from the room.
+        You can block or report any player from the ⋯ on their row, or by tapping
+        one of their messages. Blocking hides their chat and silences their voice
+        for you only, now and in later races, and they aren't told. In a friends'
+        room you can also mute a player for that room, and the host can remove a
+        player from it.
       </p>
       <p>You don't need an account to play online, and none of this is ever sold or shared.</p>
 
@@ -287,15 +312,28 @@
       <ul>
         <li>
           <strong>Your progress stays on your phone</strong>, in the app's own
-          storage. It never reaches us. Uninstalling the app, or clearing its
-          storage in Android's settings, deletes it. If your phone backs up its
-          apps to your Google account, Android may include the game's progress
-          in that backup; that is Android's backup, not ours.
+          storage, unless you sign in. Until then it never reaches us.
+          Uninstalling the app, or clearing its storage in Android's settings,
+          deletes it. If your phone backs up its apps to your Google account,
+          Android may include the game's progress in that backup; that is
+          Android's backup, not ours.
+        </li>
+        <li id="android-sign-in">
+          <strong>Signing in with Google (optional).</strong> From version 1.1,
+          the app has the same <a href="#accounts">sign-in</a> as this website,
+          with the same account: your progress is kept in your account and
+          comes back on the website and on any other phone. You pick your
+          Google account in Android's own sign-in sheet; Google then gives the
+          app the same details it gives the website (your Google account ID,
+          email, name and picture), and the app sends them to our account
+          server exactly as the website does. Everything in the account
+          section above applies, including
+          <a href="#delete-account">deleting your account</a> (in the app too:
+          the account box, Delete account). Signing out in the app also makes
+          Android forget which Google account you picked.
         </li>
         <li>
-          <strong>No ads and no sign-in.</strong> The app shows no
-          advertising, and signing in with Google is not offered in it yet,
-          so the account section above applies only to this website.
+          <strong>No ads.</strong> The app shows no advertising.
         </li>
         <li>
           <strong>Permissions.</strong> The app uses the internet connection,
@@ -325,8 +363,10 @@
         </li>
       </ul>
       <p>
-        As the app keeps nothing about you on our side, there is nothing to
-        delete there: uninstalling the app removes everything it stored.
+        If you never sign in, the app keeps nothing about you on our side, so
+        there is nothing to delete there: uninstalling the app removes
+        everything it stored. If you signed in, delete your account from the
+        app's account box or as described <a href="#delete-account">above</a>.
       </p>
 
       <h2>Playing on a games portal</h2>
@@ -401,7 +441,7 @@
         <a href="privacy.html">Privacy</a>
         <a href="terms.html">Terms</a>
       </nav>
-      <p>Auto Rush: Gurugram Grand Prix — a free browser racing game. Made in India by Aman Singh.</p>
+      <p>Auto Rush — a free browser racing game. Made in India by Aman Singh.</p>
     </footer>
 
     <script src="page.js"></script>

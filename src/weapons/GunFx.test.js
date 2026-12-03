@@ -99,3 +99,37 @@ test('a bullet that has gone into what it hit is no longer drawn; one going clea
   for (let i = 0; i < 12; i++) fx.update(1 / 600, cam); // (20 ms: 6.6 m, past both marks)
   assert.equal(fx.slugs.count, 1, 'only the one going through');
 });
+
+test("a hit's flash pops out on the metal and is gone in a tenth of a second, in the same one batch", () => {
+  const fx = new GunFx(new THREE.Scene());
+  const cam = camera();
+  fx.impact(new THREE.Vector3(0, 1, 20), 1.4);
+  fx.impact(new THREE.Vector3(1, 1, 22), 1.4, true); // (off a police unit's armour)
+  fx.update(0.01, cam);
+  assert.equal(fx.n, 4, 'two quads a hit: the starburst over its glow');
+  assert.equal(fx.geo.drawRange.count, 4 * 6);
+  for (let i = 0; i < 12; i++) fx.update(0.01, cam);
+  assert.equal(fx.impacts.length, 0, 'gone');
+  assert.equal(fx.n, 0);
+  // never more than a couple of dozen at once, however hard the shooting
+  for (let i = 0; i < 100; i++) fx.impact(new THREE.Vector3(0, 1, 20));
+  assert.ok(fx.impacts.length <= 24);
+  fx.clear();
+  assert.equal(fx.impacts.length, 0);
+});
+
+test("the player's own muzzle flash is drawn over everything (the cab hid it from the chase camera), everyone else's in the scene", () => {
+  const fx = new GunFx(new THREE.Scene());
+  const cam = camera();
+  fx.flash(new THREE.Vector3(0, 1.2, 15), new THREE.Vector3(0, 0, 1), 0.8, true);
+  fx.update(0.01, cam);
+  assert.equal(fx.overN, 3, 'its glow, the starburst and the tongue of flame, over the top');
+  assert.equal(fx.n, 0);
+  assert.equal(fx.over.mesh.material.depthTest, false);
+  assert.equal(fx.main.mesh.material.depthTest, true);
+  fx.flash(new THREE.Vector3(0, 1.2, 25), new THREE.Vector3(0, 0, 1), 0.8);
+  fx.update(0.01, cam);
+  assert.equal(fx.n, 2, "a rival's: in the scene, behind whatever is in front of it");
+  fx.clear();
+  assert.deepEqual([fx.n, fx.overN], [0, 0]);
+});

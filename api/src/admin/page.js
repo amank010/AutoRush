@@ -91,6 +91,19 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
   td.dim { color: var(--muted); }
   .empty { color: var(--muted); padding: 12px 0 4px; }
   .note { color: var(--muted); font-size: 12px; margin: 8px 2px 0; }
+
+  /* players' reports */
+  .rep { border-top: 1px solid var(--line); padding: 12px 0; }
+  .rep:first-child { border-top: 0; padding-top: 0; }
+  .rep-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .why { padding: 1px 8px; border-radius: 999px; background: rgba(255, 79, 139, 0.16); color: var(--bad); font-size: 12px; font-weight: 650; letter-spacing: 0.04em; }
+  .rep-meta { color: var(--muted); font-size: 13px; }
+  .rep-act { color: #ffd38a; font-size: 13px; margin-top: 4px; }
+  .lines { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .lines li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .lines .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .lines .saw { margin-left: 6px; padding: 0 6px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; }
+  .lines .quick { color: var(--text-2); font-style: italic; }
   @media (max-width: 520px) {
     .tile b { font-size: 26px; }
     .actions { margin-left: 0; }
@@ -141,6 +154,11 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
     <section class="card" aria-labelledby="topTitle">
       <div class="card-head"><h2 id="topTitle">Top players</h2><small>by points earned all-time</small></div>
       <div class="scroll"><table id="top"></table></div>
+    </section>
+
+    <section class="card" aria-labelledby="reportsTitle">
+      <div class="card-head"><h2 id="reportsTitle">Reports</h2><small id="reportsSub">from players in online rooms, kept 90 days</small></div>
+      <div id="reports"></div>
     </section>
 
     <p class="note">Players’ emails are private: look, but never share or export them.</p>
@@ -208,6 +226,49 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       .then(function () { $('refresh').disabled = false; });
   }
 
+  // (the quick-chat phrases and emoji, by number, as src/net/chatlog.js has them: keep in step)
+  var PHRASES = ['GG', 'Nice drift!', 'Wait for me!', 'Let’s go!', 'Rematch?', 'Ready!', 'Sorry!', 'Catch me!'];
+  var EMOJI = ['😂', '🔥', '👍', '😮', '😎', '🙏', '👏', '🏁'];
+  var WHY = { abuse: 'Abuse or hate', sexual: 'Sexual', spam: 'Spam', name: 'Name', other: 'Other' };
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+
+  /** Players' reports, newest first: who, why, and what the reported player said lately (as typed). */
+  function renderReports() {
+    var box = $('reports');
+    var r = data.reports || { week: 0, list: [] };
+    box.replaceChildren();
+    $('reportsSub').textContent = num(r.week) + ' in the last 7 days · kept 90 days';
+    if (!r.list.length) return box.append(el('p', 'empty', 'No reports yet.'));
+    r.list.forEach(function (rep) {
+      var item = el('article', 'rep');
+      var head = el('div', 'rep-head');
+      head.append(el('span', 'why', WHY[rep.reason] || rep.reason), el('b', null, rep.reportedName + (rep.bot ? ' · bot' : '') + (rep.gone ? ' (had left)' : '')));
+      head.append(el('span', 'rep-meta', 'reported by ' + (rep.reporterName || '–') + ' · ' + whenFmt.format(new Date(rep.at)) + ' · ' + (rep.public ? 'Play Online' : 'friends’ room') + (rep.track ? ' · ' + rep.track : '') + (rep.reports > 1 ? ' · ' + rep.reports + ' reports in that room' : '') + (rep.reportedDev ? ' · device ' + rep.reportedDev : '')));
+      item.append(head);
+      if (rep.action) item.append(el('div', 'rep-act', 'Done automatically: ' + rep.action));
+      if (rep.lines.length) {
+        var list = el('ul', 'lines');
+        rep.lines.forEach(function (line) {
+          var li = el('li');
+          li.append(el('span', 't', line.ago < 60 ? line.ago + ' s before' : Math.round(line.ago / 60) + ' min before'));
+          if (line.k === 't') {
+            var said = el('span', null, line.said || line.x);
+            if (line.said) said.append(el('span', 'saw', 'players saw: ' + line.x));
+            li.append(said);
+          } else li.append(el('span', 'quick', line.k === 'e' ? EMOJI[line.i] || 'emoji #' + line.i : PHRASES[line.i] || 'quick chat #' + line.i));
+          list.append(li);
+        });
+        item.append(list);
+      } else item.append(el('p', 'rep-meta', 'Nothing they said was in the room’s recent chat (a report about a name, or older messages).'));
+      box.append(item);
+    });
+  }
+
   function render() {
     var t = data.totals;
     $('tPlayers').textContent = num(t.players);
@@ -226,6 +287,7 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       data.top.map(function (p, i) {
         return [{ text: String(i + 1), num: true }, p.email || '–', { text: p.name || '–', dim: !p.name }, { text: num(p.earned), num: true }, { text: num(p.points), num: true }, { text: num(p.races), num: true }, { text: num(p.wins), num: true }];
       }), 'No saved progress yet.');
+    renderReports();
   }
 
   /** A table from header cells and rows; a cell is text or { text, num, dim }. */

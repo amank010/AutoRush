@@ -757,3 +757,77 @@ test('in the wreck’s slow-motion shot a round goes clean through it, the round
   assert.ok(on >= 2.5, `on through the tin: ${on.toFixed(1)} m`);
   assert.ok(fire(p).onArrive(near(p)) >= 2.5, 'and every round into it after');
 });
+
+test("in a new player's starter races the rivals hold their fire (progress/starter.js); the race after, they open up", () => {
+  const { game, b, combat } = fakeGame();
+  game.settings.difficulty = 'easy';
+  game.race.starter = true;
+  b.place(280, 0); // the player dead ahead of it
+  b.snapRender();
+  let fired = 0;
+  for (let i = 0; i < 60 * 15; i++) {
+    combat._rivalGuns(1 / 60);
+    if (b.arms.trigger) fired++;
+  }
+  assert.equal(fired, 0, 'not a round in 15 s with the player in its sights');
+  game.race.starter = false;
+  for (let i = 0; i < 60 * 15 && !b.arms.trigger; i++) combat._rivalGuns(1 / 60);
+  assert.ok(b.arms.trigger, 'and outside one, it fires');
+});
+
+test('the player’s round landing is felt: a flash, sparks, a tick, the cross on the screen; the one that wrecks it, the kill cross and a stopped moment', () => {
+  const { game, p, a, combat } = fakeGame();
+  const got = { impacts: [], sparks: 0, ticks: [], kills: [], punches: [], stops: 0 };
+  combat.fx = { impact: (at, size, heavy) => got.impacts.push({ at: at.clone(), size, heavy }), flash() {}, tracer() {}, update() {}, clear() {} };
+  const some = (fns) => new Proxy(fns, { get: (o, k) => o[k] ?? (() => {}) }); // (these, and the rest do nothing)
+  game.particles = some({ hitSparks: () => got.sparks++ });
+  game.audio = some({ hitConfirm: (heavy, k) => got.ticks.push(k), killConfirm: (heavy) => got.kills.push(heavy) });
+  game.chase = { addShake() {}, punch: (d) => got.punches.push(d), look: new THREE.Vector3() };
+  game.hitStop = () => got.stops++;
+  game.camera.position.set(p.pos.x, p.pos.y + 3, p.pos.z - 6);
+  const at = a.pos.clone().add(new THREE.Vector3(0, 1, 0));
+  combat._hit(a, 10, p, 'mg', at, p.pos.clone());
+  assert.equal(got.impacts.length, 1, 'a flash where it struck');
+  assert.ok(got.impacts[0].size > 0.6, `big enough to see down the road (${got.impacts[0].size.toFixed(2)} m)`);
+  assert.equal(got.sparks, 1);
+  assert.equal(got.ticks.length, 1, 'a tick in the ears');
+  assert.deepEqual([combat.mark.v, combat.mark.kill], [a, false], 'the cross on what it hit');
+  assert.notEqual(a.yawKick, 0, 'the rival shudders under it');
+  // a stream of rounds: a tick each, but never two at once
+  combat._hit(a, 1, p, 'mg', at, p.pos.clone());
+  assert.equal(got.ticks.length, 1, 'not a second tick in the same instant');
+  combat.t += 0.06;
+  combat._hit(a, 1, p, 'mg', at, p.pos.clone());
+  assert.equal(got.ticks.length, 2);
+  assert.ok(got.ticks[1] > got.ticks[0], 'and the tick climbs as it weakens');
+  const seq = combat.mark.seq;
+  // the round that wrecks it (its slow-motion shot comes first in the race: skip that, a later one)
+  game.crashes.shotDown = () => false;
+  a.hp = 2;
+  combat._hit(a, 10, p, 'mg', at, p.pos.clone());
+  assert.equal(a.hp, 0);
+  assert.equal(combat.mark.kill, true, 'the kill cross');
+  assert.ok(combat.mark.seq > seq);
+  assert.equal(got.kills.length, 1, 'the kill sound');
+  assert.equal(got.stops, 1, 'the action all but stops a moment');
+  // a rival's round on the player is none of this: the player's own screen edges say so
+  const before = got.impacts.length;
+  combat._hit(p, 5, a, 'mg', p.pos.clone(), a.pos.clone());
+  assert.equal(got.impacts.length, before);
+  assert.ok(combat.hitFlash > 0);
+  // and the player's guns going off punch the view
+  combat._kick('shotgun');
+  assert.ok(got.punches.at(-1) > 1);
+});
+
+test('a hit’s flash is bigger the further off it is, so a hit down the road still reads', () => {
+  const { game, p, a, combat } = fakeGame();
+  const sizes = [];
+  combat.fx = { impact: (at, size) => sizes.push(size), flash() {}, tracer() {}, update() {}, clear() {} };
+  const at = a.pos.clone().add(new THREE.Vector3(0, 1, 0));
+  for (const back of [4, 40]) {
+    game.camera.position.copy(at).add(new THREE.Vector3(0, 1, -back));
+    combat._hit(a, 0, p, 'mg', at, p.pos.clone());
+  }
+  assert.ok(sizes[1] > sizes[0] * 2, `${sizes[0].toFixed(2)} m from 4 m, ${sizes[1].toFixed(2)} m from 40 m`);
+});

@@ -9,15 +9,24 @@ const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE t
 test('a new database gets every table, and the migrations are recorded', async () => {
   const db = createD1();
   assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
-  assert.deepEqual(tables(db), ['players', 'saves', 'schema_migrations']);
+  assert.deepEqual(tables(db), ['players', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence']);
 });
 
 test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
   const db = createD1();
   await migrate(db, MIGRATIONS.slice(0, 1));
   db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
-  assert.deepEqual(await migrate(db), ['0002_signin_bonus']);
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 2)), ['0002_signin_bonus']);
   assert.equal(db.sqlite.prepare("SELECT bonus_at FROM players WHERE id = 'early'").get().bonus_at, null);
+});
+
+test('players’ reports come with 0003, on top of a database that has players already', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 2));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  assert.deepEqual(await migrate(db), ['0003_reports']);
+  assert.ok(tables(db).includes('reports'));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
 });
 
 test('migrating again changes nothing', async () => {

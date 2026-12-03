@@ -598,3 +598,81 @@ nav.site a.support-link {
 .from-app a[href^="../support.html"] {
   display: none !important;
 }
+
+/* ---- android.html: joining the app's test, step by step */
+.steps {
+  counter-reset: step;
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+}
+.step {
+  counter-increment: step;
+  position: relative;
+  margin: 0;
+  padding: 16px 18px 18px 64px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.step::before {
+  content: counter(step);
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #2a1000;
+  font-weight: 800;
+  font-size: 18px;
+}
+.step h3 {
+  margin: 4px 0 6px;
+}
+.step p {
+  margin: 0;
+}
+.step-btn {
+  display: inline-block;
+  margin-top: 12px;
+  padding: 11px 20px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffb03a, var(--orange));
+  box-shadow: 0 4px 0 #9c4410;
+  color: #2a1000;
+  font-weight: 800;
+  text-decoration: none;
+}
+.step-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #9c4410;
+}
+.step-btn:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 2px;
+}
+.desk-hint {
+  font-size: 15px;
+  opacity: 0.8;
+}
+.on-android .desk-hint {
+  display: none;
+}
+@media (max-width: 480px) {
+  .step {
+    padding: 14px 14px 16px 56px;
+  }
+  .step::before {
+    left: 12px;
+  }
+  .step-btn {
+    display: block;
+    text-align: center;
+  }
+}

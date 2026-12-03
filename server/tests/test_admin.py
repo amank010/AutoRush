@@ -16,6 +16,8 @@ def client():
     main.lobby.fails.clear()
     main.lobby.creates.clear()
     main._admin_fails.clear()
+    main.reports.recent.clear()
+    main.reports.count = 0
     with TestClient(main.app) as c:
         yield c
 
@@ -57,8 +59,8 @@ def test_it_shows_what_is_said_but_not_the_pin(client, monkeypatch):
         r = client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN})
     assert r.status_code == 200
     d = r.json()
-    assert d["stats"] == {"rooms": 1, "players": 1, "online": 1, "racing": 0, "voice": 0, "turn": False, "publicRooms": 0, "publicPeople": 0, "bots": 0, "publicMax": 0}
-    assert d["public"] == []
+    assert d["stats"] == {"rooms": 1, "players": 1, "online": 1, "racing": 0, "voice": 0, "turn": False, "publicRooms": 0, "publicPeople": 0, "bots": 0, "publicMax": 0, "reports": 0, "reportsForwarding": False}
+    assert d["public"] == [] and d["reports"] == []
     [room] = d["rooms"]
     assert [(m["name"], m["k"], m.get("x"), m.get("i")) for m in room["chat"]] == [("Aman", "t", "race me", None), ("Aman", "q", None, 0)]
     assert pin not in r.text and "testclient" not in r.text  # (no PIN, no address)
@@ -90,3 +92,25 @@ def test_guessing_the_password_is_limited(client, monkeypatch):
         assert client.get("/admin/chat", headers={"Authorization": "Bearer nope-nope-nope"}).status_code == 401
     # (even the right one waits out the minute)
     assert client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN}).status_code == 429
+
+
+def test_a_players_report_shows_on_the_page_with_what_they_said(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", TOKEN)
+    monkeypatch.setattr(main.reports, "key", "")  # (memory only: nothing sent anywhere from a test)
+    with client.websocket_connect("/ws") as a:
+        a.send_json({"t": "create", "name": "Aman", "livery": "classic", "v": PROTOCOL, "dev": "aman-device-id-0123456789"})
+        pin = recv_until(a, "welcome")["room"]["pin"]
+        with client.websocket_connect("/ws") as b:
+            b.send_json({"t": "join", "pin": pin, "name": "Riya", "livery": "classic", "v": PROTOCOL, "dev": "riya-device-id-0123456789"})
+            riya = recv_until(b, "welcome")["pid"]
+            b.send_json({"t": "chat", "k": "t", "x": "you suck lol", "c": 1})
+            recv_until(a, "chat")
+            a.send_json({"t": "report", "p": riya, "r": "abuse"})
+            assert recv_until(a, "reported") == {"t": "reported", "p": riya, "ok": True}
+            r = client.get("/admin/chat", headers={"Authorization": "Bearer " + TOKEN})
+    d = r.json()
+    assert d["stats"]["reports"] == 1 and d["stats"]["reportsForwarding"] is False
+    [rep] = d["reports"]
+    assert rep["reason"] == "abuse" and rep["reporter"]["name"] == "Aman" and rep["reported"]["name"] == "Riya"
+    assert [line.get("said") or line["x"] for line in rep["lines"]] == ["you suck lol"]
+    assert rep["forwarded"] is None and pin not in r.text and "device-id" not in r.text

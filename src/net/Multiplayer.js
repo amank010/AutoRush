@@ -11,8 +11,14 @@
  * error; bots (Play Online: the racers this browser drives for the room,
  * { race, own: [{ pid, skill }] }); and for chat and voice: welcome
  * (with the room's recent chat), chat, chatno (one of ours refused), rtc
- * (a friend's voice setup message), ice (STUN/TURN servers for voice).
+ * (a friend's voice setup message), ice (STUN/TURN servers for voice);
+ * and for blocking and reporting (server/app/moderation.py): blocked (who
+ * here this player has blocked, maybe with a key to keep), reported (the
+ * answer to a report), chatoff (other racers' reports switched this
+ * player's typed chat off).
  */
+
+import { deviceId } from './device.js';
 
 export const PROTOCOL = 1;
 /** What this build can race beyond the original game (the server keeps old builds out of Delhi). */
@@ -131,12 +137,12 @@ export class Multiplayer {
   // ------------------------------------------------------------ requests
   async create(name, livery) {
     await this._open();
-    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
   }
 
   async join(pin, name, livery) {
     await this._open();
-    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
   }
 
   /**
@@ -149,7 +155,7 @@ export class Multiplayer {
   async find(name, livery) {
     await this._open();
     try {
-      return await this._request({ t: 'find', wait: 10, size: 8, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks() });
+      return await this._request({ t: 'find', wait: 10, size: 8, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
     } catch (err) {
       if (err.code === 'no_room') throw new MpError('no_public', 'Play Online isn’t on the race server yet — race friends with a PIN meanwhile');
       throw err;
@@ -310,6 +316,23 @@ export class Multiplayer {
 
   kick(pid) {
     this._send({ t: 'kick', pid });
+  }
+
+  /** Block (on) or unblock someone here, for this player only; the server answers `blocked`. */
+  block(pid, on = true) {
+    if (this.supports('report')) this._send({ t: 'block', p: pid, on: !!on });
+  }
+
+  /** This player's block keys (after every welcome): the server answers who here they match. */
+  sendBlocks(keys) {
+    if (this.supports('report')) this._send({ t: 'blocks', k: keys });
+  }
+
+  /** Report someone here (or who has just left) to the operator; reason: abuse | sexual | spam | name | other. */
+  report(pid, reason) {
+    if (!this.supports('report') || this.ws?.readyState !== WebSocket.OPEN) return false;
+    this._send({ t: 'report', p: pid, r: reason });
+    return true;
   }
 
   // ---------------------------------------------------------- connection
@@ -520,6 +543,15 @@ export class Multiplayer {
         break;
       case 'ice':
         this._emit('ice', m.servers);
+        break;
+      case 'blocked':
+        this._emit('blocked', m);
+        break;
+      case 'reported':
+        this._emit('reported', m);
+        break;
+      case 'chatoff':
+        this._emit('chatoff');
         break;
       case 'room':
         this._setRoom(m.room);

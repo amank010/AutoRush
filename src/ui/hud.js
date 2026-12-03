@@ -15,6 +15,7 @@ export const ordinal = (n) => {
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
 const HP_JOLT_MS = 240; // (the health bar's jolt for a hit: .cl-hp.hit, 0.22 s)
+const HIT_MARK_HOLD = 220; // ms the hit cross stays after the last round to land (a stream keeps it up: _hitMark)
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
 const SAY_TIME = 3200; // ms a chat bubble stays over a friend's auto
 const POP_TIME = 0.9; // s: a centre pop's animation (.countdown.pop)
@@ -75,9 +76,12 @@ export class HUD {
       hp: $('clHp'),
       hpFill: $('clHpFill'),
       lock: $('lockRet'),
+      hitMark: $('hitMark'),
       hpTags: $('hpTags'),
       hitEdge: $('hitEdge'),
     };
+    this._markSeq = 0; // (the last of the player's hits the cross was shown for)
+    this._markUntil = 0;
     this.hpTagEls = new Map(); // vehicle -> its health bar, while it shows
     this._v = new THREE.Vector3();
     this._r = new THREE.Vector3();
@@ -515,6 +519,9 @@ export class HUD {
     this.el.hpTags.innerHTML = '';
     this.hpTagEls.clear();
     this.el.lock.classList.add('hidden');
+    this.el.hitMark?.classList.add('hidden');
+    this._markUntil = 0;
+    this._markV = null;
     this._hp = 1;
     this._driftEndAt = 0;
     this.last = {};
@@ -992,6 +999,7 @@ export class HUD {
       }
     }
     el.lock.classList.toggle('hidden', !shown);
+    this._hitMark(combat, camera, width, height);
     // the edges, when we're hit
     this._set('hit', el.hitEdge.style, (Math.min(1, st.flash) * 0.95).toFixed(2), 'opacity');
     // health over whoever has just been hit
@@ -1030,6 +1038,57 @@ export class HUD {
       t.tag.remove();
       this.hpTagEls.delete(v);
     }
+  }
+
+  /**
+   * The player's rounds landing (Combat.mark): a small cross on what they hit.
+   * The guns fire ten rounds a second, so it pops once as a stream of hits
+   * starts (the lock's brackets flinching with it), stays put on the target
+   * while the hits keep coming, and fades a moment after they stop: one cross
+   * per round was a blizzard of them (the user's report, 3 Dec). The round
+   * that wrecks it: a red cross and a ring, popped fresh.
+   */
+  _hitMark(combat, camera, width, height) {
+    const el = this.el;
+    const hm = el.hitMark;
+    const m = combat.mark;
+    if (!hm) return;
+    const now = performance.now();
+    if (m && m.seq !== this._markSeq) {
+      this._markSeq = m.seq;
+      // (a new stream: a new target, or the last hit long enough ago that its cross has gone)
+      const fresh = m.kill || m.v !== this._markV || now > this._markUntil;
+      this._markV = m.v;
+      this._markUntil = now + (m.kill ? 520 : HIT_MARK_HOLD);
+      hm.classList.remove('hidden', 'out');
+      if (fresh) {
+        hm.classList.remove('go', 'kill', 'heavy');
+        void hm.offsetWidth; // (restart the pop)
+        hm.classList.toggle('kill', m.kill);
+        hm.classList.toggle('heavy', !!m.heavy);
+        hm.classList.add('go');
+        if (!m.kill && !el.lock.classList.contains('hidden')) {
+          el.lock.classList.remove('hit');
+          void el.lock.offsetWidth;
+          el.lock.classList.add('hit');
+        }
+      }
+    }
+    if (!m || now > this._markUntil) {
+      // (faded, then gone)
+      if (!hm.classList.contains('out') && !hm.classList.contains('hidden')) {
+        hm.classList.add('out');
+        this._markGone = now + 180;
+      } else if (!hm.classList.contains('hidden') && now > this._markGone) hm.classList.add('hidden');
+      if (hm.classList.contains('hidden')) return;
+    }
+    // (it rides on whatever was hit, as the lock does)
+    const v = m.v;
+    const p = v.crash?.renderPos || v.renderPos || v.pos;
+    const v3 = this._v;
+    v3.set(p.x, p.y + (v.bodyTop ?? 1.8) * 0.55, p.z).project(camera);
+    if (v3.z >= 1) return;
+    hm.style.transform = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
   }
 
   // ------------------------------------------------------------- minimap

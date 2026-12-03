@@ -175,3 +175,34 @@ test('race payouts apply laps and difficulty while challenge payouts remain unsc
   assert.equal(r.stats(1).nitro, 1);
   assert.ok(!sum.lines.some(l => l.kind === 'nitro'), 'no N₂O line on the results');
 });
+
+test("a new player's starter races pay in full on Easy, and finishing the very first pays its bonus once", () => {
+  // Easy is x0.8 as ever, but not in a starter race (progress/starter.js)
+  const easy = rewards({ laps: 1, difficulty: 'easy' }).r.finish(1);
+  const starter = rewards({ laps: 1, difficulty: 'easy', starter: true }).r.finish(1);
+  assert.equal(easy.lines.find(l => l.kind === 'place').points, 200);
+  assert.equal(starter.lines.find(l => l.kind === 'place').points, 250);
+  assert.equal(starter.starter, true);
+  assert.equal(easy.starter, false);
+  // the first race: its bonus, itemised on the results
+  const first = rewards({ laps: 1, difficulty: 'easy', starter: true }).r.finish(1, null, { first: true });
+  assert.equal(first.lines.find(l => l.kind === 'firstRace')?.points, 300);
+  assert.equal(first.total, first.lines.reduce((s, l) => s + l.points, 0));
+  assert.ok(!starter.lines.some(l => l.kind === 'firstRace'), 'only the first race pays it');
+  // caught or wrecked, it isn't a finish: no bonus (busted()/wreckedOut() don't take it)
+  const caught = rewards({ laps: 1, difficulty: 'easy', starter: true }).r.busted(0);
+  assert.ok(!caught.lines.some(l => l.kind === 'firstRace'));
+  assert.equal(caught.starter, true);
+});
+
+test("tomorrow's daily bonus is known once today's is claimed", () => {
+  const { profile: p } = memory();
+  assert.equal(p.tomorrowOffer(21000), null); // (today's not claimed: tomorrow's depends on it)
+  p.claimDaily(21000);
+  assert.deepEqual(p.tomorrowOffer(21000), { day: 2, points: DAILY[1] });
+  p.claimDaily(21001);
+  assert.deepEqual(p.tomorrowOffer(21001), { day: 3, points: DAILY[2] });
+  assert.equal(p.tomorrowOffer(21002), null); // (a new day, not yet claimed)
+  for (let d = 21002; d < 21012; d++) p.claimDaily(d);
+  assert.deepEqual(p.tomorrowOffer(21011), { day: 13, points: DAILY.at(-1) }); // (the top of the ladder from day 7 on)
+});

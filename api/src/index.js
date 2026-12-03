@@ -10,7 +10,12 @@
  *   PUT    /api/save         save, if nothing newer was saved meanwhile
  *   DELETE /api/account      delete the account and its save
  *   GET    /api/admin        the admin page (its password: ADMIN_TOKEN)
- *   GET    /api/admin/stats  its numbers and lists
+ *   GET    /api/admin/stats  its numbers and lists (players' reports too)
+ *   POST   /api/reports      a player's report, from the race server (REPORTS_KEY)
+ *
+ * The Android app's pages come from another address (config.js APP_ORIGIN),
+ * so the game's own addresses answer it with CORS headers; the admin ones and
+ * the race server's never do.
  *
  * api/README.md has the setup, local development and the data model.
  */
@@ -22,6 +27,7 @@ import * as auth from './routes/auth.js';
 import * as save from './routes/save.js';
 import * as account from './routes/account.js';
 import * as admin from './routes/admin.js';
+import * as reports from './routes/reports.js';
 
 const router = new Router()
   .on('GET', '/api/health', meta.health)
@@ -31,7 +37,31 @@ const router = new Router()
   .on('PUT', '/api/save', save.write)
   .on('DELETE', '/api/account', account.remove)
   .on('GET', '/api/admin', admin.page)
-  .on('GET', '/api/admin/stats', admin.stats);
+  .on('GET', '/api/admin/stats', admin.stats)
+  .on('POST', '/api/reports', reports.create);
+
+/** What the Android app calls (from APP_ORIGIN): the game's addresses only. */
+const APP_PATHS = new Set(['/api/health', '/api/config', '/api/auth/google', '/api/save', '/api/account']);
+
+/** CORS for an allowed page address calling the game's addresses, or null. */
+function corsFor(request, url, config) {
+  const origin = request.headers.get('origin');
+  if (!origin || !APP_PATHS.has(url.pathname) || !config.appOrigins.includes(origin)) return null;
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET, POST, PUT, DELETE',
+    'access-control-allow-headers': 'authorization, content-type, accept',
+    'access-control-expose-headers': 'retry-after', // (a 429's wait: account/api.js reads it)
+    'access-control-max-age': '600',
+  };
+}
+
+function withHeaders(response, extra) {
+  const out = new Response(response.body, response);
+  for (const [k, v] of Object.entries(extra)) out.headers.set(k, v);
+  out.headers.append('vary', 'Origin');
+  return out;
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -46,10 +76,15 @@ export default {
       config: readConfig(env),
       waitUntil: (promise) => (ctx?.waitUntil ? ctx.waitUntil(promise) : promise),
     };
+    const cors = corsFor(request, url, context.config);
+    // (the app's browser asks first, before a request with a token or a JSON body)
+    if (request.method === 'OPTIONS' && cors) return withHeaders(new Response(null, { status: 204 }), cors);
+    let response;
     try {
-      return await router.handle(request, context);
+      response = await router.handle(request, context);
     } catch (err) {
-      return errorResponse(err);
+      response = errorResponse(err);
     }
+    return cors ? withHeaders(response, cors) : response;
   },
 };

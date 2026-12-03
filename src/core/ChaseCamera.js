@@ -49,6 +49,8 @@ const DIP_W = 11; // rad/s and damping of the camera's drop and spring back
 const DIP_Z = 0.45;
 const ROCK_W = 9; // (and of the rock)
 const ROCK_Z = 0.4;
+const KICK_MAX = 4; // degrees: the most the player's own shots punch the view in (punch)
+const KICK_BACK = 16; // 1/s: how fast it springs back (half gone in 0.04 s)
 
 export class ChaseCamera {
   constructor(camera) {
@@ -58,6 +60,7 @@ export class ChaseCamera {
     this.look = new THREE.Vector3();
     this.yaw = 0;
     this.shake = 0;
+    this.kick = 0; // degrees: the view punched in by the player's own shot (punch), springing straight back
     this.fov = 62;
     this.setScreen(1600, 900);
     this.roll = 0;
@@ -102,6 +105,7 @@ export class ChaseCamera {
     this.initialized = false;
     this.tail = 0;
     this.shake = 0; // (a new race starts still, whatever the last one ended in)
+    this.kick = 0;
     this.airK = this.dip = this.dipV = this.rock = this.rockV = 0;
     this.lookBack = this._wasBack = false;
     this.update(0, vehicle, 0, false);
@@ -114,6 +118,16 @@ export class ChaseCamera {
 
   addShake(amount) {
     this.shake = Math.min(1.2, this.shake + amount);
+  }
+
+  /**
+   * The player's own shot going off (weapons/Combat._kick): the view punches in
+   * by `deg` degrees and springs back within a tenth of a second or so, with a
+   * flick of roll: the gun's kick, felt through the camera.
+   */
+  punch(deg) {
+    this.kick = Math.min(KICK_MAX, this.kick + deg);
+    this.rockV += (Math.random() < 0.5 ? -1 : 1) * 0.012 * deg;
   }
 
   /** Our auto back on the road after a jump, imp m/s into it: the camera drops with it, nods and rocks. */
@@ -207,8 +221,12 @@ export class ChaseCamera {
     // stays wide (screenFov).
     const targetFov = this.screenFov(m.fov + Math.min(speedRatio, 1.5) * 6 + (boosting ? 8 : 0));
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-dt * 4));
-    if (Math.abs(cam.fov - this.fov) > 0.01) {
-      cam.fov = this.fov;
+    // (the player's own shot: the view punched in, straight back out)
+    this.kick *= Math.exp(-dt * KICK_BACK);
+    if (this.kick < 0.01) this.kick = 0;
+    const fov = this.fov - this.kick;
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
       cam.updateProjectionMatrix();
     }
   }

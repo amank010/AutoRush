@@ -342,6 +342,22 @@ export class Particles {
     }
   }
 
+  /**
+   * One of the player's rounds striking metal (weapons/Combat.js): a fan of
+   * sparks thrown back off the face it hit, wide and a little up. dir: the
+   * way the round was flying (unit); scale: the sparks' size (bigger far off,
+   * so a hit down the road still reads).
+   */
+  hitSparks(p, dir, n = 8, scale = 1) {
+    const r = Math.random;
+    for (let k = 0; k < n; k++) {
+      const sp = 4 + r() * 7;
+      const vx = -dir.x * sp * 0.75 + (r() - 0.5) * sp;
+      const vz = -dir.z * sp * 0.75 + (r() - 0.5) * sp;
+      this.glow.spawn(p.x, p.y, p.z, vx, 1 + r() * 4.5, vz, 0.2 + r() * 0.26, 0.24 * scale, 0.04 * scale, 1.8, 1, 0.38, 1, 1.5, 9);
+    }
+  }
+
   burst(p, color, n = 30) {
     const r = Math.random;
     for (let k = 0; k < n; k++) {

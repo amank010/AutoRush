@@ -81,12 +81,17 @@ export class CommsUI {
   /**
    * mp, chat (ChatLog), voice (VoiceChat), hud, audio; autoOf(pid): that
    * player's auto in the race (for the bubble), or null; lobby: the LobbyUI
-   * (re-rendered when a mute changes); flash(text): a short note in the room.
+   * (re-rendered when a mute changes); flash(text): a short note in the room;
+   * blocking (net/blocks.js): whose messages are hidden; onPlayer(pid, who):
+   * a message of another player's was tapped (the Block / Report menu).
    */
-  constructor({ mp, chat, voice, hud, audio, lobby, autoOf, flash }) {
+  constructor({ mp, chat, voice, hud, audio, lobby, autoOf, flash, blocking = null, onPlayer = null }) {
     this.mp = mp;
     this.chat = chat;
     this.voice = voice;
+    this.blocking = blocking;
+    this.onPlayer = onPlayer;
+    this.chatOff = false; // (other racers reported this player: typed chat is off, quick chat still goes)
     this.hud = hud;
     this.audio = audio;
     this.lobby = lobby;
@@ -201,6 +206,13 @@ export class CommsUI {
     $('mpChatBtn').addEventListener('click', () => this.toggle());
     // a failed message of ours: tap to send it again
     this.log.addEventListener('click', (e) => {
+      // someone else's: the menu to block or report them
+      const theirs = e.target.closest('.chat-line[data-pid]');
+      if (theirs && this.onPlayer) {
+        const item = this.chat.items.find((it) => it.n === +theirs.dataset.n);
+        this.onPlayer(theirs.dataset.pid, { name: item?.name, color: item?.co });
+        return;
+      }
       const li = e.target.closest('.chat-line.failed');
       const item = li && this.chat.items.find((it) => it.c === +li.dataset.c && it.mine);
       const msg = item && this.chat.retry(item);
@@ -370,10 +382,38 @@ export class CommsUI {
 
   /** The server turned one of ours down. */
   onRefused(c, why) {
+    if (why === 'off') this.onChatOff();
     const item = this.chat.refused(c, why);
     if (!item) return;
     this.renderLog();
     if (why === 'slow') this._note('Slow down: too many messages at once');
+  }
+
+  /**
+   * Other racers reported this player, and the server switched their typed
+   * chat off (server/app/moderation.py): the text box says so; quick chat
+   * and emoji still go.
+   */
+  onChatOff() {
+    if (this.chatOff) return;
+    this.chatOff = true;
+    this._renderInput();
+    this._note('Your chat is off: other racers reported it');
+  }
+
+  _renderInput() {
+    this.input.disabled = this.chatOff;
+    this.input.placeholder = this.chatOff ? 'Chat is off: other racers reported it' : 'Type a message…';
+    if (this.chatOff) this.input.value = '';
+    $('chatSend').disabled = this.chatOff;
+    $('chatKbd').disabled = this.chatOff;
+  }
+
+  /** Someone was blocked or unblocked: their messages go from (or come back to) the screen. */
+  onBlocks() {
+    this.renderLog();
+    this._badges();
+    this.voice.rehush?.();
   }
 
   /** Out of the room: nothing said there stays on screen. */
@@ -382,6 +422,11 @@ export class CommsUI {
     this.open = false;
     this.typing = false;
     this.input.value = '';
+    if (this.chatOff) {
+      // (a new seat, a new start: the server's switch was for that seat)
+      this.chatOff = false;
+      this._renderInput();
+    }
     this.log.replaceChildren();
     this.feed.replaceChildren();
     this.layout();
@@ -389,7 +434,7 @@ export class CommsUI {
   }
 
   _muted(pid) {
-    return !!pid && pid !== this.mp.me && this.voice.mutedPids.has(pid);
+    return !!pid && pid !== this.mp.me && (this.voice.mutedPids.has(pid) || !!this.blocking?.has(pid));
   }
 
   _added(item) {
@@ -457,6 +502,12 @@ export class CommsUI {
     const li = document.createElement('li');
     li.className = `chat-line ${item.mine ? 'mine' : ''} ${item.state} k-${item.kind}`;
     if (item.c) li.dataset.c = item.c;
+    // (someone else's, in the chat panel: a tap opens the menu to block or report them)
+    if (!feed && !item.mine && item.pid && item.n && this.onPlayer && this.mp.supports('report')) {
+      li.dataset.pid = item.pid;
+      li.dataset.n = item.n;
+      li.title = 'Tap to block or report';
+    }
     const who = document.createElement('b');
     who.className = 'chat-who';
     who.textContent = item.mine ? 'You' : item.name;
@@ -506,6 +557,11 @@ export class CommsUI {
   _note(text) {
     if (this.mode === 'race') this.hud.toast(text.toUpperCase());
     else this.flash(text);
+  }
+
+  /** A short word: a toast in a race, the room's line elsewhere (e.g. "Rohit is blocked"). */
+  note(text) {
+    this._note(text);
   }
 
   // ---------------------------------------------------------------- voice

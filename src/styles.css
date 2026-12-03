@@ -491,6 +491,10 @@ body.racing .notify:not(.show) {
 .notify.rain .notify-icon {
   background: linear-gradient(135deg, #5b8def 0%, #2b3f8f 100%);
 }
+/* the race after a new player's starter races: Normal from here (progress/starter.js) */
+.notify.full-action .notify-icon {
+  background: linear-gradient(135deg, #ff3b2f 0%, #2a5cff 100%);
+}
 .notify-icon svg {
   width: 30px;
   height: 30px;
@@ -4787,7 +4791,7 @@ body.mp .sp-only {
   #lobbyEntry {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    grid-template-areas: 'name .' 'po friends' 'msg msg' 'link link';
+    grid-template-areas: 'name blocked' 'po friends' 'msg msg' 'link link';
     align-items: stretch;
     gap: 12px 20px;
   }
@@ -4809,6 +4813,11 @@ body.mp .sp-only {
   #lobbyEntry .privacy-link {
     grid-area: link;
     justify-self: center;
+  }
+  #mpBlocked {
+    grid-area: blocked;
+    align-self: end;
+    margin: 0 0 6px;
   }
   #poFind {
     margin-top: auto; /* (at the foot of its card, level with JOIN's row) */
@@ -4845,7 +4854,7 @@ body.mp .sp-only {
   #lobbyEntry {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    grid-template-areas: 'name .' 'po friends' 'msg msg' 'link link';
+    grid-template-areas: 'name blocked' 'po friends' 'msg msg' 'link link';
     align-items: stretch;
     gap: 7px 16px;
   }
@@ -4867,6 +4876,11 @@ body.mp .sp-only {
   #lobbyEntry .privacy-link {
     grid-area: link;
     justify-self: center;
+  }
+  #mpBlocked {
+    grid-area: blocked;
+    align-self: end;
+    margin: 0 0 4px;
   }
   #poFind {
     margin-top: auto;
@@ -6533,6 +6547,48 @@ body.pad-nav .big-btn:focus {
 }
 .rw-chal .chal-head {
   font-size: 1.3em;
+}
+/* what tomorrow brings (a reason to come back): under the day's challenges */
+.rw-tomorrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  margin-top: 2px;
+  font-size: 0.86em;
+  letter-spacing: 0.04em;
+  color: var(--yellow);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rw-tomorrow svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+.rw-tomorrow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* the results' goal: how many more races like this one it is */
+.goal-eta {
+  font-size: 0.72em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.8;
+  animation: eta-in 0.4s ease-out both;
+}
+.goal-eta[hidden] {
+  display: none;
+}
+@keyframes eta-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 0.8;
+  }
 }
 .rw-chal .chal-list {
   gap: 0.3em;
@@ -8978,6 +9034,195 @@ body.chat-docked #lobby {
   text-overflow: ellipsis;
 }
 
+/* ---- blocking and reporting (ui/players.js): the ⋯ on each other racer's
+   row, their messages in the chat (a tap opens the same menu), the menu */
+.pl-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: -2px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 244, 232, 0.4);
+  background: transparent;
+  color: var(--cream);
+  cursor: pointer;
+  opacity: 0.8;
+}
+.pl-more svg {
+  width: 16px;
+  height: 16px;
+}
+.pl-more:hover {
+  opacity: 1;
+  border-color: var(--cream);
+}
+body.touch .pl-more {
+  position: relative;
+}
+body.touch .pl-more::after {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
+}
+.pl-tag.blocked {
+  background: #7a3247;
+}
+.chat-line[data-pid] {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .chat-line[data-pid]:hover {
+    background: rgba(0, 0, 0, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(255, 244, 232, 0.22);
+  }
+}
+.chat-in:disabled {
+  opacity: 0.6;
+}
+.lobby-blocked {
+  margin: 0;
+  text-align: center;
+  font-size: 14px;
+  letter-spacing: 0.03em;
+  opacity: 0.8;
+}
+.lobby-blocked.hidden {
+  display: none;
+}
+.lobby-blocked button {
+  border: 0;
+  padding: 4px 2px 2px;
+  background: none;
+  color: var(--yellow);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.player-menu .pm-panel {
+  width: min(400px, 100%);
+}
+.pm-title.pm-name {
+  color: var(--c, var(--yellow));
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.pm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pm-actions,
+.pm-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.pm-actions .sec-btn svg {
+  color: var(--cream);
+}
+.pm-report svg {
+  color: #ff9a9a !important;
+}
+.pm-row:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
+.pm-fine {
+  margin: 0;
+  font: 500 14px/1.25 var(--hud);
+  letter-spacing: 0.02em;
+  opacity: 0.7;
+}
+.pm-cancel {
+  align-self: center;
+  min-width: 140px;
+}
+.pm-reasons {
+  display: grid;
+  gap: 6px;
+}
+.pm-reason,
+.pm-also {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px 6px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 244, 232, 0.3);
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--cream);
+  font: 600 18px/1.1 var(--hud);
+  letter-spacing: 0.03em;
+  text-align: left;
+  cursor: pointer;
+}
+.pm-also {
+  border-color: transparent;
+  background: none;
+  padding: 2px 2px 0;
+  font-size: 17px;
+}
+.pm-also[hidden] {
+  display: none;
+}
+.pm-reason i,
+.pm-also i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -3px;
+  border: 2px solid var(--cream);
+  border-radius: 50%;
+}
+.pm-also i {
+  border-radius: 5px;
+}
+.pm-reason[aria-checked='true'] {
+  border-color: var(--yellow);
+  background: rgba(255, 210, 63, 0.14);
+}
+.pm-reason[aria-checked='true'] i::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--yellow);
+}
+.pm-also[aria-checked='true'] i {
+  background: var(--yellow);
+  border-color: var(--yellow);
+}
+.pm-also[aria-checked='true'] i::after {
+  content: '✓';
+  color: var(--ink);
+  font: 700 15px/1 var(--hud);
+  margin-top: 2px;
+}
+.pm-body button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pm-msg:empty {
+  display: none;
+}
+@media (max-height: 520px) {
+  .pm-body {
+    gap: 8px;
+  }
+  .pm-reasons {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pm-reason {
+    font-size: 16px;
+    padding: 6px 8px 4px;
+  }
+}
+
 /* ---- the race: chat and mic beside pause, the feed under the race info */
 .hud-chip {
   pointer-events: auto;
@@ -9329,6 +9574,7 @@ body.chat-docked #lobby {
   box-shadow: 6px 6px 0 rgba(255, 79, 139, 0.5);
   color: var(--cream);
   overflow: hidden;
+  container: news / inline-size; /* (its parts fit the card's own width: the end of this block) */
   animation: newsIn 0.34s cubic-bezier(0.2, 1.3, 0.4, 1) both;
 }
 /* a short upright phone: the card sits over the logo, where the sound hint is (ui/news.js) */
@@ -9377,6 +9623,9 @@ body.news-on-hint #soundHint {
   margin: 16px 0 0 -14px;
   background: linear-gradient(90deg, #39e07c, #1fae8c);
 }
+.news-ico.ni-phone {
+  background: linear-gradient(90deg, #39e07c, #1fae8c); /* (the Android app's test: ui/androidTest.js) */
+}
 .news-ico svg {
   width: 23px;
   height: 23px;
@@ -9392,6 +9641,7 @@ body.news-on-hint #soundHint {
   gap: 7px;
   font: 600 14px/1 var(--hud);
   letter-spacing: 0.24em;
+  white-space: nowrap; /* (a second line would run under the ×) */
   opacity: 0.9;
 }
 .news-new {
@@ -9424,12 +9674,15 @@ body.news-on-hint #soundHint {
   letter-spacing: 0.03em;
   opacity: 0.92;
 }
-/* an announcement's own button (ui/news.js offer(): SIGN IN), under its words */
+/* an announcement's own button (ui/news.js offer(): JOIN), under its words */
 .news-act {
   grid-column: 1 / -1;
   justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   margin-top: 10px;
-  padding: 7px 20px 4px;
+  padding: 7px 18px 6px 20px;
   border: 3px solid var(--cream);
   border-radius: 999px;
   background: var(--grad);
@@ -9438,6 +9691,13 @@ body.news-on-hint #soundHint {
   letter-spacing: 0.06em;
   box-shadow: 0 3px 0 var(--ink);
   cursor: pointer;
+}
+.news-act svg {
+  flex: none;
+  width: 10px;
+  height: 15px;
+  margin-top: -1px;
+  fill: currentColor;
 }
 .news-act:hover {
   filter: brightness(1.08);
@@ -9456,6 +9716,18 @@ body.news-on-hint #soundHint {
   padding-top: 7px;
   border-top: 1px dashed rgba(255, 244, 232, 0.16);
   text-align: center;
+}
+/* (the Android app's test: green, like its icon, and no pink behind it: at a
+   phone's size that filled the gaps between the letters) */
+.news-android .news-title {
+  color: var(--green);
+  text-shadow: none;
+}
+.news-android .news-icons {
+  padding-bottom: 0; /* (one icon: level with its title) */
+}
+.news-android .news-text {
+  margin-top: 8px;
 }
 /* (the Support link, with the menu's blinking dot: a footnote, never the point
    of the card, but easy to read) */
@@ -9550,8 +9822,9 @@ body.touch .news-x::after {
     translate: -50% 0;
   }
 }
-/* short screens (phones held sideways): smaller, top right beside the menu */
-@media (max-height: 520px) {
+/* short screens (phones held sideways, split screen): smaller, top right beside
+   the menu. (Not a small upright phone, 320×480: the rules above and below place that.) */
+@media (max-height: 520px) and (min-aspect-ratio: 801/1000) {
   .news {
     top: 58px;
     right: 12px;
@@ -9627,6 +9900,62 @@ body.touch .news-x::after {
 @media (max-height: 520px) and (max-width: 600px) {
   .news-title {
     font-size: 21px; /* (one line on the smallest phones held sideways) */
+  }
+}
+/* a nearly square window, with no room beside the menu: as on an upright phone (ui/news.js _place) */
+.news.mid {
+  right: auto;
+  left: 50%;
+  width: min(370px, calc(100vw - 32px));
+  translate: -50% 0;
+}
+/* whatever the screen, by the room in the card itself: with a button, the
+   Support link sits beside it, so the card is a row shorter and leaves the
+   logo and the auto in view */
+@container news (min-width: 228px) {
+  .news-act ~ .news-foot {
+    grid-column: 1 / -1;
+    justify-self: end;
+    align-self: center;
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
+  }
+  .news-act,
+  .news-act ~ .news-foot {
+    grid-row: 3;
+  }
+}
+/* a narrow one (an open foldable, the smallest phones): its words on one line each */
+@container news (max-width: 227.9px) {
+  .news-x {
+    top: 6px;
+    right: 6px;
+    width: 26px;
+    height: 26px;
+    padding-top: 2px;
+    font-size: 19px;
+  }
+  .news-icons {
+    margin-right: -4px;
+  }
+  .news-ico {
+    width: 36px;
+    height: 36px;
+  }
+  .news-ico svg {
+    width: 18px;
+    height: 18px;
+  }
+  .news-kicker {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+  }
+  .news-title {
+    font-size: 21px;
+  }
+  .news-text {
+    font-size: 15px;
   }
 }
 
@@ -9952,8 +10281,263 @@ body.touch .hud-btn.rear::before {
 }
 #hud.over .lock,
 #hud.over .hp-tags,
-#hud.over .hit-edge {
+#hud.over .hit-edge,
+#hud.over .hit-mark,
+#hud.over .coach {
   display: none;
+}
+
+/* the player's rounds landing (Combat.mark, hud.js _hitMark): a small white cross on what they
+   hit, popped once as a stream of hits starts, held while it lasts and faded when it stops; the
+   round that wrecks it, a red cross and a ring going out. (The pop scales the ticks about the
+   cross's own middle: scaled, the positioned box itself took its place on the screen with it,
+   and every round's cross flew in from the side: the user's report, 3 Dec.) */
+.hit-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+  transition: opacity 0.16s ease-out;
+}
+.hit-mark.out {
+  opacity: 0;
+}
+.hit-mark i {
+  position: absolute;
+  left: 0;
+  top: -1.25px;
+  width: 9px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px var(--ink), 0 0 6px rgba(255, 230, 160, 0.8);
+  transform-origin: 0 50%;
+}
+.hit-mark i:nth-child(1) {
+  transform: rotate(45deg) translateX(4px);
+}
+.hit-mark i:nth-child(2) {
+  transform: rotate(135deg) translateX(4px);
+}
+.hit-mark i:nth-child(3) {
+  transform: rotate(225deg) translateX(4px);
+}
+.hit-mark i:nth-child(4) {
+  transform: rotate(315deg) translateX(4px);
+}
+.hit-mark.heavy i {
+  background: #d6e6ff;
+}
+.hit-mark b {
+  position: absolute;
+  left: -20px;
+  top: -20px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid #ff3b2f;
+  box-shadow: 0 0 0 1.5px var(--ink), 0 0 12px rgba(255, 59, 47, 0.8);
+  opacity: 0;
+}
+.hit-mark.go i {
+  animation: hit-pop 0.16s ease-out;
+}
+.hit-mark.kill i {
+  width: 14px;
+  height: 3.5px;
+  top: -1.75px;
+  background: #ff3b2f;
+}
+.hit-mark.kill.go i {
+  animation: hit-pop-kill 0.3s ease-out;
+}
+.hit-mark.kill.go b {
+  animation: hit-ring 0.5s ease-out forwards;
+}
+@keyframes hit-pop {
+  0% {
+    scale: 1.5;
+  }
+  100% {
+    scale: 1;
+  }
+}
+@keyframes hit-pop-kill {
+  0% {
+    scale: 1.9;
+  }
+  100% {
+    scale: 1;
+  }
+}
+@keyframes hit-ring {
+  0% {
+    opacity: 1;
+    scale: 0.4;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.8;
+  }
+}
+/* the lock's brackets flinch in as a stream of hits starts */
+.lock.hit i {
+  animation: lock-flinch 0.14s ease-out;
+}
+@keyframes lock-flinch {
+  0% {
+    border-color: #fff;
+    scale: 0.82;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+/* a new player's first race: the controls, over a longer countdown (ui/coach.js) */
+.coach {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  z-index: 3;
+  width: min(640px, calc(100vw - 24px));
+  padding: 10px 16px 11px;
+  border-radius: 18px;
+  background: var(--panel);
+  border: 3px solid var(--cream);
+  box-shadow: 5px 5px 0 var(--ink);
+  text-align: center;
+  pointer-events: none;
+  translate: -50% 0; /* (centred with translate, not transform: the pop-in's scale leaves it where it is) */
+  animation: coach-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+  transition: opacity 0.35s, translate 0.35s;
+}
+.coach.out {
+  opacity: 0;
+  translate: -50% 14px;
+}
+@keyframes coach-in {
+  0% {
+    opacity: 0;
+    scale: 0.85;
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.coach-title {
+  font: 26px/1 var(--display);
+  letter-spacing: 0.05em;
+  color: var(--yellow);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+.coach-keys {
+  list-style: none;
+  margin: 8px 0 7px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px 14px;
+}
+.coach-keys li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 18px/1 var(--hud);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.coach-keys b {
+  padding: 4px 8px 2px;
+  border-radius: 7px;
+  background: var(--cream);
+  color: var(--ink);
+  font: 700 16px/1 var(--hud);
+  letter-spacing: 0.04em;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.5);
+}
+.coach-rules {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  font: 500 16px/1.15 var(--hud);
+  letter-spacing: 0.02em;
+  opacity: 0.95;
+}
+.coach-rules span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.coach-rules svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.coach-rules svg .red {
+  fill: #ff3b2f;
+  stroke: none;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .coach {
+    top: 50%;
+    padding: 7px 10px 8px;
+    border-width: 2px;
+    box-shadow: 3px 3px 0 var(--ink);
+  }
+  .coach-title {
+    font-size: 19px;
+  }
+  .coach-keys {
+    margin: 5px 0;
+    gap: 5px 9px;
+  }
+  .coach-keys li {
+    font-size: 14px;
+    gap: 4px;
+  }
+  .coach-keys b {
+    font-size: 13px;
+    padding: 3px 6px 1px;
+  }
+  .coach-rules {
+    font-size: 13px;
+    gap: 2px 10px;
+  }
+  .coach-rules svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+/* short landscape (a phone on its side): up between the top of the HUD and the thumb buttons */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  .coach {
+    top: 26%;
+    width: min(620px, calc(100vw - 240px)); /* (clear of the minimap on the right) */
+  }
+}
+/* a touch screen: the steering arrows and the pedals the card names glow, over its countdown */
+body.touch.coach-steer .steer-zone,
+body.touch.coach-steer .hud-btn.gas,
+body.touch.coach-steer .hud-btn.brake {
+  animation: coach-pulse 0.8s ease-in-out infinite alternate;
+}
+@keyframes coach-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 210, 63, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 5px rgba(255, 210, 63, 0.85), 0 0 22px rgba(255, 210, 63, 0.75);
+  }
 }
 
 /* the toasts for weapons and wrecks: pale yellow on a deep red, readable on any sky
@@ -10040,4 +10624,173 @@ body.touch .hud-btn.rear::before {
 .from-app .support-link,
 .from-app .news-foot {
   display: none !important;
+}
+
+/* ============================================ every panel whole (ui/fit.js)
+   A panel taller than its screen is drawn smaller, from the middle of its
+   top edge (fit.js sets the scale and the box it takes up). */
+.fitted {
+  transform-origin: 50% 0;
+}
+/* a screen too small even for that: it scrolls, its buttons always in view */
+.results-panel.fit-over .row {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: #1d1238;
+  box-shadow: 0 0 0 6px #1d1238;
+}
+/* the results' shorter versions (ui/resultsFit.js): the podium and you… */
+.fit-podium .results-table tr.extra {
+  display: none;
+}
+.fit-podium .results-table tr.gap {
+  display: table-row;
+}
+/* …the smaller rewards in one line… */
+.rw-list li.folded {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.rw-list li.more span {
+  opacity: 0.8;
+}
+/* …and the day's challenges as three pips */
+.fit-pips .rw-chal .chal-list {
+  display: none;
+}
+.fit-pips .rw-chal .chal-dots {
+  display: inline-flex;
+  margin-left: 4px;
+}
+/* (the line under the next goal: its place is kept until the total is in) */
+.goal-eta.wait {
+  visibility: hidden;
+  animation: none;
+}
+
+/* ---- settings on phones, either way up: a page at a time (General,
+   Keyboard, Controller, Touch) instead of one long one. The same query as
+   settings.js: PAGED. */
+.set-tabs .set-general {
+  display: none;
+}
+@media (max-width: 760px), (max-height: 520px) {
+  .set-tabs .set-general {
+    display: flex;
+  }
+  .set-controls {
+    display: contents; /* (the tabs and the pages are the panel's own rows) */
+  }
+  .set-controls > .set-head {
+    display: none;
+  }
+  .set-tabs {
+    grid-area: tabs;
+  }
+  .set-tabs button {
+    white-space: nowrap;
+  }
+  .set-controls > .set-tab {
+    grid-area: page;
+    min-width: 0;
+  }
+  #settings[data-page='general'] .set-tab,
+  #settings[data-page='controls'] :is(.set-sound, .set-view) {
+    display: none;
+  }
+  .panel.set-panel {
+    align-content: start;
+  }
+}
+/* upright */
+@media (max-width: 760px) and (min-height: 521px), (max-height: 520px) and (max-aspect-ratio: 4/5) {
+  .panel.set-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'title' 'tabs' 'sound' 'view' 'page' 'done';
+    grid-template-rows: none;
+  }
+  #settings[data-page='general'] .panel.set-panel {
+    grid-template-areas: 'title' 'tabs' 'sound' 'view' 'done';
+  }
+  #settings[data-page='controls'] .panel.set-panel {
+    grid-template-areas: 'title' 'tabs' 'page' 'done';
+  }
+  .set-panel .set-tabs button {
+    font-size: clamp(14px, 4.4vw, 18px);
+    letter-spacing: 0.02em;
+    padding: 10px 2px 7px;
+  }
+}
+/* sideways: SETTINGS, the tabs and DONE in one row, the page under them in two columns */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  #settings .panel.set-panel {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'title tabs done' 'page page page';
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  #settings[data-page='general'] .panel.set-panel {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: 'title tabs tabs done' 'sound sound view view';
+  }
+  #settings .set-panel #setDone {
+    position: static;
+    align-self: center;
+    font-size: 20px;
+    padding: 8px 16px 5px;
+  }
+  .set-panel .set-tabs button {
+    font-size: 16px;
+    padding: 8px 4px 5px;
+  }
+  .set-sound,
+  .set-view,
+  .set-controls > .set-tab {
+    align-self: start;
+  }
+  #settings .set-view .set-note {
+    display: block;
+  }
+  .set-tab[data-tab='keys'] .ctl-list {
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 5px 14px;
+  }
+  .set-tab[data-tab='pad']:not(.hidden),
+  .set-tab[data-tab='touch']:not(.hidden) {
+    display: grid;
+    grid-template-columns: minmax(0, 0.62fr) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 8px 18px;
+    align-items: start;
+  }
+  .set-tab[data-tab='touch']:not(.hidden) {
+    grid-template-rows: auto 1fr;
+  }
+  .set-tab .ctl-list:is(.pad-list, .touch-map + *) {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+  .set-tab[data-tab='pad'] > :not(.ctl-list),
+  .set-tab[data-tab='touch'] > :not(.ctl-list) {
+    grid-column: 1;
+  }
+  .set-tab .rumble-opt {
+    flex-wrap: wrap;
+  }
+  .set-panel .touch-map {
+    width: min(100%, 250px);
+  }
+  .set-panel .set-tabs svg {
+    display: block;
+  }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) and (max-width: 700px) {
+  .set-panel .set-tabs svg {
+    display: none;
+  }
 }

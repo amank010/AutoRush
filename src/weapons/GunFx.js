@@ -15,6 +15,8 @@ const MAX_QUADS = 384;
 const TRACER_SPEED = ROUND_SPEED; // m/s the streak flies at, with its round
 const TRACER_LEN = 6; // m
 const FLASH_LIFE = 0.05; // s
+const IMPACT_LIFE = 0.11; // s a hit's flash on the metal lasts (the player's rounds: Combat._impact)
+const MAX_IMPACTS = 24;
 // in slow motion, the round itself: a bullet (drawn a few times its size: a few metres off, still a
 // bullet), a hot tracer glow at its base, and the long thin trail it leaves
 const SLOW_TRAIL = 2.6; // m
@@ -138,37 +140,52 @@ const _p2 = new THREE.Vector3();
 const _p3 = new THREE.Vector3();
 const _g = new THREE.Vector3();
 
+/** One batch of additive quads: its buffers, its mesh (one draw call), and how many quads it has this frame. */
+function batch(scene, mat, order) {
+  const n = MAX_QUADS;
+  const b = { pos: new Float32Array(n * 12), uv: new Float32Array(n * 8), col: new Float32Array(n * 16), n: 0 };
+  const idx = new Uint16Array(n * 6);
+  for (let i = 0; i < n; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
+  const g = (b.geo = new THREE.BufferGeometry());
+  b.posAttr = new THREE.BufferAttribute(b.pos, 3).setUsage(THREE.DynamicDrawUsage);
+  b.uvAttr = new THREE.BufferAttribute(b.uv, 2).setUsage(THREE.DynamicDrawUsage);
+  b.colAttr = new THREE.BufferAttribute(b.col, 4).setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('position', b.posAttr);
+  g.setAttribute('uv', b.uvAttr);
+  g.setAttribute('rgba', b.colAttr);
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setDrawRange(0, 0);
+  b.mesh = new THREE.Mesh(g, mat);
+  b.mesh.frustumCulled = false;
+  b.mesh.renderOrder = order;
+  scene.add(b.mesh);
+  return b;
+}
+
 export class GunFx {
   constructor(scene) {
-    const n = MAX_QUADS;
-    this.pos = new Float32Array(n * 12);
-    this.uv = new Float32Array(n * 8);
-    this.col = new Float32Array(n * 16);
-    const idx = new Uint16Array(n * 6);
-    for (let i = 0; i < n; i++) idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
-    const g = (this.geo = new THREE.BufferGeometry());
-    this.posAttr = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.uvAttr = new THREE.BufferAttribute(this.uv, 2).setUsage(THREE.DynamicDrawUsage);
-    this.colAttr = new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('position', this.posAttr);
-    g.setAttribute('uv', this.uvAttr);
-    g.setAttribute('rgba', this.colAttr);
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.setDrawRange(0, 0);
-    this.mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: atlas() } },
-      vertexShader: vert,
-      fragmentShader: frag,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      forceSinglePass: true, // (additive: the order of the two sides can't matter; see Rain.js)
-    });
-    this.mesh = new THREE.Mesh(g, this.mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 6;
-    scene.add(this.mesh);
+    const map = atlas();
+    const material = (depthTest) =>
+      new THREE.ShaderMaterial({
+        uniforms: { map: { value: map } },
+        vertexShader: vert,
+        fragmentShader: frag,
+        transparent: true,
+        depthWrite: false,
+        depthTest,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        forceSinglePass: true, // (additive: the order of the two sides can't matter; see Rain.js)
+      });
+    // everything, in the scene as it is (behind what's in front of it) …
+    this.main = batch(scene, (this.mat = material(true)), 6);
+    // … and the player's own muzzle flashes, over everything: the guns sit at the top corners
+    // of the cab, and from the chase camera behind it the cab hid every flash (the user's
+    // feedback: shooting didn't feel like anything)
+    this.over = batch(scene, material(false), 8);
+    this.b = this.main; // (the batch _quad draws into)
+    this.geo = this.main.geo;
+    this.mesh = this.main.mesh;
     // the rounds themselves, in slow motion: brass, in the autos' comic bands; drawn after the
     // fire and the glows (a round going into a burning wreck is still there to see)
     this.slugs = new THREE.InstancedMesh(
@@ -182,7 +199,7 @@ export class GunFx {
     scene.add(this.slugs);
     this.flashes = [];
     this.tracers = [];
-    this.n = 0;
+    this.impacts = [];
     this.len = TRACER_LEN; // (in slow motion, the trail behind the bullet: setTimeScale)
     this.slow = 0; // 0: rounds are streaks; 1: slow motion, each a bullet with its trail
   }
@@ -197,13 +214,39 @@ export class GunFx {
     this.len = THREE.MathUtils.lerp(TRACER_LEN, SLOW_TRAIL, this.slow);
   }
 
+  /** Quads drawn this frame (the scene's batch; the player's flashes over it: overN). */
+  get n() {
+    return this.main.n;
+  }
+
+  get overN() {
+    return this.over.n;
+  }
+
+  /** The scene batch's corners, three numbers each, four a quad. */
+  get pos() {
+    return this.main.pos;
+  }
+
   /**
    * A muzzle flash at `at`, the barrel pointing `dir` (unit). size: metres
-   * across (a rifle's is smaller than the mounted guns').
+   * across (a rifle's is smaller than the mounted guns'). mine: the player's
+   * own guns: drawn over everything, with a glow round it (the cab would hide it).
    */
-  flash(at, dir, size = 0.55) {
+  flash(at, dir, size = 0.55, mine = false) {
     if (this.flashes.length > 48) this.flashes.shift();
-    this.flashes.push({ at: at.clone(), dir: dir.clone(), size: size * (0.85 + Math.random() * 0.3), rot: Math.random() * Math.PI, t: 0 });
+    this.flashes.push({ at: at.clone(), dir: dir.clone(), size: size * (0.85 + Math.random() * 0.3), rot: Math.random() * Math.PI, t: 0, mine });
+  }
+
+  /**
+   * A round striking metal at `at`: a white-hot starburst that pops out and
+   * dies in a tenth of a second, over a soft glow. size: metres across (the
+   * caller makes it bigger far off, so a hit down the road still reads);
+   * heavy: off a police unit's armour plate (bluer, harder).
+   */
+  impact(at, size = 0.8, heavy = false) {
+    if (this.impacts.length >= MAX_IMPACTS) this.impacts.shift();
+    this.impacts.push({ at: at.clone(), size: size * (0.85 + Math.random() * 0.3), rot: Math.random() * Math.PI, heavy, t: 0 });
   }
 
   /**
@@ -236,13 +279,19 @@ export class GunFx {
     for (const tr of this.tracers) if (!tr.done) tr.onArrive?.(tr.to);
     this.tracers.length = 0;
     this.flashes.length = 0;
-    this.geo.setDrawRange(0, 0);
+    this.impacts.length = 0;
+    for (const b of [this.main, this.over]) {
+      b.n = 0;
+      b.geo.setDrawRange(0, 0);
+    }
     this.slugs.count = 0;
   }
 
   update(dt, camera) {
     const cam = camera.position;
-    this.n = 0;
+    this.main.n = 0;
+    this.over.n = 0;
+    this.b = this.main;
     _r.setFromMatrixColumn(camera.matrixWorld, 0);
     _u.setFromMatrixColumn(camera.matrixWorld, 1);
     // ---- flashes: a starburst at the muzzle and a tongue of flame out ahead
@@ -254,10 +303,30 @@ export class GunFx {
         continue;
       }
       const k = 1 - f.t / FLASH_LIFE;
+      this.b = f.mine ? this.over : this.main;
+      // (the player's own: a warm glow round the gun too, the light of it on the cab)
+      if (f.mine) this._billboard(f.at, f.size * 2.4, f.rot, STAR, 0.8, 0.5, 0.22, k * 0.5);
       this._billboard(f.at, f.size * (0.7 + 0.3 * k), f.rot, STAR, 1.6, 1.25, 0.9, k);
       _b.copy(f.at).addScaledVector(f.dir, f.size * 1.5);
       _a.copy(f.at).addScaledVector(f.dir, -f.size * 0.08);
       this._ribbon(_a, _b, f.size * 0.42, STREAK, 1.7, 1.1, 0.55, k, cam);
+    }
+    this.b = this.main;
+    // ---- hits: a starburst that pops out over a soft glow, and dies
+    for (let i = this.impacts.length - 1; i >= 0; i--) {
+      const h = this.impacts[i];
+      h.t += dt;
+      if (h.t > IMPACT_LIFE) {
+        this.impacts.splice(i, 1);
+        continue;
+      }
+      const u = h.t / IMPACT_LIFE;
+      const k = 1 - u;
+      const grow = 0.55 + 0.45 * Math.min(1, u * 4); // (out to full size in its first quarter)
+      const [r, g, b] = h.heavy ? [1.25, 1.45, 1.9] : [1.9, 1.55, 1.05];
+      // (a crisp star over a faint halo: a spark off the tin, not the whole auto lit up)
+      this._billboard(h.at, h.size * 1.25 * grow, h.rot, STAR, r * 0.3, g * 0.3, b * 0.3, k * k);
+      this._billboard(h.at, h.size * grow, h.rot + 0.7, STAR, r * 1.15, g * 1.15, b * 1.15, k);
     }
     // ---- tracers
     const slow = this.slow;
@@ -299,31 +368,33 @@ export class GunFx {
     }
     this.slugs.count = slugs;
     if (slugs) this.slugs.instanceMatrix.needsUpdate = true;
-    this.geo.setDrawRange(0, this.n * 6);
-    if (this.n) {
-      this.posAttr.needsUpdate = true;
-      this.uvAttr.needsUpdate = true;
-      this.colAttr.needsUpdate = true;
+    for (const bt of [this.main, this.over]) {
+      bt.geo.setDrawRange(0, bt.n * 6);
+      if (!bt.n) continue;
+      bt.posAttr.needsUpdate = true;
+      bt.uvAttr.needsUpdate = true;
+      bt.colAttr.needsUpdate = true;
     }
   }
 
   _quad(p0, p1, p2, p3, cell, r, g, b, a) {
-    if (this.n >= MAX_QUADS) return;
-    const i = this.n++;
-    const P = this.pos;
+    const bt = this.b;
+    if (bt.n >= MAX_QUADS) return;
+    const i = bt.n++;
+    const P = bt.pos;
     const o = i * 12;
     P[o] = p0.x; P[o + 1] = p0.y; P[o + 2] = p0.z;
     P[o + 3] = p1.x; P[o + 4] = p1.y; P[o + 5] = p1.z;
     P[o + 6] = p2.x; P[o + 7] = p2.y; P[o + 8] = p2.z;
     P[o + 9] = p3.x; P[o + 10] = p3.y; P[o + 11] = p3.z;
-    const U = this.uv;
+    const U = bt.uv;
     const q = i * 8;
     const [u0, v0, u1, v1] = cell;
     U[q] = u0; U[q + 1] = v0;
     U[q + 2] = u1; U[q + 3] = v0;
     U[q + 4] = u1; U[q + 5] = v1;
     U[q + 6] = u0; U[q + 7] = v1;
-    const C = this.col;
+    const C = bt.col;
     for (let k = 0; k < 4; k++) {
       const c = i * 16 + k * 4;
       C[c] = r; C[c + 1] = g; C[c + 2] = b; C[c + 3] = a;

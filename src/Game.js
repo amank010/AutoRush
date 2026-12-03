@@ -31,7 +31,7 @@ import { Police } from './race/Police.js';
 import { Wreckage } from './fx/Wreckage.js';
 import { Cup, cupLength, suggestTrack } from './race/Cup.js';
 import { Input } from './core/input.js';
-import { normalizeSettings, renderRatio } from './core/settingsData.js';
+import { normalizeSettings, renderRatio, SETTINGS_VERSION } from './core/settingsData.js';
 import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
@@ -55,15 +55,23 @@ import { Multiplayer, serverUrl } from './net/Multiplayer.js';
 import { ChatLog } from './net/chatlog.js';
 import { VoiceChat } from './net/Voice.js';
 import { CommsUI, onTap } from './ui/comms.js';
+import { Blocking } from './net/blocks.js';
+import { PlayerMenu } from './ui/players.js';
 import { NewsCard } from './ui/news.js';
+import { CoachUI } from './ui/coach.js';
+import { watchPanel, watchPanels, fitPanel } from './ui/fit.js';
+import { RESULT_LEVELS, resultsLevel } from './ui/resultsFit.js';
+import { offerAndroidTest } from './ui/androidTest.js';
 import { departureNote, nameList } from './ui/departures.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
 import { personaOf, tunedStats } from './net/personas.js';
 import { Profile, STATS, UPGRADES, MAX_LEVEL, DAILY, STREAK_WINS, dayNumber } from './progress/Profile.js';
 import { RaceRewards } from './progress/RaceRewards.js';
+import { starterSetup, isStarterRace, isFullActionRace } from './progress/starter.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
 import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
+import { goalEta, tomorrowText } from './progress/goals.js';
 import { mulberry32 } from './world/textures.js';
 import { wrapAngle } from './track/Track.js';
 import { WORLD_FX } from './world/materials.js';
@@ -146,12 +154,16 @@ const BOTTOM_OUT = 3;
 const FRAME_FRONT = new THREE.Vector3(0, 0.1, 0.85);
 const FRAME_REAR = new THREE.Vector3(0, 0.1, -1.15);
 const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station
+const RESULT_KEEP = new Set(['place', 'firstRace', 'cup', 'streak', 'challenge', 'fine', 'lost']); // (reward lines never folded away: ui/resultsFit.js)
 const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
 // test and dev builds: ?track= races any track of an owned city (in a real
 // build only an owned one: tracks are bought one by one)
 const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
 const NOTE_QUICK = 2.3; // s: in a race, a banner with others queued behind it gives way after this
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
+const COACH_LEAD = 2.6; // s more on the grid before a new player's first race: the controls card first (ui/coach.js)
+const HIT_STOP = 0.09; // s (real) the action all but stops for when the player shoots a rival or a unit to pieces
+const HIT_STOP_RATE = 0.12; // … at this speed
 
 async function loadFonts() {
   // Hindi is only ever lettered in Baloo 2 (signs.js), so only Baloo 2's
@@ -344,6 +356,9 @@ export class Game {
       track: TRACKS[this.trackIdx].id, // (picked on the home screen's track row: the next race's)
       laps: saved.laps ?? 3,
       difficulty: saved.difficulty ?? 'normal',
+      // (the player chose them in the race setup: a new player's starter races leave them be)
+      lapsPicked: saved.lapsPicked,
+      diffPicked: saved.diffPicked,
       time: saved.time,
       weather: this.startRain ? 'rain' : 'clear',
       musicVol: saved.musicVol ?? VOL_DEFAULT,
@@ -352,6 +367,7 @@ export class Game {
       rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
       camera: saved.camera, // the view behind the auto (CAMERA_MODES)
     };
+    this._starterSetup(); // (a new player's first races: progress/starter.js)
     if (requestedCity !== city) this._saveSettings();
     this.audio.setVolume('music', this.settings.musicVol, { unmute: false });
     this.audio.setVolume('sfx', this.settings.sfxVol, { unmute: false });
@@ -407,6 +423,7 @@ export class Game {
     this.hud.police = this.police; // (its units on the minimap)
     this.policeHud = new PoliceHUD(this.hud);
     this.pointsHud = new PointsHUD();
+    this.coach = new CoachUI({ onGone: () => this._coachGone() }); // (the controls card over a new player's first race)
     this.pointsHud.onChange = () => this.hud?.restack();
     this.garage = new GarageUI(this.profile, {
       onUpgrade: (key) => this._onUpgraded(key),
@@ -436,6 +453,10 @@ export class Game {
     });
     this.resize();
     this.enterMenu();
+    // every panel whole on the screen, at any window size (ui/fit.js); the results have shorter versions
+    this.resultsPanel = $('results').querySelector('.results-panel');
+    watchPanel(this.resultsPanel, { levels: RESULT_LEVELS, onLevel: (n) => resultsLevel(this.resultsPanel, n) });
+    watchPanels();
     if (this.params.get('view')) $('menu').classList.add('hidden'); // clean debug shots
     loadText.textContent = 'Warming up the engine…';
     bar(0.96);
@@ -443,6 +464,9 @@ export class Game {
     bar(1);
     $('loading').classList.add('hidden');
     CG.loadingStop();
+    // (analytics: the menu is up, this long after the page was asked for: where a visitor who
+    // never races gives up, the loading or the menu)
+    track('game_ready', { load_s: Math.round(performance.now() / 100) / 10, new_player: this.profile.races ? 0 : 1 });
     this.last = performance.now();
     this.renderer.setAnimationLoop((t) => this.frame(t));
     this.booted = true;
@@ -565,6 +589,9 @@ export class Game {
           return;
         }
         s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
+        // (the player's own choice: a new player's starter races leave it be from now on)
+        if (key === 'laps') s.lapsPicked = true;
+        if (key === 'difficulty') s.diffPicked = true;
         if (key === 'time') this._applyLook(s.time, this.world.raining);
         if (key === 'weather') this.setWeather(s.weather === 'rain');
         refreshSeg();
@@ -627,8 +654,16 @@ export class Game {
       this.nextSong();
     });
     $('resumeBtn').addEventListener('click', () => this.togglePause(false));
-    $('restartBtn').addEventListener('click', () => this.startRace());
-    $('quitBtn').addEventListener('click', () => this.enterMenu());
+    $('restartBtn').addEventListener('click', () => {
+      this._raceLeft('restart');
+      this.startRace();
+    });
+    $('quitBtn').addEventListener('click', () => {
+      this._raceLeft('quit');
+      this.enterMenu();
+    });
+    // (the tab closed, or the page left, in the middle of a race: where newcomers give up)
+    window.addEventListener('pagehide', () => this._raceLeft('closed'));
     $('againBtn').addEventListener('click', () => this.startRace());
     $('menuBtn').addEventListener('click', () => this.enterMenu());
     // garage, unlocks and rewards
@@ -654,7 +689,7 @@ export class Game {
     });
     $('dailyClaim').addEventListener('click', () => this._claimDaily());
     // daily challenges and the next goal (menu card, phone pop-up, results)
-    this.goals = { menu: new GoalBar($('menuGoal')), pop: new GoalBar($('popGoal')), results: new GoalBar($('rwGoal')) };
+    this.goals = { menu: new GoalBar($('menuGoal')), pop: new GoalBar($('popGoal')), results: new GoalBar($('rwGoal'), { eta: true }) };
     $('chalChip').addEventListener('click', () => this._openChallenges());
     $('chalPopClose').addEventListener('click', () => this._closeChallenges());
     $('rwDouble').addEventListener('click', () => this._doubleRewards());
@@ -689,7 +724,51 @@ export class Game {
     // weather is not remembered: it is rolled fresh on every visit (the track
     // kept is the one picked for the next race, not wherever an online race was)
     const { weather, ...keep } = this.settings;
-    store('settings', keep);
+    store('settings', { ...keep, sv: SETTINGS_VERSION });
+  }
+
+  // --------------------------------------------------------- starter races
+  /**
+   * A new player's first races (progress/starter.js): the laps and the rivals
+   * the next single-player race uses, unless the player chose them in the race
+   * setup. At boot, after every race, and when an account's progress loads.
+   */
+  _starterSetup() {
+    if (!this.settings || !this.profile || this.params.get('starter') === 'off') return;
+    const s = this.settings;
+    const next = starterSetup(s, this.profile.races);
+    if (next.laps === s.laps && next.difficulty === s.difficulty) return;
+    Object.assign(s, next);
+    if (this.raceSetupUI) {
+      this._refreshSeg?.();
+      this._raceLine();
+    }
+    this._saveSettings();
+  }
+
+  /** Whether the race about to start is a starter race: rivals that hold their fire, no fine, full points. */
+  _starterRace() {
+    return !this.net && this.params.get('starter') !== 'off' && isStarterRace(this.settings, this.profile.races);
+  }
+
+  /**
+   * Analytics (core/gtag.js): a single-player race left before its finish,
+   * once a race. reason: busted, wrecked, quit (to the menu), restart, closed
+   * (the tab or the page). With how far it got, and whether it was the
+   * player's first race / a starter race: where newcomers give up.
+   */
+  _raceLeft(reason) {
+    const race = this.race;
+    const p = this.player;
+    if (!race || this.net || race.left || !p || p.finished || !['countdown', 'race'].includes(this.state)) return;
+    race.left = reason;
+    track('race_left', { reason, secs: Math.round(race.time), lap: Math.min(this.laps, (p.lapsDone ?? 0) + 1), first_race: race.first ? 1 : 0, starter: race.starter ? 1 : 0 });
+  }
+
+  /** What the player drives with, for the controls card: a controller that has spoken up, a touch screen, or keys. */
+  _inputKind() {
+    if (this.input?.pads?.count) return 'pad';
+    return document.body.classList.contains('touch') ? 'touch' : 'keys';
   }
 
   // --------------------------------------------------------------- tracks
@@ -940,7 +1019,18 @@ export class Game {
   /** Queue a small game notification banner (weather, now playing…). */
   notify(note) {
     this.notes.push({ duration: 3.2, ...note });
-    if (!this.noteTimer && !this.noteHeld) this._nextNote();
+    if (!this.noteTimer && !this.noteHeld && !this.coachHold) this._nextNote();
+  }
+
+  /**
+   * The controls card over a new player's first race has gone: the race's
+   * banners, held back meanwhile (coachHold: a phone has no room for both),
+   * come now.
+   */
+  _coachGone() {
+    if (!this.coachHold) return;
+    this.coachHold = false;
+    if (this.notes.length && !this.noteTimer && !this.noteHeld) this._nextNote();
   }
 
   /** Drop queued banners (stale menu notices must not delay race news). A held one stays up. */
@@ -1097,6 +1187,7 @@ export class Game {
     if (!this.profile) return; // (still loading: the saves haven't been read yet)
     this.profile.load();
     this.challenges?.load();
+    this._starterSetup(); // (an account with races behind it: no starter races)
     this._showLivery();
   }
 
@@ -1184,6 +1275,7 @@ export class Game {
     this._endNetRace();
     this.state = state;
     this.comms?.setMode(state === 'lobby' ? 'lobby' : 'off');
+    this.coach?.hide();
     this.paused = false;
     this.netMenu = false;
     this.autopilot = null;
@@ -1274,8 +1366,14 @@ export class Game {
     await this.loadTrack(idx);
     this.lastRaceTrack = idx;
     this.adPending = false;
-    conversion('raceStart', { laps: this.laps, difficulty: this.settings.difficulty });
+    // (this race's laps: this.laps is still the last race's until the grid is set)
+    conversion('raceStart', { laps: TRACKS[idx].sprint ? 1 : this.settings.laps, difficulty: this.settings.difficulty });
     this._beginRace();
+    // (a new player's very first race: how many get this far, and finish it, by where they came from)
+    if (this.race.first && !this.firstStartSent) {
+      this.firstStartSent = true; // (once a visit: a restart of it isn't another newcomer)
+      track('first_race_start', { input: this._inputKind() });
+    }
   }
 
   _beginRace() {
@@ -1310,11 +1408,18 @@ export class Game {
     // grid: player 6th, CPUs fill the rest
     const order = [...others];
     order.splice(GRID_SLOT_PLAYER, 0, this.player);
-    this._startGrid(order, s.laps, s.difficulty);
+    // (a new player's first races: gentle, and the very first one shows the controls: progress/starter.js)
+    const starter = this._starterRace();
+    const first = this.params.get('starter') !== 'off' && this.profile.races === 0;
+    this._startGrid(order, s.laps, s.difficulty, { starter, first });
   }
 
-  /** Line `order` up on the grid (front to back) and start the countdown. */
-  _startGrid(order, laps, difficulty) {
+  /**
+   * Line `order` up on the grid (front to back) and start the countdown.
+   * starter: a new player's starter race (progress/starter.js); first: their
+   * very first, with the controls card over a longer countdown (ui/coach.js).
+   */
+  _startGrid(order, laps, difficulty, { starter = false, first = false } = {}) {
     ['menu', 'lobby', 'pause', 'results'].forEach((id) => $(id).classList.add('hidden'));
     for (const v of this._allAutos()) v.model.lens.value = v === this.player ? 0 : 1; // (ours never dissolves)
     order.forEach((v, k) => {
@@ -1346,8 +1451,13 @@ export class Game {
     this.skids.clear();
     // (a sprint, the Atal Tunnel's: one run start to finish, whatever the setup or the room says)
     this.laps = this.track.sprint ? 1 : laps;
-    this.race = { time: 0, countdown: 3.9, standings: order.slice(), perfectWindow: false, jumpedStart: false };
+    // (the first race ever: a few seconds more on the grid to read the controls card first)
+    const countdown = 3.9 + (first ? COACH_LEAD : 0);
+    this.race = { time: 0, countdown, standings: order.slice(), perfectWindow: false, jumpedStart: false, starter, first };
     this.state = 'countdown';
+    if (first) this.coach.show(this._inputKind());
+    else this.coach.hide();
+    this.coachHold = first; // (the race's banners wait for the card: _coachGone)
     this.comms?.setMode(this.net ? 'race' : 'off');
     // (Play Online: quitting leaves it altogether, for the Multiplayer screen)
     $('mpRetireBtn').textContent = this.mp?.isPublic ? 'Quit to Multiplayer' : 'Quit to the room';
@@ -1358,6 +1468,7 @@ export class Game {
     this.lastCount = 4;
     this.finishTimer = 0;
     this.finishOrbit = 0;
+    this.hitStopT = 0;
     this._parkLook = null;
     this.hud.setupRace(this.vehicles, this.player, this.laps);
     this.hud.show(true);
@@ -1366,6 +1477,7 @@ export class Game {
       // (a sprint, or a shuttle's long laps, pays as the laps it is worth: about one for every 2 km)
       laps: this.track.sprint || this.track.shuttle ? Math.max(1, Math.round(this.track.progressAtLap(this.laps) / 2000)) : this.laps,
       difficulty,
+      starter, // (pays in full: Easy's x0.8 doesn't apply to a new player's first races)
       onReward: (r) => {
         this.pointsHud.add(r);
         this.audio.reward(r.points >= 100 || r.kind === 'overtake' && r.label !== 'OVERTAKE');
@@ -1385,6 +1497,10 @@ export class Game {
     const friends = this.net ? ` — vs ${order.length - 1} ${others}${order.length > 2 ? 's' : ''}` : '';
     const cupRace = !this.net && this.cup ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
     this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
+    // the race after a new player's starter races: the game is Normal from here, and says so
+    if (!this.net && this.params.get('starter') !== 'off' && isFullActionRace(this.settings, this.profile.races)) {
+      this.notify({ icon: 'siren', cls: 'full-action', title: 'FULL ACTION!', text: 'Normal from now on: rivals shoot back, police set roadblocks', duration: 4.2 });
+    }
     if (this.world.snowing) this._rainNote('SNOW RACE!', 'Snow on the road — less grip, brake early');
     else if (this.world.raining) this._rainNote('RAIN RACE!', 'Wet roads — less grip, brake early');
     this._nowPlaying(song);
@@ -1452,10 +1568,12 @@ export class Game {
       this.haptics.stop();
       this.audio.silenceEngines();
       this.audio.stopMusic();
+      this.coach.hide();
     } else {
       CG.gameplayStart();
       this.audio.startMusic('race', false);
       this.last = performance.now();
+      if (this.state === 'countdown' && this.race?.first) this.coach.show(this._inputKind()); // (still on the grid)
     }
   }
 
@@ -1792,8 +1910,27 @@ export class Game {
     if (!showroom && this.state !== 'garage' && this.camera.view?.enabled) this.camera.clearViewOffset();
     if (showroom) this.updateMenu(dt);
     else if (this.state === 'garage') this.updateGarage(dt);
-    else this.updateRace(dt * this.crashes.timeScale, dt); // slow motion in a takedown, or the player's wreck
+    else {
+      // slow motion in a takedown, or the player's wreck; all but stopped for a moment as the
+      // player shoots something to pieces (hitStop)
+      let k = this.crashes.timeScale;
+      if (this.hitStopT > 0) {
+        this.hitStopT -= dt;
+        k *= HIT_STOP_RATE;
+      }
+      this.updateRace(dt * k, dt);
+    }
     this.audio.ambience(dt, this.state === 'race');
+  }
+
+  /**
+   * The player has just shot a rival or a police unit to pieces (weapons/Combat):
+   * the action all but stops for HIT_STOP, the blow landing. Not online (one
+   * player's clock can't stop), nor while a slow-motion shot has the time.
+   */
+  hitStop() {
+    if (this.net || this.crashes.cine || this.crashes.wreckCine.active || this.state !== 'race') return;
+    this.hitStopT = HIT_STOP;
   }
 
   updateMenu(dt) {
@@ -1832,6 +1969,7 @@ export class Game {
       if (input.throttle && !race.perfectWindow) race.jumpedStart = true;
       if (race.countdown <= 0.9) {
         this.state = 'race';
+        this.coach.leaveSoon(); // (the controls card, over a new player's first race)
         this.world.signals?.restart(); // (the first few the pack reaches are green)
         this.hud.countdown('चलो!', true);
         this.audio.beep(true);
@@ -2103,7 +2241,9 @@ export class Game {
       this.slidingSfx = false;
       if (onRoad && p.speedAbs > 8 && !p.air) this.audio.driftChirp(false, 0.8);
     }
-    if (feel) this.haptics.hold(Math.max(grind * 0.5, burning * 0.15, slideP * 0.1), Math.max(grind * 1.3, burning * 0.32, slideP * 0.3));
+    // (and a buzz while the player's own guns are going)
+    const firing = p.arms?.trigger && !(p.arms.weapon === 'mg' && p.arms.hot) ? 1 : 0;
+    if (feel) this.haptics.hold(Math.max(grind * 0.5, burning * 0.15, slideP * 0.1, firing * 0.12), Math.max(grind * 1.3, burning * 0.32, slideP * 0.3, firing * 0.32));
     const fr = {};
     for (const v of this.vehicles) {
       if (v.wallTimer > 0 && Math.abs(v.speed) > 6 && Math.random() < 0.7) {
@@ -2574,11 +2714,13 @@ export class Game {
    */
   onBusted(fine, level) {
     if (this.state !== 'race') return;
+    if (!this.net) this._raceLeft('busted');
     this.state = 'busted';
     this.bustT = 0;
     this.finishOrbit = 0;
     this.autopilot = null;
-    this.race.busted = { fine: this.net ? 0 : fine, level, taken: 0 };
+    // (no fine online, nor in a new player's starter races: progress/starter.js)
+    this.race.busted = { fine: this.net || this.race.starter ? 0 : fine, level, taken: 0 };
     this.bustView = null; // (picked on the first frame: see _bustView)
     this.hud.root.classList.add('over'); // (no speed or pedals over the arrest)
     this.policeHud.busted();
@@ -2602,6 +2744,7 @@ export class Game {
   /** how: 'shot' (out of health under fire) or 'crash' (out of health going over). */
   onWrecked(by, how = 'shot') {
     if (this.state !== 'race') return;
+    if (!this.net) this._raceLeft('wrecked');
     this.state = 'wrecked';
     this.wreckT = 0;
     this.autopilot = null;
@@ -2716,6 +2859,7 @@ export class Game {
     this.state = 'results';
     this.comms?.setMode(this.net ? 'results' : 'off');
     this.hud.show(false);
+    this.coach.hide();
     const race = this.race;
     const goal = this.track.progressAtLap(this.laps);
     // estimate finish times for CPUs still racing
@@ -2738,7 +2882,9 @@ export class Game {
     if (pos === 1 && !timeUp) CG.happytime(); // confetti on the CrazyGames page
     $('resultTitle').textContent = busted ? 'BUSTED!' : wrecked ? 'WRECKED!' : timeUp ? 'TIME UP!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     const local = cityOf(TRACKS[this.trackIdx].city).local;
-    const caught = busted && (busted.taken ? `Caught by the police — fined ${fmtPts(busted.taken)} points` : 'Caught by the police — nothing left to fine');
+    const caught =
+      busted &&
+      (busted.taken ? `Caught by the police — fined ${fmtPts(busted.taken)} points` : race.starter ? 'Caught by the police — no fine this time' : 'Caught by the police — nothing left to fine');
     const shot = wrecked && (wrecked.how === 'crash' ? (wrecked.by ? `Wrecked in a crash with ${wrecked.by}` : 'Wrecked in a crash') : wrecked.by ? `Shot to pieces by ${wrecked.by}` : 'Shot to pieces');
     $('resultSub').textContent = busted ? caught : wrecked ? shot : pos === 1 ? `${local} ka asli Auto Raja!` : pos <= 3 ? 'Podium finish — shabaash!' : 'Traffic was brutal. Try again!';
     $('results').classList.toggle('busted', !!(busted || wrecked || timeUp));
@@ -2833,13 +2979,15 @@ export class Game {
     const wrecked = !busted && this.race?.wrecked;
     const timeUp = !busted && !wrecked && !!this.race?.timeUp; // (online: the race called before the line, the points made in it kept)
     const streak = pr.recordRace(pos);
+    this._starterSetup(); // (a new player's next race: its laps and rivals, progress/starter.js)
     const chalBefore = this.challenges.rows();
     const chal = busted || wrecked || timeUp ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
     const sum = busted
       ? this.rewards.busted(busted.taken, cup)
       : wrecked || timeUp
         ? this.rewards.wreckedOut(cup, timeUp ? 'Out of time — no finishing bonus' : undefined)
-        : this.rewards.finish(pos, streak, { challenges: chal, cup });
+        : this.rewards.finish(pos, streak, { challenges: chal, cup, first: !!this.race?.first });
+    if (this.race?.first && !busted && !wrecked && !timeUp) track('first_race_finish', { position: pos, secs: Math.round(this.race.time) });
     pr.add(sum.total);
     const list = $('rwList');
     list.innerHTML = '';
@@ -2863,11 +3011,18 @@ export class Game {
         li.className = 'lost';
         val.textContent = '—';
       }
+      // (on a short screen the smaller ones gather into one line: ui/resultsFit.js)
+      li.dataset.points = l.points;
+      if (RESULT_KEEP.has(l.kind)) li.dataset.keep = '1';
       li.append(name, val);
       list.appendChild(li);
     });
     const diff = { easy: 'Easy', normal: 'Normal', hard: 'Hard' }[sum.difficulty] || '';
-    $('rwMult').textContent = this.net ? 'Online race' : busted ? `${diff} police` : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
+    $('rwMult').textContent = this.net
+      ? 'Online race'
+      : sum.starter
+        ? busted ? 'Starter race · no fine' : 'Starter race · full points'
+        : busted ? `${diff} police` : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
     const n = streak.streak % STREAK_WINS || (streak.streak ? STREAK_WINS : 0);
     $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
     $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
@@ -2876,7 +3031,13 @@ export class Game {
     const total = $('rwTotal');
     const goal = this.goals.results;
     total.textContent = '0';
-    goal.set(pr.nextGoal(this.player.livery.id), before);
+    const next = pr.nextGoal(this.player.livery.id);
+    goal.set(next, before);
+    // (once the total is in: how many more races like this one the next unlock is, its line kept free
+    // from the start so nothing moves; and what tomorrow brings)
+    const eta = this.net ? '' : goalEta(next, before + sum.total, sum.total);
+    goal.eta(eta, { wait: true });
+    $('rwTomorrowText').textContent = tomorrowText(pr.tomorrowOffer());
     const startAt = performance.now() + sum.lines.length * 110 + 250;
     const dur = 1100;
     let lastTick = 0;
@@ -2889,6 +3050,7 @@ export class Game {
     dbl.disabled = false;
     $('rwDoubleText').textContent = '×2';
     this.lastRace = { total: sum.total, doubled: false, token };
+    fitPanel(this.resultsPanel); // (it was sized as it opened, with the last race's rewards)
     // (after an arrest: what it cost, the fine net of any cup bonus)
     const shown = busted ? sum.total - sum.fine : sum.total;
     const step = (now) => {
@@ -2903,6 +3065,7 @@ export class Game {
       }
       if (t < 1) requestAnimationFrame(step);
       else {
+        goal.eta(eta);
         if (sum.total > 0) this.audio.coins(5);
         if (sum.total > 0 && !this.net && !busted && !wrecked && CG.canOfferRewarded) dbl.classList.remove('hidden');
         setTimeout(() => this.rewardAnim === token && this.state === 'results' && this._offerUpgrade(), 900);
@@ -3096,6 +3259,8 @@ export class Game {
       this.goals.results.update(from + race.total * e);
       if (t < 1) requestAnimationFrame(step);
       else {
+        // (nearer the next unlock now: races like this one, undoubled)
+        this.goals.results.eta(goalEta(this.goals.results.goal, pr.points, race.total));
         $('garageBtn').classList.toggle('has-dot', pr.affordableUpgrades(this.player.livery.id).length > 0);
         setTimeout(() => this.rewardAnim === race.token && this.state === 'results' && this._offerUpgrade(), 500);
       }
@@ -3517,8 +3682,20 @@ export class Game {
     $('mpBtn').classList.remove('hidden');
     // the "new update" card (chat and voice chat): only where there is multiplayer to try
     this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname), onClose: () => this._newsDone() });
+    // (Android phones on our own site: join the app's test on Google Play, first)
+    offerAndroidTest(this.news, { mode: linkMode(ownSite() || localSite(), location.hostname), fromApp: () => document.documentElement.classList.contains('from-app') });
     this.chat = new ChatLog();
     this.voice = new VoiceChat(mp, { onChange: (what) => this._onVoice(what), audioCtx: () => this.audio.ctx });
+    // blocking and reporting other racers (the ⋯ menu): whoever is blocked is silent too
+    this.blocking = new Blocking(mp, { onChange: () => this._onBlocks() });
+    this.voice.hushedBy = (pid) => this.blocking.has(pid);
+    this.playerMenu = new PlayerMenu({
+      mp,
+      blocking: this.blocking,
+      click: () => this.audio.click(),
+      onReport: (reason) => track('player_report', { reason }),
+      note: (text) => this.comms.note(text),
+    });
     this.lobby = new LobbyUI(mp, {
       store,
       audio: this.audio,
@@ -3533,6 +3710,10 @@ export class Game {
       onLockedTrack: (id, button) => this.cityUnlockUI.openTrack(id, button),
       voice: this.voice,
       onMute: (pid) => this._muteFriend(pid),
+      blocking: this.blocking,
+      onPlayer: (pid) => this.playerMenu.open(pid),
+      // (game.beforeOnline: the Android app's chat rules, the first time online, src/app/chatRules.js)
+      beforeOnline: () => this.beforeOnline?.() ?? true,
     });
     this.comms = new CommsUI({
       mp,
@@ -3543,6 +3724,8 @@ export class Game {
       lobby: this.lobby,
       autoOf: (pid) => this.net?.byPid.get(pid) || null,
       flash: (text) => this.lobby.flash(text, 'warn'),
+      blocking: this.blocking,
+      onPlayer: (pid, who) => this.playerMenu.open(pid, who),
     });
     this.comms.setAllowed(this.chatAllowed !== false); // (the portal's word on chat, if it has given one)
     // on CrazyGames, rooms show the player's username (friends recognise it)
@@ -3581,11 +3764,23 @@ export class Game {
       .on('update', (m) => this.updates.server(m))
       .on('lost', () => (this.updates.serverUpdating ? this.updates.server({ now: true }) : this._netExit('Lost the connection to the room — join again with the PIN')))
       .on('error', (err) => this.lobby.flash(err.message))
-      .on('welcome', (m) => this.comms.onWelcome(m))
+      .on('welcome', (m) => {
+        this.comms.onWelcome(m);
+        this.blocking.onWelcome(m.room); // (after the chat: the keys go back, the server says who is blocked)
+      })
       .on('chat', (m) => this.comms.onChat(m))
       .on('chatno', (c, why) => this.comms.onRefused(c, why))
+      .on('blocked', (m) => this.blocking.onBlocked(m))
+      .on('reported', (m) => this.playerMenu.onReported(m))
+      .on('chatoff', () => this.comms.onChatOff())
       .on('rtc', (pid, d) => this.voice.onRtc(pid, d))
       .on('ice', (servers) => this.voice.onIce(servers));
+  }
+
+  /** Someone was blocked or unblocked: their chat goes (or comes back), and the racers list says so. */
+  _onBlocks() {
+    this.comms.onBlocks();
+    if (this.lobby.visible) this.lobby.render();
   }
 
   /** Voice chat changed (joined, a friend connected, a mic muted, someone talking…). */
@@ -3721,8 +3916,11 @@ export class Game {
       this.settingsUI?.refresh();
     }
     this.voice.reconcile(room); // (out of the room: out of voice)
-    if (!room) this.comms.reset();
-    else {
+    if (!room) {
+      this.comms.reset();
+      this.blocking.reset();
+      this.playerMenu.close();
+    } else {
       this.comms.pruneGone(room); // (Play Online: whoever has left took what they said with them)
       this.comms.layout();
       this.comms.renderVoice();

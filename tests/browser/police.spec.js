@@ -296,7 +296,8 @@ test('nothing on the road vanishes: a jeep coming up from behind and past, nor t
 test('looking back: B held flips the view behind the auto, let go it flips back; no button on the screen', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'a keyboard control');
   await raceOn(page);
-  await expect(page.locator('#rearBtn')).toHaveCount(0);
+  // (no button for it on a laptop: phones and tablets have REAR since 28 Nov, game.spec.js)
+  await expect(page.locator('#rearBtn')).toBeHidden();
   const look = () => page.evaluate(() => {
     const g = window.__game;
     window.__step(0.1);

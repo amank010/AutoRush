@@ -39,6 +39,9 @@
   }
   if (fromApp) document.documentElement.classList.add('from-app');
 
+  // On an Android phone (android.html: no "On a computer?" hint there)
+  if (/\bAndroid\b/.test(navigator.userAgent)) document.documentElement.classList.add('on-android');
+
   var ownSite = /^(www\.)?autorush\.autos$/.test(location.hostname) && window.top === window.self;
 
   document.querySelectorAll('aside.ad').forEach(function (slot) {

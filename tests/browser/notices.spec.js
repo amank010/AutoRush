@@ -150,7 +150,8 @@ test('call-outs that come together are shown one after another, quickly', async 
   expect(seq[1].at - seq[0].at, 'each gets its moment').toBeGreaterThan(700);
 });
 
-test('the "new update" card: a few seconds on the home screen, clear of its buttons; × keeps it away; none for tests', async ({ page }) => {
+test('the "new update" card: a few seconds on the home screen, clear of its buttons; × keeps it away; none for tests', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'the city news is for computers (phones: moderation.spec.js)');
   // (this is the card as written in index.html, with sign-in switched off as on a portal)
   await page.route('**/api/config', (route) => route.fulfill({ json: { signIn: false, googleClientId: null } }));
   // tests that ask for no pop-ups get none
@@ -184,7 +185,8 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await expect(news).toBeHidden();
 });
 
-test('in the rain the "new update" card comes first, and the monsoon banner only after it', async ({ page }) => {
+test('in the rain the "new update" card comes first, and the monsoon banner only after it', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'the city news is for computers (phones: moderation.spec.js)');
   await boot(page, 'nodaily=1&news=1&weather=rain');
   await expect(page.locator('#news')).toBeVisible();
   // the monsoon banner waits while the card is up

@@ -1,7 +1,10 @@
 import { VOL_STEPS } from '../core/audio.js';
+import { fitPanel } from './fit.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['keys', 'pad', 'touch'];
+// phones (either way up): one page at a time, the sound and the camera the first of them (styles.css has the same query)
+const PAGED = '(max-width: 760px), (max-height: 520px)';
 
 /**
  * The settings screen (home screen gear, and the pause menu): music and
@@ -25,6 +28,10 @@ export class SettingsUI {
     this.onCamera = onCamera;
     this.root = $('settings');
     this.returnFocus = null;
+    this.tab = 'keys'; // the controls shown: a page of their own on phones, else beside the sound and the camera
+    this.general = true; // phones: on the sound and camera page
+    this.paged = matchMedia(PAGED);
+    this.paged.addEventListener?.('change', () => this._tabs()); // (a phone turned, a window resized)
 
     for (const row of this.root.querySelectorAll('.vol')) {
       const kind = row.dataset.vol;
@@ -91,6 +98,7 @@ export class SettingsUI {
     this.root.classList.remove('hidden');
     const touch = document.body.classList.contains('touch');
     this.showTab(this.pads.count ? 'pad' : touch ? 'touch' : 'keys');
+    this.showTab('general'); // (phones open on the sound; elsewhere it's beside the controls)
     this.refresh();
     this.root.querySelector('button')?.focus({ preventScroll: true });
   }
@@ -104,19 +112,30 @@ export class SettingsUI {
     this.returnFocus = null;
   }
 
+  /** tab: 'keys' | 'pad' | 'touch', or 'general' (phones: the sound and the camera). */
   showTab(tab) {
-    this.tab = tab;
+    this.general = tab === 'general';
+    if (!this.general) this.tab = tab;
+    this._tabs();
+  }
+
+  _tabs() {
+    if (this.tab === 'pad') this.padStatus(); // (its words first: they're part of the page's height)
+    const on = this.paged.matches && this.general ? 'general' : this.tab;
+    this.root.dataset.page = on === 'general' ? 'general' : 'controls';
     this.root.querySelectorAll('.set-tabs button').forEach((b) => {
-      b.classList.toggle('on', b.dataset.tab === tab);
-      b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+      b.classList.toggle('on', b.dataset.tab === on);
+      b.setAttribute('aria-selected', String(b.dataset.tab === on));
     });
-    this.root.querySelectorAll('.set-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.tab !== tab));
-    if (tab === 'pad') this.padStatus();
+    this.root.querySelectorAll('.set-tab').forEach((t) => t.classList.toggle('hidden', t.dataset.tab !== this.tab));
+    if (this.isOpen) fitPanel(this.root.querySelector('.set-panel')); // (before it's painted: no jump as the page changes)
   }
 
   /** LB / RB: the tab to the left or right. */
   cycleTab(dir) {
-    this.showTab(TABS[(TABS.indexOf(this.tab) + dir + TABS.length) % TABS.length]);
+    const tabs = this.paged.matches ? ['general', ...TABS] : TABS;
+    const at = tabs.indexOf(this.paged.matches && this.general ? 'general' : this.tab);
+    this.showTab(tabs[(at + dir + tabs.length) % tabs.length]);
   }
 
   /** Whether a controller is connected, on the Controller tab. */

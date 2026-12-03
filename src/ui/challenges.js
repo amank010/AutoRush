@@ -34,18 +34,29 @@ export function chalDots(rows) {
  * its own, so the results screen can count it up.
  */
 export class GoalBar {
-  constructor(el) {
+  /** eta: a line under the bar for how far off the goal is (the results: goalEta). */
+  constructor(el, { eta = false } = {}) {
     this.el = el;
     el.innerHTML =
       '<div class="goal-top"><span class="goal-kicker"></span><span class="goal-name"></span>' +
       '<span class="goal-num"><svg class="coin"><use href="#i-coin"/></svg><b></b><small></small></span></div>' +
-      '<div class="goal-bar"><i></i></div>';
+      '<div class="goal-bar"><i></i></div>' +
+      (eta ? '<div class="goal-eta" hidden></div>' : '');
     this.kicker = el.querySelector('.goal-kicker');
     this.name = el.querySelector('.goal-name');
     this.bal = el.querySelector('.goal-num b');
     this.cost = el.querySelector('.goal-num small');
     this.fill = el.querySelector('.goal-bar i');
+    this.etaEl = el.querySelector('.goal-eta');
     this.goal = null;
+  }
+
+  /** The line under the bar ('' hides it). wait: its place kept, the words not shown yet. */
+  eta(text, { wait = false } = {}) {
+    if (!this.etaEl) return;
+    this.etaEl.textContent = text || '';
+    this.etaEl.hidden = !text;
+    this.etaEl.classList.toggle('wait', wait);
   }
 
   /** goal: Profile.nextGoal() (null once everything is bought). */

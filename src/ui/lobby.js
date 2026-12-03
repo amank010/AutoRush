@@ -50,6 +50,10 @@ export class LobbyUI {
    * opts: store (save function), audio, livery() -> current livery id,
    * onCycleAuto(dir), onBack(), link(pin) -> share URL, onJoined(resumed);
    * voice (VoiceChat: who is in voice, talking or muted here), onMute(pid);
+   * blocking (net/blocks.js: who is blocked), onPlayer(pid): another racer's
+   * ⋯ (the Block / Report menu); beforeOnline() → (a promise of) false to stay
+   * here: asked before going online, finding a race or making or joining a
+   * room (the Android app's chat rules, its first time online: src/app/chatRules.js);
    * ownsCity(id) / onLockedCity(id), ownsTrack(id) / onLockedTrack(id): a
    * host picks only cities and tracks they own (friends race them anyway).
    */
@@ -230,6 +234,15 @@ export class LobbyUI {
       if (b) this.mp.kick(b.dataset.pid);
       const m = e.target.closest('.pl-mute');
       if (m) this.o.onMute?.(m.dataset.pid);
+      const more = e.target.closest('.pl-more');
+      if (more) this.o.onPlayer?.(more.dataset.pid);
+    });
+    // (everyone this player has blocked, forgotten at once: the first screen's line)
+    $('mpUnblockAll').addEventListener('click', () => {
+      this.o.audio.click();
+      this.o.blocking?.unblockAll();
+      this.render();
+      this._msg('Everyone you blocked is unblocked');
     });
     $('mpCopy').addEventListener('click', () => this._copy());
     const share = $('mpShare');
@@ -348,6 +361,16 @@ export class LobbyUI {
   }
 
   async _connect(fn, text) {
+    if (this.o.beforeOnline) {
+      this.busy = true;
+      let go = false;
+      try {
+        go = (await this.o.beforeOnline()) !== false;
+      } finally {
+        this.busy = false;
+      }
+      if (!go) return;
+    }
     this.busy = true;
     this.resumed = false;
     this.root.classList.add('busy');
@@ -431,7 +454,15 @@ export class LobbyUI {
     $('lobbyKicker').textContent = !room ? 'PLAY ONLINE · WITH FRIENDS' : pub ? `PLAY ONLINE · UP TO ${room.max} RACERS` : 'PLAY WITH FRIENDS';
     $('lobbyTitle').textContent = pub ? 'PLAY ONLINE' : 'MULTIPLAYER';
     if (room) this._renderRoom(room);
+    this._renderBlocked(!room);
     this.fitHead();
+  }
+
+  /** The first screen: how many players this one has blocked, with a way to unblock them all. */
+  _renderBlocked(entry) {
+    const n = entry ? this.o.blocking?.list.size || 0 : 0;
+    $('mpBlocked').classList.toggle('hidden', !n);
+    if (n) $('mpBlockedText').textContent = `You’ve blocked ${n} ${n === 1 ? 'player' : 'players'}.`;
   }
 
   _renderRoom(room) {
@@ -477,6 +508,8 @@ export class LobbyUI {
         };
         if (p.pid === room.host) tag('HOST');
         if (p.pid === mp.me) tag('YOU', 'you');
+        const blocked = p.pid !== mp.me && !!this.o.blocking?.has(p.pid);
+        if (blocked) tag('BLOCKED', 'blocked');
         if (!p.online) tag('OFFLINE', 'off');
         else if (room.phase !== 'lobby' && p.inRace) tag('RACING', 'racing');
         else if (pub && p.pid !== mp.me && now - (this.seenAt.get(p.pid) || 0) < JUST_IN_MS) tag('JUST IN', 'joined');
@@ -511,6 +544,17 @@ export class LobbyUI {
           m.innerHTML = `<svg><use href="#${muted ? 'i-sound-off' : 'i-sound'}" /></svg>`;
           right.append(m);
           if (muted) li.classList.add('muted');
+        }
+        if (blocked) li.classList.add('muted');
+        // anyone else: ⋯ opens the menu to block or report them (a server that can: 'report')
+        if (p.pid !== mp.me && mp.supports('report') && this.o.onPlayer) {
+          const more = document.createElement('button');
+          more.className = 'pl-more';
+          more.dataset.pid = p.pid;
+          more.setAttribute('aria-label', `${p.name}: block or report`);
+          more.title = 'Block or report';
+          more.innerHTML = '<svg aria-hidden="true"><use href="#i-more" /></svg>';
+          right.append(more);
         }
         if (host && p.pid !== mp.me) {
           const k = document.createElement('button');

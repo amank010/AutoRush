@@ -16,6 +16,7 @@ export const REWARD = {
   escape: 150, // got away from the police: this x (1 + the heat level)
   wreck: 120, // a rival shot to pieces (weapons/Combat.js)
   copDown: 250, // a police unit shot out of the chase
+  firstRace: 300, // a new player's very first race, finished (progress/starter.js): the first unlock in sight
 };
 /** Finishing bonus by position, for a 3-lap race. */
 export const PLACE = [500, 300, 200, 120, 80, 60, 40, 20];
@@ -38,10 +39,12 @@ const DRIFT_CAP = 150; // points: the most one drift pays (before the difficulty
  * finished, so restarting a race to farm the start-line overtakes pays nothing.
  */
 export class RaceRewards {
-  constructor({ laps, difficulty, onReward, onStat }) {
+  /** starter: a new player's starter race (progress/starter.js): Easy, but it pays in full. */
+  constructor({ laps, difficulty, starter = false, onReward, onStat }) {
     this.laps = laps;
-    this.mult = DIFFICULTY_MULT[difficulty] ?? 1;
+    this.mult = starter ? 1 : DIFFICULTY_MULT[difficulty] ?? 1;
     this.difficulty = difficulty;
+    this.starter = starter;
     this.onReward = onReward;
     this.onStat = onStat; // anything a daily challenge counts went up
     this.total = 0;
@@ -233,13 +236,14 @@ export class RaceRewards {
    * screen. streak: result of Profile.recordRace(); challenges: what the
    * daily challenges paid for this race (Challenges.record), which is not
    * scaled by the difficulty; cup: { position, points } when this race ended
-   * a cup.
+   * a cup; first: a new player's very first race (REWARD.firstRace).
    */
-  finish(position, streak, { challenges, cup } = {}) {
+  finish(position, streak, { challenges, cup, first = false } = {}) {
     const lapScale = 0.25 + this.laps * 0.25; // 1 lap 0.5x, 3 laps 1x, 5 laps 1.5x
     const place = Math.round(PLACE[Math.min(position, PLACE.length) - 1] * lapScale);
     this._award('place', place, `${position}${ordinal(position).toUpperCase()} PLACE`);
     if (!this.scratched) this._award('noScratch', Math.round(REWARD.noScratch * lapScale), 'NO SCRATCH');
+    if (first) this._award('firstRace', REWARD.firstRace, 'FIRST RACE BONUS');
     if (streak?.streakBonus) this._award('streak', REWARD.streak, 'WIN STREAK');
     if (cup) this._award('cup', cup.points, 'CUP BONUS');
     if (challenges?.total) {
@@ -250,6 +254,7 @@ export class RaceRewards {
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
     add('place', `${position}${ordinal(position)} place finish`);
+    add('firstRace', 'First race bonus');
     if (cup) add('cup', `Cup bonus · ${cup.position}${ordinal(cup.position)} overall`);
     add('streak', `${streak?.streak ?? 0} wins in a row`);
     add('challenge', challenges?.sweep ? 'Daily challenges + sweep' : 'Daily challenges');
@@ -264,7 +269,7 @@ export class RaceRewards {
     add('wreck', 'Rivals wrecked');
     add('copDown', 'Police units shot down');
     add('noScratch', 'No scratch');
-    return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty };
+    return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty, starter: this.starter };
   }
 
   /**
@@ -294,7 +299,7 @@ export class RaceRewards {
       lines.unshift({ kind: 'cup', label: 'Cup bonus', count: 1, points: pts });
       total += pts;
     }
-    return { lines, total, mult: this.mult, difficulty: this.difficulty };
+    return { lines, total, mult: this.mult, difficulty: this.difficulty, starter: this.starter };
   }
 
   /**
@@ -314,6 +319,6 @@ export class RaceRewards {
     }
     if (this.total > 0) lines.push({ kind: 'lost', label: 'Race points lost', count: 1, points: -this.total, lost: true });
     lines.push({ kind: 'fine', label: 'Police fine', count: 1, points: -fine });
-    return { lines, total, fine, mult: this.mult, difficulty: this.difficulty };
+    return { lines, total, fine, mult: this.mult, difficulty: this.difficulty, starter: this.starter };
   }
 }

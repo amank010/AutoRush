@@ -16,7 +16,7 @@ export async function requireAdmin(request, { config }) {
 }
 
 /** Whether two strings are equal, taking the same time however much of them matches. */
-async function sameSecret(a, b) {
+export async function sameSecret(a, b) {
   const encoder = new TextEncoder();
   const [x, y] = await Promise.all([a, b].map((s) => crypto.subtle.digest('SHA-256', encoder.encode(s))));
   const u = new Uint8Array(x);

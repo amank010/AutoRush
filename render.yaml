@@ -30,3 +30,9 @@ services:
         sync: false
       - key: TURN_KEY_API_TOKEN
         sync: false
+      # optional: the same value as the website API's REPORTS_KEY secret, so
+      # players' reports are kept there for 90 days (server/README.md,
+      # "Blocking and reporting"). Render doesn't add a new sync: false key
+      # to an existing service: add it by hand in the dashboard.
+      - key: REPORTS_KEY
+        sync: false

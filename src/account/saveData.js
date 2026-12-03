@@ -10,7 +10,9 @@
  *                 streaks and race counts (progress/Profile.js)
  *     challenges: today's daily challenges (progress/Challenges.js)
  *     setup:      the last race setup: auto, city, track, laps, difficulty,
- *                 time of day, camera
+ *                 time of day, camera, and whether the player chose the laps
+ *                 and the difficulty themselves (lapsPicked, diffPicked, with
+ *                 sv: core/settingsData.js; progress/starter.js)
  *     name:       the name used online
  *   }
  * Sound levels, vibration and graphics stay with each device.
@@ -18,7 +20,7 @@
 
 export const FORMAT = 1;
 /** The settings that travel with the account (the rest are the device's own). */
-export const SETUP_KEYS = ['livery', 'city', 'track', 'laps', 'difficulty', 'time', 'camera'];
+export const SETUP_KEYS = ['livery', 'city', 'track', 'laps', 'difficulty', 'time', 'camera', 'sv', 'lapsPicked', 'diffPicked'];
 /** The game saves a cloud save is made from: a write to one is progress to copy up. */
 export const SYNCED_KEYS = new Set(['profile', 'challenges', 'settings', 'mpName']);
 

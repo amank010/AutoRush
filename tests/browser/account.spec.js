@@ -398,8 +398,34 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   await finishRace(page);
   await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#account')).toBeHidden();
-  // (and the "update" card no longer announces sign-in: it has its own box)
-  expect(await page.evaluate(() => window.__game.news?.offers?.length ?? 0)).toBe(0);
+  // (and the "update" card no longer announces sign-in: it has its own box; the
+  // only announcement offered now is the Android test's, to Android visitors: ui/androidTest.js)
+  expect(await page.evaluate(() => (window.__game.news?.offers ?? []).map((o) => o.news.id))).toEqual(['android-test-2026-12']);
+});
+
+test('a new player’s very first race, the one-lap starter race: the sign-in box comes after it all the same', async ({ page }, info) => {
+  test.skip(!['chromium', 'phone'].includes(info.project.name), 'results flow: one desktop, one touch screen');
+  await start(page, 'prompt=1', { starter: true });
+  await expect(page.locator('#setupSummary')).toHaveText('1 lap · Easy');
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 20_000 });
+  expect(await page.evaluate(() => [window.__game.laps, window.__game.race.starter, window.__game.race.first])).toEqual([1, true, true]);
+  await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.progressAtLap(g.laps) + 1; });
+  await expect(page.locator('#results')).toBeVisible();
+  await expect(page.locator('#account')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#acctTitle')).toHaveText('SAVE YOUR PROGRESS');
+  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(await points(page))}\\s*points?$`));
+  await capture(page, info, 'signin-after-first-race');
+  // and after the second (three laps, Easy) the same day, the upgrade pop-up has its place back
+  await page.waitForTimeout(800); // (AUTO_GUARD_MS)
+  await page.locator('#acctLater').click();
+  await addPoints(page, 5000);
+  await page.locator('#againBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 20_000 });
+  expect(await page.evaluate(() => [window.__game.laps, window.__game.settings.difficulty])).toEqual([3, 'easy']);
+  await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.progressAtLap(g.laps) + 1; });
+  await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#account')).toBeHidden();
 });
 
 test('a player back for another visit who isn’t signed in: the sign-in box at the start, then the update card with Support once it’s closed', async ({ page }, info) => {

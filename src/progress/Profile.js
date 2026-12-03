@@ -312,6 +312,16 @@ export class Profile {
     return { day, points: DAILY[Math.min(day, DAILY.length) - 1] };
   }
 
+  /**
+   * The daily bonus tomorrow brings, { day, points }, once today's has been
+   * claimed (till then tomorrow's depends on whether today's is: null).
+   */
+  tomorrowOffer(today = dayNumber()) {
+    if (this.dailyDay !== today) return null;
+    const day = this.dailyStreak + 1;
+    return { day, points: DAILY[Math.min(day, DAILY.length) - 1] };
+  }
+
   claimDaily(today = dayNumber()) {
     const offer = this.dailyOffer(today);
     if (!offer) return null;

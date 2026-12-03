@@ -29,6 +29,13 @@ test('the update card comes a few times, never after the player closed it, and s
   assert.equal(newsDue({ id: 'next', seen: 'x' }, day, { id: 'next', until: '2027-01-01', shows: 3 }), true); // (junk saved: shown, then counted)
 });
 
+test('an “always” announcement comes every time, however often it was seen or closed, until its date', () => {
+  const news = { id: 'x', until: '2027-01-31', always: true };
+  for (const state of [null, { id: 'x', seen: 1 }, { id: 'x', seen: 99, closed: true }]) assert.equal(newsDue(state, '2026-12-03', news), true);
+  assert.equal(newsDue(null, '2027-01-31', news), true);
+  assert.equal(newsDue(null, '2027-02-01', news), false);
+});
+
 test('the date is India’s, where the players are', () => {
   // 20:00 UTC on the 14th is already the 15th in India
   assert.equal(indiaDay(Date.UTC(2026, 10, 14, 20, 0)), '2026-11-15');
