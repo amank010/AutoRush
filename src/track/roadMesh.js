@@ -320,9 +320,10 @@ export function buildRoad(track, mats, occ) {
     const isSunk = sunk[i] || sunk[next];
 
     // ---- carriageway
-    // (a zone's own surface: an old bazaar's worn asphalt, or a street's worn
-    // and patched with no lane lines left on it, Indiranagar's)
-    const surf = st === 'bazaar' || st === 'worn' ? 'roadOld' : 'road';
+    // (a zone's own surface: an old bazaar's worn asphalt, a street's worn
+    // and patched with no lane lines left on it, Indiranagar's, or smooth
+    // black asphalt with no lines worn into it, Bandung's)
+    const surf = st === 'bazaar' || st === 'worn' || st === 'clean' ? 'roadOld' : 'road';
     flat(surf, i, -HW, HW, 0, 'road', white);
 
     if (isSunk) {
@@ -605,7 +606,7 @@ export function buildRoad(track, mats, occ) {
   });
   // the flyover structure throws big shadows onto the street below
   group.children.forEach((m) => {
-    if (m.name === 'plain') m.castShadow = true;
+    if (m.name === 'plain' || m.name === 'metal') m.castShadow = true;
   });
 
   // ---- occupancy: everything road-ish is off limits for buildings

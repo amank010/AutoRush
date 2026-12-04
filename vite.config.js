@@ -1,6 +1,14 @@
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
-import { CITIES } from './src/track/cities.js';
+import { CITIES, missingCities } from './src/track/cities.js';
+
+/**
+ * Cities a build leaves out (AUTORUSH_HIDE_CITIES=bandung,…): the Android app
+ * ships a city only once it has been tried on phones (scripts/build-app.mjs).
+ * The game reads the list as __HIDDEN_CITIES__ (track/cities.js).
+ */
+// (and a city whose files this checkout doesn't have: Indonesia's, kept out of the deployed code for now)
+const HIDDEN_CITIES = [...new Set([...(process.env.AUTORUSH_HIDE_CITIES || '').split(',').map((c) => c.trim()).filter(Boolean), ...missingCities()])];
 
 /**
  * The loading screen names a different city's grand prix each time the page
@@ -10,7 +18,7 @@ import { CITIES } from './src/track/cities.js';
  */
 const LOADER_LIST = /\/\* city-list \*\/ \[[^\]]*\]/;
 function loaderCities() {
-  const names = CITIES.map((c) => c.grandPrix);
+  const names = CITIES.filter((c) => !HIDDEN_CITIES.includes(c.id)).map((c) => c.grandPrix);
   return {
     name: 'loader-cities',
     transformIndexHtml(html) {
@@ -77,6 +85,7 @@ export default defineConfig({
     __ADS__: JSON.stringify(process.env.AUTORUSH_ADS !== 'off'),
     __ACCOUNTS__: JSON.stringify(process.env.AUTORUSH_ACCOUNTS !== 'off'),
     __BUILD_ID__: JSON.stringify(BUILD_ID),
+    __HIDDEN_CITIES__: JSON.stringify(HIDDEN_CITIES),
   },
   build: {
     // three.js alone is ~600 kB; one chunk is fine for a game

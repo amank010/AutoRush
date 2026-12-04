@@ -293,6 +293,7 @@ test('the results fit with every kind of reward in them: the smaller ones in one
     return { rows: rows.length, sum: rows.reduce((n, li) => n + num(li), 0), other: document.querySelector('#rwList li.more:not(.folded)')?.textContent ?? null, total: +document.getElementById('rwTotal').textContent.replace(/[^0-9]/g, '') };
   });
   await page.setViewportSize({ width: 1728, height: 876 });
+  await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(1728);
   const desk = await read();
   expect(desk.rows).toBeGreaterThanOrEqual(11);
   expect(desk.other).toBe(null);
@@ -300,6 +301,7 @@ test('the results fit with every kind of reward in them: the smaller ones in one
   await everySize(page, info, 'full-results', '#results', [...SIZES, ...PORTAL_SIZES]);
   for (const [width, height] of [[390, 664], [844, 390], [320, 568]]) {
     await page.setViewportSize({ width, height });
+    await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(width); // (the page has had its resize)
     const phone = await read();
     expect(phone.other, `${width}x${height}`).toMatch(/^Other bonuses×\d+\+[\d,]+$/);
     expect(phone.sum, `${width}x${height}: the lines still add up`).toBe(phone.total);

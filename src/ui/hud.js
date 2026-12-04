@@ -386,7 +386,7 @@ export class HUD {
   _holdSize(c) {
     const ghost = c.cloneNode(false);
     ghost.className = 'countdown go';
-    ghost.textContent = 'चलो!';
+    ghost.textContent = this.goWord || 'चलो!';
     ghost.style.cssText = 'visibility:hidden;animation:none';
     c.parentNode.append(ghost);
     this._fitPop(ghost); // (as चलो! will be drawn, and where)

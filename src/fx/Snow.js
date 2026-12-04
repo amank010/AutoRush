@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { COVER_GLSL } from './RainCover.js';
+import { coverUniforms } from './Rain.js';
 
 // Falling snow (a mountain track set to rain: World.setRain), animated wholly
 // on the GPU like the rain: every flake's place is a function of its seed and
@@ -16,6 +18,7 @@ const flakeVert = /* glsl */ `
   uniform vec4 uCutA, uCutB;
   varying vec2 vUv;
   varying float vA;
+  ${COVER_GLSL}
   void main() {
     if (seed.w > uAmount) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
     // falling at 0.7 to 1.6 m/s, carried on the wind
@@ -32,6 +35,8 @@ const flakeVert = /* glsl */ `
       float across = abs(rel.x * uCutA.w - rel.y * uCutA.z);
       if (along > -0.5 && along < uCutB.x + 0.5 && across < uCutB.y && p.y > uCutB.z && p.y < uCutB.w) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
     }
+    // (under a roof, a gallery, the tunnel's mountain: none falls in its shelter; RainCover)
+    if (p.y < coverAt(p.xz) - 0.2) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
     float dist = length(p - cameraPosition);
     // (big and soft up close, a point far off; none right at the lens)
     float size = uSize * (0.55 + 0.9 * fract(seed.z * 13.7)) * (1.0 + 1.4 * (1.0 - smoothstep(0.6, 5.0, dist)));
@@ -59,7 +64,7 @@ const flakeFrag = /* glsl */ `
 `;
 
 export class Snow {
-  constructor(scene, { flakes = 15000 } = {}) {
+  constructor(scene, { flakes = 15000, cover = null } = {}) {
     this.amount = 0; // 0..1, eased towards target
     this.target = 0;
     this.time = 0;
@@ -82,6 +87,7 @@ export class Snow {
       uOpacity: { value: 0.9 },
       uCutA: { value: new THREE.Vector4() },
       uCutB: { value: new THREE.Vector4() },
+      ...coverUniforms(cover),
     };
     this.mesh = new THREE.Mesh(
       g,

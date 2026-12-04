@@ -527,6 +527,7 @@ export function buildGate(world, frameAt, { lite = false } = {}) {
   const paintMat = (mats.gatePaint ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), { paint: 0.2, grime: 0.3 }));
   const plainQ = (mats.plainTwoSided ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true, side: THREE.DoubleSide }), { paint: 1.1, grime: 1 }));
   const snowQ = (mats.snowTwoSided ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true, side: THREE.DoubleSide }), { paint: 0.18, grime: 0 }));
+  snowQ.userData.snow = true;
   cb.build(group, { plain: mats.plain, plainQ, snow: snowMat || snowQ, snowQ, paint: paintMat, cut: world.signMats.cut, board: world.signMats.board, lamp: mats.emissiveVC }, new Set(['plain', 'plainQ']));
   group.traverse((o) => {
     if (o.isMesh) o.receiveShadow = true;

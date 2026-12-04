@@ -36,7 +36,7 @@ for (const dir of ['dist', 'dist-portal']) {
   test(`${dir}: vehicle, all map chunks, music and sampled sounds are packaged`, () => {
     const assets = readdirSync(join(dir, 'assets'));
     assert.ok(assets.some(f => f.endsWith('.glb')));
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal']) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(existsSync('src/track/layouts/asiaafrika.js') ? ['asiaafrika'] : [])]) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
     for (const sfx of ['coins', 'coins-big', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.wav')).subarray(0, 4).toString(), 'RIFF');
     // every song the game plays, and nothing it doesn't
     assert.deepEqual(readdirSync(join(dir, 'music')).filter(f => f.endsWith('.m4a')).sort(), [...SONGS, MENU_SONG].map(s => s.file.replace('music/', '')).sort());

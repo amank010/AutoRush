@@ -270,8 +270,8 @@ const compositeFrag = /* glsl */ `
   uniform vec3 shaftColor;
   uniform float motion; // shutter time over frame time (0: no motion blur)
   uniform mat4 prevVP;
-  uniform vec4 uMask[MASKS]; // what moves with the camera: screen centre, radii
-  uniform float uMaskZ[MASKS]; // its distance from the lens (0: unused)
+  uniform vec4 uMask[MASKS]; // what moves with the camera: its box's middle (world), cos(heading)
+  uniform vec4 uMaskS[MASKS]; // its box's half width, height, length (0: unused), sin(heading)
   uniform float aspect;
   uniform vec2 inkFade; // ink fades away between these distances (m)
   uniform sampler2D tDepth;
@@ -440,18 +440,22 @@ const compositeFrag = /* glsl */ `
       vec4 prev = prevVP * vec4(wp, 1.0);
       vec2 v = (uv - (prev.xy / prev.w * 0.5 + 0.5)) * motion;
       float z0 = -vp.z;
+      // (only what is inside an auto's own box rides along: the road round it and under it
+      // smears with the rest, a screen-space patch round the auto left a sharp ring of road)
       float still = 0.0;
       for (int k = 0; k < MASKS; k++) {
-        if (uMaskZ[k] <= 0.0) continue;
-        vec2 q = (uv - uMask[k].xy) / uMask[k].zw;
-        float e = 1.0 - smoothstep(0.75, 1.3, dot(q, q));
-        float gate = 1.0 - smoothstep(1.8, 4.0, abs(z0 - uMaskZ[k]));
-        still = max(still, e * gate);
+        vec4 B = uMaskS[k];
+        if (B.x <= 0.0) continue;
+        vec3 dw = wp - uMask[k].xyz;
+        float cH = uMask[k].w;
+        vec3 q = vec3(dw.x * cH - dw.z * B.w, dw.y, dw.x * B.w + dw.z * cH) / B.xyz;
+        float m = max(abs(q.x), max(abs(q.y), abs(q.z)));
+        still = max(still, 1.0 - smoothstep(0.94, 1.1, m));
       }
       v *= 1.0 - still;
       float len = length(v * vec2(aspect, 1.0));
-      if (len > 0.045) v *= 0.045 / len;
-      slide = min(len, 0.045);
+      if (len > 0.07) v *= 0.07 / len;
+      slide = min(len, 0.07);
       if (slide > 0.0006) {
         float jit = hash(uv * resolution + fract(time) * 3.0);
         vec3 acc = vec3(0.0);
@@ -685,7 +689,7 @@ export class PostFX {
     this.lastFwd = new THREE.Vector3();
     this.hadFrame = false;
     this.masks = Array.from({ length: MASKS }, () => new THREE.Vector4());
-    this.maskZ = new Float32Array(MASKS);
+    this.maskS = Array.from({ length: MASKS }, () => new THREE.Vector4());
     this._vp = new THREE.Matrix4();
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, {
       type: THREE.HalfFloatType,
@@ -756,11 +760,14 @@ export class PostFX {
       sunDir: new THREE.Vector3(0, 1, 0),
       sunColor: new THREE.Color(1, 0.95, 0.8),
       shafts: 0,
-      shutter: 1 / 100, // s: how long the shutter stays open
+      // s: how long the shutter stays open (1/100 hardly showed: the user asked for a blur that
+      // reacts to the auto's motion, 2026-12-04; 1/45 smeared the walls beside the road past reading)
+      shutter: 1 / 55,
+      motionBlur: 1, // Settings → Motion blur: 0 off (Game._applyBlur)
     };
     this._buildCameraPasses();
     this.compMat = new THREE.ShaderMaterial({
-      defines: { ...TAPS[lite ? 'lite' : 'full'], ...(this.tier >= TIER.MID ? { USE_MOTION: 1, USE_SHAFTS: 1 } : {}) },
+      defines: { ...TAPS[lite ? 'lite' : 'full'], ...(this.tier >= TIER.MID || !lite ? { USE_MOTION: 1 } : {}), ...(this.tier >= TIER.MID ? { USE_SHAFTS: 1 } : {}) },
       uniforms: {
         tScene: { value: this.rtScene.texture },
         tDepth: { value: this.rtScene.depthTexture },
@@ -797,7 +804,7 @@ export class PostFX {
         motion: { value: 0 },
         prevVP: { value: new THREE.Matrix4() },
         uMask: { value: this.masks },
-        uMaskZ: { value: this.maskZ },
+        uMaskS: { value: this.maskS },
         aspect: { value: 1 },
         inkFade: { value: new THREE.Vector2(40, 160) },
       },
@@ -891,23 +898,24 @@ export class PostFX {
 
   /**
    * Things moving along with the camera (the player's auto, those racing beside
-   * it): no motion blur on them. list: [{ x, y, z, r }] world positions and sizes.
+   * it): no motion blur on them. list: [{ x, y, z, h, hw, hh, hl }]: each one's box,
+   * its middle in the world, its heading and its half width, height and length.
    */
+  /** Whether the shutter's motion blur is drawn (every tier on a computer; MID and up on a phone). */
+  get motionOn() {
+    return !!this.compMat.defines.USE_MOTION;
+  }
+
   setCameraRiders(list, camera) {
-    if (this.tier < TIER.MID) return;
-    const v = _tmp;
-    const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    if (!this.motionOn) return;
     for (let k = 0; k < MASKS; k++) {
       const o = list[k];
-      this.maskZ[k] = 0;
-      if (!o) continue;
-      v.set(o.x, o.y, o.z).applyMatrix4(camera.matrixWorldInverse);
-      if (v.z > -0.5) continue;
-      const z = -v.z;
-      v.applyMatrix4(camera.projectionMatrix);
-      const ry = (o.r / (z * halfTan)) * 0.5;
-      this.masks[k].set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, ry / camera.aspect, ry);
-      this.maskZ[k] = z;
+      if (!o) {
+        this.maskS[k].set(0, 0, 0, 0);
+        continue;
+      }
+      this.masks[k].set(o.x, o.y, o.z, Math.cos(o.h));
+      this.maskS[k].set(o.hw, o.hh, o.hl, Math.sin(o.h));
     }
   }
 
@@ -924,7 +932,10 @@ export class PostFX {
     const defines = this.compMat.defines;
     delete defines.USE_MOTION;
     delete defines.USE_SHAFTS;
-    if (tier >= TIER.MID) Object.assign(defines, { USE_MOTION: 1, USE_SHAFTS: 1 });
+    // (a computer keeps its motion blur at every tier, ~0.1 ms: a slow track that stepped down to
+    // BASE lost it, the user's "motion blur should be there in all tracks"; phones have their speed blur)
+    if (tier >= TIER.MID) Object.assign(defines, { USE_SHAFTS: 1 });
+    if (tier >= TIER.MID || !this.lite) Object.assign(defines, { USE_MOTION: 1 });
     this.compMat.uniforms.tShaft.value = this.rtShaft?.texture ?? null;
     this.compMat.needsUpdate = true;
     if (size) this.setSize(...size);
@@ -1025,7 +1036,7 @@ export class PostFX {
     const fwd = _tmp2.setFromMatrixColumn(camera.matrixWorld, 2);
     // (a cut to another shot, or the very first frame: no streak across the screen)
     const cut = !this.hadFrame || camera.position.distanceTo(this.lastCam) > 18 || fwd.dot(this.lastFwd) < 0.8;
-    cu.motion.value = cut || dt <= 0 ? 0 : Math.min(p.shutter * (1 + p.speedBlur * 7) / Math.max(dt, 1 / 240), 2.5);
+    cu.motion.value = cut || dt <= 0 || !p.motionBlur ? 0 : Math.min((p.shutter * p.motionBlur * (1 + p.speedBlur * 7)) / Math.max(dt, 1 / 240), 5);
     cu.prevVP.value.copy(this.prevVP);
     this.prevVP.copy(this._vp);
     this.lastCam.copy(camera.position);
@@ -1101,7 +1112,7 @@ export class PostFX {
     cu.bloomStrength.value = p.bloomStrength;
     cu.exposure.value = p.exposure;
     cu.outlineStrength.value = p.outlineStrength;
-    cu.speedBlur.value = p.speedBlur;
+    cu.speedBlur.value = p.speedBlur * p.motionBlur;
     cu.speedLines.value = p.speedLines;
     cu.aberration.value = p.aberration;
     cu.vignette.value = p.vignette;

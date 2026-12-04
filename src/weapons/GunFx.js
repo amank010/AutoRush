@@ -304,12 +304,20 @@ export class GunFx {
       }
       const k = 1 - f.t / FLASH_LIFE;
       this.b = f.mine ? this.over : this.main;
+      // Seen from behind the gun (the chase camera's view of the player's own, or of a rival
+      // ahead) the blast goes away from the lens: what shows is a glint at the muzzle, not the
+      // star a gun shows side on, which drawn over the cab looked far too big (the user's
+      // screenshot, 2026-12-04). behind: 0 side on or from ahead, 1 looking along the barrel.
+      _d.subVectors(f.at, cam);
+      const behind = THREE.MathUtils.smoothstep(_d.dot(f.dir) / Math.max(_d.length(), 1e-3), 0.2, 0.85);
+      const s = f.size * (1 - 0.45 * behind);
       // (the player's own: a warm glow round the gun too, the light of it on the cab)
-      if (f.mine) this._billboard(f.at, f.size * 2.4, f.rot, STAR, 0.8, 0.5, 0.22, k * 0.5);
-      this._billboard(f.at, f.size * (0.7 + 0.3 * k), f.rot, STAR, 1.6, 1.25, 0.9, k);
+      if (f.mine) this._billboard(f.at, s * (2.4 - 0.6 * behind), f.rot, STAR, 0.8, 0.5, 0.22, k * (0.5 - 0.2 * behind));
+      this._billboard(f.at, s * (0.7 + 0.3 * k), f.rot, STAR, 1.6, 1.25, 0.9, k * (1 - 0.3 * behind));
       _b.copy(f.at).addScaledVector(f.dir, f.size * 1.5);
       _a.copy(f.at).addScaledVector(f.dir, -f.size * 0.08);
-      this._ribbon(_a, _b, f.size * 0.42, STREAK, 1.7, 1.1, 0.55, k, cam);
+      // (the tongue of flame: end on from behind, so narrower, or it reads as a second blob)
+      this._ribbon(_a, _b, f.size * 0.42 * (1 - 0.5 * behind), STREAK, 1.7, 1.1, 0.55, k, cam);
     }
     this.b = this.main;
     // ---- hits: a starburst that pops out over a soft glow, and dies

@@ -33,6 +33,31 @@ export function stopRecording() {
   return out;
 }
 
+/**
+ * Metal (2026-12-05, the user: "make sure metal objects also get their texture"): what a builder
+ * puts on its 'plain' key that is a bar, a rail, a post or a thin pipe (lamp and signal posts,
+ * railings, sign posts, gantry tubes, bollards: thin in two directions, long in the third) goes to
+ * a 'metal' key beside it instead, the same geometry, the same colliders, drawn with the metal
+ * registered for that plain material (registerMetal; its own surface, world/hqAssets.js), or the
+ * plain one if there is none. Panels and slabs stay plain.
+ */
+const METAL = new WeakMap();
+export function registerMetal(plain, metal) {
+  METAL.set(plain, metal);
+}
+/**
+ * Whether builders split their metal off at all (World.buildTrack: only where the walls' and the
+ * metal's real surfaces are drawn, a computer's or a phone's with High detail on; elsewhere the
+ * split would only add a draw to every block for nothing to see).
+ */
+export const METAL_SPLIT = { on: true };
+/** Thin in two directions and long in the third (m): a bar, a rail, a post. */
+export function barLike(sx, sy, sz) {
+  const d = [Math.abs(sx), Math.abs(sy), Math.abs(sz)].sort((a, b) => a - b);
+  return (d[1] < 0.13 && d[2] > 0.45) || (d[1] <= 0.22 && d[2] >= 2.2);
+}
+const BAR_GEOS = new Set(['CylinderGeometry', 'TubeGeometry', 'TorusGeometry', 'CapsuleGeometry', 'BoxGeometry']);
+
 const _bb = new THREE.Box3();
 const _bc = new THREE.Vector3();
 const _bs = new THREE.Vector3();
@@ -104,6 +129,7 @@ export class GeoBuilder {
    * opts.faceColors : { '+y': Color, ... } overrides per face
    */
   box(cx, cy, cz, sx, sy, sz, ry = 0, c = WHITE, opts = {}) {
+    if (this.twin && barLike(sx, sy, sz)) return this.twin().box(cx, cy, cz, sx, sy, sz, ry, c, opts);
     const faces = opts.faces || '+x-x+y-y+z-z';
     const tile = opts.tile || [4, 4];
     const off = opts.uvOff || [0, 0];
@@ -176,6 +202,13 @@ export class GeoBuilder {
 
   /** Append an existing BufferGeometry transformed by a Matrix4, tinted with colour c. */
   addGeometry(geom, matrix, c = WHITE, uvScale = null, uvOffset = null) {
+    if (this.twin && BAR_GEOS.has(geom.type)) {
+      if (!geom.boundingBox) geom.computeBoundingBox();
+      matrix.decompose(_bc, _bq, _bs);
+      const bb = geom.boundingBox;
+      const thin = geom.type === 'TorusGeometry' ? (geom.parameters?.tube ?? 1) * _bs.x < 0.08 : barLike((bb.max.x - bb.min.x) * _bs.x, (bb.max.y - bb.min.y) * _bs.y, (bb.max.z - bb.min.z) * _bs.z) || (geom.type !== 'BoxGeometry' && Math.min((bb.max.x - bb.min.x) * _bs.x, (bb.max.z - bb.min.z) * _bs.z) <= 0.4 && (bb.max.y - bb.min.y) * _bs.y >= 0.5);
+      if (thin) return this.twin().addGeometry(geom, matrix, c, uvScale, uvOffset);
+    }
     this.note();
     if (capture.fn && this.chunked) this._captureGeometry(geom, matrix);
     const p = geom.attributes.position;
@@ -299,6 +332,11 @@ export class ChunkedBuilder {
       b.key = key;
       b.chunked = true; // (placed in the world: see capture)
       this.chunks.set(id, b);
+      // (its bars and posts to the metal beside it: registerMetal)
+      if (key === 'plain' && METAL_SPLIT.on) {
+        let twin = null;
+        b.twin = () => (twin ||= this.get(x, z, 'metal'));
+      }
     }
     return b;
   }
@@ -307,9 +345,10 @@ export class ChunkedBuilder {
   build(parent, materials, shadowKeys = new Set()) {
     let n = 0;
     for (const b of this.chunks.values()) {
-      const mat = materials[b.key];
+      const metal = b.key === 'metal' && !materials.metal;
+      const mat = metal ? materials.plain && (METAL.get(materials.plain) || materials.plain) : materials[b.key];
       if (!mat) continue;
-      const mesh = b.toMesh(mat, { castShadow: shadowKeys.has(b.key), name: b.key });
+      const mesh = b.toMesh(mat, { castShadow: shadowKeys.has(b.key) || (metal && shadowKeys.has('plain')), name: b.key });
       b.release();
       if (mesh) {
         parent.add(mesh);

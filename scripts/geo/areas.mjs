@@ -20,4 +20,9 @@ export const AREAS = {
   // the valley towards Sissu, NH-505 up it); the game moves the north side
   // south by what it takes out of the tunnel (layout.geo.shift)
   manali: [32.33, 77.09, 32.47, 77.21],
+  // central Bandung (the track asiaafrika): Braga, Asia-Afrika from the
+  // Alun-alun and the Masjid Raya to the Preanger and the Asian-African
+  // Conference monument, Lembong, Veteran, Banceuy and ABC; Bank Indonesia
+  // and the railway to the north, Dalem Kaum and Pungkur to the south
+  bandung: [-6.9275, 107.5985, -6.9095, 107.6235],
 };

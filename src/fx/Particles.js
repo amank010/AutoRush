@@ -29,39 +29,59 @@ const frag = /* glsl */ `
   }
 `;
 
-/** One pool of CPU-simulated point particles drawn in a single call. */
 /**
- * Painted smoke and dust: each point is shaded like a little cel-shaded ball
- * (three hard tone bands and a darker inked rim), and fades out as it nears
- * the lens so a camera inside a cloud never gets a screen-filling blob.
+ * Smoke and dust drawn soft (2026-12-05, the user: "the smoke and dust are in
+ * circles, they should be soft and random waves flowing"): no disc, no rim.
+ * Each point is a soft body (a gaussian) torn into wisps by two layers of noise
+ * that drift through it at their own speeds and curl its edge, turned its own
+ * way and with its own patch of the noise (its seed), lit a little from above.
+ * As it ages it thins out from the middle and its wisps spread. dense: how thick
+ * the middle is (the crash clouds more than a puff of exhaust).
  */
-const puffVert = /* glsl */ `
+const smokeVert = /* glsl */ `
   attribute float size;
   attribute vec4 rgba;
+  attribute float seed;
   varying vec4 vColor;
+  varying float vSeed;
   uniform float scale;
+  uniform float nearFade;
+  uniform float lensNear;
   void main() {
     vColor = rgba;
+    vSeed = seed;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     float z = max(0.1, -mv.z);
     gl_PointSize = size * scale / z;
-    vColor.a *= smoothstep(1.2, 4.5, z - size * 0.5);
+    // (a cloud drifting into the lens fades rather than fill the screen)
+    vColor.a *= mix(1.0, smoothstep(lensNear, lensNear * 3.75, z - size * 0.5), nearFade);
     gl_Position = projectionMatrix * mv;
   }
 `;
-const puffFrag = /* glsl */ `
-  varying vec4 vColor;
+const smokeFrag = /* glsl */ `
+  uniform sampler2D noiseMap;
+  uniform float time;
   uniform float light;
+  uniform float dense;
+  varying vec4 vColor;
+  varying float vSeed;
   void main() {
     vec2 c = gl_PointCoord - 0.5;
-    float d = length(c) * 2.0;
-    if (d > 1.0) discard;
-    vec3 n = vec3(c.x * 2.0, -c.y * 2.0, sqrt(max(0.0, 1.0 - d * d)));
-    float l = dot(n, normalize(vec3(-0.35, 0.75, 0.55)));
-    float band = l > 0.42 ? 1.0 : (l > -0.05 ? 0.8 : 0.6);
-    float ink = mix(1.0, 0.62, smoothstep(0.8, 0.93, d));
-    float a = 1.0 - smoothstep(0.9, 1.0, d);
-    gl_FragColor = vec4(vColor.rgb * band * ink * light, vColor.a * a);
+    float an = vSeed * 6.2831;
+    float ca = cos(an), sa = sin(an);
+    vec2 r = vec2(c.x * ca - c.y * sa, c.x * sa + c.y * ca);
+    vec2 uv = r * 0.85 + vec2(vSeed * 3.71, vSeed * 1.37);
+    float n1 = texture2D(noiseMap, uv + vec2(time * 0.045, -time * 0.1)).r;
+    float n2 = texture2D(noiseMap, uv * 2.4 + vec2(-time * 0.08, time * 0.06) + n1 * 0.4).r;
+    // (the body's edge pushed in and out by the noise: never a circle)
+    float d = length(r * 2.0 + (vec2(n1, n2) - 0.5) * 0.7);
+    float body = exp(-d * d * 2.6);
+    float wisp = smoothstep(0.2, 0.78, n1 * 0.6 + n2 * 0.4 + body * 0.3);
+    float a = body * mix(wisp, 1.0, dense * body);
+    if (a < 0.004) discard;
+    // (a little lighter on top, where the sky is)
+    float shade = 0.84 + 0.26 * (1.0 - gl_PointCoord.y) - 0.08 * (1.0 - wisp);
+    gl_FragColor = vec4(vColor.rgb * shade * light, vColor.a * min(1.0, a * 1.45));
   }
 `;
 
@@ -160,6 +180,7 @@ function noiseTexture(size = 64) {
   return t;
 }
 
+/** One pool of CPU-simulated point particles drawn in a single call. */
 class Pool {
   constructor(scene, max, additive, softness, shader = null) {
     this.max = max;
@@ -173,7 +194,10 @@ class Pool {
     this.col = new Float32Array(max * 4);
     this.drag = new Float32Array(max);
     this.grav = new Float32Array(max);
+    this.seed = new Float32Array(max);
     this.geo = new THREE.BufferGeometry();
+    this.seedAttr = new THREE.BufferAttribute(new Float32Array(max), 1).setUsage(THREE.DynamicDrawUsage);
+    this.geo.setAttribute('seed', this.seedAttr);
     this.posAttr = new THREE.BufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.sizeAttr = new THREE.BufferAttribute(new Float32Array(max), 1).setUsage(THREE.DynamicDrawUsage);
     this.colAttr = new THREE.BufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -212,10 +236,12 @@ class Pool {
     this.col.set([r, g, b, a], i * 4);
     this.drag[i] = drag;
     this.grav[i] = grav;
+    this.seed[i] = Math.random();
   }
 
   update(dt) {
     const P = this.posAttr.array;
+    const SD = this.seedAttr.array;
     const S = this.sizeAttr.array;
     const Cc = this.colAttr.array;
     let n = this.count;
@@ -244,6 +270,7 @@ class Pool {
       P[i * 3 + 1] = this.p[i * 3 + 1];
       P[i * 3 + 2] = this.p[i * 3 + 2];
       S[i] = this.size0[i] + (this.size1[i] - this.size0[i]) * t;
+      SD[i] = this.seed[i];
       Cc[i * 4] = this.col[i * 4];
       Cc[i * 4 + 1] = this.col[i * 4 + 1];
       Cc[i * 4 + 2] = this.age ? t : this.col[i * 4 + 2];
@@ -253,6 +280,7 @@ class Pool {
     this.posAttr.needsUpdate = true;
     this.sizeAttr.needsUpdate = true;
     this.colAttr.needsUpdate = true;
+    this.seedAttr.needsUpdate = true;
   }
 
   copy(from, to) {
@@ -260,6 +288,7 @@ class Pool {
       this.p[to * 3 + k] = this.p[from * 3 + k];
       this.v[to * 3 + k] = this.v[from * 3 + k];
     }
+    this.seed[to] = this.seed[from];
     for (let k = 0; k < 4; k++) this.col[to * 4 + k] = this.col[from * 4 + k];
     this.life[to] = this.life[from];
     this.maxLife[to] = this.maxLife[from];
@@ -275,11 +304,182 @@ class Pool {
   }
 }
 
+/**
+ * Sparks as streaks: each a thin ribbon from where it was a moment ago to
+ * where it is, turned to face the camera, white-hot at its head and orange
+ * down its tail (a spark off metal is a line of fire, not a dot). The CPU
+ * moves the heads; the vertex shader lays each ribbon out, never thinner
+ * than a pixel and a half so one far down the road still shows.
+ */
+const streakVert = /* glsl */ `
+  attribute vec3 trail; // head minus tail
+  attribute vec2 corner; // x: 0 tail .. 1 head; y: -1 .. 1 across
+  attribute vec4 rgba;
+  attribute float width;
+  uniform float scale;
+  varying vec4 vC;
+  varying vec2 vK;
+  void main() {
+    vec4 mvH = viewMatrix * vec4(position, 1.0);
+    vec4 mvT = viewMatrix * vec4(position - trail, 1.0);
+    vec4 mv = mix(mvT, mvH, corner.x);
+    vec3 d = mvH.xyz - mvT.xyz + vec3(1e-5, 0.0, 0.0);
+    vec3 side = normalize(cross(d, mv.xyz));
+    float w = max(width, 1.5 * max(0.1, -mv.z) / scale);
+    mv.xyz += side * corner.y * w * 0.5;
+    vC = rgba;
+    vK = corner;
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const streakFrag = /* glsl */ `
+  uniform float light;
+  varying vec4 vC;
+  varying vec2 vK;
+  void main() {
+    float across = 1.0 - vK.y * vK.y;
+    float head = vK.x * vK.x;
+    vec3 c = mix(vC.rgb * vec3(1.0, 0.55, 0.18), vec3(1.0, 0.94, 0.78) * 1.7, head * head);
+    float a = across * mix(0.1, 1.0, head) * vC.a;
+    gl_FragColor = vec4(c * a * light, a);
+  }
+`;
+
+class Streaks {
+  constructor(scene, max) {
+    this.max = max;
+    this.count = 0;
+    this.p = new Float32Array(max * 3);
+    this.v = new Float32Array(max * 3);
+    this.life = new Float32Array(max);
+    this.maxLife = new Float32Array(max);
+    this.width = new Float32Array(max);
+    this.stretch = new Float32Array(max);
+    this.col = new Float32Array(max * 3);
+    this.drag = new Float32Array(max);
+    this.grav = new Float32Array(max);
+    const g = (this.geo = new THREE.BufferGeometry());
+    const attr = (n) => new THREE.BufferAttribute(new Float32Array(max * 4 * n), n).setUsage(THREE.DynamicDrawUsage);
+    this.posAttr = attr(3);
+    this.trailAttr = attr(3);
+    this.colAttr = attr(4);
+    this.widthAttr = attr(1);
+    const corner = new Float32Array(max * 8);
+    const index = [];
+    for (let i = 0; i < max; i++) {
+      corner.set([0, -1, 0, 1, 1, -1, 1, 1], i * 8);
+      const b = i * 4;
+      index.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+    g.setAttribute('position', this.posAttr);
+    g.setAttribute('trail', this.trailAttr);
+    g.setAttribute('rgba', this.colAttr);
+    g.setAttribute('width', this.widthAttr);
+    g.setAttribute('corner', new THREE.BufferAttribute(corner, 2));
+    g.setIndex(index);
+    g.setDrawRange(0, 0);
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { scale: { value: 400 }, light: { value: 1 } },
+      vertexShader: streakVert,
+      fragmentShader: streakFrag,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.mesh = new THREE.Mesh(g, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
+    scene.add(this.mesh);
+  }
+
+  /** stretch: how many seconds of its flight the streak shows (its length is its speed times that). */
+  spawn(x, y, z, vx, vy, vz, life, width, stretch, r, g, b, drag = 1.2, grav = 9) {
+    let i;
+    if (this.count < this.max) i = this.count++;
+    else i = Math.floor(Math.random() * this.max);
+    this.p.set([x, y, z], i * 3);
+    this.v.set([vx, vy, vz], i * 3);
+    this.life[i] = life;
+    this.maxLife[i] = life;
+    this.width[i] = width;
+    this.stretch[i] = stretch;
+    this.col.set([r, g, b], i * 3);
+    this.drag[i] = drag;
+    this.grav[i] = grav;
+  }
+
+  update(dt) {
+    let n = this.count;
+    for (let i = 0; i < n; i++) {
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        n--;
+        this.copy(n, i);
+        i--;
+        continue;
+      }
+      const k = i * 3;
+      const damp = Math.exp(-this.drag[i] * dt);
+      this.v[k] *= damp;
+      this.v[k + 1] = this.v[k + 1] * damp - this.grav[i] * dt;
+      this.v[k + 2] *= damp;
+      this.p[k] += this.v[k] * dt;
+      this.p[k + 1] += this.v[k + 1] * dt;
+      this.p[k + 2] += this.v[k + 2] * dt;
+    }
+    this.count = n;
+    const P = this.posAttr.array, T = this.trailAttr.array, C = this.colAttr.array, W = this.widthAttr.array;
+    for (let i = 0; i < n; i++) {
+      const k = i * 3;
+      const vx = this.v[k], vy = this.v[k + 1], vz = this.v[k + 2];
+      const sp = Math.hypot(vx, vy, vz) || 1e-6;
+      // (never a dot, never a laser: 5 cm to 60 cm)
+      const len = Math.min(0.6, Math.max(0.05, sp * this.stretch[i]));
+      const t = 1 - this.life[i] / this.maxLife[i];
+      const a = (1 - t * t) * Math.min(1, t * 12 + 0.4);
+      for (let c = 0; c < 4; c++) {
+        const j = i * 4 + c;
+        P.set([this.p[k], this.p[k + 1], this.p[k + 2]], j * 3);
+        T.set([(vx / sp) * len, (vy / sp) * len, (vz / sp) * len], j * 3);
+        C.set([this.col[k], this.col[k + 1], this.col[k + 2], a], j * 4);
+        W[j] = this.width[i];
+      }
+    }
+    this.geo.setDrawRange(0, n * 6);
+    this.posAttr.needsUpdate = this.trailAttr.needsUpdate = this.colAttr.needsUpdate = this.widthAttr.needsUpdate = true;
+  }
+
+  copy(from, to) {
+    for (let k = 0; k < 3; k++) {
+      this.p[to * 3 + k] = this.p[from * 3 + k];
+      this.v[to * 3 + k] = this.v[from * 3 + k];
+      this.col[to * 3 + k] = this.col[from * 3 + k];
+    }
+    this.life[to] = this.life[from];
+    this.maxLife[to] = this.maxLife[from];
+    this.width[to] = this.width[from];
+    this.stretch[to] = this.stretch[from];
+    this.drag[to] = this.drag[from];
+    this.grav[to] = this.grav[from];
+  }
+
+  clear() {
+    this.count = 0;
+    this.geo.setDrawRange(0, 0);
+  }
+}
+
 export class Particles {
   constructor(scene) {
-    this.smoke = new Pool(scene, 700, false, 0.05);
+    this.streaks = new Streaks(scene, 500); // sparks: lines of fire
+    // (smoke and dust: soft wisps drifting, smokeFrag; one noise and one clock for both)
+    const noise = noiseTexture(128);
+    this.smokeTime = { value: 0 };
+    const soft = (dense, lensNear) => ({ vert: smokeVert, frag: smokeFrag, uniforms: { noiseMap: { value: noise }, time: this.smokeTime, dense: { value: dense }, lensNear: { value: lensNear } } });
+    this.smoke = new Pool(scene, 700, false, 0.05, soft(0.15, 1.5)); // exhaust, tyre smoke, kicked-up dust
     this.glow = new Pool(scene, 700, true, 0.0); // sparks, nitro, bursts: small and quick
-    this.puffs = new Pool(scene, 700, false, 0, { vert: puffVert, frag: puffFrag }); // crash smoke and dust
+    this.puffs = new Pool(scene, 700, false, 0, soft(0.55, 1.2)); // crash smoke and dust
     // fire (wrecks burning, fireballs): laid over the smoke, under the glows
     this.fire = new Pool(scene, 900, false, 0, {
       vert: fireVert,
@@ -308,6 +508,7 @@ export class Particles {
   /** How bright glows and flames are (1; a slow-motion shot close to a fire exposes for it: less). */
   setGlow(k) {
     this.glow.mat.uniforms.light.value = k;
+    this.streaks.mat.uniforms.light.value = k;
     this.fire.mat.uniforms.glow.value = k;
   }
 
@@ -317,6 +518,7 @@ export class Particles {
     this.glow.mat.uniforms.scale.value = scale;
     this.puffs.mat.uniforms.scale.value = scale;
     this.fire.mat.uniforms.scale.value = scale;
+    this.streaks.mat.uniforms.scale.value = scale;
   }
 
   /** Two-stroke exhaust puff. */
@@ -335,10 +537,11 @@ export class Particles {
     }
   }
 
+  /** Sparks off metal (a scrape, a round striking, a wreck): streaks flung every way, a little up, falling. */
   sparks(p, n = 6) {
     const r = Math.random;
     for (let k = 0; k < n; k++) {
-      this.glow.spawn(p.x, p.y, p.z, (r() - 0.5) * 8, 1 + r() * 4, (r() - 0.5) * 8, 0.3 + r() * 0.3, 0.18, 0.05, 1.6, 0.8, 0.25, 1, 1.2, 9);
+      this.streaks.spawn(p.x, p.y, p.z, (r() - 0.5) * 11, 1.5 + r() * 5, (r() - 0.5) * 11, 0.22 + r() * 0.28, 0.016 + r() * 0.01, 0.026, 1.6, 0.8, 0.25, 1.2, 9);
     }
   }
 
@@ -350,11 +553,19 @@ export class Particles {
    */
   hitSparks(p, dir, n = 8, scale = 1) {
     const r = Math.random;
+    // (a ricochet skates off along the panel: a little back off it, most of it along it and
+    // up; never straight back down the line of fire, where a chase camera behind the shot
+    // sees every streak end on, as a dot)
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    const nx = -dir.x / l, nz = -dir.z / l;
+    const tx = nz, tz = -nx;
     for (let k = 0; k < n; k++) {
-      const sp = 4 + r() * 7;
-      const vx = -dir.x * sp * 0.75 + (r() - 0.5) * sp;
-      const vz = -dir.z * sp * 0.75 + (r() - 0.5) * sp;
-      this.glow.spawn(p.x, p.y, p.z, vx, 1 + r() * 4.5, vz, 0.2 + r() * 0.26, 0.24 * scale, 0.04 * scale, 1.8, 1, 0.38, 1, 1.5, 9);
+      const sp = 7 + r() * 9;
+      const back = sp * (0.12 + r() * 0.3);
+      const along = sp * (r() - 0.5) * 2.2;
+      const vx = nx * back + tx * along;
+      const vz = nz * back + tz * along;
+      this.streaks.spawn(p.x, p.y, p.z, vx, sp * (0.15 + r() * 0.55), vz, 0.18 + r() * 0.24, (0.02 + r() * 0.014) * scale, 0.036, 1.8, 1, 0.38, 1.4, 9);
     }
   }
 
@@ -516,14 +727,17 @@ export class Particles {
   update(dt) {
     this.smoke.update(dt);
     this.glow.update(dt);
+    this.streaks.update(dt);
     this.puffs.update(dt);
     this.fire.update(dt);
     this.fire.mat.uniforms.time.value = (this.fire.mat.uniforms.time.value + dt) % 1000;
+    this.smokeTime.value = (this.smokeTime.value + dt) % 1000;
   }
 
   clear() {
     this.smoke.clear();
     this.glow.clear();
+    this.streaks.clear();
     this.puffs.clear();
     this.fire.clear();
   }

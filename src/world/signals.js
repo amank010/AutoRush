@@ -2,9 +2,10 @@ import * as THREE from 'three';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _one = new THREE.Vector3(1, 1, 1);
-const RED = new THREE.Color('#ff2a2a').multiplyScalar(2.6);
-const AMBER = new THREE.Color('#ffb000').multiplyScalar(2.4);
-const GREEN = new THREE.Color('#29ff6a').multiplyScalar(2.4);
+// (bright enough to bloom a little: more read as a hard-edged blob, the user said, 2026-12-04)
+const RED = new THREE.Color('#ff3326').multiplyScalar(1.9);
+const AMBER = new THREE.Color('#ffb21a').multiplyScalar(1.8);
+const GREEN = new THREE.Color('#2dff78').multiplyScalar(1.8);
 const OFF = new THREE.Color('#1a1d1a');
 const CYCLE = [[GREEN, 13], [AMBER, 2.5], [RED, 6.5]]; // (colour, seconds)
 export const CYCLE_T = CYCLE.reduce((a, [, t]) => a + t, 0);
@@ -30,8 +31,10 @@ export class Signals {
     this.since = new Float32Array(lights.length); // s each has shown its lamp
     this.clock = 0;
     if (!lights.length) return;
-    const geo = new THREE.CircleGeometry(0.11, 14);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff }), lights.length * 6);
+    // (each lamp a round lens: lit through its middle, softer towards its rim, a darker ring at
+    // its edge where the housing holds it; an unlit one is the same dark glass)
+    const geo = new THREE.CircleGeometry(0.11, 28);
+    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, map: lensTexture() }), lights.length * 6);
     this.mesh.name = 'signal-lamps';
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -53,7 +56,9 @@ export class Signals {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(lights.length * 6), 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(lights.length * 6), 3));
-    this.glow = new THREE.Points(g, new THREE.PointsMaterial({ size: 2.6, map: glowTexture, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
+    // (a soft round halo about a lamp's size across, fading out smoothly: it was 2.6 m and
+    // read as a green square over the whole head)
+    this.glow = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.1, map: haloTexture(), vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: true }));
     this.glow.name = 'signal-glow';
     this.glow.frustumCulled = false;
     group.add(this.glow);
@@ -161,4 +166,48 @@ export class Signals {
       Cc.needsUpdate = true;
     }
   }
+}
+
+let LENS = null;
+/** A signal lamp's lens: bright through the middle, softer to the rim, a dark ring at the edge. */
+function lensTexture() {
+  if (LENS || typeof document === 'undefined') return LENS; // (no canvas in the unit tests)
+  const S = 64;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(S * 0.46, S * 0.44, 0, S / 2, S / 2, S / 2);
+  r.addColorStop(0, '#ffffff');
+  r.addColorStop(0.35, '#f2f2f2');
+  r.addColorStop(0.72, '#a8a8a8');
+  r.addColorStop(0.88, '#6a6a6a');
+  r.addColorStop(1, '#2a2a2a');
+  g.fillStyle = r;
+  g.fillRect(0, 0, S, S);
+  LENS = new THREE.CanvasTexture(c);
+  LENS.colorSpace = THREE.SRGBColorSpace;
+  return LENS;
+}
+
+let HALO = null;
+/** The light round a lit lamp: a smooth falloff to nothing, no edge. */
+function haloTexture() {
+  if (HALO || typeof document === 'undefined') return HALO;
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const d = Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
+      const a = d >= 1 ? 0 : Math.exp(-d * d * 5.5) * (1 - d * d);
+      const i = (y * S + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  HALO = new THREE.CanvasTexture(c);
+  return HALO;
 }

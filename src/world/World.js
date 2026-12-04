@@ -1,11 +1,13 @@
 import * as THREE from 'three';
-import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight } from './materials.js';
+import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight, setWallDetail, paintWorld } from './materials.js';
 import { roadTexture, curbTexture } from './textures.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
 import { PRESETS, RAIN, SNOW } from './palette.js';
 import { Rain } from '../fx/Rain.js';
 import { Snow } from '../fx/Snow.js';
+import { RainCover } from '../fx/RainCover.js';
+import { registerMetal, METAL_SPLIT } from '../core/GeoBuilder.js';
 import { SignAtlas, registerSigns } from './signs.js';
 import { buildRoad, setCross } from '../track/roadMesh.js';
 import { buildPropsPhase1, buildPropsPhase2 } from './props.js';
@@ -28,16 +30,25 @@ import { buildShortcuts } from './shortcuts.js';
 import { loadGeo } from '../track/geoData.js';
 import { loadDem } from '../track/demData.js';
 import { buildManali } from './manali.js';
+import { loadHqAssets, loadSnowSurfaces } from './hqAssets.js';
+import { hdriFor, useHdri } from './hdri.js';
+import { lookFor, presetFor } from './looks.js';
+import { buildHqDressing } from './hqDressing.js';
+import { setCrowdStyle } from '../people/Crowd.js';
+import { isIndonesia } from '../track/cities.js';
 import { staleFile } from '../core/updates.js';
 import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
 import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
-import { setAutoSelfLight, setAutoWipers, setAutoLamps, setAutoSnow } from '../vehicles/autoModel.js';
+import { setAutoSelfLight, setAutoWipers, setAutoLamps, setAutoSnow, setVehicleLook } from '../vehicles/autoModel.js';
 
 // (the bore's lamps: what lights an auto in the tunnel)
 const TUNNEL_LAMPS = new THREE.Color('#fff1d8');
 const TUNNEL_FLOOR = new THREE.Color('#5a5650');
+
+// (Bandung's city: optional, a checkout may leave Indonesia's files out: layouts/index.js)
+const buildBandung = Object.values(import.meta.glob('./bandung.js', { eager: true }))[0]?.buildBandung || (() => null);
 
 const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 /** FogExp2 has covered 99.6% of a surface at this many 1/density of view depth. */
@@ -56,6 +67,10 @@ export class World {
   constructor(scene, { lite = false, renderer = null, festival = null } = {}) {
     this.scene = scene;
     this.lite = lite;
+    // (a phone's or a tablet's choices, Game: High detail builds the city as a computer's; Sky lighting fetches the panorama)
+    this.hiDetail = false;
+    this.builtDetail = false;
+    this.envOn = false;
     this.festival = festival; // (core/festival.js)
     this.renderer = renderer;
     this.lodNear = lite ? 70 : 120; // metres: trees further away than this are drawn low-poly
@@ -73,7 +88,10 @@ export class World {
   /** Shared resources, built once per page load. */
   async init(onProgress = () => {}) {
     const steps = [
-      ['Painting textures', () => (this.mats = createMaterials({ lite: this.lite }))],
+      ['Painting textures', () => {
+        this.mats = createMaterials({ lite: this.lite });
+        registerMetal(this.mats.plain, this.mats.metal); // (the builders' bars and posts: GeoBuilder)
+      }],
       ['Lighting the sky', () => this._buildSkyAndLights()],
       ['Printing signboards', () => this._buildSigns()],
       ['Laying the ground', () => this._buildGround()],
@@ -82,6 +100,83 @@ export class World {
     // materials that outlive a track (never disposed with a city)
     this.shared = new Set();
     for (const m of [...Object.values(this.mats), ...Object.values(this.signMats)]) if (m?.isMaterial) this.shared.add(m);
+  }
+
+  /**
+   * Each building material its real surface (shown only where the look turns
+   * WORLD_FX.uDetail on: every city's high-quality build, world/looks.js):
+   * colonial fronts plaster over brick, the Deco ones smooth render, offices
+   * and shops board-marked concrete, the glass fronts' frames concrete slabs,
+   * stucco a weathered render, Delhi's sandstone and the Fort's Gothic stone a
+   * worn render's pores and stains, brick its own; the trims a layered
+   * concrete on a Bandung-only copy of the plain material. Everywhere else the
+   * plain material (the flyovers, the metro's piers and viaducts, walls, posts)
+   * takes a weathered concrete's stains, lightly; Bandung keeps its props plain.
+   */
+  _wallSurfaces(lib, city) {
+    const m = this.mats;
+    const w = lib.walls;
+    // (2026-12-05, the user: rough concrete on the buildings, plainer than before)
+    setWallDetail(m.colonial, w.plaster_brick_pattern, 0.95);
+    setWallDetail(m.deco, w.concrete_wall_001, 0.95);
+    setWallDetail(m.concrete, w.concrete_wall_004, 1);
+    setWallDetail(m.shop, w.concrete_wall_004, 0.85);
+    setWallDetail(m.glass, w.concrete_slab_wall_02, 0.8);
+    setWallDetail(m.stucco, w.concrete_wall_007, 1);
+    setWallDetail(m.sandstone, w.concrete_wall_007, 0.85);
+    setWallDetail(m.gothic, w.concrete_wall_007, 0.9);
+    setWallDetail(m.brick, w.concrete_layers_02, 0.55);
+    // (the flyovers, piers, viaducts, dividers and walls: a rough weathered concrete)
+    setWallDetail(m.plain, w.concrete_wall_007, city === 'bandung' ? 0 : 0.72, { tile: 2 });
+    // (the posts, rails, poles and bars: painted steel, worn and spotted with rust, the sheet's
+    // corrugations all but flat: a pole wants its wear, not its ribs)
+    setWallDetail(m.metal, w.corrugated_iron_03, 0.62, { tile: 1.4, relief: 0.35 });
+    m.hqPlain ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true }), { paint: 1.1, grime: 1 });
+    setWallDetail(m.hqPlain, w.concrete_layers_02, 0.65);
+  }
+
+  /**
+   * And its ground, mapped by world position: the footpaths by their paving
+   * (env.paver): granite slabs as brick pavers, Delhi's sandstone as square-cut
+   * slabs, the interlock as chequered tiles, each the painted paving's colour;
+   * concrete slabs on Bandung's forecourts (their own material: bandung.js),
+   * real asphalt's grain and seams over the road's own (its lines and patches
+   * kept), a concrete's grain on the kerbs. The painted pattern is evened out
+   * under the real one (flat). Bandung's yard beyond: bandung.js urbanGround.
+   */
+  _groundSurfaces(lib, paver = 'interlock') {
+    const m = this.mats;
+    const w = lib.walls;
+    if (paver === 'sandstone') setWallDetail(m.paver, w.concrete_tiles_02, 0.7, { tile: 2.2, flat: true });
+    else if (paver === 'interlock') setWallDetail(m.paver, w.checkered_pavement_tiles, 0.6, { tile: 1.4, flat: true });
+    else setWallDetail(m.paver, w.pavement_03, 0.62, { tile: 1.6, flat: true });
+    m.hqCourt ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, map: m.paver.map, vertexColors: m.paver.vertexColors }), { paint: 0.45, grime: 0.3, road: true });
+    m.hqCourt.map = m.paver.map;
+    setWallDetail(m.hqCourt, w.concrete_tiles_02, 0.7, { tile: 2.2, flat: true });
+    for (const r of [m.road, m.roadOld]) setWallDetail(r, w.asphalt_02, 0.55, { tile: 3 });
+    // (the kerbs and the dividers: their concrete through the paint)
+    setWallDetail(m.curb, w.concrete_wall_004, 0.75, { tile: 1.2 });
+  }
+
+  /**
+   * Manali's snow (the user's snow pack, Poly Haven, 2026-12-05): fresh snow's
+   * surface (its crust, wind ripples and footprints) on the mountains' ground and
+   * on everything built of snow (the banks the ploughs left, the caps on walls,
+   * roofs and posts), mapped by world position as the walls' concrete is.
+   */
+  async _snowSurfaces() {
+    const snow = await loadSnowSurfaces(this.renderer);
+    if (!snow || !this.content) return;
+    const seen = new Set();
+    this.content.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (seen.has(mat)) continue;
+        seen.add(mat);
+        if (mat.userData.terrain) setWallDetail(mat, snow.snow_01, 0.6, { tile: 3, relief: 1.4 });
+        else if (mat.userData.snow) setWallDetail(mat, snow.snow_01, 0.85, { tile: 2.2, relief: 1.8 });
+      }
+    });
   }
 
   /** Build the city around a track, replacing whatever was there. */
@@ -105,6 +200,14 @@ export class World {
         return null;
       });
     }
+    // the realistic models, wall surfaces and panoramas (world/hqAssets.js; not on phones: the light
+    // build keeps its own drawn ones), fetched before the city is built, for every city drawn for
+    // realism (world/looks.js)
+    // (a phone or a tablet only when its player turned on High detail: Game._applyDetail)
+    this.builtDetail = this.hiDetail;
+    this.hq = lookFor(track.layout).detail && (!this.lite || this.hiDetail) ? await loadHqAssets(this.renderer) : null;
+    METAL_SPLIT.on = !!this.hq; // (posts and rails a draw of their own only where their surface shows)
+    if (this.hq) this._wallSurfaces(this.hq, track.layout.city);
     this.track = track;
     this.trackGrid = null;
     // (a long tunnel's bore: world/manali.js sets these; deep inside it the outside isn't drawn)
@@ -137,6 +240,8 @@ export class World {
     this.heroPlaced = []; // (where the big converted buildings and the civic blocks went)
     this.civicPlaced = [];
     this.signals = null; // the traffic signals' lamps (streetProps.js)
+    // (the building fronts the builders note for the high-quality build's AC units and shutters: hqDressing.js)
+    this.fronts = this.hq ? [] : null;
     this.noPier = null;
     this.highwayY = null;
     this.highwayFrame = null;
@@ -163,7 +268,17 @@ export class World {
     }
     // (a street worn bare of every line, zones in style 'worn': Indiranagar's)
     let oldMap = this.mats.tex.roadOld;
-    if (track.layout.zones.some((z) => z.style === 'worn')) {
+    // (a street of smooth black asphalt with no lines on it, zones in style
+    // 'clean': Bandung's)
+    if (track.layout.zones.some((z) => z.style === 'clean')) {
+      if (!this.roadTex.has('clean/bare')) {
+        const t = roadTexture({ lanes: false, worn: false, seed: 5, edges: false, width: 12 });
+        t.anisotropy = this.mats.roadOld.map.anisotropy;
+        t.colorSpace = this.mats.roadOld.map.colorSpace;
+        this.roadTex.set('clean/bare', t);
+      }
+      oldMap = this.roadTex.get('clean/bare');
+    } else if (track.layout.zones.some((z) => z.style === 'worn')) {
       if (!this.roadTex.has('worn/bare')) {
         const t = roadTexture({ lanes: false, worn: true, seed: 4, edges: false });
         t.anisotropy = this.mats.roadOld.map.anisotropy;
@@ -183,8 +298,11 @@ export class World {
       this.mats.curb.needsUpdate = true;
     }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
-    const city = ['delhi', 'mumbai', 'bengaluru', 'manali'].includes(track.layout.city) ? track.layout.city : 'gurugram';
+    if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock');
+    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung'].includes(track.layout.city) ? track.layout.city : 'gurugram';
     this.sky.setSkyline(city);
+    // (the crowds dress for the country: no Indian dress abroad)
+    setCrowdStyle(isIndonesia(track.layout.city) ? 'id' : 'in');
     // (Bengaluru's signs are lettered in Kannada: its font first, Baloo Tamma 2)
     if (city === 'bengaluru') await loadKannada();
     if (city !== this.signCity) this._buildSigns(city);
@@ -227,6 +345,8 @@ export class World {
       ...(L.bengaluru ? [['Strolling down 100 Feet Road', () => (solids().material('concrete'), add(buildBengaluru(this)))]] : []),
       // Manali: the mountains from the elevation model, the snow, the deodars, the Atal Tunnel's South Portal
       ...(L.manali ? [['Raising the Pir Panjal', () => (solids().material('concrete'), add(buildManali(this)))]] : []),
+      // Bandung: Braga's fronts, Asia-Afrika's landmarks (Gedung Merdeka, the Preanger, the Savoy Homann, the Masjid Raya), the Alun-alun
+      ...(L.bandung ? [['Strolling down Braga', () => (solids().material('concrete'), add(buildBandung(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
       ...(mountain
         ? []
@@ -261,6 +381,12 @@ export class World {
     // (a city's footpaths end at bollards; a mountain road's paving ends in its own snow heaps: world/manali.js)
     if (track.layout.road !== 'mountain') add(buildBollards(this, faces));
     add(buildFunnels(this));
+    // the high-quality build's real things (AC units, shutters, bins, benches, plants: world/hqDressing.js),
+    // after the trees and the walls an auto drives between: they stand clear of the trees, out of every
+    // auto's reach, and are not solid (a phone, without them, has the same street to hit)
+    if (this.hq) add(buildHqDressing(this));
+    // (Manali's high-quality build: the snow pack's real snow on the slopes, the banks and the caps)
+    if (this.hq && track.layout.city === 'manali') await this._snowSurfaces();
     this._collectStatics();
     if (this.boreHides) {
       const veg = this.content.getObjectByName('vegetation');
@@ -311,7 +437,8 @@ export class World {
     const f = camera.getWorldDirection(_cf);
     for (const s of this.statics) {
       const depth = (s.c.x - cp.x) * f.x + (s.c.y - cp.y) * f.y + (s.c.z - cp.z) * f.z - s.r;
-      s.o.visible = depth < (s.o.castShadow ? shadowCut : cut);
+      // (a small thing's own cut: userData.cut, past which it would be a few pixels)
+      s.o.visible = depth < Math.min(s.o.castShadow ? shadowCut : cut, s.o.userData.cut ?? Infinity);
     }
   }
 
@@ -379,6 +506,10 @@ export class World {
     this.sky = new Sky(scene, { lite: this.lite });
     this.sky.renderer = this.renderer;
     WORLD_FX.uSkyTex.value = this.sky.dome.texture;
+    // (the sky lighting's light by direction: worked out only while it's on)
+    WORLD_FX.uEnvIrr.value = this.sky.irr.texture;
+    WORLD_FX.uEnvMean.value = this.sky.irrMean.texture;
+    this.sky.irrNeeded = () => WORLD_FX.uEnv.value > 0;
     this.ambient = new CityAmbient(this.renderer, { lite: this.lite });
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
     scene.add(this.hemi);
@@ -401,8 +532,10 @@ export class World {
     this.sun = sun;
     this.sunDir = new THREE.Vector3(-1, 0.3, 0).normalize();
     scene.fog = new THREE.FogExp2(0xffffff, 0.0025);
-    this.rainFx = new Rain(scene);
-    this.snowFx = new Snow(scene);
+    // (what keeps the rain and the snow off: the viaducts, flyovers and roofs overhead, fx/RainCover.js)
+    this.cover = new RainCover();
+    this.rainFx = new Rain(scene, { cover: this.cover.uniforms });
+    this.snowFx = new Snow(scene, { cover: this.cover.uniforms });
   }
 
   _buildGround() {
@@ -430,6 +563,8 @@ export class World {
    * cut out of it.
    */
   _groundFor(track) {
+    // (Bandung lowers it under its river: back to its height for every track)
+    this.ground.position.y = -0.1;
     // a mountain (Manali): the real ground, world/manali.js's
     if (track.layout.road === 'mountain') {
       this.ground.visible = false;
@@ -519,8 +654,17 @@ export class World {
 
   applyPreset(name) {
     this._tunnelLight = 0;
-    const base = PRESETS[name] || PRESETS.sunset;
-    const p = this.raining ? { ...base, ...(this.snowing ? SNOW : RAIN)[name] } : base;
+    // a city's own sky for the time of day (world/looks.js: every city's golden evening, Bandung's
+    // its layout's env.presets), the weather over it, and the city's look over all (drawn for
+    // realism, no ink: world/looks.js, a layout's own env.look first)
+    const layout = this.track?.layout;
+    const own = layout ? presetFor(layout, name) : null;
+    const base = own ? { ...(PRESETS[name] || PRESETS.sunset), ...own } : PRESETS[name] || PRESETS.sunset;
+    let p = this.raining ? { ...base, ...(this.snowing ? SNOW : RAIN)[name] } : base;
+    const look = layout ? lookFor(layout) : this.env?.look;
+    if (look) p = { ...p, ...look, post: { ...p.post, ...look.post }, grade: { ...p.grade, ...look.grade } };
+    // (a look's light balance: less of the sky's even fill and more sun, so shade reads as shade)
+    if (p.ambientK || p.sunK) p = { ...p, hemiIntensity: p.hemiIntensity * (p.ambientK ?? 1), sunIntensity: p.sunIntensity * (p.sunK ?? 1) };
     this.rainFx.setNight(name === 'night');
     this.snowFx.setNight(name === 'night');
     this.preset = p;
@@ -542,6 +686,9 @@ export class World {
     WORLD_FX.uSkyRefl.value.set(p.skyReflect || p.fogColor);
     WORLD_FX.uSunDirW.value.copy(this.sunDir);
     WORLD_FX.uDaylight.value = p.stars > 0.1 ? 0 : p.lampGlow > 0.5 ? 0.45 : 1;
+    this.lampGlow = p.lampGlow ?? 0; // (the sky lighting's lamps in the road: World._envLamps)
+    // (dimmer while there's still sun: a dry road's lamp streaks read as wet; a preset's lampStreak)
+    this.lampStreak = this.raining ? 1 : p.lampStreak ?? 1;
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
     if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass
@@ -572,6 +719,20 @@ export class World {
     // daylight realism (morning): smooth shading, softer and longer shadows,
     // neutral asphalt; dusk and night keep the painted look
     setWorldLight(!!p.smoothLight, p.paint ?? 1);
+    // (phones and tablets keep the autos' ink outlines in the realistic look too: at a phone's size
+    // they are what keeps an auto crisp against the street, 2026-12-05)
+    setVehicleLook({ inks: p.inks !== false || this.lite, smooth: !!p.vehicleSmooth });
+    // standing water in the gutters and the hollows after rain (a look's `puddles`), and the
+    // asphalt's cracks (`cracks`): materials.js, paintWorld's roads
+    WORLD_FX.uPuddle.value = p.puddles ?? 0;
+    // (phones: no cracks, two texture reads a road pixel saved: the lite paint's budget, PAINT.lite)
+    WORLD_FX.uCracks.value = this.lite ? 0 : p.cracks ?? 0;
+    WORLD_FX.uGrimeMul.value = p.grime ?? 1;
+    WORLD_FX.uCityAOK.value = p.aoK ?? 1;
+    // (the high-quality build: the walls' real surfaces, and a real panorama for what is reflected
+    // and the sky's light, the city's own for the time and weather, exposed to this sky's brightness)
+    WORLD_FX.uDetail.value = this.hq && p.detail ? 1 : 0;
+    this._hdri();
     this.sun.shadow.radius = p.shadowSoft ?? 1;
     const sc = this.sun.shadow.camera;
     // (phones: a shorter reach, the shadow pass is a big share of their frame)
@@ -588,14 +749,70 @@ export class World {
   }
 
   /**
+   * The real sky panorama this city is lit by now (world/hdri.js), or none: on a
+   * computer with the high-quality build; on a phone or a tablet only while its
+   * player has Sky lighting on (envOn: Game._applyEnv), and its smaller copy, so
+   * nothing is fetched unless it's wanted (the user, 2026-12-05).
+   */
+  _hdri() {
+    const p = this.preset;
+    if (!p) return;
+    const want = p.detail && (this.lite ? this.envOn : !!this.hq);
+    const skyMid = new THREE.Color(p.skyMid);
+    useHdri(want ? hdriFor(this.presetName, this.raining, this.track?.layout?.city) : null, this.sunDir, (0.2126 * skyMid.r + 0.7152 * skyMid.g + 0.0722 * skyMid.b) * 0.8, this.lite);
+  }
+
+  /** Sky lighting on or off for this city (Game._applyEnv): a phone fetches its panorama only now. */
+  setEnvOn(on) {
+    if (this.envOn === on) return;
+    this.envOn = on;
+    this._hdri();
+  }
+
+  /**
    * Keep the shadow frustum centred on the action, snapped to whole shadow-map
    * texels. The snapping has to happen in the light's own frame: the sun is
    * low and at an angle, so rounding world X/Z does not line up with the
    * shadow map's pixel grid and every shadow edge crawls as the auto moves.
    */
+  /**
+   * The sky lighting's street lamps in the road (materials.js, paintWorld): the eight
+   * nearest the camera, those ahead first, each fading out by 80 m; none by day.
+   */
+  _envLamps(camera) {
+    const L = WORLD_FX.uEnvLamps.value;
+    const on = WORLD_FX.uEnv.value > 0 && this.lampGlow >= 0.1 && this.lampSpots?.length;
+    WORLD_FX.uEnvLampCol.value.setRGB(1, 0.8, 0.55).multiplyScalar(on ? Math.min(1.3, this.lampGlow) * (this.lampStreak ?? 1) : 0);
+    if (!on || (this._envLampTick = (this._envLampTick || 0) + 1) % 3) return;
+    const S = this.lampSpots;
+    const cx = camera.position.x, cz = camera.position.z;
+    camera.getWorldDirection(_envFwd);
+    const best = (this._envBest ||= []);
+    best.length = 0;
+    for (let i = 0; i < S.length; i += 3) {
+      const dx = S[i] - cx, dz = S[i + 2] - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 6400) continue;
+      // (behind the camera counts four times as far: what's ahead is what the road shows)
+      const score = d2 * (dx * _envFwd.x + dz * _envFwd.z < 0 ? 4 : 1);
+      if (best.length < 8 || score < best[best.length - 1][0]) {
+        best.push([score, i, d2]);
+        best.sort((a, b) => a[0] - b[0]);
+        if (best.length > 8) best.pop();
+      }
+    }
+    for (let k = 0; k < 8; k++) {
+      const b = best[k];
+      if (!b) { L[k].set(0, 0, 0, 0); continue; }
+      const i = b[1];
+      L[k].set(S[i], S[i + 1], S[i + 2], 1 - Math.max(0, (Math.sqrt(b[2]) - 50) / 30));
+    }
+  }
+
   update(dt, camera, focus) {
     this.time += dt;
     this.sky.update(dt, camera);
+    this._envLamps(camera);
     const sun = this.sun;
     const target = focus || camera.position;
     const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
@@ -623,6 +840,7 @@ export class World {
     const wet = this.raining && !this.snowing ? 1 : 0;
     WORLD_FX.uWet.value += (wet - WORLD_FX.uWet.value) * Math.min(1, dt * 0.5);
     WORLD_FX.uSnow.value += ((this.snowing ? 1 : 0) - WORLD_FX.uSnow.value) * Math.min(1, dt * 0.25);
+    if (this.rainFx.amount > 0.01 || this.snowFx.amount > 0.01) this.cover.update(this.renderer, camera, this.content);
     this.rainFx.update(dt, camera, focus);
     this.snowFx.update(dt, camera);
     this.lightning = Math.max(0, this.lightning - dt * 3.2);
@@ -645,3 +863,4 @@ const _cf = new THREE.Vector3();
 const _lx = new THREE.Vector3();
 const _ly = new THREE.Vector3();
 const _lc = new THREE.Vector3();
+const _envFwd = new THREE.Vector3();

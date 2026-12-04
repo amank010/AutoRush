@@ -3,6 +3,7 @@ import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { ROAD_TEX_LENGTH } from './textures.js';
 import { makeGlowPoints } from './props.js';
 import { LightPools } from './lightPools.js';
+import { propInstances } from './hqAssets.js';
 
 const C = (h) => new THREE.Color(h);
 const CURB = 0.35;
@@ -87,9 +88,21 @@ export function buildHighway(world) {
       strip('grass', i, s > 0 ? laneOut + CURB : -half, s > 0 ? half : -(laneOut + CURB), GREEN_H, 'grass');
     }
   }
-  // jersey barrier along the median
+  // jersey barrier along the median (the high-quality build: the real precast barrier, world.hq,
+  // a 1.6 m unit after unit, one draw for all of them)
   const barrier = new GeoBuilder();
-  for (let i = 0; i < n - 1; i++) {
+  const units = [];
+  if (world.hq) {
+    for (let i = 0, next = 0; i < n - 1; i++) {
+      const L = along[i + 1] - along[i];
+      for (; next < along[i + 1]; next += 1.6) {
+        const t = (next - along[i]) / L;
+        const x = P[i].x + (P[i + 1].x - P[i].x) * t, z = P[i].z + (P[i + 1].z - P[i].z) * t;
+        units.push([x, GREEN_H, z, Math.atan2(T[i].x, T[i].z) + Math.PI / 2]);
+      }
+    }
+  }
+  for (let i = 0; !units.length && i < n - 1; i++) {
     const j = i + 1;
     for (const s of [-1, 1]) {
       const q = [at(i, s * 0.3, GREEN_H), at(j, s * 0.3, GREEN_H), at(j, s * 0.12, GREEN_H + 0.75), at(i, s * 0.12, GREEN_H + 0.75)];
@@ -185,8 +198,12 @@ export function buildHighway(world) {
   const group = new THREE.Group();
   group.name = 'highway';
   cb.build(group, { road: mats.road, grass: mats.grass, curb: mats.curb, plain: mats.plain, lamp: mats.lamp }, new Set(['plain']));
-  const bm = barrier.toMesh(mats.plain, { castShadow: true, name: 'barrier' });
-  if (bm) group.add(bm);
+  // (in 70 m blocks: a few km of them, only the blocks in view drawn)
+  const bm = units.length ? propInstances(world.hq.barrier, units, 'barrier', true, 260) : barrier.toMesh(mats.plain, { castShadow: true, name: 'barrier' });
+  if (bm) {
+    bm.name = 'barrier';
+    group.add(bm);
+  }
   const lp = new LightPools(pools);
   for (const [hx, hz] of lampHeads) lp.onSurface(hx, hz, world.highwayY);
   const pm = pools.toMesh(mats.lightPool, { receiveShadow: false });

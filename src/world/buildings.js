@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { noteBoxFront } from './hqDressing.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
 import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS, CP_SHOPS } from './signs.js';
@@ -379,6 +380,7 @@ export function buildBuildings(world) {
   }
 
   function residentialTower(x, z, ry, w, d, h) {
+    if (closeUp) noteBoxFront(world, x, z, ry, w, d, 0, Math.round(h / 3.2), 'tower');
     const tint = pick(CONCRETE_TINTS);
     const off = [Math.floor(rnd() * 4), Math.floor(rnd() * 4)];
     const tile = FACADE_TILE.concrete;
@@ -483,6 +485,8 @@ export function buildBuildings(world) {
   function shopHouse(x, z, ry, w, d, floors) {
     const tint = pick(BAZAAR_TINTS);
     const h = floors * 3.2;
+    // (the high-quality build's AC units and shutters on its front: world/hqDressing.js)
+    if (closeUp) noteBoxFront(world, x, z, ry, w, d, 0, floors, 'shop');
     const tile = FACADE_TILE.shop;
     const off = [Math.floor(rnd() * 2) * 0.5, 0];
     cb.get(x, z, 'shop').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+z', tile, uvOff: off });
@@ -523,6 +527,7 @@ export function buildBuildings(world) {
 
   function lowrise(x, z, ry, w, d, h) {
     const tint = pick(CONCRETE_TINTS);
+    if (closeUp) noteBoxFront(world, x, z, ry, w, d, 0, Math.round(h / 3.2), 'flat');
     // (plaster and brick carry their own colour: just a hint of the tint)
     cb.get(x, z, LOW).box(x, h / 2, z, w, h, d, ry, LOW === 'concrete' ? tint : tint.clone().lerp(WHITE_TINT, 0.65), { faces: '+x-x+z-z', tile: lowTile, uvOff: [Math.floor(rnd() * 4), 0] });
     cb.get(x, z, 'plain').box(x, h + 0.4, z, w + 0.2, 0.8, d + 0.2, ry, tint.clone().multiplyScalar(0.8), { faces: '+y+x-x+z-z' });
@@ -652,6 +657,7 @@ export function buildBuildings(world) {
   function oldDelhiHouse(x, z, ry, w, d, floors) {
     const tint = pick(OLD_DELHI_TINTS);
     const h = floors * 3.3;
+    if (closeUp) noteBoxFront(world, x, z, ry, w, d, 0, floors, 'shop');
     cb.get(x, z, 'shop').box(x, h / 2, z, w, h, d, ry, tint, { faces: '+z', tile: FACADE_TILE.shop, uvOff: [Math.floor(rnd() * 2) * 0.5, 0] });
     cb.get(x, z, 'brick').box(x, h / 2, z, w, h, d, ry, tint.clone().lerp(WHITE_TINT, 0.6), { faces: '+x-x-z', tile: FACADE_TILE.brick });
     cb.get(x, z, 'plain').box(x, h + 0.5, z, w, 1.0, d, ry, tint.clone().multiplyScalar(0.78), { faces: '+y+x-x+z-z' });

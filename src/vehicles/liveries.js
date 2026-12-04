@@ -9,9 +9,12 @@
  *           `growth` times the one before, so every auto upgrades at its own
  *           rate — the premium autos are dearer to tune but go further.
  */
+import { CITIES } from '../track/cities.js';
+
 export const LIVERIES = [
   {
     id: 'classic',
+    tag: 'मेरा भारत महान',
     name: 'Dilli Classic',
     tagline: 'The green-yellow CNG legend of Delhi NCR',
     body: '#1e8c4e',
@@ -30,6 +33,7 @@ export const LIVERIES = [
   },
   {
     id: 'mumbai',
+    tag: 'आज नगद कल उधार',
     name: 'Mumbai Kaali-Peeli',
     tagline: 'Black & yellow, zero patience',
     body: '#1f1f26',
@@ -48,6 +52,7 @@ export const LIVERIES = [
   },
   {
     id: 'pink',
+    tag: 'देखो मगर प्यार से',
     name: 'Pink Rani',
     tagline: 'Quick hands, quicker turns',
     body: '#ff4f9a',
@@ -66,6 +71,7 @@ export const LIVERIES = [
   },
   {
     id: 'electric',
+    tag: 'बिजली की रफ़्तार',
     name: 'Bijli Blue',
     tagline: 'Electric torque, whisper quiet',
     body: '#2463d6',
@@ -84,6 +90,7 @@ export const LIVERIES = [
   },
   {
     id: 'raja',
+    tag: 'राजा की सवारी',
     name: 'Raja Red',
     tagline: 'Gold trim, top speed, no brakes',
     body: '#c8242b',
@@ -102,6 +109,7 @@ export const LIVERIES = [
   },
   {
     id: 'neon',
+    tag: 'रात का राही',
     name: 'Neon Tuk',
     tagline: 'Cyber City after dark',
     body: '#6b2bff',
@@ -120,6 +128,7 @@ export const LIVERIES = [
   },
   {
     id: 'sunshine',
+    tag: 'जय हो',
     name: 'Chennai Sunshine',
     tagline: 'All-yellow, all-rounder',
     body: '#ffc21a',
@@ -138,6 +147,7 @@ export const LIVERIES = [
   },
   {
     id: 'tiger',
+    tag: 'बाघ की चाल',
     name: 'Bengal Tiger',
     tagline: 'Orange blur on MG Road',
     body: '#ff7a1a',
@@ -154,6 +164,62 @@ export const LIVERIES = [
     price: 4500,
     upgrade: { topSpeed: 450, accel: 380, handling: 380, growth: 1.5 },
   },
+  {
+    // Indonesia's: the orange three-wheeler of Jakarta's streets, built as its
+    // own kit on our auto (vehicles/bajajKit.js: bullet lamps, half-doors,
+    // chrome rails, steel wheels)
+    id: 'oranye',
+    tag: 'RODA TIGA JAYA',
+    kit: 'bajaj',
+    name: 'Jakarta Oranye',
+    tagline: 'Two-stroke orange from the streets of Jakarta',
+    body: '#f2561d',
+    roof: '#1b1c1f',
+    trim: '#1f55c9',
+    stripe: '#f3d51b',
+    seat: '#2257c4',
+    rim: '#2a9d8f',
+    shirt: '#b2464f',
+    slogan: 'HATI-HATI DI JALAN',
+    band: 'SUKSES SELALU',
+    route: 'SIAP ANTAR KE MANA SAJA',
+    plate: 'B 1945 JK',
+    stats: { topSpeed: 1.02, accel: 1.06, handling: 1.0 },
+    maxStats: { topSpeed: 1.13, accel: 1.22, handling: 1.12 },
+    tier: 'STREET',
+    price: 6000,
+    upgrade: { topSpeed: 450, accel: 400, handling: 380, growth: 1.5 },
+  },
 ];
 
+/** Which country's cities each kit auto is from (CITIES country). */
+const KIT_COUNTRY = { bajaj: 'id' };
+
+/**
+ * Whether the garage offers a livery: a country's own auto (lv.kit) only in a
+ * build that has one of its cities (the Android app leaves a city out until
+ * it has been tried on phones: track/cities.js HIDDEN_CITIES). It still draws
+ * if a bot online drives it.
+ */
+export const liveryOffered = (lv) => !lv?.kit || CITIES.some((c) => c.country === KIT_COUNTRY[lv.kit]);
+
 export const CPU_NAMES = ['Raju', 'Pappu', 'Bunty', 'Chintu', 'Guddu', 'Sonu', 'Tinku', 'Babloo', 'Munna', 'Pinky'];
+/** The rivals' names in Indonesia (Bandung's are Sundanese names, Asep, Ujang, Cecep, with the country's commonest). */
+export const CPU_NAMES_ID = ['Asep', 'Ujang', 'Cecep', 'Budi', 'Agus', 'Joko', 'Dedi', 'Wahyu', 'Yanto', 'Rudi'];
+
+/**
+ * The rivals in an Indonesian city drive the Indonesian auto (kit 'bajaj'),
+ * in the colours its fleets run in: Jakarta's orange (blue, green or white
+ * striped) and the newer blue gas ones. Not in the garage; built the first
+ * time a race there needs them (Game._gridAutos). Stock stats.
+ */
+const BASE_STATS = { stats: { topSpeed: 1.0, accel: 1.0, handling: 1.0 }, maxStats: { topSpeed: 1.0, accel: 1.0, handling: 1.0 }, tier: 'STARTER', price: 0, upgrade: { topSpeed: 0, accel: 0, handling: 0, growth: 1 } };
+export const INDO_RIVALS = [
+  { id: 'id-oranye-1', tag: 'SI BOLANG', body: '#f2561d', roof: '#1b1c1f', trim: '#1f55c9', stripe: '#f3d51b', seat: '#2257c4', rim: '#2a9d8f', shirt: '#3b6fb6', slogan: 'HATI-HATI DI JALAN', band: 'SABAR', route: 'TRAYEK 08  KOTA - SENEN', plate: 'B 2081 TU' },
+  { id: 'id-oranye-2', tag: 'KUDA BESI', body: '#e9481b', roof: '#2c3326', trim: '#2e8b57', stripe: '#f4f1e8', seat: '#2e8b57', rim: '#d8d2c4', shirt: '#e9e2cf', slogan: 'DOA IBU', band: 'RIZKI LANCAR', route: 'TRAYEK 12  TANAH ABANG', plate: 'B 2349 PK' },
+  { id: 'id-biru-1', tag: 'NGEBUT DIKIT', body: '#1f62c8', roof: '#141518', trim: '#f4f1e8', stripe: '#9bd0ff', seat: '#16397f', rim: '#c9ccd2', shirt: '#2f3238', slogan: 'GAS TERUS', band: 'BAHAN BAKAR GAS', route: 'B B G', plate: 'B 2706 GA' },
+  { id: 'id-oranye-3', tag: 'ANAK BANDUNG', body: '#f06424', roof: '#262a33', trim: '#123c9c', stripe: '#ffe14d', seat: '#1f55c9', rim: '#1f8a70', shirt: '#c79a3a', slogan: 'PULANG MALU TAK PULANG RINDU', band: 'SUKSES', route: 'TRAYEK 05  BLOK M', plate: 'B 2514 KR' },
+  { id: 'id-oranye-4', tag: 'MACAN JALANAN', body: '#d94a1e', roof: '#3a2a22', trim: '#f4f1e8', stripe: '#1f55c9', seat: '#7a2e2e', rim: '#2a9d8f', shirt: '#5e8c4a', slogan: 'SANTAI SAJA', band: 'BISMILLAH', route: 'TRAYEK 02  KAMPUNG MELAYU', plate: 'B 2187 BJ' },
+  { id: 'id-biru-2', tag: 'SEMANGAT PAGI', body: '#2a5bd7', roof: '#1b1c1f', trim: '#f3d51b', stripe: '#f4f1e8', seat: '#1d2f6b', rim: '#9aa0a8', shirt: '#b2464f', slogan: 'JANGAN LUPA BAHAGIA', band: 'TERIMA KASIH', route: 'B B G', plate: 'B 2462 GS' },
+  { id: 'id-oranye-5', tag: 'RODA TIGA', body: '#f25d14', roof: '#232427', trim: '#1aa39a', stripe: '#ffffff', seat: '#1aa39a', rim: '#f4f1e8', shirt: '#7a5aa6', slogan: 'RAJA JALANAN', band: 'MAJU TERUS', route: 'TRAYEK 15  PASAR BARU', plate: 'B 2930 RA' },
+].map((lv) => ({ kit: 'bajaj', name: lv.id, tagline: '', ...BASE_STATS, ...lv }));

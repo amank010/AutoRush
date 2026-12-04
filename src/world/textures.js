@@ -1392,3 +1392,320 @@ export function mountainCentreTexture(seed = 11) {
   }
   return canvasTexture(c);
 }
+
+let ASPHALT_DETAIL = null;
+/**
+ * Old asphalt's wear, as a detail over any road (materials.js paintWorld, `asphalt`):
+ * a seamless 8 m tile, mapped by world position. R: how dark the surface is there
+ * (x1.3: cracks dark, repair patches a newer darker black, oil stains, the
+ * aggregate's pale grains); G, B: the surface's tilt in x and z (the cracks are
+ * grooves, a patch's edge a lip), so the low sun and the sky catch them.
+ * Data, not colour: kept linear.
+ */
+export function asphaltDetail() {
+  if (ASPHALT_DETAIL) return ASPHALT_DETAIL;
+  const S = 1024;
+  const rnd = mulberry32(6.919 * 1e4);
+  const height = makeCanvas(S, S);
+  const hc = height.getContext('2d');
+  const albedo = makeCanvas(S, S);
+  const ac = albedo.getContext('2d');
+  hc.fillStyle = 'rgb(128,128,128)';
+  hc.fillRect(0, 0, S, S);
+  ac.fillStyle = 'rgb(196,196,196)'; // 1.0 / 1.3
+  ac.fillRect(0, 0, S, S);
+  // (everything drawn nine times, shifted a tile each way: no seams)
+  const wrap = (fn) => {
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
+      hc.save(); ac.save();
+      hc.translate(dx, dy); ac.translate(dx, dy);
+      fn();
+      hc.restore(); ac.restore();
+    }
+  };
+  // the surface's own unevenness and tone: soft blotches
+  for (let k = 0; k < 140; k++) {
+    const x = rnd() * S, y = rnd() * S, r = 30 + rnd() * 120;
+    const dark = rnd() < 0.5;
+    const v = dark ? 0 : 255;
+    wrap(() => {
+      const g = ac.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(${v},${v},${v},${0.05 + rnd() * 0.05})`);
+      g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+      ac.fillStyle = g;
+      ac.fillRect(x - r, y - r, r * 2, r * 2);
+    });
+  }
+  // repair patches: a rougher-cut rectangle of newer, darker asphalt, its edge a little proud
+  for (let k = 0; k < 5; k++) {
+    const w = 90 + rnd() * 220, h = 70 + rnd() * 180, x = rnd() * S, y = rnd() * S, a = (rnd() - 0.5) * 0.3;
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const t = (i / 10) * Math.PI * 2;
+      pts.push([Math.cos(t) * (w / 2) * (Math.abs(Math.cos(t)) > 0.7 ? 1 : 1.05) + (rnd() - 0.5) * 14, Math.sin(t) * (h / 2) + (rnd() - 0.5) * 14]);
+    }
+    wrap(() => {
+      for (const c of [hc, ac]) {
+        c.save();
+        c.translate(x, y);
+        c.rotate(a);
+        c.beginPath();
+        pts.forEach(([px, py], i) => (i ? c.lineTo(px, py) : c.moveTo(px, py)));
+        c.closePath();
+        if (c === ac) {
+          c.fillStyle = 'rgba(70,70,70,0.32)';
+          c.fill();
+        } else {
+          c.strokeStyle = 'rgb(160,160,160)';
+          c.lineWidth = 3;
+          c.stroke();
+        }
+        c.restore();
+      }
+    });
+  }
+  // cracks: wandering lines that branch; a groove in the height, dark in the tone
+  const crack = (x, y, ang, len, w, depth) => {
+    let px = x, py = y;
+    for (let i = 0; i < len; i++) {
+      ang += (rnd() - 0.5) * 0.9;
+      const step = 5 + rnd() * 7;
+      const nx = px + Math.cos(ang) * step, ny = py + Math.sin(ang) * step;
+      const ww = w * (1 - i / len) + 0.6;
+      wrap(() => {
+        hc.strokeStyle = `rgb(${128 - depth},${128 - depth},${128 - depth})`;
+        hc.lineWidth = ww + 1.5;
+        hc.lineCap = 'round';
+        hc.beginPath(); hc.moveTo(px, py); hc.lineTo(nx, ny); hc.stroke();
+        ac.strokeStyle = 'rgba(30,30,30,0.62)';
+        ac.lineWidth = ww;
+        ac.lineCap = 'round';
+        ac.beginPath(); ac.moveTo(px, py); ac.lineTo(nx, ny); ac.stroke();
+      });
+      if (rnd() < 0.06 && len - i > 8) crack(nx, ny, ang + (rnd() < 0.5 ? 1 : -1) * (0.6 + rnd() * 0.8), Math.floor((len - i) * 0.5), ww * 0.7, depth * 0.8);
+      px = nx;
+      py = ny;
+    }
+  };
+  for (let k = 0; k < 9; k++) crack(rnd() * S, rnd() * S, rnd() * Math.PI * 2, 30 + Math.floor(rnd() * 70), 1.8 + rnd() * 1.4, 80);
+  // crocodile cracking: a patch of small irregular cells where the surface has fatigued
+  for (let k = 0; k < 2; k++) {
+    const cx = rnd() * S, cy = rnd() * S, R = 45 + rnd() * 55;
+    const cell = 16 + rnd() * 8;
+    const n = Math.ceil((R * 2) / cell);
+    const jit = [];
+    for (let i = 0; i <= n; i++) {
+      jit.push([]);
+      for (let j = 0; j <= n; j++) jit[i].push([cx - R + i * cell + (rnd() - 0.5) * cell * 0.6, cy - R + j * cell + (rnd() - 0.5) * cell * 0.6]);
+    }
+    const seg = (a, b) => {
+      const mx = (a[0] + b[0]) / 2 - cx, my = (a[1] + b[1]) / 2 - cy;
+      if (mx * mx + my * my > R * R * (0.6 + rnd() * 0.4)) return;
+      wrap(() => {
+        hc.strokeStyle = 'rgb(60,60,60)';
+        hc.lineWidth = 2.2;
+        hc.beginPath(); hc.moveTo(a[0], a[1]); hc.lineTo(b[0], b[1]); hc.stroke();
+        ac.strokeStyle = 'rgba(25,25,25,0.7)';
+        ac.lineWidth = 1.4;
+        ac.beginPath(); ac.moveTo(a[0], a[1]); ac.lineTo(b[0], b[1]); ac.stroke();
+      });
+    };
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+      if (i < n) seg(jit[i][j], jit[i + 1][j]);
+      if (j < n) seg(jit[i][j], jit[i][j + 1]);
+    }
+  }
+  // oil stains and the aggregate's grains
+  for (let k = 0; k < 10; k++) {
+    const x = rnd() * S, y = rnd() * S, r = 14 + rnd() * 34;
+    wrap(() => {
+      const g = ac.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(10,10,12,0.35)');
+      g.addColorStop(1, 'rgba(10,10,12,0)');
+      ac.fillStyle = g;
+      ac.beginPath(); ac.ellipse(x, y, r, r * (0.5 + rnd() * 0.5), rnd() * 3, 0, Math.PI * 2); ac.fill();
+    });
+  }
+  for (let k = 0; k < 26000; k++) {
+    const x = rnd() * S, y = rnd() * S;
+    const v = rnd() < 0.6 ? 215 : 90;
+    ac.fillStyle = `rgba(${v},${v},${v},${0.1 + rnd() * 0.14})`;
+    ac.fillRect(x, y, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
+    hc.fillStyle = `rgba(${v > 128 ? 150 : 110},128,128,0.35)`;
+    hc.fillRect(x, y, 1.5, 1.5);
+  }
+  // pack: R the tone, G/B the tilt from the height (wrapping round the tile's edges)
+  const H = hc.getImageData(0, 0, S, S).data;
+  const A = ac.getImageData(0, 0, S, S).data;
+  const out = makeCanvas(S, S);
+  const oc = out.getContext('2d');
+  const img = oc.createImageData(S, S);
+  const h = (x, y) => H[(((y + S) % S) * S + ((x + S) % S)) * 4] / 255;
+  const K = 2.6;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4;
+      const dx = (h(x + 1, y) - h(x - 1, y)) * K;
+      const dr = (h(x, y + 1) - h(x, y - 1)) * K;
+      // (world x along the image's x; world z up the image: its rows run the other way)
+      img.data[i] = A[i];
+      img.data[i + 1] = Math.max(0, Math.min(255, Math.round((-dx * 0.5 + 0.5) * 255)));
+      img.data[i + 2] = Math.max(0, Math.min(255, Math.round((dr * 0.5 + 0.5) * 255)));
+      img.data[i + 3] = 255;
+    }
+  }
+  oc.putImageData(img, 0, 0);
+  ASPHALT_DETAIL = canvasTexture(out, { repeat: true, srgb: false, aniso: 8 });
+  return ASPHALT_DETAIL;
+}
+
+
+let AC_TEX = null;
+/**
+ * An air-conditioner's outdoor unit, its front: a pale grey case, the fan's round
+ * grille (rings and spokes over the dark), side louvres, a rust streak under it.
+ * The top right corner is plain case, for the box's other faces.
+ */
+export function acUnitTexture() {
+  if (AC_TEX) return AC_TEX;
+  const W = 256, H = 192;
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  g.fillStyle = '#d6d3ca';
+  g.fillRect(0, 0, W, H);
+  const cx = 92, cy = 96, R = 70;
+  g.fillStyle = '#26272a';
+  g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#8f9196';
+  g.lineWidth = 3;
+  for (let r = 12; r < R; r += 11) { g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke(); }
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); g.stroke();
+  }
+  g.fillStyle = '#b9b6ad';
+  for (let y = 24; y < 170; y += 12) g.fillRect(180, y, 60, 5);
+  const grime = g.createLinearGradient(0, 120, 0, H);
+  grime.addColorStop(0, 'rgba(90,70,50,0)');
+  grime.addColorStop(1, 'rgba(90,70,50,0.45)');
+  g.fillStyle = grime;
+  g.fillRect(0, 120, W, H - 120);
+  g.fillStyle = '#d6d3ca';
+  g.fillRect(232, 0, 24, 16);
+  AC_TEX = canvasTexture(c, { repeat: false, aniso: 4 });
+  return AC_TEX;
+}
+
+let GRATE_TEX = null;
+/** A gutter's drain grate: a steel frame, dark slots across it, dirt in the corners. */
+export function grateTexture() {
+  if (GRATE_TEX) return GRATE_TEX;
+  const W = 64, H = 128;
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  g.fillStyle = '#5f5d58';
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = '#121213';
+  for (let y = 10; y < H - 8; y += 9) g.fillRect(8, y, W - 16, 5);
+  g.strokeStyle = '#7d7a72';
+  g.lineWidth = 3;
+  g.strokeRect(2, 2, W - 4, H - 4);
+  GRATE_TEX = canvasTexture(c, { repeat: false, aniso: 4 });
+  return GRATE_TEX;
+}
+
+// A shophouse's rolled steel shutters (world/bandung.js), 14.4 m by 4.4 m of them: four units
+// side by side, each a housing box over a corrugated curtain and a rail at its foot; painted
+// (the vertex colour tints it), rust running down from the housing, grime at the foot, a tag
+// sprayed across one. The ridges' relief is shutterNormal's.
+const SHUT_W = 2048, SHUT_H = 640, SHUT_RIDGE = 8, SHUT_TOP = 80, SHUT_FOOT = 22;
+let SHUTTER_TEX = null;
+export function shutterTexture() {
+  if (SHUTTER_TEX) return SHUTTER_TEX;
+  const c = makeCanvas(SHUT_W, SHUT_H);
+  const g = c.getContext('2d');
+  const rnd = mulberry32(4444);
+  g.fillStyle = '#e6e3dc';
+  g.fillRect(0, 0, SHUT_W, SHUT_H);
+  // the curtain's ridges: each a light crest and a dark trough
+  for (let y = SHUT_TOP; y < SHUT_H - SHUT_FOOT; y += SHUT_RIDGE) {
+    g.fillStyle = 'rgba(255,255,255,0.35)';
+    g.fillRect(0, y, SHUT_W, 2);
+    g.fillStyle = 'rgba(40,40,40,0.22)';
+    g.fillRect(0, y + 5, SHUT_W, 2);
+  }
+  // the housings over each unit, the rails at their foot, the seam between the units
+  g.fillStyle = '#d8d5cc';
+  g.fillRect(0, 0, SHUT_W, SHUT_TOP - 6);
+  g.fillStyle = 'rgba(30,30,30,0.45)';
+  g.fillRect(0, SHUT_TOP - 6, SHUT_W, 6);
+  g.fillStyle = '#5c5a55';
+  g.fillRect(0, SHUT_H - SHUT_FOOT, SHUT_W, SHUT_FOOT);
+  g.fillStyle = '#3c3b38';
+  for (const x of [0, SHUT_W / 4 - 3, SHUT_W / 2 - 3, (SHUT_W * 3) / 4 - 3, SHUT_W - 6]) g.fillRect(x, 0, 6, SHUT_H);
+  // padlock hasps at the foot of each unit
+  for (const x of [SHUT_W * 0.125, SHUT_W * 0.375, SHUT_W * 0.625, SHUT_W * 0.875]) {
+    g.fillStyle = '#2a2a2a';
+    g.fillRect(x - 10, SHUT_H - SHUT_FOOT - 20, 20, 26);
+  }
+  // rust runs from the housing, grime rising from the street
+  for (let k = 0; k < 80; k++) {
+    const x = rnd() * SHUT_W, len = 40 + rnd() * 260, w = 2 + rnd() * 6;
+    const gr = g.createLinearGradient(0, SHUT_TOP, 0, SHUT_TOP + len);
+    gr.addColorStop(0, `rgba(122,70,38,${0.25 + rnd() * 0.3})`);
+    gr.addColorStop(1, 'rgba(122,70,38,0)');
+    g.fillStyle = gr;
+    g.fillRect(x, SHUT_TOP - 10, w, len);
+  }
+  const grime = g.createLinearGradient(0, SHUT_H - 170, 0, SHUT_H);
+  grime.addColorStop(0, 'rgba(70,58,44,0)');
+  grime.addColorStop(1, 'rgba(70,58,44,0.5)');
+  g.fillStyle = grime;
+  g.fillRect(0, SHUT_H - 170, SHUT_W, 170);
+  // a tag sprayed across the third unit (one in four): bold bubble letters in two colours, an outline
+  g.save();
+  g.translate(SHUT_W * 0.625, SHUT_H * 0.52);
+  g.rotate(-0.06);
+  g.font = '900 128px "Bangers", "Impact", sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineWidth = 16;
+  g.strokeStyle = 'rgba(25,25,35,0.85)';
+  g.strokeText('BDG', 0, 0);
+  const sp = g.createLinearGradient(-200, 0, 200, 0);
+  sp.addColorStop(0, '#e2443c');
+  sp.addColorStop(0.5, '#f2b62a');
+  sp.addColorStop(1, '#3d9be0');
+  g.fillStyle = sp;
+  g.fillText('BDG', 0, 0);
+  g.restore();
+  SHUTTER_TEX = canvasTexture(c, { repeat: true, aniso: 8 });
+  return SHUTTER_TEX;
+}
+
+let SHUTTER_NRM = null;
+/** The shutters' corrugation as a tangent-space normal map: ridges across, the housing and rail flat. */
+export function shutterNormal() {
+  if (SHUTTER_NRM) return SHUTTER_NRM;
+  const W = 8, H = SHUT_H; // (the same down every column: a narrow strip, repeated across)
+  const c = makeCanvas(W, H);
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    let ny = 0;
+    if (y >= SHUT_TOP && y < H - SHUT_FOOT) ny = Math.cos(((y - SHUT_TOP) / SHUT_RIDGE) * Math.PI * 2) * 0.55;
+    else if (y >= SHUT_TOP - 6 && y < SHUT_TOP) ny = -0.6; // (the housing's lip, facing down)
+    const l = Math.hypot(ny, 1);
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      img.data[i] = 128;
+      img.data[i + 1] = Math.round((ny / l * 0.5 + 0.5) * 255);
+      img.data[i + 2] = Math.round((1 / l * 0.5 + 0.5) * 255);
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  SHUTTER_NRM = canvasTexture(c, { repeat: true, srgb: false, aniso: 4 });
+  return SHUTTER_NRM;
+}

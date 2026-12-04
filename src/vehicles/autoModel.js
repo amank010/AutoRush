@@ -5,9 +5,13 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD, withCityAO } from '../world/materials.js';
+import { ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/envLight.js';
 import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
 import { lamps, TAIL } from './lamps.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
+
+// (the Indonesian auto's kit: optional, a checkout may leave Indonesia's files out: layouts/index.js)
+const buildBajajKit = Object.values(import.meta.glob('./bajajKit.js', { eager: true }))[0]?.buildBajajKit || null;
 
 // Local frame: +Z forward, +Y up, origin on the ground midway between axles.
 // The driver's right is -X.
@@ -53,6 +57,8 @@ export function setAutoSelfLight(v) {
 // Snow lying on every auto's canopy (a mountain track: World.applyPreset): a
 // little always in the hills, more while it snows. 0 everywhere else.
 const autoSnow = { value: 0 };
+// The realistic look (setVehicleLook smooth): a soft highlight instead of the comic band
+const vehSmooth = { value: 0 };
 export function setAutoSnow(v) {
   autoSnow.value = v;
 }
@@ -72,6 +78,22 @@ function headMaterial() {
  * lights). The headlamps' lens and halos and the tail lamps follow
  * (lamps.js); brake lights and flashers don't care.
  */
+/**
+ * A city drawn for realism (World.applyPreset: the look's `inks` / `vehicleSmooth`):
+ * the autos' and the police's ink outlines hidden, their comic light bands made
+ * a smooth fall-off. Elsewhere the comic look.
+ */
+export function setVehicleLook({ inks = true, smooth = false } = {}) {
+  const m = sharedMaterials();
+  m.outline.visible = inks;
+  m.outlineThin.visible = inks;
+  vehSmooth.value = smooth ? 1 : 0;
+  if (RAMP_HARD.userData.smooth === smooth) return;
+  RAMP_HARD.userData.smooth = smooth;
+  RAMP_HARD.minFilter = RAMP_HARD.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+  RAMP_HARD.needsUpdate = true;
+}
+
 export function setAutoLamps(on) {
   lamps.on = on;
   sharedMaterials().head.emissive.copy(on ? HEAD_LIT : HEAD_OFF);
@@ -94,7 +116,7 @@ function withSelfLight(mat) {
 export const LENS_FADE = /* glsl */ `
   if (uLens > 0.5) {
     float lensD = length(vViewPosition);
-    if (lensD < 2.6 && smoothstep(0.7, 2.6, lensD) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+    if (lensD < 2.0 && smoothstep(0.6, 2.0, lensD) < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
   }`;
 
 /** The materials every auto shares (people, glass, ink); the police vehicles use them too. */
@@ -228,17 +250,24 @@ function paintMaterial(livery) {
     uSlotFx: { value: SLOTS.map((s) => new THREE.Vector2(...SLOT_FX[s])) },
     uTrim: { value: col(livery.trim) },
     uStripe: { value: col(livery.stripe) },
+    uKit: { value: livery.kit === 'bajaj' ? 1 : 0 },
     uLens: { value: 1 },
     uBlink: { value: new THREE.Vector2() }, // the front indicators' flash: left, right (lamps.js)
     selfLight,
     autoSnow,
+    uVehSmooth: vehSmooth,
   };
-  const m = new THREE.MeshToonMaterial({ gradientMap: RAMP_HARD });
+  // (both sides of every surface: the model's panels, canopy, floor and wheel discs are single
+  // sheets, and from inside the cab, from below or from a wheel's inner side their backs weren't
+  // drawn: the street showed through the canopy's back, the floor, the tyres, the user's
+  // screenshots, 2026-12-05. Its shadow as before: cast by the back faces)
+  const m = new THREE.MeshToonMaterial({ gradientMap: RAMP_HARD, side: THREE.DoubleSide, shadowSide: THREE.BackSide });
   m.userData.lens = uniforms.uLens;
   m.userData.blink = uniforms.uBlink;
   const N = SLOTS.length;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    envUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -251,6 +280,8 @@ function paintMaterial(livery) {
         varying vec3 vPaint;
         varying vec3 vObj;
         varying vec3 vFx;
+        varying float vMetal;
+        varying float vCanvas;
         varying float vUpN;`
       )
       .replace(
@@ -260,6 +291,8 @@ function paintMaterial(livery) {
         int si = int(aSlot + 0.5);
         vPaint = uPalette[si];
         vFx = vec3(uSlotFx[si], (${PATTERN_SLOTS.map((s) => `si == ${s}`).join(' || ')}) ? 1.0 : 0.0);
+        vMetal = si == ${SLOT.chrome} ? 1.0 : 0.0;
+        vCanvas = (si == ${SLOT.roof} || si == ${SLOT.roofSeam}) ? 1.0 : 0.0;
         // the front indicators (the amber lenses up in the corners under the windscreen):
         // their outer glass glows, and flashes; the housing's inside, seen through the
         // cab from behind, is plain amber plastic
@@ -271,17 +304,36 @@ function paintMaterial(livery) {
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        if (vCanvas > 0.5) {
+          vec3 cp = -vViewPosition;
+          vec3 dpx = dFdx(cp), dpy = dFdy(cp);
+          float h = canvasH(vObj) * 0.02;
+          float dhx = dFdx(h), dhy = dFdy(h);
+          vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx);
+          float det = dot(dpx, r1);
+          vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }`
+      )
+      .replace(
         '#include <common>',
         /* glsl */ `#include <common>
         uniform vec3 uTrim;
         uniform vec3 uStripe;
+        uniform float uKit;
         uniform float selfLight;
         uniform float uLens;
         uniform float autoSnow;
+        uniform float uVehSmooth;
         varying vec3 vPaint;
         varying vec3 vObj;
         varying vec3 vFx;
+        varying float vMetal;
+        varying float vCanvas;
         varying float vUpN;
+        ${ENV_PARS}
         float hash13(vec3 p) {
           p = fract(p * 0.1031);
           p += dot(p, p.zyx + 31.32);
@@ -298,6 +350,13 @@ function paintMaterial(livery) {
         }
         float bandY(float y, float a, float b, float aa) {
           return smoothstep(a - aa, a + aa, y) - smoothstep(b - aa, b + aa, y);
+        }
+        // the canopy's canvas, as a height (metres x 1): sagging between the bows it is
+        // stretched over (every 42 cm along), creased where it is pulled, wrinkled finer
+        float canvasH(vec3 p) {
+          float bows = 1.0 - abs(sin(p.z * 7.48));
+          float creases = vnoise(p * vec3(7.0, 2.5, 3.0)) * 0.6 + vnoise(p * vec3(19.0, 6.0, 11.0)) * 0.4;
+          return bows * 0.55 + creases * 0.7;
         }`
       )
       .replace(
@@ -312,7 +371,11 @@ function paintMaterial(livery) {
           vec3 h = normalize(directLight.direction + geometryViewDir);
           float nh = max(dot(geometryNormal, h), 0.0);
           float spec = smoothstep(0.95, 0.962, nh) + smoothstep(0.84, 0.855, nh) * 0.22;
-          reflectedLight.directSpecular += capped.color * spec * vFx.x * 0.42;
+          // (the realistic look: a soft sheen, no painted band)
+          spec = mix(spec, pow(nh, 70.0) * 0.9 + pow(nh, 14.0) * 0.1, uVehSmooth);
+          // (none on the canopy's canvas: its creases broke the hard band into sharp tan blotches
+          // that read as holes in the cloth with a low sun ahead, the user's 2026-12-04 screenshots)
+          reflectedLight.directSpecular += capped.color * spec * vFx.x * 0.42 * (1.0 - vCanvas);
         }
         #undef RE_Direct
         #define RE_Direct RE_Direct_Painted`
@@ -325,12 +388,39 @@ function paintMaterial(livery) {
           float y = vObj.y;
           float aa = max(fwidth(y) * 0.75, 0.001);
           float cowl = step(-0.2, vObj.z);
+          if (uKit > 0.5) {
+            // Jakarta's: a band of the trim colour low round the whole body, a white
+            // and a stripe-colour pinstripe over it, rising into a point on the doors
+            float rise = cowl * (1.0 - step(0.52, vObj.z)) * max(0.0, 0.11 - abs(vObj.z - 0.2) * 0.5) * step(0.6, abs(vObj.x));
+            float b0 = 0.32 + rise;
+            // (not on the front mudguard: it is plain)
+            float shell = step(vObj.z, 0.985);
+            paint = mix(paint, uTrim, shell * bandY(y, b0, b0 + 0.07, aa));
+            paint = mix(paint, vec3(0.95), shell * bandY(y, b0 + 0.07, b0 + 0.088, aa));
+            paint = mix(paint, uStripe, shell * bandY(y, b0 + 0.088, b0 + 0.104, aa));
+            // the reflective V across the cowl's face, from the mudguard up to the lamps
+            float vy = 0.43 + 0.75 * abs(vObj.x);
+            paint = mix(paint, uStripe, shell * step(0.66, vObj.z) * step(abs(vObj.x), 0.46) * bandY(y, vy - 0.02, vy + 0.02, aa * 1.5));
+            // a white band under the windscreen, a stripe-colour line round the tub's waist
+            paint = mix(paint, vec3(0.95), cowl * bandY(y, 0.9, 0.975, aa));
+            paint = mix(paint, uTrim, cowl * bandY(y, 0.975, 0.99, aa));
+            paint = mix(paint, uStripe, (1.0 - cowl) * bandY(y, 0.835, 0.85, aa));
+            paint = mix(paint, vec3(0.06), (1.0 - cowl) * bandY(y, 0.85, 0.862, aa));
+          } else {
           // band under the windscreen with a pinstripe below it (Delhi CNG autos)
           paint = mix(paint, uTrim, cowl * bandY(y, 0.905, 0.99, aa));
           paint = mix(paint, uStripe, cowl * bandY(y, 0.868, 0.89, aa));
           // waist stripe round the passenger tub
           paint = mix(paint, uStripe, (1.0 - cowl) * bandY(y, 0.62, 0.665, aa));
           paint = mix(paint, vec3(0.92), (1.0 - cowl) * bandY(y, 0.598, 0.61, aa));
+          }
+        }
+        if (vCanvas > 0.5) {
+          // canvas: a fine weave (fading out before it would shimmer), dust settled in the sags
+          float wv = sin(vObj.x * 520.0) * sin((vObj.y + vObj.z) * 520.0);
+          float fw = fwidth(vObj.x * 520.0) + fwidth((vObj.y + vObj.z) * 520.0);
+          paint *= 1.0 + wv * 0.07 * (1.0 - smoothstep(0.6, 1.6, fw));
+          paint *= 0.9 + 0.2 * canvasH(vObj) * 0.6;
         }
         // brush-stroke tone variation + road grime creeping up from the wheels
         float n = vnoise(vObj * vec3(5.0, 9.0, 5.0)) * 0.6 + vnoise(vObj * 21.0) * 0.4;
@@ -353,6 +443,7 @@ function paintMaterial(livery) {
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `#include <lights_fragment_end>
+        ${ENV_AMBIENT}
         #if NUM_HEMI_LIGHTS > 0
           float fres = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
           reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * diffuseColor.rgb * smoothstep(0.55, 0.82, fres) * 0.5;
@@ -362,7 +453,26 @@ function paintMaterial(livery) {
       )
       .replace(
         'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
-        'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + reflectedLight.directSpecular + totalEmissiveRadiance;'
+        /* glsl */ `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + reflectedLight.directSpecular + totalEmissiveRadiance;
+        // sky reflections (world/envLight.js): the paint's clear coat shows the sky and the
+        // road, by its angle; chrome is nearly all reflection; canvas and rubber hardly any
+        if (uEnv > 0.001) {
+          vec3 eV = normalize(vViewPosition);
+          float eNdv = saturate(dot(normal, eV));
+          vec3 eR = inverseTransformDirection(reflect(-eV, normal), viewMatrix);
+          // (the clear coat shows a lamp or a bright sky as a highlight, never so bright the
+          // paint goes white under it: chrome takes the full range)
+          vec3 env = min(envDome(eR), vec3(mix(1.5, 5.0, vMetal)));
+          float eGloss = vFx.x * vFx.x;
+          // (a clear coat's own curve: a few per cent head on, rising only towards a glance; it
+          // was 16% head on and half the sky at the side, so in a bright place a panel read as glass
+          // or chrome, its colour lost: the user's "too white, glassy", 2026-12-04)
+          float eG = 1.0 - eNdv;
+          float eG2 = eG * eG;
+          // (canvas is matte: it takes next to none of the sky)
+          float eK = mix((0.06 + 0.6 * eG2 * eG2) * eGloss, 0.8, vMetal) * uEnv * (1.0 - vCanvas * 0.9);
+          outgoingLight = outgoingLight * (1.0 - eK * mix(0.45, 0.9, vMetal)) + env * eK * 1.25;
+        }`
       );
   };
   m.customProgramCacheKey = () => 'autoPaint';
@@ -397,18 +507,37 @@ function glassMaterial() {
   // they blend in barely shows, and the draw calls halve
   const m = new THREE.MeshBasicMaterial({ color: 0x6f96b8, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   m.onBeforeCompile = (shader) => {
+    envUniforms(shader);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGl = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;\nvarying vec3 vGlN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGl = position;\nvGlN = normalMatrix * normal;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGlV = -mvPosition.xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vGl;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;\nvarying vec3 vGlN;\n${ENV_PARS}`)
       .replace(
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
+        if (uEnv > 0.001) {
+          // sky reflections (world/envLight.js): the sky and the street in the screen, in
+          // place of the painted streaks, more of it the flatter you look across the pane
+          vec3 gV = normalize(vGlV);
+          // (the pane's own smooth normal: one made from screen derivatives broke up along the
+          // windscreen's triangles and crawled as the auto moved, the user's flickering windscreen)
+          vec3 gN = normalize(vGlN);
+          gN *= sign(dot(gN, gV) + 1e-4);
+          vec3 gR = inverseTransformDirection(reflect(-gV, gN), viewMatrix);
+          float gF = envFresnel(saturate(dot(gN, gV)), 0.06);
+          // (glass reflects a few per cent head on: at 22% a rear window read as a navy hole, the
+          // passengers and the road beyond it gone)
+          float gK = (0.07 + 0.75 * gF) * uEnv;
+          diffuseColor.rgb = mix(diffuseColor.rgb, envDome(gR), gK);
+          diffuseColor.a = mix(diffuseColor.a, 0.92, gK * 0.8);
+        } else {
         float s = fract((vGl.x * 0.8 + vGl.y + vGl.z * 0.3) * 1.1);
         float streak = step(0.1, s) * step(s, 0.155) + step(0.2, s) * step(s, 0.22);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), streak * 0.8);
-        diffuseColor.a = mix(diffuseColor.a, 0.45, streak);`
+        diffuseColor.a = mix(diffuseColor.a, 0.45, streak);
+        }`
       );
   };
   m.customProgramCacheKey = () => 'autoGlass';
@@ -477,6 +606,35 @@ function tyreGeometry(t) {
   return g;
 }
 
+/**
+ * A tail lamp's halo: a soft light (a gaussian, no edge), warm white where the
+ * lamp is, red round it, faint red further out, as a lit lens glows through haze.
+ */
+let TAIL_GLOW_TEX = null;
+function tailGlowTexture() {
+  if (TAIL_GLOW_TEX) return TAIL_GLOW_TEX;
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const r = Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
+      const core = Math.exp(-r * r * 40); // (the lamp itself, through the haze)
+      const halo = Math.exp(-r * r * 7) * (1 - Math.min(1, r) ** 4); // (its light round it)
+      const i = (y * S + x) * 4;
+      img.data[i] = Math.round(255 * Math.min(1, 0.85 * halo + core));
+      img.data[i + 1] = Math.round(255 * Math.min(1, 0.12 * halo + 0.75 * core));
+      img.data[i + 2] = Math.round(255 * Math.min(1, 0.08 * halo + 0.6 * core));
+      img.data[i + 3] = Math.round(255 * Math.min(1, 0.7 * halo + core * 0.3));
+    }
+  }
+  g.putImageData(img, 0, 0);
+  TAIL_GLOW_TEX = new THREE.CanvasTexture(c);
+  return TAIL_GLOW_TEX;
+}
+
 /** Keep only triangles that face `dir` (so decals don't bleed onto hidden faces). */
 function facing(geom, dir, minDot = 0.35) {
   const src = geom.index ? geom.toNonIndexed() : geom;
@@ -497,12 +655,17 @@ function facing(geom, dir, minDot = 0.35) {
 }
 
 // decal atlas regions [x0, y0, x1, y1] on a 1024 x 512 canvas
-const ATLAS = { w: 1024, h: 512 };
+const ATLAS = { w: 1024, h: 640 };
 const R_SLOGAN = [0, 0, 1024, 176];
 const R_PLATE = [0, 192, 384, 320];
 const R_CNG = [400, 192, 528, 320];
 const R_PLATE_FRONT = [544, 192, 800, 320]; // (2:1, two lines)
 const R_SIDE = [0, 336, 640, 416];
+// (the Indonesian kit's own stickers: the door's diamond, the windscreen's band)
+const R_KIT_MEDAL = [640, 336, 816, 512];
+const R_KIT_BAND = [0, 416, 640, 512];
+// (every auto's own tag, painted across its rear panel over the plate, in its own language)
+const R_TAG = [0, 520, 372, 640];
 
 function remapUV(geom, r) {
   const uv = geom.attributes.uv;
@@ -921,6 +1084,8 @@ function prepareTemplate(gltf) {
     decals.push(remapUV(g, region));
   };
   plate(body, 0, 0.53, -3, 1, 0.3, 0.1, 0.012, R_PLATE);
+  // the tag across the rear panel, between the tail lamps, over the plate
+  plate(body, 0, 0.79, -3, 1, 0.6, 0.195, 0.007, R_TAG);
   // the front one in its holder: the black recess between the indicators,
   // under the windscreen (23 x 10.5 cm, measured off the model), and a
   // three-wheeler's plate is 200 x 100 mm, on two lines
@@ -939,7 +1104,12 @@ function prepareTemplate(gltf) {
 
   const tailL = centre(meta.tailL), tailR = centre(meta.tailR);
   const headL = centre(meta.headL), headR = centre(meta.headR);
+  // the kits (world-specific versions of the auto), built the first time one is asked for
+  const kits = {};
+  const kitArgs = { tag, outline: outlineGeometry, screenZ, slots: ch.slots, meta, pivots: { front: fr.pivot.clone(), rear: parts.wheelR.pivot.clone() }, regions: { medal: R_KIT_MEDAL, band: R_KIT_BAND }, atlas: ATLAS };
+  const kit = (name) => (name === 'bajaj' && buildBajajKit ? (kits.bajaj ||= buildBajajKit(kitArgs)) : null);
   return {
+    kit,
     meta,
     chassis,
     chassisInk,
@@ -1064,7 +1234,135 @@ function decalTexture(livery) {
     ctx.fillText(livery.plate, (x0 + x1) / 2, (y0 + y1) / 2 + 5);
   }
 
+  // ---- the tag on the rear panel: the auto's own words, hand-lettered in its colours
+  if (livery.tag) {
+    const [x0, y0, x1, y1] = R_TAG;
+    const hindi = /[ऀ-ॿ]/.test(livery.tag);
+    const face = hindi ? '"Baloo 2", sans-serif' : '"Bangers", "Teko", "Impact", sans-serif';
+    fitFont(livery.tag, x1 - x0 - 30, hindi ? 78 : 84, face);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + (hindi ? 8 : 4);
+    // (white on the deep colours, dark on the pale: a fat outline either way, so it reads from the car behind)
+    const pale = luminance(col(livery.body)) > 0.5;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 16;
+    ctx.strokeStyle = pale ? '#ffffff' : '#141018';
+    ctx.strokeText(livery.tag, cx, cy);
+    ctx.fillStyle = pale ? '#141018' : '#ffffff';
+    ctx.fillText(livery.tag, cx, cy);
+  }
+  if (livery.kit === 'bajaj') kitDecals(ctx, livery, fitFont);
   return canvasTexture(c, { repeat: false, aniso: 4 });
+}
+
+/**
+ * The Indonesian kit's stickers and paintwork (over the regions the Indian
+ * auto uses for its CNG sticker and painted registration): the door's
+ * diamond, the sticker band across the windscreen, a round emblem on the
+ * cowl's sides, and the route board on the tub's sides.
+ */
+function kitDecals(ctx, livery, fitFont) {
+  // ---- the door's diamond: nested lozenges, a ring of small diamonds, a starred roundel
+  {
+    const [x0, y0, x1, y1] = R_KIT_MEDAL;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = (x1 - x0) / 2 - 4;
+    ctx.save();
+    ctx.translate(cx, cy);
+    const lozenge = (r, fill) => {
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r, 0);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+    lozenge(R, livery.trim);
+    lozenge(R * 0.88, '#f4f1e8');
+    lozenge(R * 0.8, '#1f8a70');
+    // a ring of small diamonds, alternating
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(Math.cos(a) * R * 0.5, Math.sin(a) * R * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(0, -R * 0.13);
+      ctx.lineTo(R * 0.09, 0);
+      ctx.lineTo(0, R * 0.13);
+      ctx.lineTo(-R * 0.09, 0);
+      ctx.closePath();
+      ctx.fillStyle = k % 2 ? livery.stripe : '#f08a24';
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = '#f4f1e8';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 0.24, 0, Math.PI * 2);
+    ctx.fillStyle = livery.trim;
+    ctx.fill();
+    star(ctx, 0, 0, R * 0.17, R * 0.07, 8, livery.stripe);
+    ctx.restore();
+  }
+
+  // ---- the band across the top of the windscreen (a dealer's or a prayer sticker)
+  {
+    const [x0, y0, x1, y1] = R_KIT_BAND;
+    ctx.fillStyle = '#ffd21f';
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = '#1846b8';
+    ctx.fillRect(x0, y0, x1 - x0, 7);
+    ctx.fillRect(x0, y1 - 7, x1 - x0, 7);
+    const text = livery.band || 'SUKSES SELALU';
+    fitFont(text, x1 - x0 - 150, 70, '"Bangers", "Teko", "Impact", sans-serif');
+    ctx.fillStyle = '#1846b8';
+    ctx.fillText(text, (x0 + x1) / 2, (y0 + y1) / 2 + 4);
+    for (const sx of [-1, 1]) star(ctx, (x0 + x1) / 2 + sx * (ctx.measureText(text).width / 2 + 40), (y0 + y1) / 2, 22, 9, 5, '#d8262b');
+  }
+
+  // ---- the cowl's round emblem (over the CNG sticker)
+  {
+    const [x0, y0, x1, y1] = R_CNG;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, r = (y1 - y0) / 2 - 4;
+    ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#f4f1e8';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+    ctx.fillStyle = '#1f8a70';
+    ctx.fill();
+    star(ctx, cx, cy, r * 0.55, r * 0.22, 5, '#ffd21f');
+  }
+
+  // ---- the route board on the tub's sides (over the painted registration)
+  {
+    const [x0, y0, x1, y1] = R_SIDE;
+    ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = '#121214';
+    ctx.beginPath();
+    ctx.roundRect(x0 + 40, y0 + 4, x1 - x0 - 80, y1 - y0 - 8, 8);
+    ctx.fill();
+    const text = livery.route || livery.plate;
+    fitFont(text, x1 - x0 - 120, 54, '"Teko", sans-serif');
+    ctx.fillStyle = '#f4f1e8';
+    ctx.fillText(text, (x0 + x1) / 2, (y0 + y1) / 2 + 4);
+  }
+}
+
+function star(ctx, x, y, R, r, n, fill) {
+  ctx.beginPath();
+  for (let k = 0; k < n * 2; k++) {
+    const a = (k / (n * 2)) * Math.PI * 2 - Math.PI / 2;
+    const rr = k % 2 ? r : R;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
 }
 
 // ---------------------------------------------------------------------------
@@ -1079,6 +1377,8 @@ const SKINS = ['#8a5a3c', '#a86f4c', '#6e4630', '#b97f58', '#7a4e34'];
 const HAIRS = ['#15110f', '#15110f', '#2a1c14', '#15110f', '#6f6a66'];
 const TROUSERS = ['#3a3a48', '#4a4034', '#2c3444', '#57524a'];
 const PASSENGER_SHIRTS = ['#d8452f', '#3b7dd8', '#f2c14e', '#7e57c2', '#26a69a', '#e86a9a'];
+const HIJABS = ['#f2f0ea', '#1f2430', '#c9a9a6', '#5b7fa6', '#7a5a8a', '#d9c7a3'];
+const CAPS_ID = ['#2f3238', '#e9e2cf', '#1f4fb8', '#b2464f'];
 function peopleMaterial() {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD });
   m.onBeforeCompile = (shader) => {
@@ -1271,7 +1571,7 @@ export function seatedPeople(seed = 0, lod = 0) {
    * part: 'upper' (no legs) or 'legs' (only them), for a body built in two
    * pieces that move apart (an officer leaning out of a window: his legs stay in).
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all' }) => {
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hijab, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all' }) => {
     const pattern = rnd();
     variant = plain ? 0.9 : pattern;
     const skin = col(skinTone);
@@ -1328,7 +1628,7 @@ export function seatedPeople(seed = 0, lod = 0) {
           const mu = hairCol.clone().multiplyScalar(0.9);
           capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
           for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
-        } else {
+        } else if (!hijab) {
           add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
         }
         add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
@@ -1340,6 +1640,13 @@ export function seatedPeople(seed = 0, lod = 0) {
         add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
         add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
         add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
+      } else if (hijab) {
+        // a hijab (Indonesia): the scarf round the head, open at the face, and its fall
+        // over the neck and shoulders to the chest
+        const hc = col(hijab);
+        add(new THREE.SphereGeometry(1, fine ? 18 : 9, fine ? 10 : 5, (5 * Math.PI) / 6, (4 * Math.PI) / 3), place(head, 0, 0.012, -0.004, 0, 0, 0, 0.112, 0.124, 0.114), hc, KIND.plain, true);
+        add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 6 : 3, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.03, -0.004, -0.12, 0, 0, 0.114, 0.1, 0.116), hc, KIND.plain);
+        add(new THREE.CylinderGeometry(0.075, 0.185, 0.17, fine ? 16 : 8, 1, true), place(body, 0, 0.43, 0.004, 0, 0, 0, TORSO_SX, 1, 0.92), hc, KIND.plain, true);
       } else {
         add(hairGeo, place(head, 0, 0.012, -0.01, -0.8, 0, 0, 0.1, 0.113, 0.108), hairCol, KIND.hair, true);
         if (fine) {
@@ -1407,11 +1714,14 @@ function buildPeopleAt(livery, opts, lod) {
   const seed = opts.seed || 0;
   const crew = seatedPeople(seed, lod);
   // driver on the front seat, hands on the handlebar grips
-  crew.addPerson({ x: 0, z: 0, seatY: 0.78, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: opts.cap, capColor: opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length] });
+  // (in Indonesia, opts.indo: the driver in a cap, and the women passengers in hijabs, no bindi)
+  const indo = !!opts.indo;
+  crew.addPerson({ x: 0, z: 0, seatY: 0.78, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: indo || opts.cap, capColor: indo ? CAPS_ID[seed % CAPS_ID.length] : opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length] });
   for (let p = 0; p < (opts.passengers || 0); p++) {
     const x = p === 0 ? 0.28 : -0.28;
     const female = (seed + p) % 3 === 1;
-    crew.addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, skinTone: opts.skin, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
+    const hijab = indo && female ? HIJABS[(seed + p) % HIJABS.length] : null;
+    crew.addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, hijab, skinTone: opts.skin, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
   }
   return crew;
 }
@@ -1435,11 +1745,19 @@ function buildPeople(livery, opts) {
 const INK_FAR = 35;
 const SHADOW_FAR = 60;
 const SMALL_FAR = 110;
+/**
+ * The same on a phone (opts.lite), nearer: its auto 20 m off is ~60 px wide,
+ * and at the start the whole grid is within 35 m of the camera, every rival
+ * in full (ink shells, guns, two people each): ~50k triangles an auto.
+ */
+const FAR = { ink: INK_FAR, shadow: SHADOW_FAR, small: SMALL_FAR };
+const FAR_LITE = { ink: 18, shadow: 32, small: 55 };
 
 /** model: what buildAuto returned. dist: metres from the camera. */
 export function setAutoDetail(model, dist) {
   const d = model.detail;
-  const level = dist > SMALL_FAR ? 3 : dist > SHADOW_FAR ? 2 : dist > INK_FAR ? 1 : 0;
+  const f = d.far || FAR;
+  const level = dist > f.small ? 3 : dist > f.shadow ? 2 : dist > f.ink ? 1 : 0;
   if (level === d.level) return;
   d.level = level;
   for (const m of d.inks) m.visible = level < 1 && !d.atLens;
@@ -1473,6 +1791,8 @@ export function buildAuto(livery, opts = {}) {
   const T = template;
   const mats = sharedMaterials();
   const paint = withCityAO(paintMaterial(livery));
+  // (a world's own version of the auto: livery.kit, e.g. Indonesia's 'bajaj')
+  const K = livery.kit ? T.kit(livery.kit) : null;
 
   const root = new THREE.Group();
   root.name = 'auto';
@@ -1528,6 +1848,31 @@ export function buildAuto(livery, opts = {}) {
   chassis.add(decal);
   small.push(decal);
 
+  // the kit's parts: painted (inked), the fine ones (dropped with distance), its lamp glass, its stickers
+  if (K) {
+    const kitMesh = caster(new THREE.Mesh(K.geo, paint));
+    kitMesh.receiveShadow = true;
+    chassis.add(kitMesh);
+    chassis.add(ink(new THREE.Mesh(K.ink, mats.outline)));
+    const fine = new THREE.Mesh(K.fineGeo, paint);
+    chassis.add(fine);
+    small.push(fine);
+    chassis.add(new THREE.Mesh(K.head, mats.head));
+    // (the vinyl windows in the passengers' canvas sides)
+    const vinyl = new THREE.Mesh(K.window, mats.glass);
+    vinyl.renderOrder = 2;
+    chassis.add(vinyl);
+    const kd = new THREE.Mesh(K.decalGeo, decalMat);
+    kd.renderOrder = 1;
+    chassis.add(kd);
+    small.push(kd);
+    // (the windscreen's sticker is on the glass: drawn after it)
+    const band = new THREE.Mesh(K.bandGeo, decalMat);
+    band.renderOrder = 3;
+    chassis.add(band);
+    small.push(band);
+  }
+
   // driver + passengers
   const people = buildPeople(livery, opts);
   const peopleMesh = caster(new THREE.Mesh(people.geo, mats.people));
@@ -1535,7 +1880,23 @@ export function buildAuto(livery, opts = {}) {
   const peopleFar = new THREE.Mesh(people.far, mats.people);
   peopleFar.visible = false;
   chassis.add(peopleFar);
-  chassis.add(ink(new THREE.Mesh(people.ink, mats.outlineThin)));
+  const peopleInk = ink(new THREE.Mesh(people.ink, mats.outlineThin));
+  chassis.add(peopleInk);
+  let crew = people;
+  let crewIndo = !!opts.indo;
+  /** Dress the driver and passengers for the country the race is in (indo: Indonesia's). */
+  const setCrew = (indo) => {
+    if (!!indo === crewIndo) return;
+    crewIndo = !!indo;
+    const next = buildPeople(livery, { ...opts, indo: crewIndo });
+    peopleMesh.geometry = next.geo;
+    peopleFar.geometry = next.far;
+    peopleInk.geometry = next.ink;
+    crew.geo.dispose();
+    crew.far.dispose();
+    crew.ink.dispose();
+    crew = next;
+  };
 
   // ---- handlebar (rotates with steering)
   const handle = new THREE.Group();
@@ -1559,7 +1920,7 @@ export function buildAuto(livery, opts = {}) {
   };
   const rearWheels = [];
   for (const sx of [-1, 1]) {
-    const w = makeWheel(T.wheelR);
+    const w = makeWheel(K ? K.wheelR : T.wheelR);
     // the model has the right-hand wheel; mirror it for the left
     w.position.set(sx * Math.abs(T.rearPivot.x), T.rearPivot.y, T.rearPivot.z);
     if (sx > 0) w.scale.x = w.userData.mirror = -1;
@@ -1576,22 +1937,27 @@ export function buildAuto(livery, opts = {}) {
   front.userData.baseY = T.frontPivot.y;
   front.add(caster(new THREE.Mesh(T.front, paint)));
   front.add(ink(new THREE.Mesh(T.frontInk, mats.outlineThin)));
-  const frontWheel = makeWheel(T.wheelF);
+  if (K) front.add(new THREE.Mesh(K.frontGeo, paint));
+  const frontWheel = makeWheel(K ? K.wheelF : T.wheelF);
   frontWheel.userData.radius = T.meta.wheelFTyre.rMax;
   front.add(frontWheel);
   chassis.add(front);
 
   // ---- light glows
-  const L = T.lights;
+  // (the kit's head lamps stand out on pods: the glow and the lens flare sit on their glass)
+  const L = K ? { ...T.lights, headL: K.lights.headL, headR: K.lights.headR } : T.lights;
+  const headOut = K ? 0.04 : 0.14;
   const glowTex = opts.glowTexture;
   const tailGlows = [];
   const headGlows = [];
   if (glowTex) {
-    // (a material each: one side's halo flashes with its indicator)
+    // (a material each: one side's halo flashes with its indicator. Its own soft light, warm
+    // white at the heart going red, falling away smoothly: the street lamps' bright-cored glow in
+    // red read as a solid red disc, the user's "glow in circles", 2026-12-05)
     for (const p of [L.tailL, L.tailR]) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
-      s.scale.set(0.5, 0.5, 1);
-      s.position.copy(p).add(new THREE.Vector3(0, 0, -0.08));
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tailGlowTexture(), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
+      s.scale.set(0.62, 0.5, 1);
+      s.position.copy(p).add(new THREE.Vector3(0, 0, -0.05));
       chassis.add(s);
       tailGlows.push(s);
     }
@@ -1599,7 +1965,7 @@ export function buildAuto(livery, opts = {}) {
     for (const p of [L.headL, L.headR]) {
       const s = new THREE.Sprite(headGlowMat);
       s.scale.set(0.6, 0.6, 1);
-      s.position.copy(p).add(new THREE.Vector3(0, 0, 0.14));
+      s.position.copy(p).add(new THREE.Vector3(0, 0, headOut));
       chassis.add(s);
       headGlows.push(s);
     }
@@ -1639,19 +2005,20 @@ export function buildAuto(livery, opts = {}) {
     headGlow: headGlows[0] || null,
     headGlows,
     headLens,
-    lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, 0.96),
+    lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, K ? L.headL.z + 0.02 : 0.96),
     lens: paint.userData.lens,
     exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
-    detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar },
+    detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
+    setCrew,
     dispose() {
       decalTex.dispose();
       decalMat.dispose();
       tailMat.dispose();
       for (const g of tailGlows) g.material.dispose();
       paint.dispose();
-      people.geo.dispose();
-      people.far.dispose();
-      people.ink.dispose();
+      crew.geo.dispose();
+      crew.far.dispose();
+      crew.ink.dispose();
       wiper?.dispose();
     },
   };

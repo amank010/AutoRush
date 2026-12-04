@@ -455,7 +455,7 @@ test('a player back for another visit who isn’t signed in: the sign-in box at 
   await page.locator('#acctClose').click();
   await expect(page.locator('#account')).toBeHidden();
   await expect(page.locator('#news')).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('MANALI');
+  await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
   await expect(page.locator('#newsSupport')).toBeVisible();
   await capture(page, info, 'signin-prompt-home-then-card');
   // the next visit the same day: no box, the card straight away

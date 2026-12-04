@@ -150,7 +150,7 @@ test('call-outs that come together are shown one after another, quickly', async 
   expect(seq[1].at - seq[0].at, 'each gets its moment').toBeGreaterThan(700);
 });
 
-test('the "new update" card: a few seconds on the home screen, clear of its buttons; × keeps it away; none for tests', async ({ page, isMobile }) => {
+test('the "new update" card: a few seconds on the home screen, clear of its buttons; on every visit, × or not; none for tests', async ({ page, isMobile }) => {
   test.skip(isMobile, 'the city news is for computers (phones: moderation.spec.js)');
   // (this is the card as written in index.html, with sign-in switched off as on a portal)
   await page.route('**/api/config', (route) => route.fulfill({ json: { signIn: false, googleClientId: null } }));
@@ -162,7 +162,8 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await boot(page, 'nodaily=1&news=1');
   const news = page.locator('#news');
   await expect(news).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('MANALI');
+  await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
+  await expect(page.locator('#news .news-text')).toContainText('Sky lighting (HDRI)');
   await expect(page.locator('#newsSupport')).toHaveAttribute('href', 'support.html');
   await expect(page.locator('#news .support-dot')).toBeVisible();
   // it covers none of the home screen's buttons, chips or the sound hint
@@ -170,13 +171,13 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   expect((await clashes(page, ['#news', '#startBtn', '#mpBtn', '#setupBtn', '#settingsBtn', '.wallet-bar', '#soundHint', '#siteLinks', '#autoCard', '.home-city'])).filter((c) => c.includes('#news'))).toEqual([]);
   // it goes by itself
   await expect(news).toBeHidden({ timeout: 6000 });
-  // × closes it at once, and it stays closed on the next visit
+  // × closes it at once; the HDRI card (an `always` one) comes again on the next visit all the same
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');
   await expect(news).toBeVisible();
   await page.locator('#newsClose').click();
   await expect(news).toBeHidden();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news'))['manali-2026-11'].closed)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news') || '{}')['hdri-2026-12']?.closed), 'nothing kept that would stop it').toBeFalsy();
   // anything done elsewhere (a race started) takes it away too
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');

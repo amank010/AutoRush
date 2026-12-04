@@ -40,7 +40,7 @@ const LAYERS = {
   mountain: '(way["highway"~"^(service|track)$"];way["waterway"~"^(river|stream)$"];way["natural"~"^(glacier|scree|bare_rock)$"];)',
   places: '(nwr["shop"];nwr["amenity"~"^(pub|bar|biergarten|nightclub|restaurant|cafe|fast_food|ice_cream|bank|atm|pharmacy|clinic|doctors|dentist|hospital|cinema|theatre|school|college|post_office|police|fuel|bureau_de_change|marketplace|place_of_worship|community_centre|library|events_venue)$"];nwr["office"];nwr["craft"~"^(brewery|bakery|tailor)$"];nwr["tourism"~"^(hotel|guest_house|hostel|attraction|artwork)$"];nwr["leisure"~"^(fitness_centre|sports_centre)$"];);',
 };
-const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'], manali: ['major', 'minor', 'green', 'mountain', 'detail'] };
+const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'], manali: ['major', 'minor', 'green', 'mountain', 'detail'], bandung: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail'] };
 // (detail is `out geom;`, not `out geom tags;`: without the body a relation
 // comes with no members, and a building mapped as a multipolygon, such as
 // Statesman House, would have no outline)
@@ -54,7 +54,7 @@ async function fetchLayer(area, layer) {
     const res = await fetch(ENDPOINTS[(attempt - 1) % ENDPOINTS.length], {
       method: 'POST',
       signal: AbortSignal.timeout(240000),
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'AutoRushTrackBuilder/1.0' },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': 'osm-track-builder/1.0' },
       body: 'data=' + encodeURIComponent(query),
     }).catch((e) => ({ ok: false, status: e.name, text: async () => '' }));
     const text = await res.text();

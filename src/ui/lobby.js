@@ -1,6 +1,7 @@
 import { LIVERIES } from '../vehicles/liveries.js';
 import { TRACKS, CITIES } from '../track/layouts/index.js';
 import { Multiplayer, MpError } from '../net/Multiplayer.js';
+import { HIDDEN_CITIES } from '../track/cities.js';
 import { colorFor } from '../net/chatlog.js';
 
 const $ = (id) => document.getElementById(id);
@@ -588,8 +589,9 @@ export class LobbyUI {
     // a server from before Delhi has no city setting: Gurugram's tracks only
     const cities = mp.supports('cities');
     $('mpCityOpt').classList.toggle('hidden', !cities);
-    // (a city newer than the server is offered once the server lists it: data-needs)
-    for (const b of $('mpCityOpt').querySelectorAll('button[data-needs]')) b.classList.toggle('hidden', !mp.supports(b.dataset.needs));
+    // (a city newer than the server is offered once the server lists it: data-needs; a city this build
+    // leaves out (track/cities.js HIDDEN_CITIES, Bandung for now) never, whatever the server lists)
+    for (const b of $('mpCityOpt').querySelectorAll('button[data-needs]')) b.classList.toggle('hidden', !mp.supports(b.dataset.needs) || HIDDEN_CITIES.includes(b.dataset.v));
     // (morning came with the same server update as the cities)
     document.querySelector('#roomOpts .mp-morning').classList.toggle('hidden', !cities);
     const city = (cities && room.settings.city) || 'gurugram';
@@ -639,7 +641,7 @@ export class LobbyUI {
       const cityLocked = this.o.ownsCity && !this.o.ownsCity(city);
       const trackLocked = !cityLocked && this._trackLocked(room.settings.track);
       start.disabled = !cityLocked && !trackLocked && online < 2;
-      start.innerHTML = online < 2 ? 'WAITING FOR FRIENDS…' : 'START RACE <span class="hi">चलो!</span>';
+      start.innerHTML = online < 2 ? 'WAITING FOR FRIENDS…' : `START RACE <span class="hi">${this.o.goWord?.() || 'चलो!'}</span>`;
       if (cityLocked) start.textContent = `UNLOCK ${CITIES.find((item) => item.id === city)?.name.toUpperCase() || city.toUpperCase()}`;
       else if (trackLocked) start.textContent = `UNLOCK ${(TRACKS.find((t) => t.id === room.settings.track)?.short || room.settings.track).toUpperCase()}`;
       msg = cityLocked ? 'Unlock this city to host here, or choose Gurugram'

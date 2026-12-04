@@ -648,6 +648,8 @@ export const PLATES = {
   // (Himachal Pradesh: HP 58 is Manali's own registration office; the series is made up)
   manali: { jeep: 'HP 58 P 0112', bike: 'HP 58 P 0100' },
   gurugram: { jeep: 'HR 26 PC 112', bike: 'HR 26 PS 112' },
+  // (Indonesia's police: a number and the force's Roman numeral; Bandung's in West Java)
+  bandung: { jeep: '11955-IX', bike: '11953-IX' },
 };
 const platesOf = (city) => PLATES[city] || PLATES.gurugram;
 
@@ -778,27 +780,29 @@ export function repaintBikePlate(texture, city) {
   texture.needsUpdate = true;
 }
 
-export function bikeTexture(lite = false, city = 'gurugram') {
+export function bikeTexture(lite = false, city = 'gurugram', style = 'in') {
   const S = lite ? 0.5 : 1;
   const c = makeCanvas(BW * S, BH * S);
   const ctx = c.getContext('2d');
   ctx.scale(S, S);
   const rnd = mulberry32(1035);
-  ctx.fillStyle = '#f2b619';
+  // (style 'id': Indonesia's traffic police, white with a blue lower edge, POLISI in blue, 110)
+  const id = style === 'id';
+  ctx.fillStyle = id ? '#eef1f4' : '#f2b619';
   ctx.fillRect(0, 0, BW, BH);
   // the tank's two sides: deep glossy yellow, a dark lower edge, a white glint, POLICE in red
   for (const [x0, flip] of [[0, false], [400, true]]) {
     const g = ctx.createLinearGradient(0, 0, 0, 200);
-    g.addColorStop(0, '#ffd23c');
-    g.addColorStop(0.55, '#f4b414');
-    g.addColorStop(1, '#b97c08');
+    g.addColorStop(0, id ? '#ffffff' : '#ffd23c');
+    g.addColorStop(0.55, id ? '#e6ebf0' : '#f4b414');
+    g.addColorStop(1, id ? '#1f3f9a' : '#b97c08');
     ctx.fillStyle = g;
     ctx.fillRect(x0, 0, 400, 200);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
     ctx.beginPath();
     ctx.ellipse(x0 + 200, 44, 120, 11, 0, 0, 7);
     ctx.fill();
-    letters(ctx, 'POLICE', x0 + 200, 112, `900 56px ${LATIN}`, '#c8161d', 'rgba(255, 245, 210, 0.6)', 3);
+    letters(ctx, id ? 'POLISI' : 'POLICE', x0 + 200, 112, `900 56px ${LATIN}`, id ? '#1f3f9a' : '#c8161d', 'rgba(255, 245, 210, 0.6)', 3);
     // the pinstripe under it
     ctx.strokeStyle = 'rgba(70, 40, 0, 0.6)';
     ctx.lineWidth = 2.5;
@@ -809,11 +813,11 @@ export function bikeTexture(lite = false, city = 'gurugram') {
   }
   // the tool boxes: yellow, a little dusty, a chrome catch
   for (const y0 of [0, 160]) {
-    ctx.fillStyle = '#e9a913';
+    ctx.fillStyle = id ? '#f2f4f6' : '#e9a913';
     ctx.fillRect(800, y0, 224, 160);
-    ctx.fillStyle = '#d7dce0';
+    ctx.fillStyle = id ? '#1f3f9a' : '#d7dce0';
     ctx.fillRect(885, y0 + 66, 30, 12);
-    letters(ctx, '112', 900, y0 + 110, `800 28px ${LATIN}`, '#c8161d');
+    letters(ctx, id ? '110' : '112', 900, y0 + 110, `800 28px ${LATIN}`, id ? '#1f3f9a' : '#c8161d');
   }
   // the seat: black ribbed vinyl
   const [sx, sy, sw, sh] = BIKE_SEAT;

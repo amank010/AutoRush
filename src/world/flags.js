@@ -6,14 +6,14 @@ import { RAMP_SOFT } from './materials.js';
 export const WIND = new THREE.Vector2(0.82, -0.57).normalize();
 
 let FLAG_TEX = null;
-/** Two cloths side by side: the tricolour (u 0..0.5) and a saffron pennant (u 0.5..1). */
+/** Three cloths side by side: the tricolour (u 0..1/3), a saffron pennant (1/3..2/3), Indonesia's red and white (2/3..1). */
 function flagTexture() {
   if (FLAG_TEX) return FLAG_TEX;
-  const W = 512;
+  const W = 768;
   const H = 192;
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
-  const w = W / 2;
+  const w = W / 3;
   ctx.fillStyle = '#ff9933';
   ctx.fillRect(0, 0, w, H / 3);
   ctx.fillStyle = '#f7f5ef';
@@ -38,12 +38,17 @@ function flagTexture() {
   ctx.fillStyle = '#ff8f1f';
   ctx.beginPath();
   ctx.moveTo(w + 2, 4);
-  ctx.lineTo(W - 4, H / 2);
+  ctx.lineTo(2 * w - 4, H / 2);
   ctx.lineTo(w + 2, H - 4);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = 'rgba(160,60,0,0.35)';
   ctx.fillRect(w + 2, 4, 10, H - 8);
+  // Sang Merah Putih: red over white, halves
+  ctx.fillStyle = '#d7141a';
+  ctx.fillRect(2 * w, 0, w, H / 2);
+  ctx.fillStyle = '#f7f5ef';
+  ctx.fillRect(2 * w, H / 2, w, H / 2);
   FLAG_TEX = canvasTexture(c, { repeat: false, aniso: 4 });
   FLAG_TEX.wrapS = FLAG_TEX.wrapT = THREE.ClampToEdgeWrapping;
   return FLAG_TEX;
@@ -63,7 +68,7 @@ export class FlagSet {
 
   /**
    * top: [x, y, z] of the top of the hoist edge (on the pole); w, h: size;
-   * kind: 'india' or 'pennant'; dir: optional [x, z] the cloth flies towards
+   * kind: 'india', 'pennant' or 'indonesia'; dir: optional [x, z] the cloth flies towards
    * (default: with the wind).
    */
   add(top, w, h, kind = 'india', dir = null) {
@@ -81,13 +86,13 @@ export class FlagSet {
     for (const f of this.flags) {
       const base = pos.length / 3;
       const phase = (f.top[0] * 0.37 + f.top[2] * 0.21) % 6.28;
-      const u0 = f.kind === 'india' ? 0 : 0.5;
+      const u0 = f.kind === 'india' ? 0 : f.kind === 'pennant' ? 1 / 3 : 2 / 3;
       for (let j = 0; j <= SY; j++) {
         for (let i = 0; i <= SX; i++) {
           const a = i / SX; // 0 at the pole, 1 at the fly end
           const b = j / SY; // 0 at the top
           pos.push(f.top[0] + f.dir.x * f.w * a, f.top[1] - f.h * b, f.top[2] + f.dir.y * f.w * a);
-          uv.push(u0 + a * 0.5, 1 - b);
+          uv.push(u0 + a / 3, 1 - b);
           wave.push(f.dir.x, f.dir.y, a * f.w, phase);
         }
       }

@@ -97,9 +97,9 @@ export class RacingData {
  *        for that while the player is further back (spending it all, near the finish).
  */
 export const RIVAL = {
-  easy: { drift: 0.45, driftGain: 0.03, push: 0.04, shove: 0.3, bump: 0.05, pass: 0.35, defend: 0.2, payback: 0.3, reclaim: 0.45, lastLap: 0.015, leader: 0.3, cool: [16, 26], seek: { look: 0.3, reach: 45, side: 2.5, want: 6.5, far: false, grab: 5 }, flee: { near: 40, react: [1.2, 2.2], keep: 0 } },
-  normal: { drift: 0.8, driftGain: 0.045, push: 0.2, shove: 0.65, bump: 0.25, pass: 0.7, defend: 0.5, payback: 0.65, reclaim: 0.75, lastLap: 0.03, leader: 0.65, cool: [8, 14], seek: { look: 0.75, reach: 75, side: 5, want: 9, far: true, grab: 8.5 }, flee: { near: 70, react: [0.5, 1], keep: 0.34 } },
-  hard: { drift: 1, driftGain: 0.06, push: 0.4, shove: 1, bump: 0.5, pass: 1, defend: 0.85, payback: 1, reclaim: 1, lastLap: 0.045, leader: 1, cool: [4.5, 8], seek: { look: 1, reach: 110, side: 9, want: 12, far: true, grab: 12 }, flee: { near: 100, react: [0.15, 0.4], keep: 0.68 } },
+  easy: { drift: 0.45, driftGain: 0.03, push: 0.04, shove: 0.3, bump: 0.05, pass: 0.35, defend: 0.2, payback: 0.3, reclaim: 0.45, lastLap: 0.015, leader: 0.3, cool: [16, 26], seek: { look: 0.3, reach: 45, side: 2.5, want: 6.5, far: false, grab: 5 }, flee: { near: 40, react: [1.2, 2.2], keep: 0 }, weave: { react: [0.6, 1.1], amp: 1.6, rate: 0.4 } },
+  normal: { drift: 0.8, driftGain: 0.045, push: 0.2, shove: 0.65, bump: 0.25, pass: 0.7, defend: 0.5, payback: 0.65, reclaim: 0.75, lastLap: 0.03, leader: 0.65, cool: [8, 14], seek: { look: 0.75, reach: 75, side: 5, want: 9, far: true, grab: 8.5 }, flee: { near: 70, react: [0.5, 1], keep: 0.34 }, weave: { react: [0.3, 0.6], amp: 2.3, rate: 0.5 } },
+  hard: { drift: 1, driftGain: 0.06, push: 0.4, shove: 1, bump: 0.5, pass: 1, defend: 0.85, payback: 1, reclaim: 1, lastLap: 0.045, leader: 1, cool: [4.5, 8], seek: { look: 1, reach: 110, side: 9, want: 12, far: true, grab: 12 }, flee: { near: 100, react: [0.15, 0.4], keep: 0.68 }, weave: { react: [0.1, 0.3], amp: 2.8, rate: 0.6 } },
 };
 const SHARP = 7; // m/s²: a corner this hard at this speed (v²·curvature) is one to slide
 const RACE_IN = 6; // s after the start before anyone leans on anyone (the start is chaos enough)
@@ -215,6 +215,7 @@ export class AIDriver {
     this.edgeCheck = 0; // s until it next looks along its line for something solid
     this.dodge = 0; // s left steering clear of it
     this.nitroTimer = 0;
+    this.burning = false; // on a nitro run: it keeps going till the tank is dry (off only for a corner)
     this.hornCooldown = 3 + rnd() * 5;
     this.stuckTime = 0;
     this.backUp = 0; // s left reversing away from something it has nosed up against
@@ -265,6 +266,29 @@ export class AIDriver {
     this.fleeCool = 0; // s before it goes again (it let go for a corner)
     this.chasedT = 0; // s the player has been right behind it
     this.fleeReact = 0; // s it takes to see that and hit the nitro
+    // ---- under fire from behind (underFire): weaving across its lane to spoil the aim
+    this.fireT = 0; // s it keeps it up after the last round
+    this.fireSeen = 0; // s it has been under fire
+    this.weaveReact = 0; // s it takes to notice
+    this.weaveP = 0; // where it is in its weave (a random start once it's shot at: no draw here, a rival's dice stay as they were)
+    this.weaveRate = 1; // this swing's pace (each its own)
+  }
+
+  /**
+   * The player is shooting at it from behind (weapons/Combat.js, the player's
+   * lock): it weaves left and right across its lane to make itself hard to hit
+   * (the user's rule, 2026-12-05), after a moment to notice (quicker, wider and
+   * snappier the harder the race), and for a second and a half after the last round.
+   */
+  underFire() {
+    if (!this.mind) return;
+    if (this.fireT <= 0) {
+      const W = this.cfg.weave;
+      this.fireSeen = 0;
+      this.weaveReact = W.react[0] + this.rnd() * (W.react[1] - W.react[0]);
+      this.weaveP = this.rnd() < 0.5 ? 0 : Math.PI; // (which way it breaks first)
+    }
+    this.fireT = 1.5;
   }
 
   /**
@@ -764,6 +788,7 @@ export class AIDriver {
       c.drift = false;
       this.stuckTime = 0;
       this.nitroTimer = 0;
+      this.burning = false;
       this.backUp = 0;
       this.driftT = 0;
       this.attack = null;
@@ -906,6 +931,21 @@ export class AIDriver {
     } else this.driftT = 0;
     // (a weapon on its line it doesn't want: round it, or it would be its, _shun)
     if (!plan.cross && !threading) dTarget = this._shun(s, dTarget, weapons, c0, chw);
+    // under fire from behind: side to side across its line, each swing its own pace
+    let weaving = false;
+    if (this.fireT > 0) {
+      this.fireT -= dt;
+      this.fireSeen += dt;
+      if (mind && !plan.cross && !threading && this.fireSeen > this.weaveReact && speed > 6) {
+        const W = this.cfg.weave;
+        const was = Math.sin(this.weaveP);
+        this.weaveP += dt * W.rate * this.weaveRate * Math.PI * 2;
+        if (Math.sign(Math.sin(this.weaveP)) !== Math.sign(was)) this.weaveRate = 0.75 + this.rnd() * 0.5;
+        // (eased in, so it doesn't jerk off its line the instant it notices)
+        dTarget += Math.sin(this.weaveP) * W.amp * Math.min(1, (this.fireSeen - this.weaveReact) * 2.5);
+        weaving = true;
+      }
+    }
     dTarget = Math.min(dTarget, keepLeft); // (whatever it's up to, it meets the other way keeping left)
     if (this.honk) {
       this.honk = false;
@@ -928,6 +968,8 @@ export class AIDriver {
     if (threading) dTarget = block.d;
     if (tr.wallR) dTarget = Math.min(dTarget, tr.wallR[iAhead] - v.halfW - 0.6);
     if (craft?.look) look = Math.min(look, craft.look);
+    // (weaving: steered at a nearer point, so the swing shows on the road, not smoothed away)
+    if (weaving) look = Math.min(look, 6 + speed * 0.2);
     // (right behind something stopped: turn in sharply, there's little road to do it in)
     if (wall) look = Math.min(look, 2.5 + wall.gap * 0.6);
 
@@ -993,8 +1035,15 @@ export class AIDriver {
       this.fleeCool = 0.5; // (a corner, or someone in the way: on again after it)
     } else if (!this.fleeing && road && v.nitro > 0.05 && this.chasedT >= this.fleeReact && this.fleeCool <= 0) this.fleeing = true;
     const keep = mind && this.vsPlayer > 0 && !home ? F.keep : 0;
-    if (this.fleeing) c.nitro = true;
-    else if (this.nitroTimer > 0 && !plan.cross && !c.brake && v.nitro > keep) c.nitro = true;
+    // (a run, once begun, burns the whole tank, as a person holds the button down (the user,
+    // 2026-12-05: rivals let go after a little of it): off only while it brakes for a corner,
+    // crosses a median or is held up behind someone, and straight back on after)
+    if (this.burning && v.nitro <= 0.005) this.burning = false;
+    // (room to use it: on again only well clear of the corner, kept on while there's still some)
+    const room = speed > 8 && !plan.cross && !c.brake && roadSpeed - speed > (v.nitroActive ? 1 : 4);
+    if (this.fleeing) c.nitro = this.burning = true;
+    else if (this.burning) c.nitro = room;
+    else if (this.nitroTimer > 0 && !plan.cross && !c.brake && v.nitro > keep) c.nitro = this.burning = true;
     else {
       c.nitro = false;
       // (a nitro fiend: on it at the first stretch fast enough, with whatever it has)

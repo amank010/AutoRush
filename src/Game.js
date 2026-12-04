@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Track } from './track/Track.js';
 import { TRACKS, CITIES, trackIndex, cityTracks, cityOf, cityLadder } from './track/layouts/index.js';
+import { isIndonesia } from './track/cities.js';
 
 // lap records belong to one version of a track's layout: the real-map
 // layouts (rev 2) start new tables rather than compare with the old ones
@@ -18,7 +19,7 @@ import { loadProps } from './world/propModels.js';
 import { METALS } from './world/solids.js';
 import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
-import { LIVERIES, CPU_NAMES } from './vehicles/liveries.js';
+import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData, rivalHits } from './vehicles/AIDriver.js';
 import { NitroPickups } from './race/Pickups.js';
@@ -32,6 +33,9 @@ import { Wreckage } from './fx/Wreckage.js';
 import { Cup, cupLength, suggestTrack } from './race/Cup.js';
 import { Input } from './core/input.js';
 import { normalizeSettings, renderRatio, SETTINGS_VERSION } from './core/settingsData.js';
+import { detectDeviceTier } from './core/deviceTier.js';
+import { FrameGovernor, startRatio } from './core/frameGovernor.js';
+import { setEnvLight, envCity } from './world/envLight.js';
 import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
 import { AudioEngine, VOL_DEFAULT } from './core/audio.js';
@@ -74,7 +78,10 @@ import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
 import { goalEta, tomorrowText } from './progress/goals.js';
 import { mulberry32 } from './world/textures.js';
 import { wrapAngle } from './track/Track.js';
-import { WORLD_FX } from './world/materials.js';
+import { WORLD_FX, setPaintDetail } from './world/materials.js';
+
+// (Indonesia's police saloon: optional, a checkout may leave Indonesia's files out: track/layouts/index.js)
+const buildPoliceSedan = Object.values(import.meta.glob('./vehicles/policeSedan.js', { eager: true }))[0]?.buildPoliceSedan || null;
 
 /** A snowflake: six arms with their side twigs (the setup's Snow, the snowfall banners). */
 const SNOW_SVG = '<svg viewBox="0 0 24 24"><path d="M12 2.6v18.8M3.9 7.3l16.2 9.4M3.9 16.7l16.2-9.4M9.6 3.8 12 6l2.4-2.2M9.6 20.2 12 18l2.4 2.2M3.6 10.4l3.2-.9-.7-3.2M20.4 13.6l-3.2.9.7 3.2M3.6 13.6l3.2.9-.7 3.2M20.4 10.4l-3.2-.9.7-3.2"/></svg>';
@@ -148,6 +155,11 @@ const $ = (id) => document.getElementById(id);
 const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
+/**
+ * localStorage: the render resolution a phone settled on (Game._setRatio), { q: 'lite'|'full', r }.
+ * (A new name on 2026-12-05: what the first governor saved, as low as 1x, is left behind.)
+ */
+const RENDER_KEY = 'autorush.renderScale2';
 // a hard landing's frame on the road (Game._bottomOut): from this fast (m/s),
 // at the front or the back of the auto's floor (model frame)
 const BOTTOM_OUT = 3;
@@ -246,11 +258,22 @@ export class Game {
     const coarse = matchMedia('(pointer: coarse)').matches;
     const quality = this.params.get('quality');
     this.lite = quality ? quality === 'lite' : coarse;
+    // what this device is (its GPU, memory, cores): graphics that are on by default only on a fast one
+    this.deviceTier = detectDeviceTier(renderer.getContext(), navigator, coarse);
     // phones and tablets have 2-3x screens held close to the eye: at 1.5x the
     // 3D looks soft next to the HTML HUD, which the browser draws at full density
     const dprCap = coarse ? 2 : 1.5;
     this.maxPixelRatio = renderRatio(this.params.get('dpr'), window.devicePixelRatio, dprCap);
     this.pixelRatio = this.maxPixelRatio;
+    // Phones and tablets: an even frame rate and a resolution that follows the GPU
+    // (core/frameGovernor.js), starting where this phone settled last time. Not with ?dpr=
+    // (tests and tools want the resolution they asked for).
+    if (coarse && !this.params.get('dpr')) {
+      this.gov = new FrameGovernor();
+      // (sharp first: never under 1.5x; at 1.13x a phone's race looked blurred next to the live 2x, 2026-12-05)
+      this.minPixelRatio = Math.min(this.maxPixelRatio, 1.5);
+      this.pixelRatio = startRatio({ max: this.maxPixelRatio, floor: this.minPixelRatio, saved: this._savedRatio() });
+    }
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
     this.post = new PostFX(renderer, { lite: this.lite });
@@ -330,6 +353,8 @@ export class Game {
     // the garage shows the track raced last (a race then picks one at random),
     // in the city picked last; ?track= / ?city= pin them (testing)
     const saved = normalizeSettings(store('settings'), this.params);
+    // (a phone's High detail, before its first city is built: Settings, _applyDetail)
+    this._detailFlags(saved.hiDetail);
     this.profile = new Profile(store);
     const forced = this.params.get('track');
     const asked = forced ? TRACKS[trackIndex(forced)].city : this.params.get('city') || saved.city;
@@ -342,6 +367,7 @@ export class Game {
     this.trackIdx = pinned ? trackIndex(forced) : saved.track && last.city === city && this.profile.ownsTrack(last.id) ? trackIndex(saved.track) : cityTracks(city)[0];
     this.track = new Track(TRACKS[this.trackIdx]);
     await this.world.buildTrack(this.track, progress(0.32, 0.94));
+    this._sayGo();
     for (const v of this.fleet) v.track = this.track;
 
     // ---- progress: points, owned autos, upgrades, streaks, daily challenges
@@ -366,7 +392,14 @@ export class Game {
       sfxVol: saved.sfxVol ?? VOL_DEFAULT,
       rumble: saved.rumble ?? 1, // controller vibration: 0 off, 0.5 light, 1 full
       camera: saved.camera, // the view behind the auto (CAMERA_MODES)
+      sky: saved.sky, // sky reflections: true / false, or null for this device's default
+      fps: saved.fps, // Settings → Show frame rate
+      blur: saved.blur, // Settings → Motion blur
+      hiDetail: saved.hiDetail, // Settings → High detail (phones and tablets: off unless turned on)
     };
+    this._applyEnv();
+    this._applyFps();
+    this._applyBlur();
     this._starterSetup(); // (a new player's first races: progress/starter.js)
     if (requestedCity !== city) this._saveSettings();
     this.audio.setVolume('music', this.settings.musicVol, { unmute: false });
@@ -392,9 +425,14 @@ export class Game {
     // chases: heat, the jeeps and bikes, roadblocks, getting caught
     const mats = this.world.mats;
     setPolicePlates(TRACKS[this.trackIdx].city); // (Gurugram's are HR, Delhi's DL)
+    // (the police of the country the race is in: India's jeeps and bikes, or Indonesia's
+    // saloons and traffic bikes: Police.restyle swaps them when the city changes)
+    const policeStyle = () => (isIndonesia(TRACKS[this.trackIdx].city) ? 'id' : 'in');
     this.police = new Police(this, {
-      build: (kind, seed) => {
-        const model = (kind === 'jeep' ? buildPoliceJeep : buildPoliceBike)({ glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed });
+      style: policeStyle(),
+      build: (kind, seed, style = policeStyle()) => {
+        const o = { glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed, style };
+        const model = kind === 'jeep' ? (style === 'id' && buildPoliceSedan ? buildPoliceSedan(o) : buildPoliceJeep(o)) : buildPoliceBike(o);
         // (a jeep's mounted guns; a bike has none: its rider raises a pistol, policeModel.js)
         if (kind === 'jeep') model.guns = mountGuns(model, kind, { lite: this.lite, parent: model.shell || model.body });
         return model;
@@ -431,9 +469,18 @@ export class Game {
     });
     this.ai = new Map();
 
-    // player's headlight beam
+    // player's headlight beam. Not a child of the auto it shines from: hiding that auto (a
+    // cut scene's camera passing through it) would take the light out of the frame, and a
+    // frame with a light fewer recompiles every lit material at once (2026-12-04: 21
+    // shaders, a freeze of seconds at the end of the takedown shot). headRig follows the
+    // auto instead (_followHeadlight).
     this.headlight = new THREE.SpotLight(0xfff0d0, 60, 45, 0.55, 0.6, 1.2);
     this.headTarget = new THREE.Object3D();
+    this.headRig = new THREE.Group();
+    this.headRig.name = 'headlight';
+    this.headRig.matrixAutoUpdate = false;
+    this.headRig.add(this.headlight, this.headTarget);
+    this.scene.add(this.headRig);
     if (this.world.preset) this.world.onPreset(this.world.preset); // (set up for the current time of day)
 
     this._bindUI();
@@ -479,8 +526,9 @@ export class Game {
     }
   }
 
-  _buildVehicle(lv, seed) {
+  _buildVehicle(lv, seed, extra = {}) {
     const opts = {
+      ...extra,
       glowTexture: this.world.mats.tex.glow,
       shadowMaterial: this.world.mats.shadowBlob,
       passengers: [0, 1, 2, 0, 1, 2, 1, 0][seed % 8],
@@ -496,9 +544,42 @@ export class Game {
     return v;
   }
 
+  /** The race buttons' "let's go" in the city's language: Hindi's चलो!, Indonesia's AYO! */
+  _goWord() {
+    return isIndonesia(this.track?.layout.city) ? 'AYO!' : 'चलो!';
+  }
+
+  _sayGo() {
+    const go = this._goWord();
+    if (this.hud) this.hud.goWord = go; // (the countdown's measure of the word it ends on)
+    for (const el of document.querySelectorAll('.big-btn .hi')) el.textContent = go;
+  }
+
   /** Every auto built so far, whether or not it is in use. */
   _allAutos() {
-    return [...this.fleet, ...this.extraAutos];
+    return [...this.fleet, ...this.extraAutos, ...(this.indoAutos || [])];
+  }
+
+  /**
+   * The single-player grid: the player and seven rivals. In an Indonesian
+   * city the rivals drive the Indonesian auto, in its city colours (built the
+   * first time); elsewhere the Indian autos (a kit auto races there only as
+   * the player's own). The crews dress for the country.
+   */
+  _gridAutos(player) {
+    const indo = isIndonesia(this.track.layout.city);
+    let rivals;
+    if (indo) {
+      this.indoAutos ||= INDO_RIVALS.map((lv, i) => {
+        const v = this._buildVehicle(lv, 100 + i, { indo: true });
+        v.track = this.track;
+        return v;
+      });
+      rivals = this.indoAutos;
+    } else rivals = this.fleet.filter((v) => v !== player && !v.livery.kit);
+    const grid = [player, ...rivals.filter((v) => v !== player).slice(0, 7)];
+    for (const v of grid) v.model.setCrew?.(indo);
+    return grid;
   }
 
   _bootNotes() {
@@ -634,6 +715,35 @@ export class Game {
       },
       camera: this.chase,
       onCamera: (mode) => this._setCamera(mode),
+      // (available: a city in this build has it; the app without Bandung has none)
+      env: () => ({ on: this.skyOn, device: this.deviceTier, here: envCity(this.track?.layout.city), available: CITIES.some((c) => envCity(c.id)), phone: this.lite }),
+      onEnv: (on) => {
+        s.sky = on;
+        this._saveSettings();
+        this._applyEnv();
+        this._resetSharpness();
+      },
+      fps: () => s.fps,
+      onFps: (on) => {
+        s.fps = on;
+        this._saveSettings();
+        this._applyFps();
+      },
+      blur: () => s.blur,
+      onBlur: (on) => {
+        s.blur = on;
+        this._saveSettings();
+        this._applyBlur();
+        this._resetSharpness();
+      },
+      // (phones and tablets: a computer always has it)
+      detail: () => ({ on: s.hiDetail === true, available: this.lite }),
+      onDetail: (on) => {
+        s.hiDetail = on;
+        this._saveSettings();
+        this._resetSharpness();
+        this._applyDetail();
+      },
     });
     $('settingsBtn').addEventListener('click', (e) => {
       this.audio.init();
@@ -718,6 +828,48 @@ export class Game {
     this.settings.camera = this.chase.mode;
     this._saveSettings();
     this.settingsUI?.refresh();
+  }
+
+  /**
+   * Sky reflections: the player's choice, else this device's default: on a computer known to be
+   * fast; on a phone or a tablet off whatever its chip (the user, 2026-12-05: nothing extra loads
+   * or is drawn there unless the player turns it on).
+   */
+  get skyOn() {
+    return this.settings?.sky ?? (!this.lite && this.deviceTier?.tier === 'high');
+  }
+
+  /** Switch the sky lighting for the city raced in (world/envLight.js: every city), and its panorama (a phone fetches it only now). */
+  _applyEnv() {
+    const on = !!(this.skyOn && envCity(this.track?.layout.city));
+    setEnvLight(on);
+    this.world?.setEnvOn(on);
+  }
+
+  /** A phone's High detail as the world and the paint have it (no rebuild): before the first city, and on a change. */
+  _detailFlags(on) {
+    const want = this.lite && on === true;
+    this.world.hiDetail = want;
+    return setPaintDetail(want);
+  }
+
+  /**
+   * Settings → High detail on a phone or a tablet: the computer's city (its real
+   * surfaces, models and trees: world/hqAssets.js), fetched and built at once on
+   * the home screen; from the pause menu or the garage, with the next race (loadTrack
+   * sees the city was built the other way).
+   */
+  async _applyDetail() {
+    if (!this._detailFlags(this.settings.hiDetail)) return;
+    if (this.state !== 'menu' || this.detailBusy) return;
+    this.detailBusy = true;
+    try {
+      this.settingsUI?.close();
+      await this.loadTrack(this.trackIdx);
+      await this.enterMenu();
+    } finally {
+      this.detailBusy = false;
+    }
   }
 
   _saveSettings() {
@@ -827,7 +979,7 @@ export class Game {
   _cup() {
     const city = cityOf(this.settings.city);
     if (!this.cup || this.cup.over || this.cup.city !== city.id) {
-      const names = [...CPU_NAMES];
+      const names = [...(isIndonesia(city.id) ? CPU_NAMES_ID : CPU_NAMES)];
       for (let i = names.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [names[i], names[j]] = [names[j], names[i]];
@@ -839,7 +991,8 @@ export class Game {
 
   /** Rebuild the city around another track (no-op if it is already built). */
   async loadTrack(idx) {
-    if (idx === this.trackIdx && this.track) return;
+    // (the same city, built as it should be: a phone's High detail unchanged since)
+    if (idx === this.trackIdx && this.track && this.world.builtDetail === this.world.hiDetail) return;
     const layout = TRACKS[idx];
     const el = $('loading');
     const loadFill = $('loadFill');
@@ -853,6 +1006,7 @@ export class Game {
     this.trackIdx = idx;
     this.track = new Track(layout);
     await this.world.buildTrack(this.track, (p) => (loadFill.style.width = `${Math.round(p * 100)}%`));
+    this._sayGo();
     // (a race set to rain is snow on a snowy track: its sound goes with it)
     this._weatherAudio();
     this.racing = new RacingData(this.track);
@@ -866,6 +1020,9 @@ export class Game {
     pairStations(this.pickups.items, this.weaponPickups.items);
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
+    // (and their cars, bikes and uniforms: India's or Indonesia's)
+    this.police?.restyle(isIndonesia(layout.city) ? 'id' : 'in');
+    this._applyEnv();
     this._saveSettings();
     loadText.textContent = 'Warming up the engine…';
     await this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera)));
@@ -898,6 +1055,31 @@ export class Game {
     }
     this.enterMenu();
     this.notify({ icon: 'road', title: city.grandPrix, text: city.intro, duration: 3.6 });
+    this._suggestAuto(city.id);
+  }
+
+  /**
+   * Into Indonesia: the garage turns to Indonesia's own auto (the first with
+   * a kit), owned or not, and the player can still pick any other; back out
+   * of it, the auto the player had before, if they haven't picked another.
+   */
+  _suggestAuto(cityId) {
+    const kitIdx = LIVERIES.findIndex((lv) => lv.kit === 'bajaj');
+    if (kitIdx < 0) return;
+    const cur = this.settings.livery;
+    if (isIndonesia(cityId)) {
+      if (LIVERIES[cur].kit) return;
+      this.liveryBefore = cur;
+      this.settings.livery = kitIdx;
+      if (this.profile.owns(LIVERIES[kitIdx].id)) this._saveSettings();
+      else this.notify({ icon: 'auto', title: LIVERIES[kitIdx].name.toUpperCase(), text: `Indonesia's own auto — unlock it, or pick any other with the arrows`, duration: 4.2 });
+    } else if (LIVERIES[cur].kit && this.liveryBefore !== undefined) {
+      this.settings.livery = this.liveryBefore;
+      this._saveSettings();
+    } else return;
+    this._showLivery();
+    this._bestText();
+    this._arrangeShowroom();
   }
 
   _cityUnlocked(id) {
@@ -1153,7 +1335,8 @@ export class Game {
     const tier = $('autoTier');
     tier.textContent = lv.tier;
     tier.className = 'tier ' + lv.tier;
-    $('autoCount').textContent = `${this.settings.livery + 1} / ${LIVERIES.length}`;
+    const offered = LIVERIES.filter(liveryOffered);
+    $('autoCount').textContent = `${offered.indexOf(LIVERIES[this.settings.livery]) + 1} / ${offered.length}`;
     // stat bars: the auto's base in the gradient, the player's upgrades in yellow
     const pct = (v) => Math.max(4, Math.round(((v - 0.85) / 0.45) * 100));
     $('autoStats').innerHTML = STATS.map(({ key, label }) => {
@@ -1237,7 +1420,11 @@ export class Game {
 
   cycleLivery(dir) {
     const n = LIVERIES.length;
-    this.settings.livery = (this.settings.livery + dir + n) % n;
+    let i = this.settings.livery;
+    // (past an auto this build doesn't offer: liveryOffered)
+    do i = (i + dir + n) % n;
+    while (!liveryOffered(LIVERIES[i]) && i !== this.settings.livery);
+    this.settings.livery = i;
     if (this.profile.owns(LIVERIES[this.settings.livery].id)) this._saveSettings();
     this._showLivery();
     this._bestText();
@@ -1306,7 +1493,10 @@ export class Game {
     let slot = 0;
     this.vehicles = this.fleet;
     for (const v of this.extraAutos) v.model.root.visible = false;
+    for (const v of this.indoAutos || []) v.model.root.visible = false;
+    const indo = isIndonesia(this.track.layout.city);
     this.fleet.forEach((v, i) => {
+      v.model.setCrew?.(indo);
       v.reset();
       v.remote = false;
       v.hazard = true; // (parked: its hazard lights flash)
@@ -1315,10 +1505,7 @@ export class Game {
       v.model.root.visible = true;
       if (i === sel) {
         v.place(9, 0);
-        v.model.chassis.add(this.headlight, this.headTarget);
-        this.headlight.position.copy(v.model.lensPos);
-        this.headTarget.position.set(0, -1.6, 18);
-        this.headlight.target = this.headTarget;
+        this._headlightOn(v.model);
       } else {
         const row = Math.floor(slot / 2);
         const side = slot % 2 ? 1 : -1;
@@ -1379,13 +1566,13 @@ export class Game {
   _beginRace() {
     const rnd = mulberry32((Date.now() & 0xffff) + 7);
     const s = this.settings;
-    this.vehicles = this.fleet;
-    for (const v of this.fleet) {
+    this.player = this.fleet[s.livery];
+    this.vehicles = this._gridAutos(this.player);
+    for (const v of this._allAutos()) v.model.root.visible = false;
+    for (const v of this.vehicles) {
       v.remote = false;
       v.model.root.visible = true;
     }
-    for (const v of this.extraAutos) v.model.root.visible = false;
-    this.player = this.fleet[s.livery];
     // the cup's rivals keep their names from race to race; the grid is shuffled
     const names = this._cup().names;
     const others = this.vehicles.filter((v) => v !== this.player);
@@ -1434,10 +1621,7 @@ export class Game {
     });
     // player extras
     this.speedRing.attach(this.player.model.root);
-    this.player.model.chassis.add(this.headlight, this.headTarget);
-    this.headlight.position.copy(this.player.model.lensPos);
-    this.headTarget.position.set(0, -1.6, 18);
-    this.headlight.target = this.headTarget;
+    this._headlightOn(this.player.model);
 
     this.pickups.reset();
     this.weaponPickups.reset();
@@ -1756,6 +1940,8 @@ export class Game {
    * their own clock call frame() without it.
    */
   frame(now = performance.now()) {
+    // (a 90 or 120 Hz phone: at most 60 frames a second, or the even 30 it was held to)
+    if (this.gov?.skip(now)) return;
     const raw = Math.max(0, (now - this.last) / 1000);
     // real time down to 15 fps (the physics' 8-step cap); a slow phone used to
     // race in slow motion below 20 fps
@@ -1767,7 +1953,8 @@ export class Game {
     this.rawDt = raw;
     const ft = Math.min(raw, 0.25);
     this.frameTime = this.frameTime == null ? ft : this.frameTime + (ft - this.frameTime) * Math.min(1, raw / 0.75);
-    this._adaptQuality(raw);
+    if (this.gov) this._govern(raw);
+    else this._adaptQuality(raw);
     const driving = (this.state === 'race' || this.state === 'countdown') && !this.paused && !this.netMenu && !this.settingsUI.isOpen;
     this.input.poll(raw, driving);
     if (!driving) this.haptics.hold(0, 0);
@@ -1778,8 +1965,135 @@ export class Game {
     this.post.params.sea = WORLD_FX.uSea.value;
     this.post.params.lightning = this.world.lightning;
     this._cameraWork();
+    this._followHeadlight();
     this.post.render(this.scene, this.camera, dt);
     if (import.meta.env.DEV && this.params.get('stats')) this._showStats(raw);
+    else if (this.settings?.fps) this._showFps(raw);
+  }
+
+  /**
+   * Settings → Show frame rate: frames a second over the last half second, the
+   * resolution the 3D is drawn at (x the screen's CSS pixels), and "30" when the
+   * phone has been held to an even 30 (core/frameGovernor.js).
+   */
+  _showFps(raw) {
+    const s = (this.fpsBox ||= { el: $('fpsMeter'), sum: 0, n: 0 });
+    if (!s.el) return;
+    s.sum += raw;
+    s.n++;
+    if (s.sum < 0.5) return;
+    const fps = Math.round(s.n / s.sum);
+    s.sum = s.n = 0;
+    s.el.textContent = `${fps} FPS · ${this.pixelRatio.toFixed(2)}x${this.gov?.locked ? ' · 30 LOCK' : ''}`;
+  }
+
+  /** The headlight shines from this auto (model: buildAuto's) from now on. */
+  _headlightOn(model) {
+    this.headOwner = model.chassis;
+    this.headlight.position.copy(model.lensPos);
+    this.headTarget.position.set(0, -1.6, 18);
+    this.headlight.target = this.headTarget;
+    this._followHeadlight();
+  }
+
+  /** headRig onto its auto's chassis, wherever that is now (shown or hidden). */
+  _followHeadlight() {
+    const o = this.headOwner;
+    if (!o) return;
+    o.updateWorldMatrix(true, false);
+    this.headRig.matrix.copy(o.matrixWorld);
+    this.headRig.matrixWorldNeedsUpdate = true;
+  }
+
+  /** Settings → Show frame rate on or off. */
+  /** Settings → Motion blur: the world's streak past the lens (PostFX), and the phones' speed blur. */
+  _applyBlur() {
+    if (this.post) this.post.params.motionBlur = this.settings.blur === false ? 0 : 1;
+  }
+
+  _applyFps() {
+    const el = $('fpsMeter');
+    if (!el) return;
+    el.classList.toggle('hidden', !this.settings.fps);
+    if (!this.settings.fps) el.textContent = '';
+  }
+
+  /** The resolution this phone settled on last time (same look), or null. */
+  _savedRatio() {
+    try {
+      const v = JSON.parse(localStorage.getItem(RENDER_KEY) || 'null');
+      return v && v.q === (this.lite ? 'lite' : 'full') && Number.isFinite(v.r) ? v.r : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Phones and tablets: the frame governor's verdict on the last couple of
+   * seconds of racing, and its steps: lighter (the camera passes, if HD was
+   * picked, then 15% fewer pixels each way), heavier (10% more), undo.
+   */
+  _govern(raw) {
+    const active = (this.state === 'race' || this.state === 'countdown') && !this.paused && !this.crashes?.cine && !this.crashes?.wreckCine.active;
+    const undo = (this.govUndo ||= []); // (the steps taken, last first: a trial can be two steps)
+    this.gov.sample(raw, active, (this.govOps ||= {
+      lighter: () => {
+        if (this.post.tier > TIER.BASE) {
+          undo.push({ tier: this.post.tier });
+          this.post.setTier(this.post.tier - 1);
+          return true;
+        }
+        if (this.pixelRatio <= this.minPixelRatio + 0.01) return false;
+        undo.push({ ratio: this.pixelRatio });
+        this._setRatio(Math.max(this.minPixelRatio, this.pixelRatio * 0.85));
+        return true;
+      },
+      heavier: () => {
+        if (this.pixelRatio >= this.maxPixelRatio - 0.01) return false;
+        undo.push({ ratio: this.pixelRatio });
+        this._setRatio(Math.min(this.maxPixelRatio, this.pixelRatio * 1.1));
+        return true;
+      },
+      undo: () => {
+        const u = undo.pop();
+        if (!u) return false;
+        if (u.tier !== undefined) this.post.setTier(u.tier);
+        else this._setRatio(u.ratio);
+        return true;
+      },
+    }));
+  }
+
+  /**
+   * A graphics setting changed (phones): what the governor learnt was with the old
+   * settings, so it starts over, from full sharpness and 60 a second (a phone that
+   * slowed with High detail on stayed blurred after it was switched off, 2026-12-05).
+   */
+  _resetSharpness() {
+    if (!this.gov) return;
+    try {
+      localStorage.removeItem(RENDER_KEY);
+    } catch {
+      /* storage blocked */
+    }
+    // (any camera pass it had taken back, back: the steps it took, last first)
+    for (const u of (this.govUndo || []).reverse()) if (u.tier !== undefined) this.post.setTier(u.tier);
+    this.govUndo = [];
+    this.govOps = null;
+    this.gov = new FrameGovernor();
+    this.pixelRatio = this.maxPixelRatio;
+    this.resize();
+  }
+
+  /** A new render resolution (phones), kept for the next time the game starts. */
+  _setRatio(r) {
+    this.pixelRatio = Math.round(r * 100) / 100;
+    this.resize();
+    try {
+      localStorage.setItem(RENDER_KEY, JSON.stringify({ q: this.lite ? 'lite' : 'full', r: this.pixelRatio }));
+    } catch {
+      /* storage blocked: it's found again next time */
+    }
   }
 
   /** Dev server, ?stats=1: what a real phone is doing, for a screenshot (emulators can't tell). */
@@ -1809,17 +2123,21 @@ export class Game {
   /** What the camera passes need to know: what rides along with it, where it's focused. */
   _cameraWork() {
     const post = this.post;
-    if (post.tier < TIER.MID || !this.fleet) return;
+    if (!post.motionOn || !this.fleet) return;
     const cam = this.camera;
     cam.updateMatrixWorld();
     const c = cam.position;
     const riders = (this._riders ||= []);
     riders.length = 0;
     const racing = this.state === 'race' || this.state === 'countdown' || this.state === 'results';
+    // (each one's box: its body, mirrors and guns, from just above the road to its roof; the road
+    // under it and round it is the world, and smears)
     const push = (v) => {
       if (!v || v.absent || !v.model?.root?.visible) return;
       const p = v.renderPos || v.pos;
-      riders.push({ x: p.x, y: p.y + 0.9, z: p.z, r: 2.3, d: (p.x - c.x) ** 2 + (p.z - c.z) ** 2 });
+      const top = (v.bodyTop ?? 1.9) + 0.25;
+      const hl = (v.circleOffset ?? 0.75) + (v.radius ?? 0.75) + 0.3;
+      riders.push({ x: p.x, y: p.y + (top + 0.12) / 2, z: p.z, h: v.renderHeading ?? v.heading, hw: (v.halfW ?? 0.7) + 0.45, hh: (top - 0.12) / 2, hl, d: (p.x - c.x) ** 2 + (p.z - c.z) ** 2 });
     };
     if (racing) {
       for (const v of this.vehicles) push(v);
@@ -1971,7 +2289,7 @@ export class Game {
         this.state = 'race';
         this.coach.leaveSoon(); // (the controls card, over a new player's first race)
         this.world.signals?.restart(); // (the first few the pack reaches are green)
-        this.hud.countdown('चलो!', true);
+        this.hud.countdown(this._goWord(), true);
         this.audio.beep(true);
         this.haptics.pulse(0.45, 0.6, 200);
         for (const v of this.vehicles) {
@@ -2373,12 +2691,12 @@ export class Game {
       if (v === p) continue;
       const gap = v.gapTo(c);
       v.model.root.visible = !v.absent && gap > 0.2;
-      setLensInk(v.model, gap < 2.6);
+      setLensInk(v.model, gap < 2.0);
     }
     for (const u of this.police.drawn) {
       const gap = u.gapTo(c);
       u.model.root.visible = !u.absent && gap > 0.2;
-      setLensInk(u.model, gap < 2.6);
+      setLensInk(u.model, gap < 2.0);
     }
 
     // ---- post effects
@@ -3635,6 +3953,9 @@ export class Game {
 
   /** A little hop after an upgrade or unlock (showroom only). */
   _showroomPose(v, dt) {
+    // (the auto on show never dissolves at the lens: the showroom camera stands within a couple of
+    // metres of its front wheel, and the dither crawling over it read as a flickering tyre)
+    v.model.lens.value = 0;
     if (!this.showroomHop) return;
     this.showroomHop = Math.max(0, this.showroomHop - dt * 2.2);
     const h = this.showroomHop;
@@ -3699,6 +4020,7 @@ export class Game {
     this.lobby = new LobbyUI(mp, {
       store,
       audio: this.audio,
+      goWord: () => this._goWord(),
       livery: () => LIVERIES[this.settings.livery].id,
       onCycleAuto: (dir) => this.cycleOwned(dir),
       onBack: () => this.enterMenu(),

@@ -24,17 +24,17 @@ const OUT = join(HERE, '../../src/track/geo');
 
 // which cached area each track is in, and how far round it the map reaches
 // (game metres past the track and the city bounds)
-const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' };
+const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' };
 // the real-metre frame each area's map is in (src/track/route.js)
-const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru, manali: GEO_FRAMES.manali };
+const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru, manali: GEO_FRAMES.manali, bandung: GEO_FRAMES.bandung };
 const frameOf = (area) => AREA_FRAME[area] || GEO_FRAMES.north;
 // tracks built from a neighbourhood in detail (fetch-osm's `detail` layer):
 // every building's outline, the petrol pumps, the metro's entrances, trees
-const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' };
+const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' };
 const DETAIL_REACH = 560; // m from the lap's centre the detail goes out to
 // (a long thin lap, Marine Drive: the detail runs this far either side of the
 // lap itself instead; and the towers on the skyline, across the bay, further)
-const DETAIL_BAND = { marine: 330, indiranagar: 300, atal: 600 };
+const DETAIL_BAND = { marine: 330, indiranagar: 300, atal: 600, asiaafrika: 360 };
 const SKYLINE_REACH = { marine: 3300 };
 const REACH = 320;
 
@@ -206,9 +206,9 @@ const BARRIER_KINDS = ['wall', 'fence', 'hedge', 'retaining_wall'];
 // a tree's species, where the map has it (Bengaluru's avenues: the game plants each as it is)
 const TREE_KINDS = ['unknown', 'rain', 'tulip', 'palm', 'gulmohar', 'tabebuia', 'ficus', 'ashoka', 'mahogany', 'neem', 'jacaranda', 'copperpod', 'mango', 'bauhinia', 'eucalyptus', 'jamun', 'honge', 'silveroak', 'teak', 'jackfruit'];
 const TREE_RE = [
-  [/albizia saman|samanea|rain ?tree/i, 'rain'], [/spathodea|tulip/i, 'tulip'], [/cocos|coconut|nucifera|roystonea|areca|palm|caryota|dypsis|phoenix/i, 'palm'],
-  [/delonix|gul ?mohar|flame/i, 'gulmohar'], [/tabebuia|handroanthus|trumpet/i, 'tabebuia'], [/ficus|banyan|peepal|pipal/i, 'ficus'],
-  [/polyalthia|saraca|ashoka/i, 'ashoka'], [/swietenia|mahogany/i, 'mahogany'], [/azadirachta|neem/i, 'neem'], [/jacaranda/i, 'jacaranda'],
+  [/albizia saman|samanea|rain ?tree|trembesi|ki hujan/i, 'rain'], [/spathodea|tulip/i, 'tulip'], [/cocos|coconut|nucifera|roystonea|areca|palm|palem|kelapa|caryota|dypsis|phoenix/i, 'palm'],
+  [/delonix|gul ?mohar|flame/i, 'gulmohar'], [/tabebuia|handroanthus|trumpet/i, 'tabebuia'], [/ficus|banyan|peepal|pipal|beringin/i, 'ficus'],
+  [/polyalthia|saraca|ashoka/i, 'ashoka'], [/swietenia|mahogany|mahoni/i, 'mahogany'], [/azadirachta|neem/i, 'neem'], [/jacaranda/i, 'jacaranda'],
   [/peltophorum|copper ?pod/i, 'copperpod'], [/mangifera|mango/i, 'mango'], [/bauhinia/i, 'bauhinia'], [/eucalyptus/i, 'eucalyptus'],
   [/syzygium|jamun/i, 'jamun'], [/pongamia|millettia|honge|indian beech/i, 'honge'], [/grevillea|silver ?oak/i, 'silveroak'], [/tectona|teak/i, 'teak'], [/artocarpus|jack ?fruit/i, 'jackfruit'],
 ];

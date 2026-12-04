@@ -4,6 +4,7 @@ import { mulberry32 } from './textures.js';
 import { addSignQuad, addCurvedSign } from './signs.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { LightPools } from './lightPools.js';
+import { modelMaterial } from './hqAssets.js';
 
 const C = (h) => new THREE.Color(h);
 const METAL = C('#4a4a58');
@@ -256,9 +257,20 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------------- street lamps
   let lampHint = 0; // track sample the current lamp belongs to (for its pool)
   const clear = world.clear;
-  let heritage = world.env?.lamps === 'heritage';
+  // (Bandung's, env.lamps 'bandung': black iron posts with a lantern, Braga's and the
+  // back streets'; along Asia-Afrika the white globe lamps on cast-iron columns, both sides)
+  const bdg = world.env?.lamps === 'bandung';
+  let globe = false;
+  let heritage = world.env?.lamps === 'heritage' || bdg;
   // (or in the zones the layout names: Mumbai's Fort has the black posts, the rest of the lap ordinary poles)
   const heritageZones = new Set(world.env?.heritageZones || []);
+  // (Bandung's high-quality build: the real Victorian post lamp, world.hq, in place of the iron
+  // posts on Braga and the back streets; one draw for all of them, built at the end)
+  const modelLamps = [];
+  const LAMP_SCALE = 1.2;
+  // (every other heritage post in the high-quality build: the same model, knocked down as the drawn
+  // posts are: heritageBody)
+  const lampParts = world.hq ? lampModelParts(world.hq) : null;
   const lamp = (px, pz, baseY, armDir, armLen, h, ry, knock = true) => {
     const ax = px + armDir[0] * armLen * 0.5;
     const az = pz + armDir[1] * armLen * 0.5;
@@ -266,6 +278,20 @@ export function buildPropsPhase2(world) {
     const hz = pz + armDir[1] * armLen;
     // nothing may poke up through a flyover, viaduct or canopy overhead
     if (clear.blocked(px, pz, baseY, baseY + h, 0.3) || clear.blocked(ax, az, baseY + h - 0.3, baseY + h, 0) || clear.blocked(hx, hz, baseY + h - 0.5, baseY + h, 0.4)) return false;
+    if (bdg && world.hq && baseY < 0.5 && !globe) {
+      // (cast iron, too heavy to knock down: a solid post; its lantern's glow and pool of light)
+      modelLamps.push([px, baseY, pz, ry]);
+      solids?.offer(px, pz, 0.16, 0.16, 0, baseY, baseY + 3.9 * LAMP_SCALE, true, 'metal');
+      solids?.pole(px, pz, 0.25);
+      addGlow(px, baseY + 3.5 * LAMP_SCALE, pz);
+      addPool(px, pz, lampHint);
+      return true;
+    }
+    if (heritage && baseY < 0.5 && globe) {
+      if (knock) breakable({ ...LAMP_SPEC(px, baseY, pz, Math.atan2(armDir[0], armDir[1])), strength: 7, colors: [IRON, GILT] }, () => globeBody(px, pz, baseY, ry));
+      else globeBody(px, pz, baseY, ry);
+      return true;
+    }
     if (heritage && baseY < 0.5) {
       if (knock) heritageLamp(px, pz, baseY, armDir, ry);
       else heritageBody(px, pz, baseY, armDir, ry);
@@ -296,8 +322,28 @@ export function buildPropsPhase2(world) {
     return breakable({ ...LAMP_SPEC(px, baseY, pz, Math.atan2(dir[0], dir[1])), strength: 7, colors: [IRON, GILT] }, () => heritageBody(px, pz, baseY, dir, ry));
   }
   function heritageBody(px, pz, baseY, dir, ry) {
+    // (the high-quality build: the real Victorian post lamp, world.hq, in its place, its parts the
+    // post, its glass and its bulb. The drawn post is still built, not drawn (key hqGhost): what an
+    // auto hits there, and what falls when it is knocked down, are the same as on a phone, where the
+    // drawn one is all there is (an online race knocks down the same street in every browser))
+    if (lampParts) {
+      drawnHeritage(px, pz, baseY, dir, ry, true);
+      const M = new THREE.Matrix4().compose(new THREE.Vector3(px, baseY, pz), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(LAMP_SCALE, LAMP_SCALE, LAMP_SCALE));
+      const parts = () => lampParts.forEach((g, k) => cb.get(px, pz, LAMP_KEYS[k]).addGeometry(g, M));
+      if (solids) solids.quiet(parts);
+      else parts();
+      addGlow(px, baseY + 3.5 * LAMP_SCALE, pz);
+      addPool(px, pz, lampHint);
+      return true;
+    }
+    drawnHeritage(px, pz, baseY, dir, ry, false);
+  }
+  /** The drawn post (ghost: built under a key never drawn, for its shapes only; no light). */
+  function drawnHeritage(px, pz, baseY, dir, ry, ghost) {
+    const K = ghost ? 'hqGhost' : 'plain';
+    const KL = ghost ? 'hqGhost' : 'lamp';
     const H = 6.4;
-    const b = cb.get(px, pz, 'plain');
+    const b = cb.get(px, pz, K);
     b.box(px, baseY + 0.42, pz, 0.62, 0.84, 0.62, ry, IRON);
     b.box(px, baseY + 0.9, pz, 0.44, 0.14, 0.44, ry, GILT);
     b.box(px, baseY + 0.97 + (H - 1) / 2, pz, 0.17, H - 1, 0.17, ry, IRON);
@@ -308,17 +354,64 @@ export function buildPropsPhase2(world) {
     const bx = px + dir[0] * len * 0.5;
     const bz = pz + dir[1] * len * 0.5;
     const bRy = Math.atan2(dir[0], dir[1]);
-    cb.get(bx, bz, 'plain').box(bx, baseY + H - 0.1, bz, 0.08, 0.08, len, bRy, IRON);
-    cb.get(bx, bz, 'plain').box(bx, baseY + H - 0.42, bz, 0.06, 0.5, 0.06, bRy, IRON);
+    cb.get(bx, bz, K).box(bx, baseY + H - 0.1, bz, 0.08, 0.08, len, bRy, IRON);
+    cb.get(bx, bz, K).box(bx, baseY + H - 0.42, bz, 0.06, 0.5, 0.06, bRy, IRON);
+    // the wrought-iron scroll under the arm: a C from the post up to the arm, a small curl at its foot
+    {
+      const turn = new THREE.Matrix4().makeRotationY(bRy - Math.PI / 2);
+      const place = (r, cx, cy, a0, arc) => {
+        const g = new THREE.TorusGeometry(r, 0.022, 4, 14, arc).rotateZ(a0);
+        const m = new THREE.Matrix4().makeTranslation(px + dir[0] * cx, baseY + H + cy, pz + dir[1] * cx).multiply(turn);
+        cb.get(px, pz, K).addGeometry(g, m, IRON);
+        g.dispose();
+      };
+      place(0.24, 0.3, -0.36, Math.PI / 2, Math.PI);
+      place(0.08, 0.38, -0.66, -Math.PI / 2, Math.PI * 1.4);
+    }
     const lx = px + dir[0] * len;
     const lz = pz + dir[1] * len;
-    const l = cb.get(lx, lz, 'plain');
+    const l = cb.get(lx, lz, K);
     l.box(lx, baseY + H - 0.3, lz, 0.5, 0.12, 0.5, ry, IRON);
     l.box(lx, baseY + H - 0.18, lz, 0.2, 0.14, 0.2, ry, IRON);
-    cb.get(lx, lz, 'lamp').box(lx, baseY + H - 0.72, lz, 0.38, 0.7, 0.38, ry, WHITE);
+    cb.get(lx, lz, KL).box(lx, baseY + H - 0.72, lz, 0.38, 0.7, 0.38, ry, WHITE);
+    // (the lantern's frame: its corner posts, a pyramid cap and a finial over the glass)
+    for (const [cx, cz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const ox = (cx * Math.cos(ry) + cz * Math.sin(ry)) * 0.2, oz = (-cx * Math.sin(ry) + cz * Math.cos(ry)) * 0.2;
+      l.box(lx + ox, baseY + H - 0.72, lz + oz, 0.035, 0.74, 0.035, ry, IRON);
+    }
+    {
+      const g = new THREE.ConeGeometry(0.34, 0.22, 4).rotateY(Math.PI / 4);
+      l.addGeometry(g, new THREE.Matrix4().makeRotationY(ry).setPosition(lx, baseY + H - 0.28, lz), IRON);
+      g.dispose();
+    }
     l.box(lx, baseY + H - 1.12, lz, 0.3, 0.1, 0.3, ry, IRON);
+    if (ghost) return;
     addGlow(lx, baseY + H - 0.72, lz);
     addPool(lx, lz, lampHint);
+  }
+
+  /**
+   * Asia-Afrika's globe lamp (Bandung): a fluted cast-iron column on a square
+   * plinth, a gilt collar, four short scrolls round its head and the white
+   * globe on them, as the street has had since the 1955 conference.
+   */
+  function globeBody(px, pz, baseY, ry) {
+    const H = 4.3;
+    const b = cb.get(px, pz, 'plain');
+    b.box(px, baseY + 0.3, pz, 0.56, 0.6, 0.56, ry, IRON);
+    b.box(px, baseY + 0.64, pz, 0.42, 0.08, 0.42, ry, GILT);
+    for (let k = 0; k < 4; k++) b.box(px, baseY + 0.7 + (H - 1.3) / 2, pz, k % 2 ? 0.2 : 0.13, H - 1.3, k % 2 ? 0.13 : 0.2, ry + (k * Math.PI) / 4, IRON);
+    b.box(px, baseY + H - 0.55, pz, 0.3, 0.1, 0.3, ry, GILT);
+    for (let k = 0; k < 4; k++) {
+      const a = ry + (k * Math.PI) / 2;
+      b.box(px + Math.sin(a) * 0.13, baseY + H - 0.42, pz + Math.cos(a) * 0.13, 0.05, 0.22, 0.24, a, IRON);
+    }
+    const g = new THREE.SphereGeometry(0.36, 14, 10);
+    cb.get(px, pz, 'lamp').addGeometry(g, new THREE.Matrix4().makeTranslation(px, baseY + H, pz), WHITE);
+    g.dispose();
+    b.box(px, baseY + H + 0.38, pz, 0.08, 0.1, 0.08, ry, GILT);
+    addGlow(px, baseY + H, pz);
+    addPool(px, pz, lampHint);
   }
 
   // Marine Drive's lights (env.lamps 'marine'): down the middle of its
@@ -388,6 +481,7 @@ export function buildPropsPhase2(world) {
   for (let s = 4; !noLamps && s < track.length; s += heritage ? 26 : blr ? 36 : 32) {
     const i = track.indexAt(s);
     if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
+    if (bdg) globe = track.zones[track.zoneIndex[i]].kind === 'asiaafrika';
     if (marine && marineZones.has(track.zones[track.zoneIndex[i]].kind)) continue; // (Marine Drive's own, above)
     lampHint = i;
     track.frameAt(s, fr);
@@ -408,6 +502,11 @@ export function buildPropsPhase2(world) {
     if (zone === 'bazaar') continue; // handled by electric poles below
     const [lx, lz] = P(blr ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
     if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : 3.2, 9, fr.heading);
+    // (Asia-Afrika's globes stand on both footpaths, facing pairs)
+    if (globe) {
+      const [gx, gz] = P(CROSS.walkEnd - 0.6);
+      if (occ.get(gx, gz) < 3) lamp(gx, gz, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
+    }
     const underMetro = !!metroCfg && track.inRange(s, metroS0, metroS1);
     const [mx0, mz0] = P(CROSS.medianCentre);
     // (and a divider too narrow for a pole's base, 100 Feet Road's in Indiranagar, has none)
@@ -543,7 +642,12 @@ export function buildPropsPhase2(world) {
     const mountain = track.layout.road === 'mountain';
     const posts = mountain
       ? [-(CROSS.HW + 1.6), (track.twin?.[i0] ? track.twinD[i0] : 0) + CROSS.HW + 1.6]
-      : [track.warpD(i0, -(CROSS.walkEnd - 1.2)), track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre)];
+      : [
+          // (layout.startGantry.kerb: the left post at the kerb, so many metres in from it, not out
+          // by the fronts: Braga's shop awnings and boards ran through it, the user said, 2026-12-04)
+          track.warpD(i0, track.layout.startGantry?.kerb != null ? -(CROSS.HW + CROSS.CURB + track.layout.startGantry.kerb) : -(CROSS.walkEnd - 1.2)),
+          track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre),
+        ];
     const Y0 = mountain ? fr.y : 0;
     const POST = 1.0;
     // (layout.startGantry.hang: no posts, the beam hung on straps from
@@ -736,7 +840,8 @@ export function buildPropsPhase2(world) {
     chevron: chevronMat,
     signBoard: world.signMats.board,
     signToon: world.signMats.toon,
-  }, new Set(['plain']));
+    ...(lampParts ? lampPartMaterials(world) : {}),
+  }, new Set(['plain', 'hqLampPost']));
   group.add(wires);
   for (const b of pools.chunks.values()) {
     const poolMesh = b.toMesh(mats.lightPool, { receiveShadow: false, name: 'pool' });
@@ -747,6 +852,8 @@ export function buildPropsPhase2(world) {
   }
   pools.chunks.clear();
   const glows = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);
+  // (where the street lamps' heads are: the sky lighting puts the nearest in the road at night)
+  world.lampSpots = new Float32Array(glowPos);
   group.add(glows);
   if (necklace.length) group.add(farGlowPoints(necklace, lampCol, mats.tex.glow));
   solids?.setGlows(glows);
@@ -762,7 +869,55 @@ export function buildPropsPhase2(world) {
     group.add(makeGlowPoints(dp, dc, 0.8, mats.tex.glow));
   }
   world.glowMaterials.push(...group.children.filter((c) => c.isPoints).map((p) => p.material));
+  if (modelLamps.length) group.add(lampInstances(world, modelLamps, LAMP_SCALE));
   return group;
+}
+
+/**
+ * The real Victorian street lamps (world.hq: the post, its glass, its bulb, each part a
+ * material: the post lit as the city is, the glass faintly tinted, the bulb the lamps' own
+ * glowing material, lit with the street lights), one draw.
+ */
+function lampInstances(world, list, scale) {
+  const L = world.hq.lamp;
+  const post = modelMaterial(L.maps[0]);
+  const glass = new THREE.MeshBasicMaterial({ color: 0xd9e4e8, transparent: true, opacity: 0.22, depthWrite: false });
+  const im = new THREE.InstancedMesh(L.geo, [post, glass, world.mats.lamp], list.length);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), V = new THREE.Vector3(), S = new THREE.Vector3(scale, scale, scale);
+  list.forEach(([x, y, z, ry], k) => im.setMatrixAt(k, M.compose(V.set(x, y, z), Q.setFromAxisAngle(Y, ry), S)));
+  im.castShadow = im.receiveShadow = true;
+  im.name = 'streetLamps';
+  return im;
+}
+
+/** The real lamp's parts (its geometry groups: the post, its glass, its bulb) as geometries of their own. */
+const LAMP_KEYS = ['hqLampPost', 'hqLampGlass', 'lamp'];
+const LAMP_PARTS = new WeakMap();
+function lampModelParts(lib) {
+  if (!LAMP_PARTS.has(lib)) {
+    const g = lib.lamp.geo;
+    LAMP_PARTS.set(lib, g.groups.map((gr) => {
+      const part = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv']) {
+        const a = g.attributes[name];
+        if (a) part.setAttribute(name, new THREE.BufferAttribute(a.array.slice(gr.start * a.itemSize, (gr.start + gr.count) * a.itemSize), a.itemSize));
+      }
+      return part;
+    }));
+  }
+  return LAMP_PARTS.get(lib);
+}
+let LAMP_PART_MATS = null;
+function lampPartMaterials(world) {
+  LAMP_PART_MATS ||= {
+    hqLampPost: modelMaterial(world.hq.lamp.maps[0]),
+    hqLampGlass: new THREE.MeshBasicMaterial({ color: 0xd9e4e8, transparent: true, opacity: 0.22, depthWrite: false }),
+    // (the drawn posts' shapes under the real lamps: never drawn, heritageBody)
+    hqGhost: new THREE.MeshBasicMaterial({ visible: false }),
+  };
+  // (shared by every track: never disposed with a city)
+  for (const m of Object.values(LAMP_PART_MATS)) world.shared?.add(m);
+  return LAMP_PART_MATS;
 }
 
 function catenary(a, b, sag, n) {

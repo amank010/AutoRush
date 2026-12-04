@@ -8,7 +8,8 @@ test('fire is laid over what is behind it, never added on: piled-up flames are n
   fx.flame(new THREE.Vector3(0, 1, 0), 1);
   fx.fireball(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 1.2);
   assert.equal(fx.fire.count, 3 + 17, 'the flames and the fireball, all in the fire');
-  assert.equal(fx.glow.count, 24, 'only its sparks glow');
+  assert.equal(fx.streaks.count, 24, 'its sparks fly as streaks');
+  assert.equal(fx.glow.count, 0);
   const m = fx.fire.mat;
   assert.equal(m.blending, THREE.CustomBlending);
   assert.equal(m.blendSrc, THREE.OneFactor);
@@ -34,6 +35,25 @@ test('a slow-motion shot exposes for the fire: flames and glows dimmed together'
   fx.setGlow(0.8);
   assert.equal(fx.fire.mat.uniforms.glow.value, 0.8);
   assert.equal(fx.glow.mat.uniforms.light.value, 0.8);
+  assert.equal(fx.streaks.mat.uniforms.light.value, 0.8);
   fx.setLight(0.3); // (night: the soot dark)
   assert.equal(fx.fire.mat.uniforms.light.value, 0.3);
+});
+
+test('sparks off a hit are streaks of fire along their flight, not dots: each a ribbon from its tail to its head', () => {
+  const fx = new Particles(new THREE.Scene());
+  fx.hitSparks(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), 10, 1);
+  assert.equal(fx.streaks.count, 10);
+  fx.update(1 / 60);
+  const T = fx.streaks.trailAttr.array;
+  for (let i = 0; i < 10; i++) {
+    const vx = fx.streaks.v[i * 3], vy = fx.streaks.v[i * 3 + 1], vz = fx.streaks.v[i * 3 + 2];
+    const tx = T[i * 12], ty = T[i * 12 + 1], tz = T[i * 12 + 2];
+    const len = Math.hypot(tx, ty, tz);
+    assert.ok(len >= 0.05 - 1e-6 && len <= 0.6 + 1e-6, `${len} m long`);
+    const cos = (tx * vx + ty * vy + tz * vz) / (len * Math.hypot(vx, vy, vz));
+    assert.ok(cos > 0.999, 'laid along the way it flies');
+  }
+  assert.equal(fx.streaks.geo.drawRange.count, 60, 'two triangles a streak');
+  assert.equal(fx.streaks.mat.blending, THREE.AdditiveBlending);
 });

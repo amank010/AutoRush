@@ -580,12 +580,12 @@
 
     <!-- "New update" on the home screen, for a few seconds (ui/news.js) -->
     <aside id="news" class="news hidden" role="status" aria-live="polite" aria-labelledby="newsTitle">
-      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-snow"><svg><use href="#i-peak" /></svg></i><i class="news-ico ni-2"><svg><use href="#i-friends" /></svg></i></span>
+      <span class="news-icons" aria-hidden="true"><i class="news-ico ni-sky"><svg><use href="#i-gear" /></svg></i></span>
       <div class="news-head">
-        <div class="news-kicker"><b class="news-new">NEW</b>CITY</div>
-        <div class="news-title" id="newsTitle">MANALI</div>
+        <div class="news-kicker"><b class="news-new">NEW</b>GRAPHICS</div>
+        <div class="news-title" id="newsTitle">HDRI LIGHTING</div>
       </div>
-      <p class="news-text">Race through the Atal Tunnel in the snow. Online with friends too.</p>
+      <p class="news-text">Turn on Sky lighting (HDRI) in Settings for the best graphics.</p>
       <div class="news-foot"><a class="news-support" id="newsSupport" href="support.html">Support Auto Rush<i class="support-dot" aria-hidden="true"></i></a></div>
       <button class="news-x" id="newsClose" aria-label="Close">×</button>
       <i class="news-timer" id="newsTimer" aria-hidden="true"></i>
@@ -678,7 +678,7 @@
           <div class="options room-opts" id="roomOpts">
             <div class="opt wide" id="mpCityOpt">
               <span class="opt-label">City</span>
-              <div class="seg" data-mp="city"><button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai" data-needs="mumbai">Mumbai</button><button data-v="bengaluru" data-needs="bengaluru">Bengaluru</button><button data-v="manali" data-needs="manali">Manali<i class="new-tag">NEW</i></button></div>
+              <div class="seg" data-mp="city"><button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai" data-needs="mumbai">Mumbai</button><button data-v="bengaluru" data-needs="bengaluru">Bengaluru</button><button data-v="manali" data-needs="manali">Manali</button><button data-v="bandung" data-needs="bandung">Bandung<i class="new-tag">NEW</i></button></div>
             </div>
             <div class="opt wide">
               <span class="opt-label">Track</span>
@@ -704,6 +704,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Settings → Show frame rate (Game._showFps) -->
+    <div id="fpsMeter" class="fps-meter hidden" aria-hidden="true"></div>
 
     <!-- In-race HUD -->
     <div id="hud" class="hidden">
@@ -970,12 +973,41 @@
           <p class="set-note set-credit">Tyre squeal: “car tire squeal skid loop” by audible-edge (CC BY 3.0). Nitro, coins and impacts: Kenney, rubberduck (CC0). 3D models, adapted: alnmathew, Bongblender, 99.Miles, Nikitos &amp; 3130, Nodeaxis Interactive (see model-credits.txt).</p>
         </section>
 
-        <section class="set-view" aria-label="Camera">
+        <section class="set-view" aria-label="Camera and graphics">
           <div class="set-head">CAMERA</div>
           <div class="seg" id="camSeg" role="radiogroup" aria-label="Camera view">
             <button data-v="0" role="radio">Low</button><button data-v="1" role="radio">Normal</button><button data-v="2" role="radio">High</button><button data-v="3" role="radio">Roof</button>
           </div>
           <p class="set-note">Higher shows more of the road ahead. In a race, <kbd>C</kbd> or <b class="pb xy">Y</b> switches view.</p>
+          <div class="set-head set-head2">GRAPHICS</div>
+          <div class="rumble-opt env-opt">
+            <span class="rumble-label">Sky lighting (HDRI)</span>
+            <div class="seg" id="envSeg" role="radiogroup" aria-label="Sky lighting">
+              <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+            </div>
+          </div>
+          <p class="set-note" id="envNote">The sky lights the whole city: its colours in the shade, the sun’s glare and the street lamps on the road, the sky in paint and glass.</p>
+          <!-- (phones and tablets only: what a computer always has, off to start with) -->
+          <div class="rumble-opt detail-opt hidden">
+            <span class="rumble-label">High detail</span>
+            <div class="seg" id="detailSeg" role="radiogroup" aria-label="High detail">
+              <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+            </div>
+          </div>
+          <p class="set-note hidden" id="detailNote">As on a computer. About 8 MB to download; may slow an older phone.</p>
+          <div class="rumble-opt blur-opt">
+            <span class="rumble-label">Motion blur</span>
+            <div class="seg" id="blurSeg" role="radiogroup" aria-label="Motion blur">
+              <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+            </div>
+          </div>
+          <p class="set-note blur-note">The road and the city streak past at speed and in the turns; your auto stays sharp. Off for a crisper picture or a slow device.</p>
+          <div class="rumble-opt fps-opt">
+            <span class="rumble-label">Show frame rate</span>
+            <div class="seg" id="fpsSeg" role="radiogroup" aria-label="Show frame rate">
+              <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+            </div>
+          </div>
         </section>
 
         <section class="set-controls" aria-label="Controls">

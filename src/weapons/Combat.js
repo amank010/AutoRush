@@ -55,6 +55,8 @@ const SHOW_HP = 3.2; // s a vehicle's health shows over it after a hit
 const NET_EVERY = 0.1; // s: online, the shots fired are sent this often (in one message)
 const NET_HP_EVERY = 0.25; // s: … and the player's own health, when it changes
 const MAX_SHOTS = 3; // shots one gun can fire in a single frame (a slow frame)
+const HOLES = 28; // bullet holes kept on the player's auto (the oldest go)
+const HOLE = {}; // (their shared geometry and materials)
 const WRECK_CREDIT = 3; // s: online, a friend's health gone this soon after the player hit them is the player's doing
 const CEASE = [0.5, 0.85]; // s (game time) the guns on the player keep firing into its wreck before they let up
 const PLAYER_CEASE = [0.35, 0.55]; // s (game time) the player's own keep firing into a rival's wreck, in its shot
@@ -106,6 +108,7 @@ export class Combat {
   /** A new race (or back to the menu): everyone mended, no pickups held, nothing in the air. */
   reset() {
     const g = this.game;
+    this._clearHoles();
     for (const p of this.projectiles) this._dropProjectile(p);
     this.projectiles.length = 0;
     this.fx?.clear();
@@ -174,6 +177,7 @@ export class Combat {
     const racing = g.state === 'race';
     const shot = g.crashes?.wreckCine?.active; // (a wreck's slow-motion shot: the player's own, or a rival's)
     this.lock = null;
+    if (racing) this._hurtFx(dt);
     if (racing && !g.crashes?.cine && !shot) {
       this._playerGuns(dt);
       // (online: the Play Online bots this browser drives, g.ai, at the player as rivals are)
@@ -268,6 +272,8 @@ export class Combat {
     a.target = live ? this._aim(p, w.cone ?? 0.25, w.range ?? 80) : null;
     if (a.weapon === 'grenade') a.target = null; // (thrown back: no lock ahead)
     this.lock = a.target;
+    // (a rival, or a Play Online bot, with the player's guns on it from behind weaves to spoil the aim)
+    if (a.trigger && a.target) g.ai?.get(a.target)?.underFire?.();
     // shooting at the police is an offence of its own (Police.firedOn): a chase, if there wasn't
     // one; in one, opening fire takes it up a level. (Online, somebody else's police too.)
     if (a.trigger && a.target?.police) g.police?.firedOn(a.target);
@@ -1340,19 +1346,112 @@ export class Combat {
     g.audio?.gunThump?.(kind);
   }
 
-  /** The player took a hit: the screen and the pad say so. */
+  /**
+   * The player took a hit, and feels it (the user's call: being shot has to
+   * land): the screen's red edge and a shake by how hard, sparks and bits of
+   * paint off the tin where it struck, a hole left in the bodywork, the auto
+   * knocked a little off its line away from the shot, a clang on top of the
+   * ping, the pad's buzz.
+   */
   _playerHit(dmg, shooter, at) {
     const g = this.game;
+    const v = g.player;
     // (by how hard: under fire the rounds come in streams of small ones, now they land)
-    this.hitFlash = Math.min(1, this.hitFlash + 0.07 + dmg * 0.12);
+    this.hitFlash = Math.min(1, this.hitFlash + 0.12 + dmg * 0.16);
     this.lastHit = this.t;
     g.rewards?.scratch();
-    g.chase?.addShake(Math.min(0.35, 0.02 + dmg * 0.04));
-    if (g.state === 'race' && this.t - (this.buzzT ?? -9) > 0.12) {
+    g.chase?.addShake(Math.min(0.6, 0.06 + dmg * 0.07));
+    // where it came from, flattened (for the sparks' spray and the shove)
+    let dx = 0, dz = 0;
+    if (at && shooter?.pos) {
+      dx = at.x - shooter.pos.x;
+      dz = at.z - shooter.pos.z;
+      const l = Math.hypot(dx, dz) || 1;
+      dx /= l;
+      dz /= l;
+    }
+    if (at) {
+      // (streaks of fire thrown back off the tin: lines, not dots)
+      g.particles?.hitSparks?.(at, new THREE.Vector3(-dx, 0.4, -dz), 14, 1.2);
+      // (a heavy round or a blast: a puff of smoke off the hit; the auto's own smoke comes as its health runs low)
+      if (dmg >= 3) g.particles?.smokePuff?.(at, new THREE.Vector3(v.vx * 0.5, 0.8, v.vz * 0.5), false);
+      this._hole(v, at);
+    }
+    // the shove: off its line, away from the shot (a round's a tap, a burst a push)
+    if (dx || dz) {
+      const k = Math.min(1.4, 0.18 + dmg * 0.16);
+      v.vx += dx * k;
+      v.vz += dz * k;
+    }
+    if (dmg >= 1) g.audio?.impact?.('metal', Math.min(8, 2 + dmg * 1.5), 0.9, 0);
+    if (g.state === 'race' && this.t - (this.buzzT ?? -9) > 0.1) {
       this.buzzT = this.t;
-      g.haptics?.pulse(Math.min(0.6, 0.08 + dmg * 0.05), 0.2, 60);
+      g.haptics?.pulse(Math.min(0.9, 0.18 + dmg * 0.08), 0.35, 80);
     }
     if (this.sentHp - g.player.hp > 0) this._hpDirty = true;
+  }
+
+  /**
+   * A bullet hole where a round struck the player's auto: a dark hole with a
+   * ring of bare metal round it, on the bodywork's nearest face, staying for
+   * the race (the oldest go past HOLES).
+   */
+  _hole(v, at) {
+    const ch = v.model?.chassis;
+    if (!ch) return;
+    const p = ch.worldToLocal(_v.copy(at));
+    // the body as a box (half-widths): the hole on the face it is nearest
+    const B = { x: 0.69, y0: 0.3, y1: 1.78, z0: -1.46, z1: 0.95 };
+    const fx = Math.abs(p.x) / B.x;
+    const fz = p.z > 0 ? p.z / B.z1 : p.z / B.z0;
+    const fy = (p.y - B.y0) / (B.y1 - B.y0);
+    let n;
+    if (fx >= fz && fx >= fy) {
+      p.x = Math.sign(p.x || 1) * (B.x + 0.004);
+      n = [Math.sign(p.x), 0, 0];
+    } else if (fz >= fy) {
+      p.z = p.z > 0 ? B.z1 + 0.004 : B.z0 - 0.004;
+      n = [0, 0, Math.sign(p.z)];
+    } else {
+      p.y = B.y1 + 0.004;
+      n = [0, 1, 0];
+    }
+    p.y = Math.min(B.y1 + 0.004, Math.max(B.y0 + 0.08, p.y));
+    // (a round's hole: a centimetre or so across, a thin ring of bare metal round it)
+    HOLE.geos ||= [new THREE.CircleGeometry(0.0085, 8), new THREE.RingGeometry(0.0085, 0.017, 10)];
+    HOLE.mats ||= [new THREE.MeshBasicMaterial({ color: 0x0c0b0d }), new THREE.MeshBasicMaterial({ color: 0x777b82 })];
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(HOLE.geos[1], HOLE.mats[1]), new THREE.Mesh(HOLE.geos[0], HOLE.mats[0]));
+    g.children[1].position.z = 0.001;
+    g.scale.setScalar(0.8 + Math.random() * 0.45);
+    g.position.copy(p);
+    g.lookAt(p.x + n[0], p.y + n[1], p.z + n[2]);
+    ch.add(g);
+    (this.holes ||= []).push(g);
+    if (this.holes.length > HOLES) this.holes.shift().removeFromParent();
+  }
+
+  _clearHoles() {
+    for (const h of this.holes || []) h.removeFromParent();
+    this.holes = [];
+  }
+
+  /**
+   * The player's auto badly hurt: smoke from the engine under the seat, grey
+   * then black, and below a fifth of its health flames licking out of it.
+   */
+  _hurtFx(dt) {
+    const g = this.game;
+    const v = g.player;
+    if (!v || v.wrecked || !g.particles) return;
+    const share = v.hp / (v.hpMax || AUTO_HP);
+    if (share > 0.45) return;
+    this.hurtT = (this.hurtT ?? 0) - dt;
+    if (this.hurtT > 0) return;
+    this.hurtT = share < 0.2 ? 0.05 : 0.11;
+    const engine = this._worldOf(v, _w.set(0.15, 0.55, -1.25), _v);
+    g.particles.smokePuff(engine, _w.set(v.vx * 0.6, 1.2, v.vz * 0.6), share < 0.25);
+    if (share < 0.2) g.particles.flame(engine, 0.55, _w.set(v.vx * 0.6, 0.6, v.vz * 0.6), 0.8);
   }
 
   /**
@@ -1724,6 +1823,8 @@ export class Combat {
     if (near?.vol > 0.08) g.audio?.bulletHit?.('tin', near.vol, near.pan);
     o.hp = Math.max(0, o.hp - dmg);
     o.hpShowT = SHOW_HP;
+    // (shot by someone in another browser: this one drives it, so it weaves here, AIDriver.underFire)
+    g.ai?.get(o)?.underFire?.();
     if (o.hp <= 0) this._wreck(o, from, at, from.pos);
   }
 

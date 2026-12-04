@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { Rig, JOINT_COUNT } from './Rig.js';
+import { Rig, JOINT_COUNT, J } from './Rig.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CLIPS, CLIP_NAMES, CLIP_FRAMES } from './clips.js';
 import { faceAtlas } from './faces.js';
 import { BONE_TEXELS } from './material.js';
@@ -29,9 +30,47 @@ export class PeopleLib {
       o.updateMatrixWorld(true);
       this.bodies[mt[1]].lods[+mt[2]] = this._geometry(o);
     });
+    // Indonesia's woman (abroad crowds): the kurta's body in a hijab, built here
+    this._addHijab('woman_kurta', 'woman_hijab');
     this.keys = Object.keys(this.bodies);
     this.faces = faceAtlas(lite ? 512 : 1024);
     this.bones = this._boneTexture();
+  }
+
+  /**
+   * A woman in a hijab, as most women in West Java wear it, made from the
+   * tunic-and-trousers body: her own body and pose, and over her head a scarf
+   * of cloth (the trim's colour) closed round the face, covering the hair, the
+   * ears and the neck, falling over the shoulders and the chest. The scarf is
+   * skinned to the head, the neck and the upper chest, so it moves with her.
+   * (The crowd colours her tunic and trousers alike, a long dress.)
+   */
+  _addHijab(from, key) {
+    const src = this.bodies[from];
+    if (!src || src.lods.some((g) => !g)) return;
+    const rest = src.rig.rest;
+    // the head's size, from its own vertices
+    const g0 = src.lods[0];
+    const p = g0.attributes.position, jn = g0.attributes.aJoint, wt = g0.attributes.aWeight;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) if (Math.round(jn.getX(i)) === J.HEAD && wt.getX(i) > 0.6) box.expandByPoint(v.fromBufferAttribute(p, i));
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3());
+    const r = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const shoulder = { x: Math.max(0.15, Math.abs(rest[J.L_SH].x - rest[J.R_SH].x) / 2 + 0.03), y: (rest[J.L_SH].y + rest[J.R_SH].y) / 2 };
+    const lods = src.lods.map((g, l) => {
+      const h = hijabGeometry(c, r, shoulder, [[22, 16], [14, 10], [8, 6]][l]);
+      const b = g.clone();
+      // her hair tucked in under the scarf: drawn in towards the head's middle, inside the shell
+      const bp = b.attributes.position, bi = b.attributes.aInfo;
+      for (let i = 0; i < bp.count; i++) {
+        if (Math.round(bi.getX(i) * 255) !== 3) continue;
+        bp.setXYZ(i, c.x + (bp.getX(i) - c.x) * 0.62, Math.max(c.y - r.y * 0.4, c.y + (bp.getY(i) - c.y) * 0.62), c.z + (bp.getZ(i) - c.z) * 0.62);
+      }
+      return mergeGeometries([b, h]);
+    });
+    this.bodies[key] = { key, female: true, height: src.height, rig: src.rig, lods };
   }
 
   /** A loaded mesh as plain floats, in metres, attributes under the shader's names. */
@@ -80,6 +119,78 @@ export class PeopleLib {
     t.needsUpdate = true;
     return t;
   }
+}
+
+/**
+ * The scarf: a shell round the head (an ellipsoid a little over the head's
+ * size, the face left open in front), and its fall from the neck over the
+ * shoulders to the chest. Attributes as a body's: part 5 (the trim's colour).
+ */
+function hijabGeometry(c, r, shoulder, [ws, hs]) {
+  const parts = [];
+  const info = (n) => new THREE.BufferAttribute(new Float32Array(n * 4).map((_, k) => (k % 4 === 0 ? 5 / 255 : 0)), 4);
+  const skin = (g, j0, j1, w0) => {
+    const n = g.attributes.position.count;
+    g.setAttribute('aJoint', new THREE.BufferAttribute(new Float32Array(n * 4).map((_, k) => [j0, j1, 0, 0][k % 4]), 4));
+    g.setAttribute('aWeight', new THREE.BufferAttribute(new Float32Array(n * 4).map((_, k) => [w0, 1 - w0, 0, 0][k % 4]), 4));
+    g.setAttribute('aInfo', info(n));
+    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    return g;
+  };
+  // the shell: everything but the face's window (in front, from the brows to the chin)
+  {
+    const sph = new THREE.SphereGeometry(1, ws, hs).toNonIndexed();
+    const pos = sph.attributes.position;
+    const keep = [];
+    const d = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i += 3) {
+      d.set(0, 0, 0);
+      for (let k = 0; k < 3; k++) d.x += pos.getX(i + k), d.y += pos.getY(i + k), d.z += pos.getZ(i + k);
+      d.normalize();
+      const face = d.z > 0.42 && d.y > -0.55 && d.y < 0.46 && Math.abs(d.x) < 0.66;
+      if (!face) for (let k = 0; k < 3; k++) keep.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(keep, 3));
+    g.scale(r.x * 1.16, r.y * 1.1, r.z * 1.14);
+    g.translate(c.x, c.y + r.y * 0.04, c.z - r.z * 0.04);
+    g.computeVertexNormals();
+    parts.push(skin(g, J.HEAD, J.HEAD, 1));
+  }
+  // the fall: a short cape from under the head over the shoulders, a little longer in
+  // front where it covers the top of the chest (not a bell: it lies on her)
+  {
+    const top = c.y - r.y * 0.62;
+    const bottom = shoulder.y - 0.05;
+    const g = new THREE.CylinderGeometry(r.x * 1.02, shoulder.x * 0.95, Math.max(0.05, top - bottom), Math.max(8, ws), 3, true);
+    const zc = c.z - r.z * 0.1;
+    g.translate(c.x, (top + bottom) / 2, zc);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const k = (top - pos.getY(i)) / Math.max(0.05, top - bottom); // 0 at the neck, 1 at the shoulders
+      // (front to back it is a body's depth, not a round tube)
+      pos.setZ(i, zc + (pos.getZ(i) - zc) * (1 - 0.32 * k));
+      // the front edge hangs lower over the chest, the back over the shoulder blades a little
+      if (pos.getZ(i) > zc) pos.setY(i, pos.getY(i) - k * 0.055 * Math.min(1, (pos.getZ(i) - zc) / 0.08));
+      else pos.setY(i, pos.getY(i) - k * 0.03);
+    }
+    g.computeVertexNormals();
+    // (its top moves with the head and neck, its foot with the chest)
+    const ng = g.toNonIndexed();
+    skin(ng, J.HEAD, J.NECK, 1);
+    const fj = ng.attributes.aJoint, fw = ng.attributes.aWeight, fp = ng.attributes.position;
+    for (let i = 0; i < fp.count; i++) {
+      const up = (fp.getY(i) - bottom) / (top - bottom) > 0.5;
+      fj.setXYZW(i, up ? J.HEAD : J.SPINE2, J.NECK, 0, 0);
+      fw.setXYZW(i, up ? 0.55 : 0.85, up ? 0.45 : 0.15, 0, 0);
+    }
+    parts.push(ng);
+  }
+  const out = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  // (indexed, as the body it joins)
+  const idx = new Array(out.attributes.position.count).fill(0).map((_, i) => i);
+  out.setIndex(idx);
+  return out;
 }
 
 let lib = null;

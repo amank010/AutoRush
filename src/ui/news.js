@@ -18,8 +18,9 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * offered one that is due goes first. Each announcement keeps its own count
  * of showings.
  */
-// (Manali, from 28 Nov 2026: a new id, so everyone sees it three times, whatever they saw before)
-export const NEWS = { id: 'manali-2026-11', until: '2026-12-31', shows: 3, ms: 4000 };
+// (the Sky lighting (HDRI) setting, from 5 Dec 2026, the user's: on every visit to the home screen
+// on a computer, for a few seconds, no limit of showings: `always`. Manali's was 'manali-2026-11', 3 times)
+export const NEWS = { id: 'hdri-2026-12', until: '2027-01-31', always: true, ms: 4000 };
 const KEY = 'autorush.news';
 const IST = 5.5 * 3600e3;
 /** The arrow after an action button's words: drawn, as START's is (the title font's own › is thin and sits high). */

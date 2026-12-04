@@ -1,4 +1,4 @@
-import { test, expect, boot } from './helpers.js';
+import { test, expect, boot, INDONESIA } from './helpers.js';
 
 const raceOn = (page, track) => page.evaluate(async (track) => {
   const g = window.__game;
@@ -10,7 +10,9 @@ const raceOn = (page, track) => page.evaluate(async (track) => {
   g.profile.cities.add('bengaluru');
   g.profile.cityPurchases.manali = { price: 1, at: 1 };
   g.profile.cities.add('manali');
-  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali' })[track] || 'delhi';
+  g.profile.cityPurchases.bandung = { price: 1, at: 1 };
+  g.profile.cities.add('bandung');
+  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' })[track] || 'delhi';
   g.params.set('track', track);
   g.startRace();
   for (let i = 0; i < 2400 && g.state !== 'race' && g.state !== 'countdown'; i++) await new Promise((r) => setTimeout(r, 50));
@@ -399,7 +401,7 @@ test.describe('people', () => {
 
   test('nobody and nothing stands on the road, on any track', async ({ page }) => {
     test.setTimeout(300_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(INDONESIA ? ['asiaafrika'] : [])]) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const on = await page.evaluate(() => {
@@ -545,7 +547,7 @@ test.describe('people', () => {
     // (a player judges by what they see: a kerb, a footpath or a strip of grass in the way is no way at all,
     // even where an auto could bump over it)
     test.setTimeout(420_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal']) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(INDONESIA ? ['asiaafrika'] : [])]) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const r = await page.evaluate(() => {

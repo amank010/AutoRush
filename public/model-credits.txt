@@ -20,3 +20,9 @@ https://sketchfab.com/3d-models/office-building-af9782245c134c21ae0c8df7f57077e6
 Men's figures and the traffic constable (shirt, teenager): "Indian Overweight Man Striped Shirt" and "Indian Teenager" by Nodeaxis Interactive
 https://sketchfab.com/3d-models/indian-overweight-man-striped-shirt-0a6adb6858464e3eb4ffcd2a99d7ba91
 https://sketchfab.com/3d-models/indian-teenager-b2804b40f671431ca7b5cc53b239175e
+
+Every city's high-quality build (src/world/models/hq/), from Poly Haven (polyhaven.com), CC0 (public domain):
+  Models: concrete_road_barrier, concrete_road_barrier_02, street_lamp_01, rollershutter_window_01, rollershutter_window_02, jacaranda_tree (its trunk and fronds), exterior_aircon_unit, potted_plant_02, modular_street_seating, utility_box_02, modular_electricity_poles, metal_trash_can, Barrel_01.
+  Textures: concrete_layers_02, concrete_slab_wall_02, concrete_wall_001, concrete_wall_004, concrete_wall_007, plaster_brick_pattern, asphalt_02, pavement_03, concrete_tiles_02, concrete_floor_damaged_01, checkered_pavement_tiles, corrugated_iron_03, snow_01.
+  HDRIs: golden_bay, modern_evening_street, cloud_layers, cobblestone_street_night, street_lamp, urban_street_01, urban_street_02, modern_buildings_2, victoria_sunset, furry_clouds, horn-koppe_snow, winter_evening, snowy_forest_path_02.
+  Reduced for the browser (1K textures, decimated meshes, 1024x512 HDRIs); unchanged otherwise.

@@ -230,7 +230,7 @@ test('Android visitors are asked to join the app test; nobody else is', async ({
     await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
     await boot(page, 'news=1');
     await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('#newsTitle')).toHaveText('MANALI');
+    await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
   } finally {
     await desk.close();
   }

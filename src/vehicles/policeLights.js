@@ -28,20 +28,27 @@ export function flashPattern(t) {
  * going; t: seconds; night: 0..1, how far the flashes light the road.
  */
 export function flashLights(model, on, t, night) {
-  const { redMat, blueMat, glows } = model.bar;
+  const { redMat, blueMat, glows, blueOnly } = model.bar;
   const [r, b] = on ? flashPattern(t) : [0, 0];
-  redMat.color.copy(r ? LIT_RED : DIM_RED);
+  // (an all-blue bar, Indonesia's: its first half flashes blue where another's flashes red)
+  redMat.color.copy(r ? (blueOnly ? LIT_BLUE : LIT_RED) : blueOnly ? DIM_BLUE : DIM_RED);
   blueMat.color.copy(b ? LIT_BLUE : DIM_BLUE);
   if (glows.length) {
     glows[0].material.opacity = r * 0.95;
     glows[1].material.opacity = b * 0.95;
   }
   // the flash falling on the body round the bar, far stronger in the dark
-  if (model.flash) model.flash.value.setRGB(r * 1.1, (r * 0.05 + b * 0.22), b * 1.25).multiplyScalar(0.16 + night * 0.9);
+  if (model.flash) {
+    if (blueOnly) model.flash.value.setRGB(0, (r + b) * 0.22, (r + b) * 1.25).multiplyScalar(0.16 + night * 0.9);
+    else model.flash.value.setRGB(r * 1.1, (r * 0.05 + b * 0.22), b * 1.25).multiplyScalar(0.16 + night * 0.9);
+  }
   const pool = model.pool;
   if (!pool) return;
   pool.visible = on && night > 0.02 && (r > 0 || b > 0);
-  if (pool.visible) pool.material.color.setRGB(r ? 1 : 0.12, r ? 0.12 : 0.3, r ? 0.08 : 1).multiplyScalar(night * 1.6);
+  if (pool.visible) {
+    if (blueOnly) pool.material.color.setRGB(0.12, 0.3, 1).multiplyScalar(night * 1.6);
+    else pool.material.color.setRGB(r ? 1 : 0.12, r ? 0.12 : 0.3, r ? 0.08 : 1).multiplyScalar(night * 1.6);
+  }
 }
 
 const INK_FAR = 35;

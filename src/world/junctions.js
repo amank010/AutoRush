@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { barrierInstances } from './hqAssets.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { streetWidth } from '../track/geoData.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
@@ -10,7 +11,33 @@ const ORANGE = C('#f0661c');
 const WHITE = C('#f1eee6');
 const POST = C('#8f969e');
 const RED = C('#d3202a');
+const BLUE = C('#1f56b8'); // (the round blue of a mandatory sign: AHEAD ONLY)
 const STEEL = C('#8a6a1a');
+const SCUFF = C('#3c3833'); // (road dirt along a barrier's foot)
+/**
+ * A Jersey barrier's body, 1.9 m long (local z), its foot at y 0: the safety
+ * shape, a broad base stepping in to a sloped face and a narrow rounded top.
+ */
+let JERSEY_GEO = null;
+export function jerseyGeometry() {
+  return JERSEY();
+}
+function JERSEY() {
+  if (JERSEY_GEO) return JERSEY_GEO;
+  const s = new THREE.Shape();
+  s.moveTo(-0.3, 0);
+  s.lineTo(0.3, 0);
+  s.lineTo(0.3, 0.08);
+  s.lineTo(0.2, 0.26);
+  s.lineTo(0.09, 0.78);
+  s.quadraticCurveTo(0, 0.84, -0.09, 0.78);
+  s.lineTo(-0.2, 0.26);
+  s.lineTo(-0.3, 0.08);
+  s.closePath();
+  JERSEY_GEO = new THREE.ExtrudeGeometry(s, { depth: 1.82, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.02, bevelSegments: 2, curveSegments: 4 });
+  JERSEY_GEO.translate(0, 0, -0.91);
+  return JERSEY_GEO;
+}
 const FOOT = C('#5a4a1a');
 
 /**
@@ -160,6 +187,9 @@ export function buildJunctions(world) {
   const cb = new ChunkedBuilder(200);
   const delhi = track.layout.city === 'delhi';
   const panel = delhi ? world.atlas.get('barricade') : null;
+  const jersey = !panel && track.layout.env?.barrier === 'jersey';
+  // (the high-quality build's real concrete barriers, world.hq: noted here, drawn as one at the end)
+  const models = [];
   const fr = {};
   const solids = world.solids;
   const line = CROSS.HW + CROSS.CURB + 0.35;
@@ -180,7 +210,7 @@ export function buildJunctions(world) {
       const item = j.entry && world.atlas.get(j.side < 0 ? 'shortcut_l' : 'shortcut_r');
       if (!item) continue;
       track.frameAt(j.s - j.span - 8, fr);
-      const d = j.side * (CROSS.HW + 1.4);
+      const d = track.warpD(track.indexAt(j.s - j.span - 8), j.side * (CROSS.HW + 1.4));
       const px = fr.x + fr.rx * d;
       const pz = fr.z + fr.rz * d;
       const face = fr.heading + Math.PI - j.side * 0.25;
@@ -204,13 +234,14 @@ export function buildJunctions(world) {
       trafficIsland(cb, track, j, open);
       continue;
     }
-    const step = panel ? 2.5 : 1.85;
+    const step = panel ? 2.5 : jersey ? (world.hq ? 1.6 : 1.95) : 1.85;
     const n = Math.max(1, Math.round((open * 2) / step));
     for (let k = 0; k < n; k++) {
       const s = j.s - open + ((k + 0.5) * open * 2) / n;
       track.frameAt(s, fr);
-      const x = fr.x + fr.rx * j.side * line;
-      const z = fr.z + fr.rz * j.side * line;
+      const lw = track.warpD(track.indexAt(s), j.side * line);
+      const x = fr.x + fr.rx * lw;
+      const z = fr.z + fr.rz * lw;
       const y = fr.y;
       if (panel) {
         // a Delhi Police barricade: the panel on steel A-frame legs, facing the road
@@ -226,6 +257,19 @@ export function buildJunctions(world) {
         }
         addSignQuad(cb.get(x, z, 'signBoard'), panel, x, y + 0.82, z, 2.4, 2.4 / panel.aspect, ry, null, true);
         solids?.offer(x, z, 1.25, 0.08, ry, y + 0.1, y + 1.3, false, 'barricade'); // (the panel itself)
+      } else if (jersey && world.hq) {
+        // the real concrete Jersey barrier (its length along its own x: turned to lie across the
+        // mouth as the line runs), and its collider by hand
+        solids?.material('concrete');
+        models.push([x, y, z, fr.heading + Math.PI / 2]);
+        solids?.offer(x, z, 0.32, 0.77, fr.heading, y, y + 0.83, false, 'concrete');
+      } else if (jersey) {
+        // a Jersey barrier (layout.env.barrier 'jersey', drawn for realism): the safety-shape
+        // profile, orange and white turn about, scuffed dark along its foot
+        solids?.material('plastic');
+        const col = k % 2 ? WHITE : ORANGE;
+        cb.get(x, z, 'plain').addGeometry(JERSEY(), new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), fr.heading), new THREE.Vector3(1, 1, 1)), col);
+        cb.get(x, z, 'plain').box(x, y + 0.05, z, 0.62, 0.1, 1.86, fr.heading, SCUFF);
       } else {
         // a water-filled road barrier, orange and white turn about
         solids?.material('plastic');
@@ -237,7 +281,7 @@ export function buildJunctions(world) {
     }
     // NO ENTRY, at the far corner of the opening (seen as the auto comes up to it)
     track.frameAt(j.s + open + 0.8, fr);
-    const d = j.side * (CROSS.HW + 1.3);
+    const d = track.warpD(track.indexAt(j.s + open + 0.8), j.side * (CROSS.HW + 1.3));
     const px = fr.x + fr.rx * d;
     const pz = fr.z + fr.rz * d;
     const py = fr.y + 0.22;
@@ -251,11 +295,34 @@ export function buildJunctions(world) {
     const bz = pz - Math.cos(fr.heading) * 0.03;
     cb.get(bx, bz, 'plain').box(bx, py + 2.45, bz, 0.56, 0.13, 0.02, face, WHITE);
     solids?.end();
+    // AHEAD ONLY, at the near corner (a blue disc, a white arrow up): the race goes on, not in here
+    {
+      const s0 = j.s - open - 0.8;
+      track.frameAt(s0, fr);
+      const d0 = track.warpD(track.indexAt(s0), j.side * (CROSS.HW + 1.3));
+      const ax = fr.x + fr.rx * d0;
+      const az = fr.z + fr.rz * d0;
+      const ay = fr.y + 0.22;
+      const aface = fr.heading + Math.PI;
+      solids?.begin({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.05, x: ax, y: ay, z: az, ry: fr.heading, colors: [BLUE, WHITE, POST] });
+      cb.get(ax, az, 'plain').box(ax, ay + 1.2, az, 0.08, 2.4, 0.08, fr.heading, POST);
+      discQ.setFromEuler(new THREE.Euler(Math.PI / 2, aface, 0, 'YXZ'));
+      cb.get(ax, az, 'plain').addGeometry(disc, new THREE.Matrix4().compose(new THREE.Vector3(ax, ay + 2.45, az), discQ, new THREE.Vector3(1, 1, 1)), BLUE);
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, aface, 0));
+      for (const [w, h, rz, ox, oy] of [[0.09, 0.36, 0, 0, -0.06], [0.08, 0.2, -0.785, -0.062, 0.07], [0.08, 0.2, 0.785, 0.062, 0.07]]) {
+        const g = new THREE.BoxGeometry(w, h, 0.02).rotateZ(rz).translate(ox, oy, 0.035);
+        cb.get(ax, az, 'plain').addGeometry(g, new THREE.Matrix4().compose(new THREE.Vector3(ax, ay + 2.45, az), q, new THREE.Vector3(1, 1, 1)), WHITE);
+        g.dispose();
+      }
+      solids?.end();
+    }
   }
   solids?.material('concrete');
   const group = new THREE.Group();
   group.name = 'junctions';
   cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board }, new Set(['plain']));
+  const bars = world.hq ? barrierInstances(world.hq, models) : null;
+  if (bars) group.add(bars);
   return group;
 }
 

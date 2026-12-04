@@ -1,6 +1,10 @@
 import { test as base, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+
+/** Whether this checkout has Indonesia's files (Bandung's track and auto: kept out of the deployed code for now). */
+export const INDONESIA = existsSync(new URL('../../src/track/layouts/asiaafrika.js', import.meta.url));
 
 export { expect };
 export const test = base.extend({

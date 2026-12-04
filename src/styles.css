@@ -540,6 +540,22 @@ kbd {
   pointer-events: none;
   z-index: 5;
 }
+/* Settings → Show frame rate: a small readout at the top, over everything, never in the way of a tap */
+.fps-meter {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #b8ff9a;
+  font: 600 10px/1.4 ui-monospace, Menlo, monospace;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .pause-btn {
   pointer-events: auto;
   position: absolute;
@@ -5813,6 +5829,13 @@ body.touch .hud-btn.nitro .nitro-icon sub {
   .set-view .set-note { display: none; }
   .set-view .seg button { padding: 5px 3px 2px; font-size: 17px; }
 }
+/* phones held upright: the graphics switches without their notes (Sky lighting, in every city since
+   2026-12-04, made the panel scale itself down until its sound buttons were under a thumb's size) */
+@media (max-width: 600px) {
+  .set-view #envNote,
+  .set-view #detailNote,
+  .set-view .blur-note { display: none; }
+}
 @media (max-height: 360px) {
   .set-sound .set-note:not(.set-credit) { display: none; }
   .set-panel #setDone { padding: 5px 10px; font-size: 22px; }
@@ -6004,6 +6027,17 @@ body.touch .hud-btn.nitro .nitro-icon sub {
   padding: 7px 4px 3px;
   font-size: 19px;
 }
+/* GRAPHICS, under the camera (Sky reflections) */
+.set-head.set-head2 { margin-top: 8px; }
+/* (a phone on its side, a short tablet or window: the long notes go, so High detail's row costs the
+   controls no room) */
+@media (max-height: 620px) {
+  #settings .set-view #envNote,
+  #settings .set-view p.blur-note { display: none; }
+}
+.env-opt, .detail-opt { margin-bottom: 0; }
+.env-opt .rumble-label, .detail-opt .rumble-label { flex: 1 1 auto; }
+.env-opt .seg, .detail-opt .seg { flex: 0 1 180px; }
 
 /* controller buttons, in each brand's colours */
 .pb {
@@ -9618,6 +9652,9 @@ body.news-on-hint #soundHint {
 }
 .news-ico.ni-snow {
   background: linear-gradient(90deg, #7fc4ef, #3b6fd1);
+}
+.news-ico.ni-sky {
+  background: linear-gradient(135deg, #ffb35c, #3b6fd1); /* (a golden sky going blue: the HDRI lighting) */
 }
 .news-ico.ni-2 {
   margin: 16px 0 0 -14px;

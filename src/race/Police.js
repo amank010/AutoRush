@@ -249,7 +249,7 @@ export class Police {
    * stand-ins). cones: the roadblocks' traffic cones (buildPoliceCones).
    * report(event, params): for the analytics (core/gtag.js).
    */
-  constructor(game, { build, cones = null, report = null, main = null, suspect = null, as = null, onBust = null }) {
+  constructor(game, { build, cones = null, report = null, main = null, suspect = null, as = null, onBust = null, style = 'in' }) {
     this.game = game;
     this.cones = cones;
     this.report = report;
@@ -271,6 +271,8 @@ export class Police {
       // (online, ONLINE_MAX of each are kept for the player's own chase, the rest
       // show everybody else's police nearest them: ghostRoom)
       const kinds = game.lite ? ['jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike'] : ['jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'jeep', 'bike', 'bike', 'bike', 'bike', 'bike'];
+      this.build = build;
+      this.style = style;
       this.pool = kinds.map((kind, i) => {
         const model = build(kind, i);
         game.scene.add(model.root);
@@ -294,6 +296,26 @@ export class Police {
     this._frustum = new THREE.Frustum();
     this._m = new THREE.Matrix4();
     this.reset();
+  }
+
+  /**
+   * The police of another country: every unit's model built again in that
+   * style ('in' India's jeeps and bikes, 'id' Indonesia's saloons and traffic
+   * bikes), the old ones taken out of the scene. Between races only.
+   */
+  restyle(style) {
+    if (this.main || !this.build || style === this.style) return;
+    this.style = style;
+    const scene = this.game.scene;
+    this.pool.forEach((u, i) => {
+      const old = u.model;
+      const model = this.build(u.kind, i, style);
+      model.root.visible = false;
+      scene.remove(old.root);
+      scene.add(model.root);
+      u.model = model;
+      u.guns = model.guns || null;
+    });
   }
 
   /** Who this chase is after: the player, or (a bot's case) that bot. */

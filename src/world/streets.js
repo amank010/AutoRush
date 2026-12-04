@@ -3,6 +3,7 @@ import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { streetWidth } from '../track/geoData.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { mulberry32 } from './textures.js';
+import { Occupancy } from './occupancy.js';
 
 const C = (h) => new THREE.Color(h);
 const WHITE = C('#ffffff');
@@ -10,6 +11,8 @@ const WATER = C('#6fa8c8');
 // side streets sit just above the ground plane; bigger roads on top where they cross
 const STREET_Y = [0.1, 0.08, 0.06, 0.04, 0.02];
 const PARK_Y = -0.05; // under the race road and the footpaths, over the ground plane
+const SIDE_WALK = 2.4; // m: a side street's footpath (env.sideWalks)
+const KERB_FACE = C('#a8a499');
 
 /**
  * Nearest-track-sample lookups on a coarse grid, for "is this point on the
@@ -104,6 +107,11 @@ export function buildStreets(world) {
 
   // ---------------------------------------------------------------- streets
   const STEP = 2;
+  // (a city whose side streets are drawn whole, env.sideWalks: a footpath and a kerb along each
+  // side, joined to the race road's at the corners; the carriageways noted to keep them off)
+  const walks = !!track.layout.env?.sideWalks;
+  const carriage = walks ? new Occupancy(bb.minX - reach, bb.minZ - reach, bb.maxX + reach, bb.maxZ + reach, 1) : null;
+  const segs = [];
   // (occupancy 3 and up: landmarks, temples, hoardings, already standing there)
   const blocked = (x, z, half) => grid.onRoad(x, z, half) || (world.highwayY && world.highwayY(x, z) !== null) || occ.get(x, z) >= 3;
   for (const road of geo.roads) {
@@ -155,9 +163,15 @@ export function buildStreets(world) {
         [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1],
         WHITE,
       );
-      occ.markRect((ax + bx) / 2, (az + bz) / 2, w + 3, L + 0.5, Math.atan2(bx - ax, bz - az), 2);
+      occ.markRect((ax + bx) / 2, (az + bz) / 2, walks ? w + 2 * SIDE_WALK + 1 : w + 3, L + 0.5, Math.atan2(bx - ax, bz - az), 2);
+      if (walks) {
+        // (a metre narrower than it is: the grid's 1 m cells would otherwise reach out over its own footpaths)
+        carriage.markRect((ax + bx) / 2, (az + bz) / 2, Math.max(1, w - 1.2), L + 0.6, Math.atan2(bx - ax, bz - az), 1);
+        segs.push([ax, az, bx, bz, rax, raz, rbx, rbz, half, y]);
+      }
     }
   }
+  if (walks) sideWalks(world, cb, segs, carriage, inCity);
 
   // ------------------------------------------------------- parks and water
   const inside = (pts, x, z) => {
@@ -188,6 +202,8 @@ export function buildStreets(world) {
     for (let k = 0; k < n; k++) contour.push(new THREE.Vector2(P[k * 2], P[k * 2 + 1]));
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
     const water = g.kind === 'water';
+    // (Bandung's river runs in its own channel, world/bandung.js)
+    if (water && track.layout.bandung) continue;
     const key = water ? 'water' : 'grass';
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
@@ -222,9 +238,95 @@ export function buildStreets(world) {
 
   const group = new THREE.Group();
   group.name = 'streets';
-  cb.build(group, { street: mats.roadOld, grass: mats.grass, water: mats.plain });
+  cb.build(group, { street: mats.roadOld, grass: mats.grass, water: mats.plain, walk: mats.paver, kerb: mats.plain });
   group.traverse((o) => {
     if (o.isMesh) o.receiveShadow = true;
   });
   return group;
+}
+
+/**
+ * A side street's footpaths (env.sideWalks): along both sides of each piece of its carriageway, a
+ * paved strip SIDE_WALK wide up on a kerb, where it is free: not on another street's carriageway
+ * (a crossing's corners stay open), not in a building, not on the race road. In a side street's
+ * mouth the race road's footpath is opened up, and there the street's footpaths run on to the race
+ * road's kerb, so the corners join; the barriers across the mouth stand in front of them.
+ */
+const _wn = {};
+function sideWalks(world, cb, segs, carriage, inCity) {
+  const { track, occ } = world;
+  const grid = world.trackGrid;
+  const free = (x, z) => {
+    if (!inCity(x, z) || carriage.get(x, z) === 1 || occ.get(x, z) >= 3) return false;
+    const n = grid.nearest(x, z, _wn);
+    if (!n || n.dist > CROSS.farWalkEnd + 6) return true;
+    if (track.y[n.i] >= RAMP_SOLID_BELOW) return true;
+    if (track.divided?.[n.i] && n.d > 0 && n.d < CROSS.farWalkEnd + 0.3) return false;
+    const d = Math.abs(n.d);
+    const kerb = Math.abs(track.warpD ? track.warpD(n.i, CROSS.HW + CROSS.CURB) : CROSS.HW + CROSS.CURB);
+    const walkEnd = Math.abs(track.warpD ? track.warpD(n.i, CROSS.walkEnd) : CROSS.walkEnd);
+    if (d < kerb + 0.08) return false;
+    if (d < walkEnd + 0.05) return !!(track.mouth?.[n.i] & (n.d < 0 ? 1 : 2));
+    return true;
+  };
+  for (const [ax, az, bx, bz, rax, raz, rbx, rbz, half, y] of segs) {
+    const top = Math.max(y + 0.14, 0.2);
+    for (const sg of [-1, 1]) {
+      const at = (t, off) => {
+        const rx = rax + (rbx - rax) * t, rz = raz + (rbz - raz) * t;
+        return [ax + (bx - ax) * t + rx * sg * off, az + (bz - az) * t + rz * sg * off];
+      };
+      // (its middle and both its edges must be free)
+      const ok = (t) => [half + 0.7, half + SIDE_WALK * 0.5, half + SIDE_WALK - 0.3].every((o) => free(...at(t, o)));
+      const T = [0, 0.25, 0.5, 0.75, 1];
+      const F = T.map(ok);
+      // the longest free run of the samples, its ends found closer by halving
+      let best = null;
+      for (let k = 0; k < T.length; k++) {
+        if (!F[k]) continue;
+        let e = k;
+        while (e + 1 < T.length && F[e + 1]) e++;
+        if (!best || e - k > best[1] - best[0]) best = [k, e];
+        k = e;
+      }
+      if (!best) continue;
+      const edge = (inT, outT) => {
+        let a = inT, b = outT;
+        for (let it = 0; it < 4; it++) {
+          const m = (a + b) / 2;
+          if (ok(m)) a = m;
+          else b = m;
+        }
+        return a;
+      };
+      const t0 = best[0] > 0 ? edge(T[best[0]], T[best[0] - 1]) : 0;
+      const t1 = best[1] < T.length - 1 ? edge(T[best[1]], T[best[1] + 1]) : 1;
+      if (t1 - t0 < 0.08) continue;
+      const I0 = at(t0, half), I1 = at(t1, half), O0 = at(t0, half + SIDE_WALK), O1 = at(t1, half + SIDE_WALK);
+      const P3 = (p, h) => [p[0], h, p[1]];
+      const uv = (...ps) => ps.flatMap((p) => [p[0] / 2, p[1] / 2]);
+      const B = cb.get(ax, az, 'walk');
+      // (wound to face up: the way the carriageway's quad is)
+      if (sg > 0) B.quad(P3(I0, top), P3(O0, top), P3(O1, top), P3(I1, top), uv(I0, O0, O1, I1), WHITE, [0, 1, 0]);
+      else B.quad(P3(O0, top), P3(I0, top), P3(I1, top), P3(O1, top), uv(O0, I0, I1, O1), WHITE, [0, 1, 0]);
+      const K = cb.get(ax, az, 'kerb');
+      const rx = (rax + rbx) / 2, rz = (raz + rbz) / 2;
+      // the kerb's face towards the street, and the edge's towards the yard beyond
+      vquad(K, I0, I1, y - 0.02, top, -sg * rx, -sg * rz);
+      vquad(K, O0, O1, y - 0.04, top, sg * rx, sg * rz);
+      // (where it stops short: a face across its end)
+      const tx = bx - ax, tz = bz - az, tl = Math.hypot(tx, tz) || 1;
+      if (t0 > 0.001) vquad(K, I0, O0, y - 0.02, top, -tx / tl, -tz / tl);
+      if (t1 < 0.999) vquad(K, I1, O1, y - 0.02, top, tx / tl, tz / tl);
+    }
+  }
+}
+
+/** A vertical face from p to q (x, z), y0 up to y1, wound to face (nx, nz). */
+function vquad(B, p, q, y0, y1, nx, nz) {
+  const tx = q[0] - p[0], tz = q[1] - p[1];
+  const L = Math.hypot(tx, tz);
+  if (L < 1e-3) return;
+  const [a, b] = -tz * nx + tx * nz >= 0 ? [p, q] : [q, p];
+  B.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], [0, 0, L / 2, 0, L / 2, 0.1, 0, 0.1], KERB_FACE, [nx, 0, nz]);
 }

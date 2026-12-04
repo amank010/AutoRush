@@ -33,6 +33,15 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     sfxVol: volume(s.sfxVol),
     rumble: pick(s.rumble, [0, 0.5, 1], 1),
     camera: Number.isInteger(s.camera) && s.camera >= 0 && s.camera < CAMERA_MODES.length ? s.camera : CAMERA_DEFAULT,
+    // sky reflections (world/envLight.js): true / false once the player picks; null = this
+    // device's default (core/deviceTier.js). ?sky=on|off overrides it (testing)
+    sky: { on: true, off: false }[params.get('sky')] ?? (typeof s.sky === 'boolean' ? s.sky : null),
+    // Settings → Show frame rate (a readout over the race, for testing on a phone)
+    fps: s.fps === true,
+    // Settings → Motion blur (on unless the player turned it off; ?blur=off for tests)
+    blur: { on: true, off: false }[params.get('blur')] ?? s.blur !== false,
+    // Settings → High detail (phones and tablets: a computer's city, off unless the player turns it on; ?detail=on for tests)
+    hiDetail: { on: true, off: false }[params.get('detail')] ?? s.hiDetail === true,
   };
 }
 

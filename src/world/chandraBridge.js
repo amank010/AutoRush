@@ -321,6 +321,7 @@ export function buildChandraBridge(world, s0, s1, { mid = (s0 + s1) / 2 } = {}) 
 
   const green = paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true }), { paint: 0.35, grime: 0.25 });
   const snowMat = paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, vertexColors: true }), { paint: 0.2, grime: 0 });
+  snowMat.userData.snow = true;
   cb.build(group, { green, concrete: world.mats.plain, snow: snowMat, flag: (world.mats.prayerFlags ||= flagMaterial()), board: world.signMats.board }, new Set(['green', 'concrete']));
   group.traverse((o) => {
     if (o.isMesh) {

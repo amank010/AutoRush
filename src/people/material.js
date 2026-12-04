@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RAMP_SOFT, withCityAO } from '../world/materials.js';
+import { RAMP_SOFT, withCityAO, ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/materials.js';
 import { FACE_GRID } from './faces.js';
 import { JOINT_COUNT } from './Rig.js';
 
@@ -208,6 +208,7 @@ export function personMaterial({ far = false, faces, bones = null, time = null, 
     shader.uniforms.uFaces = { value: faces };
     shader.uniforms.uBones = { value: bones };
     shader.uniforms.uTime = time;
+    envUniforms(shader);
     // skin and cloth take the light softly: on a few hundred triangles, hard cel bands break up into patches
     // (ahead of the toon lighting chunk, which is what calls it)
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -234,11 +235,12 @@ export function personMaterial({ far = false, faces, bones = null, time = null, 
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${PERSON_BEGIN}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${PERSON_POS}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${PERSON_FRAG_HEAD}`)
+      .replace('#include <common>', `#include <common>\n${PERSON_FRAG_HEAD}\n${ENV_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${PERSON_COLOR}`)
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `#include <lights_fragment_end>
+        ${ENV_AMBIENT}
         #if NUM_HEMI_LIGHTS > 0
           // the sky round their edges, as on the autos
           float fresP = 1.0 - saturate(dot(normal, normalize(vViewPosition)));

@@ -16,9 +16,6 @@ function setup(t) {
   return new Jukebox({ currentTime: 0, createGain: () => ({ gain: { value: 0, setTargetAtTime() {} } }), createMediaElementSource: () => ({ connect() {} }) });
 }
 
-const NEW = SONGS.filter((s) => !s.old);
-const OLD = SONGS.filter((s) => s.old);
-
 test('every song is a file with a gain and a licence; the menu song is not a race song', () => {
   for (const s of [...SONGS, MENU_SONG]) {
     assert.match(s.file, /^music\/[a-z0-9-]+\.m4a$/);
@@ -26,10 +23,10 @@ test('every song is a file with a gain and a licence; the menu song is not a rac
     assert.match(s.licence, /^CC BY/);
   }
   assert.ok(!SONGS.includes(MENU_SONG));
-  assert.ok(NEW.length >= 2 && OLD.length >= 1);
+  assert.ok(SONGS.length >= 3);
 });
 
-test('race songs: each round plays all the new ones first, then one older one, never the same twice in a row', t => {
+test('race songs: each round plays every song once in a random order (none first for being new), never the same twice in a row', t => {
   const j = setup(t);
   j.prime();
   j.play(j.pick('race'));
@@ -42,15 +39,15 @@ test('race songs: each round plays all the new ones first, then one older one, n
     assert.notEqual(j.song, old);
     heard.push(j.song);
   }
-  const per = NEW.length + 1;
+  const per = SONGS.length;
   for (let r = 0; r + per <= heard.length; r += per) {
-    const round = heard.slice(r, r + per);
-    assert.deepEqual(new Set(round.slice(0, NEW.length)), new Set(NEW), `round ${r / per}: the new songs first`);
-    assert.ok(OLD.includes(round[NEW.length]), `round ${r / per}: then an older one`);
+    assert.equal(new Set(heard.slice(r, r + per)).size, per, `round ${r / per}: every song once`);
   }
-  // (the older songs take turns)
-  assert.notEqual(heard[NEW.length], heard[NEW.length + per]);
-  assert.equal(new Set(heard).size, SONGS.length);
+  // (the order isn't fixed: over many rounds every song opens a round now and then, the older ones too)
+  const firsts = new Set();
+  j.lastRace = null; // (the song just heard never opens the next round: leave that rule out of this count)
+  for (let k = 0; k < 400; k++) firsts.add(j._round()[0]);
+  assert.equal(firsts.size, SONGS.length);
   j.hold(true); assert.equal(j.el.paused, true);
   j.hold(false); assert.equal(j.el.paused, false);
   j.stop(); t.mock.timers.tick(201); assert.equal(j.el.paused, true);

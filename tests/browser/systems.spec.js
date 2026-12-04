@@ -1,18 +1,21 @@
-import { test, expect, boot, capture, checkpointRendering, expectInViewport } from './helpers.js';
+import { test, expect, boot, capture, checkpointRendering, expectInViewport, INDONESIA } from './helpers.js';
+
+// (the Indonesian auto is in the garage only where Indonesia's files are: helpers.js INDONESIA)
+const AUTOS = INDONESIA ? 9 : 8;
 
 test('all liveries, sound controls, challenge dialog and setup options remain usable', async ({ page }, info) => {
   test.skip(!['chromium', 'webkit'].includes(info.project.name), 'UI integration across both desktop engines');
   await boot(page);
   const ids = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < AUTOS; i++) {
     ids.push(await page.evaluate(() => window.__game.fleet[window.__game.settings.livery].livery.id));
     if (info.project.name === 'chromium') await capture(page, info, `auto-${i}`);
     await page.locator('#nextAuto').click();
   }
-  expect(new Set(ids).size).toBe(8);
+  expect(new Set(ids).size).toBe(AUTOS);
   expect(await page.evaluate(() => window.__game.settings.livery)).toBe(0);
   await page.locator('#prevAuto').click();
-  expect(await page.evaluate(() => window.__game.settings.livery)).toBe(7);
+  expect(await page.evaluate(() => window.__game.settings.livery)).toBe(AUTOS - 1);
   await page.locator('#nextAuto').click();
   await page.locator('#setupBtn').click();
   for (const [key, values] of Object.entries({ laps: ['1', '3', '5'], difficulty: ['easy', 'normal', 'hard'], time: ['morning', 'night', 'sunset'], weather: ['rain', 'clear'] })) {

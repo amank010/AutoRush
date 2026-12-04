@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD, withCityAO } from '../world/materials.js';
+import { ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/envLight.js';
 import { outlineGeometry, sharedMaterials, selfLight, LENS_FADE, seatedPeople } from './autoModel.js';
 import { DIM_RED, DIM_BLUE, skyUniform } from './policeLights.js';
 import { weaponMesh, MUZZLE } from '../weapons/gunModels.js';
@@ -40,7 +41,7 @@ const HELMET = col('#e9b113');
 // Materials
 // ---------------------------------------------------------------------------
 let shared = null;
-function materials() {
+export function materials() {
   if (shared) return shared;
   const autos = sharedMaterials();
   shared = {
@@ -67,7 +68,7 @@ function materials() {
  * Each vehicle has its own (its own LENS_FADE switch and flash); they all
  * share one shader.
  */
-function paintMaterial(map = null) {
+export function paintMaterial(map = null) {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD, map });
   const lens = { value: 1 };
   const flash = { value: new THREE.Color(0, 0, 0) };
@@ -77,6 +78,7 @@ function paintMaterial(map = null) {
     shader.uniforms.selfLight = selfLight;
     shader.uniforms.uLens = lens;
     shader.uniforms.uFlash = flash;
+    envUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
@@ -88,6 +90,7 @@ function paintMaterial(map = null) {
         uniform float uLens;
         uniform vec3 uFlash;
         varying vec3 vObj;
+        ${ENV_PARS}
         float polHash(vec3 p) {
           p = fract(p * 0.1031);
           p += dot(p, p.zyx + 31.32);
@@ -146,6 +149,7 @@ function paintMaterial(map = null) {
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `#include <lights_fragment_end>
+        ${ENV_AMBIENT}
         #if NUM_HEMI_LIGHTS > 0
           vec3 polV = normalize(vViewPosition);
           float ndv = saturate(dot(normal, polV));
@@ -158,6 +162,8 @@ function paintMaterial(map = null) {
           vec3 gndC = hemisphereLights[0].groundColor * RECIPROCAL_PI;
           // road, a crisp horizon, bright low sky, deeper overhead
           vec3 envC = mix(gndC * 0.45, mix(skyC * 1.6, skyC * 0.8, smoothstep(0.02, 0.65, polW.y)), smoothstep(-0.03, 0.02, polW.y));
+          // (sky reflections on, world/envLight.js: the real sky, its clouds and the sun, in place of the hemisphere's two colours)
+          if (uEnv > 0.001) envC = mix(envC, envDome(polW) * 1.15, uEnv);
           float polF = 0.018 + 0.982 * fres * fres * fres * fres * fres;
           reflectedLight.directSpecular += envC * mix(polF, 1.25, polMetal) * polGloss;
           // chrome has no colour of its own
@@ -187,11 +193,12 @@ function glassMaterial() {
   const m = new THREE.MeshBasicMaterial({ color: 0x1d2c3a, transparent: true, opacity: 0.5, depthWrite: false, forceSinglePass: true });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uSky = skyUniform;
+    envUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGl = position;\nvGlV = -(modelViewMatrix * vec4(position, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uSky;\nvarying vec3 vGl;\nvarying vec3 vGlV;')
+      .replace('#include <common>', `#include <common>\nuniform vec3 uSky;\nvarying vec3 vGl;\nvarying vec3 vGlV;\n${ENV_PARS}`)
       .replace(
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
@@ -199,6 +206,12 @@ function glassMaterial() {
         float glF = 1.0 - abs(dot(glN, normalize(vGlV)));
         float glSky = 0.1 + 0.62 * glF * glF * glF + 0.16 * smoothstep(1.4, 1.85, vGl.y);
         vec3 glCol = uSky * 0.5;
+        if (uEnv > 0.001) {
+          // sky reflections (world/envLight.js): what the pane really faces
+          vec3 glV = normalize(vGlV);
+          vec3 glNf = glN * sign(dot(glN, glV) + 1e-4);
+          glCol = mix(glCol, envDome(inverseTransformDirection(reflect(-glV, glNf), viewMatrix)), uEnv);
+        }
         diffuseColor.rgb = mix(diffuseColor.rgb, glCol, min(0.85, glSky));
         float s = fract((vGl.z * 0.4 + vGl.y * 0.7 + vGl.x * 0.2) * 0.8);
         diffuseColor.rgb += glCol * 0.14 * smoothstep(0.1, 0.13, s) * (1.0 - smoothstep(0.24, 0.27, s));
@@ -233,22 +246,33 @@ const bare = (g, m = ID) => {
 
 /** A police officer, for seatedPeople's addPerson: the autos' people in khaki and boots. */
 const OFFICER = { shirt: KHAKI, legs: KHAKI_DARK, skinTone: SKIN, hair: '#17120f', shoes: '#17120e', plain: true };
+/**
+ * The officers' uniforms, by force: India's khaki with a navy cap and a
+ * yellow helmet; Indonesia's police (Polri) in their brown (Sabhara, the
+ * patrols) and the traffic police (Lalu Lintas) in a hi-vis vest and a
+ * white cap or helmet.
+ */
+export const UNIFORMS = {
+  in: { officer: OFFICER, cap: NAVY_CAP, helmet: HELMET },
+  polri: { officer: { ...OFFICER, shirt: col('#86684a'), legs: col('#4e3c2a') }, cap: col('#4a3826'), helmet: col('#f2f2f0') },
+  lantas: { officer: { ...OFFICER, shirt: col('#d2f03a'), legs: col('#3a3328') }, cap: col('#f4f4f2'), helmet: col('#f4f4f2') },
+};
 
 /** A full helmet (shell, dark visor) on the head at h. */
-function helmet(crew, h) {
+function helmet(crew, h, shell = HELMET) {
   const m = new THREE.Matrix4().makeTranslation(h.x, h.y + 0.012, h.z);
-  crew.wear(new THREE.SphereGeometry(1, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.66).scale(0.128, 0.138, 0.14), m, HELMET);
+  crew.wear(new THREE.SphereGeometry(1, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.66).scale(0.128, 0.138, 0.14), m, shell);
   crew.wear(new THREE.SphereGeometry(1, 12, 6, Math.PI / 2 - 0.95, 1.9, Math.PI * 0.42, Math.PI * 0.2).scale(0.134, 0.13, 0.142), m, col('#10141a'));
 }
 
 /** The light bar's two halves, glows and road pools (each vehicle flashes on its own). */
-function lightBar(group, red, blue, glowTexture, size, at = null, lens = null) {
-  const redMat = new THREE.MeshBasicMaterial({ color: DIM_RED.clone(), map: lens });
+export function lightBar(group, red, blue, glowTexture, size, at = null, lens = null, blueOnly = false) {
+  const redMat = new THREE.MeshBasicMaterial({ color: (blueOnly ? DIM_BLUE : DIM_RED).clone(), map: lens });
   const blueMat = new THREE.MeshBasicMaterial({ color: DIM_BLUE.clone(), map: lens });
   for (const [geo, mat] of [[red, redMat], [blue, blueMat]]) group.add(new THREE.Mesh(geo, mat));
   const glows = [];
   if (glowTexture) {
-    [[red, 0xff2418], [blue, 0x2a5cff]].forEach(([geo, c], k) => {
+    [[red, blueOnly ? 0x2a5cff : 0xff2418], [blue, 0x2a5cff]].forEach(([geo, c], k) => {
       geo.computeBoundingBox();
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: c, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
       if (at) s.position.copy(at[k]);
@@ -259,7 +283,8 @@ function lightBar(group, red, blue, glowTexture, size, at = null, lens = null) {
       glows.push(s);
     });
   }
-  return { redMat, blueMat, glows };
+  // (blueOnly: both halves blue, flashing in turn, as Indonesia's are)
+  return { redMat, blueMat, glows, blueOnly };
 }
 
 /**
@@ -267,7 +292,7 @@ function lightBar(group, red, blue, glowTexture, size, at = null, lens = null) {
  * reaching further ahead than behind: one on the player's tail lights up
  * the road round the player.
  */
-function roadPool(root, poolMaterial, size) {
+export function roadPool(root, poolMaterial, size) {
   if (!poolMaterial) return null;
   const g = new THREE.PlaneGeometry(size, size * 1.3).rotateX(-Math.PI / 2).translate(0, 0, size * 0.25);
   g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(1), 3));
@@ -281,7 +306,7 @@ function roadPool(root, poolMaterial, size) {
   return pool;
 }
 
-function blobShadow(root, material, w, l) {
+export function blobShadow(root, material, w, l) {
   if (!material) return null;
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(w, l), material);
   blob.rotation.x = -Math.PI / 2;
@@ -788,16 +813,20 @@ function jeepGeometry(L) {
 
 let crewGeo = null;
 /** The driver and the officer beside him, each a mesh of its own (the passenger climbs out of the window to shoot). */
-function crewGeometry() {
-  if (crewGeo) return crewGeo;
-  const seat = { ...OFFICER, z: 0.03, seatY: 0.81, cap: true, capColor: NAVY_CAP };
-  // (at the wheel: right-hand drive)
+export function crewGeometry(u = 'in', feetY = 0.42, feetZ = 0) {
+  crewGeo ||= {};
+  const key = `${u}:${feetY}:${feetZ}`;
+  if (crewGeo[key]) return crewGeo[key];
+  const U = UNIFORMS[u];
+  const seat = { ...U.officer, z: 0.03, seatY: 0.81, cap: true, capColor: U.cap };
+  // (at the wheel: right-hand drive. feetY / feetZ: where the feet rest, a saloon's floor
+  // being higher under the crew than a jeep's, its legs stretched further forward)
   const driver = seatedPeople(0);
-  driver.addPerson({ ...seat, x: -0.38, lean: 0.12, arms: 'bar', hands: [[-0.24, 1.32, 0.5], [-0.52, 1.32, 0.5]], feet: [[-0.28, 0.42, 0.56], [-0.48, 0.42, 0.56]] });
+  driver.addPerson({ ...seat, x: -0.38, lean: 0.12, arms: 'bar', hands: [[-0.24, 1.32, 0.5], [-0.52, 1.32, 0.5]], feet: [[-0.28, feetY, 0.56 + feetZ], [-0.48, feetY, 0.56 + feetZ]] });
   const passenger = seatedPeople(0);
-  passenger.addPerson({ ...seat, x: 0.38, lean: 0.08, feet: [[0.48, 0.42, 0.5], [0.28, 0.42, 0.5]] });
-  crewGeo = { driver: driver.geometry(), passenger: passenger.geometry() };
-  return crewGeo;
+  passenger.addPerson({ ...seat, x: 0.38, lean: 0.08, feet: [[0.48, feetY, 0.5 + feetZ], [0.28, feetY, 0.5 + feetZ]] });
+  crewGeo[key] = { driver: driver.geometry(), passenger: passenger.geometry() };
+  return crewGeo[key];
 }
 
 /** The officer leaning out of a window, from the waist up: built facing +z, his hip over the origin. */
@@ -843,19 +872,22 @@ let gunnerGeo = null;
  * right arm left off, a rig of its own (the arm that throws), his left held
  * out toward where it's going.
  */
-function gunnerGeometry() {
-  if (gunnerGeo) return gunnerGeo;
+function gunnerGeometry(u = 'in') {
+  gunnerGeo ||= {};
+  if (gunnerGeo[u]) return gunnerGeo[u];
+  const U = UNIFORMS[u];
+  const pose = { ...GUNNER_POSE, ...U.officer, capColor: U.cap };
   const crew = seatedPeople(2);
-  crew.addPerson(GUNNER_POSE);
+  crew.addPerson(pose);
   const thrower = seatedPeople(2);
-  thrower.addPerson({ ...GUNNER_POSE, noArm: -1, hands: [[0.12, 0.6, 0.48], [0, 0, 0]] });
+  thrower.addPerson({ ...pose, noArm: -1, hands: [[0.12, 0.6, 0.48], [0, 0, 0]] });
   const arm = seatedPeople(2);
-  arm.addArm({ shirt: OFFICER.shirt, skinTone: OFFICER.skinTone, length: THROW_ARM, sx: -1 });
+  arm.addArm({ shirt: U.officer.shirt, skinTone: U.officer.skinTone, length: THROW_ARM, sx: -1 });
   const legs = seatedPeople(2);
-  legs.addPerson(GUNNER_LEGS);
+  legs.addPerson({ ...GUNNER_LEGS, ...U.officer });
   const climb = seatedPeople(2);
-  climb.addPerson({ ...GUNNER_POSE, hands: CLIMB_HANDS });
-  gunnerGeo = {
+  climb.addPerson({ ...pose, hands: CLIMB_HANDS });
+  gunnerGeo[u] = {
     body: crew.geometry(),
     ink: crew.ink(),
     climb: climb.geometry(),
@@ -867,7 +899,7 @@ function gunnerGeometry() {
     legs: legs.geometry(),
     legsInk: legs.ink(),
   };
-  return gunnerGeo;
+  return gunnerGeo[u];
 }
 
 /**
@@ -944,8 +976,8 @@ const WINDOW_DROP = WIN_Y1 - WIN_Y0 + 0.04;
  * the front window. At a roadblock he throws grenades too (throwNow): the
  * rifle goes down while he does. panes: the two windows' glass (GUNNER_PANES).
  */
-function buildGunner(shell, passenger, M, lite, panes = []) {
-  const G = gunnerGeometry();
+export function buildGunner(shell, passenger, M, lite, panes = [], uniform = 'in') {
+  const G = gunnerGeometry(uniform);
   const group = new THREE.Group();
   group.name = 'gunner';
   const inks = [];
@@ -1161,7 +1193,7 @@ export function setPolicePlates(city) {
 }
 
 /** A soft additive glow at each of these points (a lamp's halo). */
-function lampGlows(group, glowTexture, color, opacity, size, points) {
+export function lampGlows(group, glowTexture, color, opacity, size, points) {
   if (!glowTexture) return [];
   const mat = new THREE.SpriteMaterial({ map: glowTexture, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity });
   return points.map((p) => {
@@ -1274,15 +1306,17 @@ export function buildPoliceJeep(opts = {}) {
 }
 
 let lensMap = null;
-const barLens = () => (lensMap ||= lensTexture());
+export const barLens = () => (lensMap ||= lensTexture());
 // ---------------------------------------------------------------------------
 // The motorbike
 // ---------------------------------------------------------------------------
 const BIKE_AXLE = 0.69;
 const BIKE_WHEEL_R = 0.33;
 let bikeGeo = null;
-function bikeGeometry() {
-  if (bikeGeo) return bikeGeo;
+function bikeGeometry(u = 'in') {
+  bikeGeo ||= {};
+  if (bikeGeo[u]) return bikeGeo[u];
+  const U = UNIFORMS[u];
   const b = new GeoBuilder();
   const lamps = new GeoBuilder();
   const head = new GeoBuilder();
@@ -1426,7 +1460,7 @@ function bikeGeometry() {
   bikeWheel(wb);
   const tyreShell = new THREE.CylinderGeometry(BIKE_WHEEL_R, BIKE_WHEEL_R, 0.1, 18).rotateZ(Math.PI / 2);
   const pose = {
-    ...OFFICER,
+    ...U.officer,
     x: RIDER.x,
     z: RIDER.z,
     seatY: RIDER.seatY,
@@ -1437,14 +1471,14 @@ function bikeGeometry() {
     feet: [[0.2, 0.36, 0.02], [-0.2, 0.36, 0.02]],
   };
   const rider = seatedPeople(1);
-  helmet(rider, rider.addPerson(pose));
+  helmet(rider, rider.addPerson(pose), U.helmet);
   // the same rider with his right arm left off, and that arm on its own: the one that raises the pistol (buildRiderGun)
   const oneArm = seatedPeople(1);
-  helmet(oneArm, oneArm.addPerson({ ...pose, noArm: -1 }));
+  helmet(oneArm, oneArm.addPerson({ ...pose, noArm: -1 }), U.helmet);
   const arm = seatedPeople(1);
-  arm.addArm({ shirt: OFFICER.shirt, skinTone: OFFICER.skinTone, length: riderShoulder().distanceTo(RIDER.grip), sx: -1 });
-  bikeGeo = { rider: rider.geometry(), riderInk: rider.ink(), oneArm: oneArm.geometry(), oneArmInk: oneArm.ink(), arm: arm.geometry(), armInk: arm.ink(), body: b.toGeometry(), lamps: lamps.toGeometry(), head: head.toGeometry(), tail: tail.toGeometry(), ink: outlineGeometry(mergeGeometries(ink)), red, blue, wheel: { geo: wb.toGeometry(), ink: outlineGeometry(tyreShell) } };
-  return bikeGeo;
+  arm.addArm({ shirt: U.officer.shirt, skinTone: U.officer.skinTone, length: riderShoulder().distanceTo(RIDER.grip), sx: -1 });
+  bikeGeo[u] = { rider: rider.geometry(), riderInk: rider.ink(), oneArm: oneArm.geometry(), oneArmInk: oneArm.ink(), arm: arm.geometry(), armInk: arm.ink(), body: b.toGeometry(), lamps: lamps.toGeometry(), head: head.toGeometry(), tail: tail.toGeometry(), ink: outlineGeometry(mergeGeometries(ink)), red, blue, wheel: { geo: wb.toGeometry(), ink: outlineGeometry(tyreShell) } };
+  return bikeGeo[u];
 }
 
 /** A wire wheel: a tyre, a bright rim, a drum at the hub and the spokes between. */
@@ -1574,12 +1608,17 @@ function buildRiderGun(body, riderBars, G, M, { inks, casters, lite }) {
 }
 
 let bikePaintMap = null;
+let bikePaintMapId = null;
 /** A police motorbike and its rider (opts as buildPoliceJeep's). */
 export function buildPoliceBike(opts = {}) {
   const M = materials();
-  const G = bikeGeometry();
-  bikePaintMap ||= bikeTexture(opts.lite, plateCity);
-  const paint = withCityAO(paintMaterial(bikePaintMap));
+  // (style 'id': Indonesia's traffic police bike, white and blue, POLISI, its rider in a hi-vis vest)
+  const indo = opts.style === 'id';
+  const G = bikeGeometry(indo ? 'lantas' : 'in');
+  let map;
+  if (indo) map = bikePaintMapId ||= bikeTexture(opts.lite, plateCity, 'id');
+  else map = bikePaintMap ||= bikeTexture(opts.lite, plateCity);
+  const paint = withCityAO(paintMaterial(map));
   const root = new THREE.Group();
   root.name = 'police-bike';
   // root -> rig (a wheelie or stoppie: turned about one axle) -> inner (offset back from it)
@@ -1617,7 +1656,7 @@ export function buildPoliceBike(opts = {}) {
   const halo = opts.lite ? null : opts.glowTexture;
   const headGlows = lampGlows(body, halo, 0xfff1d0, 0.55, 0.42, [V(0, 0.98, 0.76)]);
   const tailGlows = lampGlows(body, halo, 0xff2a1a, 0.4, 0.3, [V(0, 0.67, -1.08)]);
-  const bar = lightBar(body, G.red, G.blue, opts.glowTexture, 0.9, [V(0.17, 1.05, -0.82), V(-0.17, 1.05, -0.82)]);
+  const bar = lightBar(body, G.red, G.blue, opts.glowTexture, 0.9, [V(0.17, 1.05, -0.82), V(-0.17, 1.05, -0.82)], null, indo); // (Indonesia's: both blue)
   const wheels = [];
   const steer = [];
   const rearWheels = [];

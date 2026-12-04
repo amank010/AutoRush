@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { makeCanvas, canvasTexture, mulberry32 } from './textures.js';
+import { WORLD_FX } from './materials.js';
 
 const skyVert = /* glsl */ `
   varying vec3 vDir;
@@ -137,6 +138,73 @@ const skyFrag = /* glsl */ `
 
 const DOME_STRIPS = 24; // the dome is repainted a strip a frame
 
+/**
+ * The sky's light by direction (the Sky reflections setting: world/envLight.js),
+ * worked out from the painted dome on the GPU: for each way a surface can face
+ * (a 32 x 16 map, u round the compass, v the height of its normal), the dome's
+ * light averaged over the half of the sky that surface sees, each part of it by
+ * how square on it falls; below the horizon, the sunlit street's bounce. Its
+ * alpha is the whole sky's average brightness, to compare against. It doubles
+ * as the dome blurred right out, for what rough surfaces reflect.
+ */
+const irrFrag = /* glsl */ `
+  uniform sampler2D tDome;
+  uniform sampler2D tHdri;
+  uniform float uHdriOn, uHdriK, uHdriRot;
+  varying vec2 vUv;
+  vec3 domeL(vec3 d) {
+    // (a real street's panorama when there is one: world/hdri.js, its ground and all; its sun held
+    // down to its sky's level, the sun already being the world's own light)
+    if (uHdriOn > 0.5) return min(textureLod(tHdri, vec2(atan(d.x, d.z) / 6.2831853 + 0.5 + uHdriRot, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265), 0.0).rgb * uHdriK, vec3(1.6));
+    float u = atan(d.x, d.z) / 6.2831853 + 0.5;
+    // (below the horizon: the street, lit by the sky over it)
+    if (d.y < -0.02) return textureLod(tDome, vec2(u, 0.2), 0.0).rgb * 0.3;
+    float alt = asin(clamp(d.y, -1.0, 1.0));
+    return textureLod(tDome, vec2(u, pow(clamp((alt + 0.12) / 1.6908, 0.0, 1.0), 0.625)), 0.0).rgb;
+  }
+  void main() {
+    float phi = (vUv.x - 0.5) * 6.2831853;
+    float y = vUv.y * 2.0 - 1.0;
+    float r = sqrt(max(0.0, 1.0 - y * y));
+    vec3 n = vec3(sin(phi) * r, y, cos(phi) * r);
+    vec3 sum = vec3(0.0), all = vec3(0.0);
+    float wsum = 0.0;
+    // (a fixed spread of directions over the whole sphere, the same for every texel: no shimmer)
+    for (int i = 0; i < 192; i++) {
+      float fi = float(i) + 0.5;
+      float yy = 1.0 - 2.0 * fi / 192.0;
+      float rr = sqrt(max(0.0, 1.0 - yy * yy));
+      float a = fi * 2.39996323;
+      vec3 d = vec3(cos(a) * rr, yy, sin(a) * rr);
+      vec3 L = domeL(d);
+      float w = max(dot(n, d), 0.0);
+      sum += L * w;
+      wsum += w;
+      all += L;
+    }
+    gl_FragColor = vec4(sum / max(wsum, 1e-4), dot(all / 192.0, vec3(0.2126, 0.7152, 0.0722)));
+  }
+`;
+/** The whole sky's average colour (one pixel), the same spread of directions. */
+const meanFrag = /* glsl */ `
+  uniform sampler2D tDome;
+  uniform sampler2D tHdri;
+  uniform float uHdriOn, uHdriK, uHdriRot;
+  ${irrFrag.slice(irrFrag.indexOf('vec3 domeL'), irrFrag.indexOf('void main'))}
+  void main() {
+    vec3 all = vec3(0.0);
+    for (int i = 0; i < 192; i++) {
+      float fi = float(i) + 0.5;
+      float yy = 1.0 - 2.0 * fi / 192.0;
+      float rr = sqrt(max(0.0, 1.0 - yy * yy));
+      float a = fi * 2.39996323;
+      all += domeL(vec3(cos(a) * rr, yy, sin(a) * rr));
+    }
+    gl_FragColor = vec4(all / 192.0, 1.0);
+  }
+`;
+const IRR_EVERY = 8; // frames between updates (the dome drifts slowly)
+
 export class Sky {
   constructor(scene, { lite = false } = {}) {
     const W = lite ? 1024 : 2048;
@@ -179,6 +247,27 @@ export class Sky {
       depthWrite: false,
     });
     this.domeQuad = new FullScreenQuad(this.domeMat);
+    // the sky's light by direction (only worked out while the sky lighting is on: needed(): world/envLight.js)
+    this.irr = new THREE.WebGLRenderTarget(32, 16, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    // (the panorama's uniforms are the world's own: world/hdri.js sets them)
+    this.hdriUniforms = { tHdri: WORLD_FX.uEnvHdri, uHdriOn: WORLD_FX.uEnvHdriOn, uHdriK: WORLD_FX.uEnvHdriK, uHdriRot: WORLD_FX.uEnvHdriRot };
+    this.irrQuad = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { tDome: { value: this.dome.texture }, ...this.hdriUniforms },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: irrFrag,
+      depthTest: false,
+      depthWrite: false,
+    }));
+    this.irrMean = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.meanQuad = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { tDome: { value: this.dome.texture }, ...this.hdriUniforms },
+      vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: meanFrag,
+      depthTest: false,
+      depthWrite: false,
+    }));
+    this.irrFrame = 0;
+    this.irrNeeded = () => false;
     this.strip = 0;
     this.domeDirty = true;
     this.renderer = null; // (World hands it over: the dome is painted with it)
@@ -235,7 +324,23 @@ export class Sky {
     this.uniforms.time.value += dt;
     this.mesh.position.copy(camera.position);
     this.skyline.update(camera);
+    const full = this.domeDirty;
     this._paintDome();
+    if (this.irrNeeded() && (full || ++this.irrFrame % IRR_EVERY === 0 || this.irrStale)) this._paintIrradiance();
+    else if (!this.irrNeeded()) this.irrStale = true;
+  }
+
+  /** The sky's light by direction, from the dome as it is now. */
+  _paintIrradiance() {
+    const r = this.renderer;
+    if (!r) return;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(this.irr);
+    this.irrQuad.render(r);
+    r.setRenderTarget(this.irrMean);
+    this.meanQuad.render(r);
+    r.setRenderTarget(prev);
+    this.irrStale = false;
   }
 
   /** The city on the horizon: 'gurugram' (glass towers) or 'delhi' (domes and minarets). */
@@ -294,6 +399,7 @@ class Skyline {
     if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);
+    if (this.style === 'bandung') return this.paintBandung(layer, color, windowCol);
     let x = 0;
     while (x < W) {
       const w = 20 + rnd() * 70;
@@ -330,6 +436,96 @@ class Skyline {
     g.addColorStop(1, color);
     ctx.fillStyle = g;
     ctx.fillRect(0, H * 0.72, W, H * 0.28);
+  }
+
+  /**
+   * Bandung, in its bowl of mountains: on the far layer the volcanoes round
+   * the basin (Tangkuban Perahu's long flat back to the north, the "upturned
+   * boat", Burangrang north-west, Bukit Tunggul north-east, the Malabar and
+   * Patuha ranges to the south), hills between; on the near one the low city,
+   * a hotel or apartment tower here and there, minarets, trees.
+   * (u 0.5 is north: the cylinder's u starts at +z, south.)
+   */
+  paintBandung(layer, color, windowCol) {
+    const { canvas, seed, dense, key } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 1955);
+    ctx.fillStyle = color;
+    if (key === 'skylineFar') {
+      // [centre (u), half width (u), height (px), shape]
+      const peaks = [
+        [0.5, 0.075, 150, 'boat'], [0.43, 0.035, 132, 'peak'], [0.59, 0.04, 122, 'peak'], [0.66, 0.05, 96, 'ridge'],
+        [0.35, 0.05, 92, 'ridge'], [0.02, 0.06, 112, 'peak'], [0.93, 0.05, 104, 'peak'], [0.12, 0.05, 86, 'ridge'], [0.82, 0.06, 80, 'ridge'],
+      ];
+      // the low hills all round first
+      ctx.beginPath();
+      ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 16) ctx.lineTo(x, H - 46 - 14 * Math.sin(x * 0.011) - 10 * Math.sin(x * 0.037 + 1.3));
+      ctx.lineTo(W, H);
+      ctx.fill();
+      for (const [u, hw, h, shape] of peaks) {
+        const cx = u * W, w = hw * W;
+        ctx.beginPath();
+        ctx.moveTo(cx - w * 1.6, H);
+        if (shape === 'boat') {
+          // a long back, gently rounded, steeper at its ends, a dip where the crater is
+          ctx.bezierCurveTo(cx - w * 1.3, H - h * 0.55, cx - w * 1.0, H - h * 0.95, cx - w * 0.6, H - h);
+          ctx.bezierCurveTo(cx - w * 0.1, H - h * 1.02, cx + w * 0.05, H - h * 0.93, cx + w * 0.3, H - h * 0.97);
+          ctx.bezierCurveTo(cx + w * 0.8, H - h * 1.0, cx + w * 1.15, H - h * 0.8, cx + w * 1.6, H - h * 0.35);
+        } else if (shape === 'peak') {
+          ctx.bezierCurveTo(cx - w * 0.9, H - h * 0.5, cx - w * 0.3, H - h * 0.96, cx, H - h);
+          ctx.bezierCurveTo(cx + w * 0.35, H - h * 0.95, cx + w * 0.9, H - h * 0.45, cx + w * 1.6, H - h * 0.2);
+        } else {
+          for (let k = 0; k <= 8; k++) ctx.lineTo(cx - w * 1.6 + (w * 3.2 * k) / 8, H - h * (0.55 + 0.45 * Math.sin((k / 8) * Math.PI)) - rnd() * 8);
+        }
+        ctx.lineTo(cx + w * 1.6, H);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // (a little of the far city at their feet)
+      for (let x = 0; x < W; x += 14 + rnd() * 30) {
+        const h = 10 + rnd() * 16;
+        ctx.fillRect(x, H - h, 10 + rnd() * 20, h);
+      }
+    } else {
+      let x = 0;
+      while (x < W) {
+        const w = 24 + rnd() * 60;
+        const t = rnd();
+        const h = (t < 0.06 ? 70 + rnd() * 50 : t < 0.2 ? 34 + rnd() * 24 : 12 + rnd() * 20) * (0.8 + dense * 0.2);
+        ctx.fillRect(x, H - h, w, h);
+        if (t >= 0.2 && rnd() < 0.35) {
+          // a tiled roof's ridge
+          ctx.beginPath();
+          ctx.moveTo(x - 2, H - h);
+          ctx.lineTo(x + w / 2, H - h - 8);
+          ctx.lineTo(x + w + 2, H - h);
+          ctx.fill();
+        }
+        if (rnd() < 0.04) {
+          // a mosque's minaret and dome
+          ctx.fillRect(x + w * 0.2, H - h - 40, 4, 40);
+          ctx.beginPath();
+          ctx.arc(x + w * 0.2 + 2, H - h - 40, 4, Math.PI, 0);
+          ctx.arc(x + w * 0.6, H - h, Math.min(14, w * 0.3), Math.PI, 0);
+          ctx.fill();
+        }
+        ctx.fillStyle = windowCol;
+        for (let wy = H - h + 6; wy < H - 6; wy += 8) for (let wx = x + 4; wx < x + w - 4; wx += 7) if (rnd() < 0.12) ctx.fillRect(wx, wy, 2.5, 3);
+        ctx.fillStyle = color;
+        x += w + (rnd() < 0.3 ? rnd() * 20 : 0);
+      }
+      for (let k = 0; k < W / 12; k++) {
+        const cx = rnd() * W, r = 8 + rnd() * 18, cy = H - 10 - rnd() * 18;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
   }
 
   /**

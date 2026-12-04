@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RAMP_SOFT, WORLD_FX, paintWorld } from './materials.js';
+import { RAMP_SOFT, WORLD_FX, paintWorld, paintKey } from './materials.js';
 import { gridHeight } from '../track/demData.js';
 import { mulberry32 } from './textures.js';
 
@@ -417,7 +417,8 @@ export function snowMaterial() {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SNOW_BUMP}`)
       .replace('#include <fog_fragment>', `${SNOW_GLINT}\n#include <fog_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'snowSurface';
+  mat.customProgramCacheKey = () => 'snowSurface' + paintKey();
+  mat.userData.snow = true; // (the snow pack's surface on it: World._snowSurfaces)
   return mat;
 }
 
@@ -593,7 +594,7 @@ export function terrainMaterial(mask, maskBox, datum, { near = false, shared = n
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${TERRAIN_NORMAL}`)
       .replace('#include <fog_fragment>', `if (tRock < 0.5) ${SNOW_GLINT}\n${TERRAIN_FOG}`);
   };
-  mat.customProgramCacheKey = () => (near ? 'terrainGroundNear' : 'terrainGround');
+  mat.customProgramCacheKey = () => (near ? 'terrainGroundNear' : 'terrainGround') + paintKey();
   return mat;
 }
 

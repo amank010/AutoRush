@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { markOpenings } from '../world/corridor.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
-import { RAMP_SOFT, paintWorld } from '../world/materials.js';
+import { RAMP_SOFT, paintWorld, paintKey } from '../world/materials.js';
 import { MOUNTAIN_ROAD, mountainRoadTexture, mountainCentreTexture } from '../world/textures.js';
 
 // A mountain road (layout.road 'mountain': the Manali track): the asphalt
@@ -35,7 +35,7 @@ function roadMaterial(map, centre) {
       }`
     );
   };
-  mat.customProgramCacheKey = () => `mountainRoad${centre ? 'Centre' : ''}`;
+  mat.customProgramCacheKey = () => `mountainRoad${centre ? 'Centre' : ''}${paintKey()}`;
   return mat;
 }
 

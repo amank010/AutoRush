@@ -26,9 +26,30 @@ const GREY = new THREE.Color('#9a958c');
 const KHAKI = new THREE.Color('#a68a56');
 const BELT = new THREE.Color('#2a1c12');
 export const POLICE_CAP = new THREE.Color('#1c2740');
+const POLRI_BROWN = new THREE.Color('#86684a');
+const POLRI_DARK = new THREE.Color('#4e3c2a');
+const POLRI_VEST = new THREE.Color('#d2f03a');
 
 const MEN_BODIES = ['man_kurta', 'man_shirt', 'teen'];
 const WOMEN_BODIES = ['saree', 'woman_kurta', 'woman_lehenga'];
+// (Indian dress: nobody wears it in a city abroad, setCrowdStyle)
+const INDIAN_DRESS = new Set(['man_kurta', 'saree', 'woman_kurta', 'woman_lehenga']);
+// (Indonesia's women: a hijab over a long tunic and trousers of one colour, People.js woman_hijab)
+// (clearly cloth: no tone that could pass for skin)
+const HIJAB_DRESS = ['#2f4f7a', '#7a3b52', '#3f6b5a', '#5a4a7a', '#1f2430', '#4a6a8a', '#6b6f3a', '#8a2f3a'].map((c) => new THREE.Color(c));
+const HIJABS = ['#f2efe8', '#1f2430', '#c9a9a6', '#5b7fa6', '#d9c7a3', '#7a5a8a', '#2e6b4a', '#e8d5c8'].map((c) => new THREE.Color(c));
+// faces abroad: no bindi on a woman's, no tilak on a man's (faces.js)
+const FACES_WOMEN_ID = [9, 12, 15];
+const FACES_MEN_ID = [0, 1, 2, 3, 4, 5, 6];
+let STYLE = 'in';
+/**
+ * The country the crowds are dressed for: 'in' (India, every body) or 'id'
+ * (Indonesia: men in shirts and trousers, women in a hijab and a long dress;
+ * no kurta, sari or lehenga, no bindi or tilak).
+ */
+export function setCrowdStyle(style) {
+  STYLE = style;
+}
 
 /**
  * An animated crowd: everyone at once on the GPU. Each person is an instance of
@@ -87,19 +108,25 @@ export class Crowd {
     const police = opts.body === 'police';
     // (nobody's cloth is posed sitting on the ground but men's: skinned, a sari, a skirt or a long
     // kurta would part and tear over crossed legs)
-    const female = (opts.female ?? (opts.body ? WOMEN_BODIES.includes(opts.body) : rnd() < 0.4)) && opts.clip !== 'sit';
-    const body = opts.body || (female ? pick(WOMEN_BODIES) : pick(MEN_BODIES));
+    const abroad = STYLE !== 'in';
+    const female = (opts.female ?? (opts.body ? WOMEN_BODIES.includes(opts.body) || opts.body === 'woman_hijab' : rnd() < 0.4)) && opts.clip !== 'sit' && opts.body !== 'police';
+    let body = opts.body || (female ? (abroad ? 'woman_hijab' : pick(WOMEN_BODIES)) : pick(MEN_BODIES));
+    if (abroad && INDIAN_DRESS.has(body)) body = female ? 'woman_hijab' : rnd() < 0.55 ? 'man_shirt' : 'teen';
+    const hijab = body === 'woman_hijab';
+    const dress = hijab ? (opts.color || pick(HIJAB_DRESS)) : null;
+    const scarf = hijab ? pick(HIJABS) : null;
     // (a colour asked for is what they wear, a little dulled by the wash)
     const top = opts.color ? opts.color.clone().lerp(GREY, 0.2) : body === 'saree' || body === 'woman_lehenga' ? pick(SAREES) : pick(SHIRTS);
     this.items.push({
       x, y, z, ry, s, body,
       clip: opts.clip || 'idle',
       skin: opts.skin || pick(SKINS),
-      hair: opts.hair || pick(HAIRS),
-      top: police ? KHAKI : top,
-      bottom: police ? KHAKI : opts.bottom || (female ? pick(SAREES) : pick(TROUSERS)),
-      trim: police ? BELT : opts.trim || (female ? pick(SAREES) : BELT),
-      face: opts.face ?? (female ? pick(WOMEN) : pick(MEN)),
+      hair: hijab ? scarf : opts.hair || pick(HAIRS), // (under a hijab: the scarf's colour, should any show)
+      // (abroad, Indonesia's police: the traffic police's hi-vis vest or Polri's brown, brown trousers)
+      top: police ? (abroad ? (rnd() < 0.6 ? POLRI_VEST : POLRI_BROWN) : KHAKI) : hijab ? dress : top,
+      bottom: police ? (abroad ? POLRI_DARK : KHAKI) : hijab ? dress.clone().multiplyScalar(0.86) : opts.bottom || (female ? pick(SAREES) : pick(TROUSERS)),
+      trim: police ? BELT : hijab ? scarf : opts.trim || (female ? pick(SAREES) : BELT),
+      face: opts.face ?? (abroad ? (female ? pick(FACES_WOMEN_ID) : pick(FACES_MEN_ID)) : female ? pick(WOMEN) : pick(MEN)),
       seed: rnd(),
       phase: rnd(),
       speed: (opts.speed ?? 1) * (0.85 + rnd() * 0.3),

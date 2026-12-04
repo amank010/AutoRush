@@ -71,7 +71,7 @@ export class Wreckage {
       g.computeBoundingBox();
       bb.union(g.boundingBox);
       const m = new THREE.Mesh(g, r.b.key === 'lamp' ? this.lampOff : mesh.material);
-      m.castShadow = r.b.key === 'plain';
+      m.castShadow = r.b.key === 'plain' || r.b.key === 'metal';
       m.receiveShadow = true;
       parts.push(m);
     }

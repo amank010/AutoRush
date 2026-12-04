@@ -4,7 +4,8 @@ import { Track } from './Track.js';
 import { TRACKS } from './layouts/index.js';
 import { Vehicle, PHYS, collideVehicles } from '../vehicles/Vehicle.js';
 import { AIDriver, RacingData } from '../vehicles/AIDriver.js';
-import { LIVERIES } from '../vehicles/liveries.js';
+import { LIVERIES, INDO_RIVALS } from '../vehicles/liveries.js';
+import { isIndonesia } from './cities.js';
 import { mulberry32 } from '../world/textures.js';
 
 for (const layout of TRACKS) for (const wet of [false, true]) {
@@ -13,7 +14,9 @@ for (const layout of TRACKS) for (const wet of [false, true]) {
     PHYS.surfaceGrip = wet ? PHYS.wetGrip : 1;
     try {
       const track = new Track(layout), racing = new RacingData(track);
-      const vehicles = LIVERIES.map((livery, i) => {
+      // (the grid the game races: in Indonesia the Indonesian autos, elsewhere the eight Indian ones)
+      const grid = isIndonesia(layout.city) ? [LIVERIES.find((lv) => lv.kit), ...INDO_RIVALS] : LIVERIES.filter((lv) => !lv.kit);
+      const vehicles = grid.map((livery, i) => {
         const v = new Vehicle({ track, model: {}, livery, isPlayer: false });
         v.syncModel = () => {};
         v.place(-8 - Math.floor(i / 2) * 7.5 - i % 2 * 2.5, (i % 2 ? 1 : -1) * 2.7);

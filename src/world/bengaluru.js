@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { noteFront } from './hqDressing.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
 import { addSignQuad, blrShopKey, BLR_SHOPS } from './signs.js';
@@ -1238,6 +1239,11 @@ function realBuildings(ctx) {
     else if (commercial && front) commercialFront(ctx, P, h, nr, floors);
     else if (commercial) plainBlock(ctx, P, h, true);
     else house(ctx, P, h, area);
+    // (the high-quality build's AC units and shutters on a front facing the lap: world/hqDressing.js)
+    if (front && nr && !look && !religious && !brewpub && world.fronts) {
+      const e = frontEdge(ctx, P, nr, 4);
+      if (e) noteFront(world, e[0], e[1], e[2], e[3], e[4], e[5], 0, floors, commercial ? 'shop' : 'flat');
+    }
     if (mine.length && front && !look?.sign) shopFronts(ctx, P, mine, nr);
     const ring = [];
     for (let k = 0; k < n; k++) ring.push([P[k * 2], P[k * 2 + 1]]);

@@ -1,4 +1,4 @@
-import { LIVERIES } from '../vehicles/liveries.js';
+import { LIVERIES, liveryOffered } from '../vehicles/liveries.js';
 import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice } from '../track/layouts/index.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
@@ -282,7 +282,7 @@ export class Profile {
 
   /** The cheapest locked auto the player can now afford, if any. */
   affordableUnlock() {
-    return LIVERIES.filter((lv) => !this.owns(lv.id) && lv.price <= this.points).sort((a, b) => a.price - b.price)[0] || null;
+    return LIVERIES.filter((lv) => liveryOffered(lv) && !this.owns(lv.id) && lv.price <= this.points).sort((a, b) => a.price - b.price)[0] || null;
   }
 
   /**
@@ -291,7 +291,7 @@ export class Profile {
    */
   nextGoal(id) {
     const unlocks = [
-      ...LIVERIES.filter((lv) => !this.owns(lv.id)).map((lv) => ({ kind: 'auto', name: lv.name, cost: lv.price, id: lv.id })),
+      ...LIVERIES.filter((lv) => liveryOffered(lv) && !this.owns(lv.id)).map((lv) => ({ kind: 'auto', name: lv.name, cost: lv.price, id: lv.id })),
       ...CITIES.filter((city) => !this.ownsCity(city.id)).map((city) => ({ kind: 'city', name: city.name, cost: cityUnlockPrice(city), id: city.id })),
       ...CITIES.map((city) => this.nextTrack(city.id)).filter(Boolean).map((t) => ({ kind: 'track', name: trackById.get(t).short, cost: trackPrice(t), id: t })),
     ].sort((a, b) => a.cost - b.cost);

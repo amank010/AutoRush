@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { COVER_GLSL } from './RainCover.js';
 
 // Monsoon rain, animated entirely on the GPU: every drop's position is a
 // function of its seed and the clock, wrapped into a box that follows the
@@ -11,11 +12,14 @@ const streakVert = /* glsl */ `
   uniform vec3 uCenter, uBox, uVel;
   varying float vA;
   varying float vX;
+  ${COVER_GLSL}
   void main() {
     if (seed.w > uAmount) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
     vec3 vel = uVel * (0.85 + 0.3 * seed.w);
     vec3 p = seed.xyz * uBox + vel * uTime;
     p = uCenter + mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5;
+    // (under a viaduct, a flyover, a roof: in its shelter, no rain falls; RainCover)
+    if (p.y < coverAt(p.xz) - 0.2) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vA = 0.0; return; }
     // fall on a fixed world-space wind, independent of the camera/auto's own
     // motion so the rain never looks like it is chasing the vehicle
     vec3 d = normalize(vel);
@@ -49,6 +53,7 @@ const splashVert = /* glsl */ `
   uniform vec3 uCenter;
   varying vec2 vUv;
   varying float vPh;
+  ${COVER_GLSL}
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   void main() {
     if (seed.z > uAmount) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vPh = 1.0; return; }
@@ -65,6 +70,8 @@ const splashVert = /* glsl */ `
     // a little per-cycle jitter so the same spot doesn't splash identically every time
     vec2 j = vec2(hash(vec2(cyc, seed.x * 91.7)), hash(vec2(seed.y * 53.1, cyc + 7.3))) - 0.5;
     vec3 c = vec3(anchor.x + j.x * 1.4, uGround + 0.05, anchor.y + j.y * 1.4);
+    // (no drop lands where something is overhead: RainCover)
+    if (coverAt(c.xz) > uGround + 1.2) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vPh = 1.0; return; }
     float r = 0.03 + vPh * 0.13;
     vUv = corner;
     gl_Position = projectionMatrix * viewMatrix * vec4(c + vec3(corner.x * r, 0.0, corner.y * r), 1.0);
@@ -90,6 +97,11 @@ const LEN = 0.75;
 const WIDTH = 0.022;
 const OPACITY = 0.6;
 
+/** RainCover's uniforms, or stand-ins saying there's nothing overhead (no cover given: the unit tests). */
+export function coverUniforms(cover) {
+  return cover || { uCover: { value: null }, uCoverBox: { value: new THREE.Vector4(0, 0, 1, 0) }, uCoverY: { value: new THREE.Vector2(0, 0) } };
+}
+
 function instancedQuad(corners, seeds, seedSize) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('corner', new THREE.Float32BufferAttribute(corners, 2));
@@ -101,7 +113,8 @@ function instancedQuad(corners, seeds, seedSize) {
 }
 
 export class Rain {
-  constructor(scene, { drops = 12000, splashes = 1400 } = {}) {
+  /** cover: RainCover's uniforms (what keeps the rain off), shared with the snow. */
+  constructor(scene, { drops = 12000, splashes = 1400, cover = null } = {}) {
     this.amount = 0; // 0..1, eased towards target
     this.target = 0;
     this.time = 0;
@@ -119,6 +132,7 @@ export class Rain {
       uVel: { value: new THREE.Vector3(1.6, -17, 0.8) },
       uColor: { value: new THREE.Color(0.78, 0.82, 0.9) },
       uOpacity: { value: OPACITY },
+      ...coverUniforms(cover),
     };
     this.streaks = new THREE.Mesh(
       instancedQuad([-0.5, 0, 0.5, 0, 0.5, 1, -0.5, 1], ds, 4),
@@ -151,6 +165,7 @@ export class Rain {
       uCenter: { value: new THREE.Vector3() },
       uColor: { value: new THREE.Color(0.8, 0.84, 0.92) },
       uOpacity: { value: 0.26 },
+      ...coverUniforms(cover),
     };
     this.splashes = new THREE.Mesh(
       instancedQuad([-1, -1, 1, -1, 1, 1, -1, 1], ss, 3),

@@ -15,10 +15,12 @@ export class SettingsUI {
   /**
    * audio: the AudioEngine. pads: Input's Gamepads. haptics: the rumble.
    * camera: the ChaseCamera (its mode is the view chosen).
-   * onVolume(kind, step) / onRumble(scale) / onCamera(mode): a setting
-   * changed (to be saved).
+   * onVolume(kind, step) / onRumble(scale) / onCamera(mode) / onEnv(on): a
+   * setting changed (to be saved). env(): the sky reflections' state
+   * ({ on, device: core/deviceTier.js's verdict, here: whether this city has them yet, phone }).
+   * detail(): a phone's or a tablet's High detail ({ on, available: only there }); onDetail(on).
    */
-  constructor({ audio, pads, haptics, camera, onVolume, onRumble, onCamera }) {
+  constructor({ audio, pads, haptics, camera, onVolume, onRumble, onCamera, env, onEnv, fps, onFps, blur, onBlur, detail, onDetail }) {
     this.audio = audio;
     this.pads = pads;
     this.haptics = haptics;
@@ -26,6 +28,14 @@ export class SettingsUI {
     this.onVolume = onVolume;
     this.onRumble = onRumble;
     this.onCamera = onCamera;
+    this.env = env;
+    this.onEnv = onEnv;
+    this.fps = fps; // () => whether the frame rate is shown; onFps(on)
+    this.onFps = onFps;
+    this.blur = blur; // () => whether motion blur is on; onBlur(on)
+    this.onBlur = onBlur;
+    this.detail = detail;
+    this.onDetail = onDetail;
     this.root = $('settings');
     this.returnFocus = null;
     this.tab = 'keys'; // the controls shown: a page of their own on phones, else beside the sound and the camera
@@ -65,6 +75,34 @@ export class SettingsUI {
       if (!b) return;
       this.audio.click();
       this.onCamera?.(+b.dataset.v);
+      this.refresh();
+    });
+    $('fpsSeg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      this.onFps?.(b.dataset.v === '1');
+      this.refresh();
+    });
+    $('blurSeg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      this.onBlur?.(b.dataset.v === '1');
+      this.refresh();
+    });
+    $('envSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      this.onEnv?.(b.dataset.v === '1');
+      this.refresh();
+    });
+    $('detailSeg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      this.onDetail?.(b.dataset.v === '1');
       this.refresh();
     });
     $('setDone').addEventListener('click', () => this.close());
@@ -162,6 +200,41 @@ export class SettingsUI {
     });
     $('camSeg').querySelectorAll('button').forEach((b) => {
       const on = +b.dataset.v === this.camera?.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    const fps = this.fps?.();
+    $('fpsSeg')?.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.v === '1') === !!fps;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    const blur = this.blur?.();
+    $('blurSeg')?.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.v === '1') === (blur !== false);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    const env = this.env?.();
+    if (env) {
+      for (const el of this.root.querySelectorAll('.env-opt, #envNote')) el.classList.toggle('hidden', env.available === false);
+      $('envSeg').querySelectorAll('button').forEach((b) => {
+        const on = (b.dataset.v === '1') === env.on;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      });
+      const d = env.device;
+      const known = d.tier === 'unknown' ? 'This device doesn’t say its graphics chip: off to start with.' : `This device${d.gpu ? ` (${d.gpu})` : ''}: ${d.tier === 'high' ? 'on' : 'off'} to start with.`;
+      // (phones and tablets: off to start with, whatever the chip, so nothing extra loads unless it's asked
+      // for; one short line, with High detail's row under it the panel has no room for more)
+      $('envNote').textContent = env.phone
+        ? 'Real-sky light and reflections, a small download. Off to start with on phones and tablets.'
+        : `The sky lights the whole city: its colours in the shade, the sun’s glare and the street lamps on the road, the sky in paint and glass.${env.here || !env.on ? '' : ' (Not in this city yet.)'} ${known}`;
+    }
+    const detail = this.detail?.();
+    for (const el of this.root.querySelectorAll('.detail-opt, #detailNote')) el.classList.toggle('hidden', !detail?.available);
+    $('detailSeg')?.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.v === '1') === !!detail?.on;
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     });

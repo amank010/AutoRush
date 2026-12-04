@@ -10,13 +10,12 @@
  * over the engines. Measure a new song the same way before adding it.
  */
 export const SONGS = [
-  // the newest songs: every round plays all of these first (see Jukebox._round)
+  // (every race song is equal: each round plays them all in a fresh random order, Jukebox._round)
   { title: 'Meta Demon Disorder', artist: 'Hozgram', file: 'music/hozgram-meta-demon-disorder.m4a', gain: 0.272, licence: 'CC BY 3.0' },
   { title: 'Lord Of The Riffs', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-lord-of-the-riffs.m4a', gain: 0.378, licence: 'CC BY 4.0' },
   { title: 'Cyberpunk', artist: 'jiglr', file: 'music/jiglr-cyberpunk.m4a', gain: 0.308, licence: 'CC BY-SA 3.0' },
-  // older ones: one of them closes each round, taking turns
-  { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356, licence: 'CC BY 3.0', old: true },
-  { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374, licence: 'CC BY 3.0', old: true },
+  { title: 'Sound Architect', artist: 'Glitch', file: 'music/glitch-sound-architect.m4a', gain: 0.356, licence: 'CC BY 3.0' },
+  { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374, licence: 'CC BY 3.0' },
 ];
 
 /** Outside a race: one song, looped, carrying on where it was after each race. */
@@ -66,7 +65,6 @@ export class Jukebox {
     this.fails = 0;
     this.bag = []; // what is left of this round of race songs
     this.lastRace = null; // (so a new round never opens with the song just heard)
-    this.oldTurn = Math.floor(Math.random() * 8); // which older song closes the next round
     this.at = new Map(); // song -> s: where a looped song was left
     this.el.addEventListener('ended', () => {
       if (this.want) this._advance();
@@ -101,13 +99,12 @@ export class Jukebox {
   }
 
   /**
-   * One round of race songs: the new ones shuffled, then one of the older
-   * ones. Three in four songs heard are new, and no song comes twice in a row.
+   * One round of race songs: every song once, in a random order, none put
+   * first for being new (the user's call, 4 Dec 2026). No song comes twice in
+   * a row, across rounds either.
    */
   _round() {
-    const round = shuffle(SONGS.filter((s) => !s.old));
-    const old = SONGS.filter((s) => s.old);
-    if (old.length) round.push(old[this.oldTurn++ % old.length]);
+    const round = shuffle([...SONGS]);
     if (round[0] === this.lastRace && round.length > 1) [round[0], round[1]] = [round[1], round[0]];
     return round;
   }

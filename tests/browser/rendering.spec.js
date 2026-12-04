@@ -132,6 +132,29 @@ test('continuous WebGL renderer survives driving, rain and resize', async ({ pag
   await capture(page, info, 'continuous-rain');
 });
 
+test('hiding the player\'s auto (a cut scene\'s camera passing through it) compiles no shaders: the headlight stays in the frame', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'shader programs: one engine is enough');
+  await boot(page, 'dpr=0.5&time=night');
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => window.__game.state === 'race');
+  const counts = await page.evaluate(() => {
+    const g = window.__game;
+    const programs = () => g.renderer.info.programs.length;
+    const draw = () => g._qaDraw(g.scene, g.camera, 1 / 60);
+    draw();
+    const before = programs();
+    // (Crashes._hideNearLens does this when the takedown shot's camera meets the auto; until
+    // 2026-12-04 the headlight hid with it, every lit material recompiled, seconds frozen)
+    g.player.model.root.visible = false;
+    draw();
+    const hidden = programs();
+    g.player.model.root.visible = true;
+    draw();
+    return { before, hidden, after: programs(), headlightInScene: g.headlight.parent?.parent === g.scene };
+  });
+  expect(counts).toEqual({ before: counts.before, hidden: counts.before, after: counts.before, headlightInScene: true });
+});
+
 test('in the rain every auto wipes its windscreen: the wiper sweeps the glass side to side, and parks once the rain stops', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'one model, every browser');
   await boot(page, 'weather=rain&police=off', { renderContinuously: true });

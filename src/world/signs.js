@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { makeCanvas, canvasTexture } from './textures.js';
+import { makeCanvas, canvasTexture, mulberry32 } from './textures.js';
 
 const SANS = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const HINDI = '"Baloo 2", "Kohinoor Devanagari", "Devanagari Sangam MN", sans-serif';
@@ -720,6 +720,7 @@ export function registerSigns(atlas, city = 'gurugram') {
   } else if (city === 'mumbai') registerMumbaiSigns(atlas);
   else if (city === 'bengaluru') registerBengaluruSigns(atlas);
   else if (city === 'manali') registerManaliSigns(atlas);
+  else if (city === 'bandung') registerBandungSigns(atlas);
   else registerDelhiSigns(atlas);
   registerBillboards(atlas, gurugram, city);
 }
@@ -840,7 +841,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : city === 'bandung' ? 'BANDUNG' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';
@@ -2566,4 +2567,285 @@ function registerIndiranagarStreet(atlas) {
     ctx.fillStyle = '#d32f2f';
     ctx.fillRect(0, h / 2, w, h / 2);
   });
+}
+
+// ------------------------------------------------------------- Bandung
+
+/**
+ * Bandung's signs (the Asia-Afrika track, world/bandung.js): the start
+ * banner, the city's green street-name boards, the lettering on the
+ * landmarks, the shops' boards (invented names, no real brands), the
+ * painters' canvases along Braga, the year plaques on the Deco parapets.
+ */
+function registerBandungSigns(atlas) {
+  atlas.add('banner_start_bandung', 1536, 200, startBanner('BANDUNG GRAND PRIX'));
+  for (const [key, name] of BDG_STREETS) {
+    atlas.add('bdg_st_' + key, 768, 150, (ctx, w, h) => {
+      ctx.fillStyle = '#0c6b3a';
+      roundRect(ctx, 2, 2, w - 4, h - 4, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 5;
+      roundRect(ctx, 9, 9, w - 18, h - 18, 7);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const sz = fitFont(ctx, name, w * 0.88, h * 0.46, 700, SANS);
+      ctx.font = `700 ${sz}px ${SANS}`;
+      ctx.fillText(name, w / 2, h * 0.54);
+    });
+  }
+  // the landmarks' names, cut out (no board behind)
+  for (const [key, text, color, face] of BDG_LETTERS) {
+    atlas.add('bdg_lt_' + key, 1536, 160, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const f = face === 'sans' ? SANS : SERIF;
+      const sz = fitFont(ctx, text, w * 0.96, h * 0.74, 700, f);
+      ctx.font = `700 ${sz}px ${f}`;
+      ctx.fillStyle = 'rgba(40,40,40,0.5)';
+      ctx.fillText(text, w / 2 + sz * 0.04, h * 0.54 + sz * 0.05);
+      ctx.fillStyle = color;
+      ctx.fillText(text, w / 2, h * 0.54);
+    });
+  }
+  // the shops' boards: [name, ground, letters]
+  BDG_SHOPS.forEach(([name, bg, fg], k) => {
+    atlas.add('bdg_shop_' + k, 1024, 200, (ctx, w, h) => {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = fg;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const sz = fitFont(ctx, name, w * 0.86, h * 0.58, 800, SANS);
+      ctx.font = `800 ${sz}px ${SANS}`;
+      ctx.fillText(name, w / 2, h * 0.54);
+    });
+  });
+  // the painters' canvases along Braga (its sidewalk art market): oil paintings, brushwork
+  // all over (a flat cartoon read as a picture stuck on the ground, the user said, 2026-12-04):
+  // Tangkuban Perahu over rice terraces, a paddy at sunset, flowers in a vase, a Braga street,
+  // a fishing boat at sea, a colour-field abstract, a Sundanese village, a mosque at dusk
+  for (let k = 0; k < 8; k++) {
+    atlas.add('bdg_paint_' + k, 256, 192, (ctx, w, h) => paintCanvas(ctx, w, h, k));
+  }
+  // year plaques on the Art Deco parapets
+  for (const y of BDG_YEARS) {
+    atlas.add('bdg_year_' + y, 512, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${h * 0.72}px ${SERIF}`;
+      ctx.fillStyle = 'rgba(60,50,40,0.75)';
+      ctx.fillText(String(y), w / 2, h * 0.56);
+    });
+  }
+}
+
+/** Bandung's street names: [key, name as the boards letter it]. */
+export const BDG_STREETS = [
+  ['braga', 'Jl. Braga'],
+  ['asiaafrika', 'Jl. Asia Afrika'],
+  ['lembong', 'Jl. Lembong'],
+  ['veteran', 'Jl. Veteran'],
+  ['embong', 'Jl. Embong'],
+  ['banceuy', 'Jl. Banceuy'],
+  ['majapahit', 'Jl. Majapahit'],
+  ['abc', 'Jl. ABC'],
+  ['naripan', 'Jl. Naripan'],
+];
+/** The lettering on Bandung's landmarks: [key, text, colour, face]. */
+export const BDG_LETTERS = [
+  ['merdeka', 'GEDUNG MERDEKA', '#c9a74a'],
+  ['preanger', 'GRAND HOTEL PREANGER', '#2f3d4b', 'sans'],
+  ['savoy', 'SAVOY HOMANN', '#2f3d4b', 'sans'],
+  ['bi', 'BANK INDONESIA', '#3c3a36'],
+  ['masjid', 'MASJID RAYA BANDUNG', '#1f6b4a'],
+  ['citywalk', 'BRAGA CITYWALK', '#ffffff', 'sans'],
+  ['kaa', 'MUSEUM KONFERENSI ASIA AFRIKA', '#c9a74a'],
+];
+/** The shops' boards (invented: no real brand): [name, ground, letters]. */
+export const BDG_SHOPS = [
+  ['KOPI BRAGA', '#3b2a20', '#f1d9a8'],
+  ['TOKO ROTI SARI', '#7a1f1f', '#fff3d6'],
+  ['GALERI LUKIS', '#1f3d5a', '#ffffff'],
+  ['APOTEK SEHAT', '#0f6b3a', '#ffffff'],
+  ['BATIK PARAHYANGAN', '#5a2a12', '#f6d27a'],
+  ['OPTIK KOTA', '#1d3f8f', '#ffffff'],
+  ['ELEKTRONIK JAYA', '#c8202b', '#ffffff'],
+  ['RUMAH MAKAN SUNDA', '#2e6b2e', '#fff8e0'],
+  ['SEPATU & TAS', '#222222', '#f3c64a'],
+  ['TOKO BUKU', '#6b3a8a', '#ffffff'],
+  ['ES KRIM', '#e8618c', '#ffffff'],
+  ['BAKSO MANG UDIN', '#e8a21a', '#3a1a0a'],
+  ['SERVIS HP', '#3a3a3a', '#ffd21f'],
+  ['PERCETAKAN', '#14478a', '#ffffff'],
+  ['KAIN & TEKSTIL', '#7a4a12', '#ffffff'],
+  ['SURABI ENHAI', '#f0e2c0', '#7a2e12'],
+];
+export const BDG_YEARS = [1923, 1926, 1929, 1931, 1936, 1938];
+
+
+/**
+ * One of Braga's oil paintings (registerBandungSigns): each scene laid in as broad shapes, then
+ * worked over with short strokes of varied colour, so it reads as paint on canvas from the road.
+ */
+function paintCanvas(ctx, w, h, k) {
+  const rnd = mulberry32(400 + k * 17);
+  const hex = (c) => new THREE.Color(c);
+  // (a stroke of colour c varied a little, along angle a)
+  const stroke = (x, y, c, len = 10, a = rnd() * Math.PI, wid = 3 + rnd() * 3, vary = 0.08) => {
+    const col = hex(c).offsetHSL((rnd() - 0.5) * vary * 0.4, (rnd() - 0.5) * vary, (rnd() - 0.5) * vary * 1.6);
+    ctx.strokeStyle = '#' + col.getHexString();
+    ctx.lineWidth = wid;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x - (Math.cos(a) * len) / 2, y - (Math.sin(a) * len) / 2);
+    ctx.lineTo(x + (Math.cos(a) * len) / 2, y + (Math.sin(a) * len) / 2);
+    ctx.stroke();
+  };
+  // (strokes over a band of rows y0..y1, the colour by height)
+  const band = (y0, y1, colAt, n = 260, a = 0.1, len = 12) => {
+    for (let i = 0; i < n; i++) {
+      const y = y0 + rnd() * (y1 - y0);
+      stroke(rnd() * w, y, colAt((y - y0) / Math.max(1, y1 - y0)), len * (0.6 + rnd() * 0.8), a + (rnd() - 0.5) * 0.5);
+    }
+  };
+  const mix = (c1, c2, t) => '#' + hex(c1).lerp(hex(c2), Math.max(0, Math.min(1, t))).getHexString();
+  const sky = (top, low, y1) => {
+    const g = ctx.createLinearGradient(0, 0, 0, y1);
+    g.addColorStop(0, top);
+    g.addColorStop(1, low);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, y1 + 2);
+    band(0, y1, (t) => mix(top, low, t), 220, 0.05, 16);
+  };
+  const poly = (pts, c) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h)));
+    ctx.closePath();
+    ctx.fill();
+  };
+  // (strokes inside a polygon's bounding rows, kept to it by the canvas clip)
+  const inside = (pts, colAt, n = 180, a = 0.2, len = 10) => {
+    ctx.save();
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h)));
+    ctx.closePath();
+    ctx.clip();
+    const ys = pts.map((p) => p[1] * h);
+    band(Math.min(...ys), Math.max(...ys), colAt, n, a, len);
+    ctx.restore();
+  };
+  ctx.fillStyle = '#d8cdb4';
+  ctx.fillRect(0, 0, w, h);
+  if (k === 0 || k === 6) {
+    // Tangkuban Perahu's long back over terraced green (6: bamboo houses in front)
+    sky(k ? '#8fb8d8' : '#6fa3d6', '#f2e4c2', h * 0.55);
+    const hill = [[0, 0.6], [0.18, 0.4], [0.32, 0.33], [0.7, 0.31], [0.86, 0.42], [1, 0.52], [1, 1], [0, 1]];
+    poly(hill, '#55657e');
+    inside(hill, (t) => mix('#4d5c78', '#5f7a64', t), 220, -0.2, 14);
+    for (let r = 0; r < 6; r++) {
+      const y0 = 0.6 + r * 0.07;
+      const terrace = [[0, y0], [1, y0 - 0.04], [1, y0 + 0.06], [0, y0 + 0.1]];
+      const c = ['#5d9a3e', '#78b04f', '#4f8a36', '#8cc45c', '#66a046', '#4a7f33'][r];
+      poly(terrace, c);
+      inside(terrace, () => c, 90, -0.05, 12);
+    }
+    if (k === 6) {
+      for (let i = 0; i < 4; i++) {
+        const x = 0.12 + i * 0.22, y = 0.66 + (i % 2) * 0.05;
+        poly([[x, y + 0.14], [x + 0.14, y + 0.14], [x + 0.14, y + 0.05], [x, y + 0.05]], '#c9a46c');
+        poly([[x - 0.03, y + 0.06], [x + 0.07, y - 0.04], [x + 0.17, y + 0.06]], '#5a3a26');
+      }
+    }
+  } else if (k === 1) {
+    // a paddy at sunset, palms against the sky
+    sky('#e86a3a', '#f8d276', h * 0.6);
+    ctx.fillStyle = '#ffe9a8';
+    ctx.beginPath();
+    ctx.arc(w * 0.62, h * 0.52, 16, 0, Math.PI * 2);
+    ctx.fill();
+    const field = [[0, 0.6], [1, 0.6], [1, 1], [0, 1]];
+    poly(field, '#7a5a2c');
+    inside(field, (t) => mix('#f0a24a', '#4a3a1e', t), 320, 0.02, 18);
+    for (const px of [0.14, 0.3, 0.82]) {
+      ctx.strokeStyle = '#2a1a12';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(px * w, h * 0.62);
+      ctx.quadraticCurveTo(px * w + 6, h * 0.42, px * w + 2, h * 0.3);
+      ctx.stroke();
+      for (let f = 0; f < 7; f++) stroke(px * w + 2 + Math.cos(f) * 10, h * 0.3 + Math.sin(f * 1.7) * 4, '#2a1a12', 22, f * 0.9, 3, 0.02);
+    }
+  } else if (k === 2) {
+    // flowers in a blue vase on a dark ground
+    ctx.fillStyle = '#2e2a26';
+    ctx.fillRect(0, 0, w, h);
+    band(0, h, (t) => mix('#3a332b', '#1e1b18', t), 300, 0.8, 14);
+    poly([[0.4, 0.62], [0.6, 0.62], [0.63, 0.92], [0.37, 0.92]], '#355a8c');
+    inside([[0.4, 0.62], [0.6, 0.62], [0.63, 0.92], [0.37, 0.92]], (t) => mix('#4a78b0', '#22406a', t), 80, 1.4, 8);
+    for (let f = 0; f < 16; f++) {
+      const x = w * (0.28 + rnd() * 0.44), y = h * (0.16 + rnd() * 0.42);
+      const c = ['#d8262b', '#f3c64a', '#e8618c', '#f4f0e6', '#8a5ac8'][f % 5];
+      for (let p = 0; p < 7; p++) stroke(x + (rnd() - 0.5) * 12, y + (rnd() - 0.5) * 12, c, 8, rnd() * 6, 5, 0.12);
+      stroke(x, y + 14, '#3f6a2e', 16, 1.5, 2, 0.1);
+    }
+  } else if (k === 3) {
+    // a Braga street: white colonial fronts, a red roof, the shade under the awnings
+    sky('#7fb2dc', '#e8eef2', h * 0.45);
+    const fronts = [[0, 0.24, 0.3], [0.3, 0.3, 0.24], [0.54, 0.18, 0.26], [0.8, 0.28, 0.2]];
+    for (const [x, y, ww] of fronts) {
+      const r = [[x, y], [x + ww, y], [x + ww, 0.82], [x, 0.82]];
+      const c = ['#efe6d2', '#e6dcc4', '#f2ebdc', '#dfe6e0'][Math.floor(rnd() * 4)];
+      poly(r, c);
+      inside(r, (t) => mix(c, '#b9ad94', t * 0.6), 90, 1.57, 8);
+      for (let wy = y + 0.07; wy < 0.62; wy += 0.14) for (let wx = x + 0.04; wx < x + ww - 0.05; wx += 0.09) poly([[wx, wy], [wx + 0.04, wy], [wx + 0.04, wy + 0.08], [wx, wy + 0.08]], '#3a4a5a');
+    }
+    poly([[0.54, 0.18], [0.67, 0.08], [0.8, 0.18]], '#b5502e');
+    poly([[0, 0.82], [1, 0.82], [1, 1], [0, 1]], '#6c6660');
+    inside([[0, 0.82], [1, 0.82], [1, 1], [0, 1]], (t) => mix('#8a847a', '#4c4844', t), 160, 0, 10);
+  } else if (k === 4) {
+    // a fishing boat on a green-blue sea
+    sky('#a9cfe6', '#f4efe0', h * 0.5);
+    const sea = [[0, 0.5], [1, 0.5], [1, 1], [0, 1]];
+    poly(sea, '#2f7a8a');
+    inside(sea, (t) => mix('#5fb0bc', '#1f4f66', t), 360, 0, 16);
+    poly([[0.3, 0.66], [0.72, 0.66], [0.66, 0.76], [0.36, 0.76]], '#c0392b');
+    poly([[0.36, 0.76], [0.66, 0.76], [0.64, 0.79], [0.38, 0.79]], '#f2e6c8');
+    poly([[0.5, 0.3], [0.5, 0.66], [0.66, 0.64]], '#f4ecd8');
+    ctx.fillStyle = '#3a2a1a';
+    ctx.fillRect(w * 0.495, h * 0.28, 2, h * 0.39);
+  } else if (k === 5) {
+    // a colour-field abstract
+    const cols = ['#c2402e', '#e7b33a', '#2c4f7a', '#e8e0cc', '#3a6a4a'];
+    for (let i = 0; i < 5; i++) {
+      const x0 = rnd() * 0.5, y0 = rnd() * 0.6;
+      const r = [[x0, y0], [x0 + 0.3 + rnd() * 0.3, y0], [x0 + 0.3 + rnd() * 0.3, y0 + 0.25 + rnd() * 0.3], [x0, y0 + 0.25 + rnd() * 0.3]];
+      poly(r, cols[i]);
+      inside(r, () => cols[i], 120, rnd() * 3, 14);
+    }
+  } else {
+    // the mosque's dome and minarets at dusk
+    sky('#2c3a6e', '#e59a6a', h * 0.72);
+    poly([[0.3, 0.72], [0.3, 0.5], [0.5, 0.36], [0.7, 0.5], [0.7, 0.72]], '#1f1c2a');
+    for (const x of [0.16, 0.84]) poly([[x - 0.025, 0.72], [x - 0.025, 0.22], [x, 0.16], [x + 0.025, 0.22], [x + 0.025, 0.72]], '#1f1c2a');
+    for (let i = 0; i < 6; i++) poly([[0.34 + i * 0.055, 0.58], [0.37 + i * 0.055, 0.58], [0.37 + i * 0.055, 0.64], [0.34 + i * 0.055, 0.64]], '#f6c66a');
+    const ground = [[0, 0.72], [1, 0.72], [1, 1], [0, 1]];
+    poly(ground, '#2a2438');
+    inside(ground, (t) => mix('#3c3450', '#1a1626', t), 140, 0, 14);
+  }
+  // the canvas's weave under the paint, and its varnish's sheen
+  for (let i = 0; i < 900; i++) {
+    ctx.fillStyle = `rgba(${rnd() < 0.5 ? '255,250,240' : '30,24,18'},${0.04 + rnd() * 0.05})`;
+    ctx.fillRect(rnd() * w, rnd() * h, 1.5, 1.5);
+  }
 }

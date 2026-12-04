@@ -256,6 +256,51 @@ test('with the player further back, Normal and Hard rivals hold some nitro for w
   assert.ok(v.nitro < 0.9, `near the finish: spent (${v.nitro.toFixed(2)} left)`);
 });
 
+test('a nitro run, once begun, burns the whole tank (the user: rivals let go after a little of it)', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    // (nobody after it: it starts a run of its own on the straight, a full tank)
+    const { p, v, ai, pilot } = straightPair(diff, 300, { nitro: 1 });
+    let started = null;
+    race([ai, pilot], [p, v], 9, (t) => {
+      if (started === null && v.nitroActive) started = t;
+    });
+    assert.ok(started !== null, `${diff}: on the nitro on the straight`);
+    assert.ok(v.nitro < 0.02, `${diff}: the tank run dry (${v.nitro.toFixed(2)} left)`);
+  }
+  // chased, the same: the escape uses all of it
+  const { p, v, ai, pilot } = straightPair('normal', 30, { nitro: 1 });
+  race([ai, pilot], [p, v], 7);
+  assert.ok(v.nitro < 0.02, `chased: all of it (${v.nitro.toFixed(2)} left)`);
+});
+
+test('shot at from behind, a rival weaves left and right across its lane: more, and sooner, the harder the race', () => {
+  const swing = (diff, shot) => {
+    // (far enough ahead that the player plays no part in its line; no nitro to flee with)
+    const { p, v, ai, pilot } = straightPair(diff, 60, { nitro: 0, flee: { near: 0 } });
+    const d = [];
+    race([ai, pilot], [p, v], 5, (t) => {
+      if (shot) ai.underFire();
+      d.push(v.proj.d);
+    });
+    assert.equal(v.crash, null, `${diff}: still on its wheels`);
+    // (the swing: how far it strays either side of where it's heading over each second, lane changes left out)
+    let most = 0;
+    for (let i = 180; i < d.length - 60; i++) {
+      let m = 0;
+      for (let k = -60; k <= 60; k++) m += d[i + k];
+      most = Math.max(most, Math.abs(d[i] - m / 121));
+    }
+    return { swing: most, react: ai.weaveReact };
+  };
+  const calm = swing('normal', false);
+  const easy = swing('easy', true);
+  const hard = swing('hard', true);
+  const normal = swing('normal', true);
+  assert.ok(normal.swing > 0.45 && normal.swing > calm.swing * 1.8, `under fire it swings ${normal.swing.toFixed(2)} m off its line, left alone ${calm.swing.toFixed(2)} m`);
+  assert.ok(hard.swing > easy.swing, `wider on Hard (${hard.swing.toFixed(2)} m) than Easy (${easy.swing.toFixed(2)} m)`);
+  assert.ok(hard.react <= 0.3 && easy.react >= 0.6, `Hard notices in ${hard.react.toFixed(2)} s, Easy in ${easy.react.toFixed(2)} s`);
+});
+
 test('the nitro goes on only where there is road to use it: never into a corner, nor while braking', () => {
   // chased up to the end of the straight, a full tank: it lets go of the nitro for the bend
   // (at 2140 to 2200 m) and takes it at the bend's speed

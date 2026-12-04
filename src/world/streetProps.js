@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isIndonesia } from '../track/cities.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { CROSS } from '../track/roadMesh.js';
 import { Crowd } from '../people/Crowd.js';
@@ -77,8 +78,10 @@ export function buildStreetProps(world) {
     const i = track.indexAt(s);
     if (track.elevated[i] || track.sunk?.[i]) return null;
     track.frameAt(s, fr);
-    const x = fr.x + fr.rx * side * d;
-    const z = fr.z + fr.rz * side * d;
+    // (d across the standard cross-section: onto this street's own widths, or a wide one puts it in the road)
+    const w = track.warpD(i, side * d);
+    const x = fr.x + fr.rx * w;
+    const z = fr.z + fr.rz * w;
     if (!standable(x, z) || taken.some(([ox, oz]) => (ox - x) ** 2 + (oz - z) ** 2 < 0.8)) return null;
     if (nearby(solids, x, z).some((c) => Math.hypot(c.x - x, c.z - z) < Math.max(c.hx, c.hz) + 0.45)) return null;
     return [x, z];
@@ -98,8 +101,10 @@ export function buildStreetProps(world) {
       if (side > 0 && (track.divided[i] || track.twin?.[i])) return false; // (the median: the far carriageway, or the lap's other leg)
     }
     track.frameAt(s, fr);
-    const x = fr.x + fr.rx * side * d;
-    const z = fr.z + fr.rz * side * d;
+    // (d across the standard cross-section: onto this street's own widths, or a wide one puts it in the road)
+    const w = track.warpD(track.indexAt(s), side * d);
+    const x = fr.x + fr.rx * w;
+    const z = fr.z + fr.rz * w;
     if (occ.get(x, z) >= 3) return false;
     for (const [px, pz] of people) if ((px - x) ** 2 + (pz - z) ** 2 < 64) return false;
     if (world.clear.blocked(x, z, 0, 3.6, r)) return false;
@@ -146,12 +151,15 @@ export function buildStreetProps(world) {
   // a sea front (env.street 'seaface', Marine Drive): no market carts, stalls,
   // dug-up footpaths or made-up bus shelters; its own life is world/mumbai.js's
   const seaface = track.layout.env?.street === 'seaface';
+  // (a city abroad, Indonesia's: none of India's street furniture, its twin bins, thelas,
+  // panipuri carts, chai stalls, its hoardings or its traffic police; the city's own is its builder's)
+  const abroad = isIndonesia(track.layout.city);
 
   // ---------------------------------------------------------- dustbins
   // twin bins on a steel frame, green for wet waste and blue for dry
   const binGeo = new THREE.CylinderGeometry(0.24, 0.21, 0.62, 10);
   const lidGeo = new THREE.CylinderGeometry(0.255, 0.255, 0.06, 10);
-  for (let s = 30 + rnd() * 30, n = 0; s < track.length - 20; s += 70 + rnd() * 45, n++) {
+  for (let s = 30 + rnd() * 30, n = 0; !abroad && s < track.length - 20; s += 70 + rnd() * 45, n++) {
     const side = n % 2 ? 1 : -1;
     const at = room(s, side, kerb + 0.55, 0.7);
     if (!at) continue;
@@ -176,7 +184,7 @@ export function buildStreetProps(world) {
   const brolly = new THREE.ConeGeometry(0.95, 0.38, 8);
   const sideways = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
   const HEAPS = [['#ff9a1f', '#ffb347'], ['#d62828', '#b71c1c'], ['#ffd23f', '#f2c14e'], ['#7cb342', '#558b2f']];
-  for (let s = 60 + rnd() * 80; !seaface && s < track.length - 30; ) {
+  for (let s = 60 + rnd() * 80; !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar';
     const side = rnd() < 0.5 ? -1 : 1;
@@ -232,7 +240,7 @@ export function buildStreetProps(world) {
   // eating from little plates round it
   const cartGeo = propModels()?.geo.cart_body_0;
   const CART = new THREE.Color(1, 1, 1);
-  for (let s = 140 + rnd() * 120; cartGeo && !seaface && s < track.length - 30; ) {
+  for (let s = 140 + rnd() * 120; cartGeo && !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi';
     const side = rnd() < 0.5 ? -1 : 1;
@@ -284,7 +292,7 @@ export function buildStreetProps(world) {
   const pitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.2);
   const sdice = mulberry32(3301 + track.N); // (dice of their own: what's built after them stays where it was)
   const stallAt = kerb + 2.35;
-  for (let s = 70 + sdice() * 90; !seaface && s < track.length - 30; ) {
+  for (let s = 70 + sdice() * 90; !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi' || zone === 'paharganj' || zone === 'cpInner';
     const side = sdice() < 0.5 ? -1 : 1;
@@ -445,7 +453,7 @@ export function buildStreetProps(world) {
   // (env.hoardings: only in that zone kind, on that side: Connaught Place's
   // colonnades have none in front of them)
   const hz = track.layout.env?.hoardings;
-  for (let s = 140 + rnd() * 120; s < track.length - 60 && boards < 4; s += 31) {
+  for (let s = 140 + rnd() * 120; !abroad && s < track.length - 60 && boards < 4; s += 31) {
     let side = rnd() < 0.5 ? -1 : 1;
     if (hz) {
       if (track.zoneAt(s).kind !== hz.zone) continue;
@@ -523,7 +531,6 @@ export function buildStreetProps(world) {
       // the mast behind it, and its arm out over the road
       L.geo('plain', mast, 0, FOOT + MAST_H / 2, -0.32, C('#3b3f46'));
       L.box('plain', armX / 2, FOOT + MAST_H - 0.2, -0.32, Math.abs(armX) + 0.2, 0.16, 0.16, C('#3b3f46'));
-      L.box('plain', armX * 0.25, FOOT + MAST_H - 0.62, -0.32, Math.abs(armX) * 0.5, 0.06, 0.06, C('#3b3f46')); // (its stay)
       signalHead(armX, FOOT + ARM_Y, -0.2, true); // (hung off the arm's front)
     }, [[at.x, at.z, 0.11, 0, 0, FOOT, FOOT + 3.5, true, 'pole']]);
     const [lx, lz] = L.W(0, 0.24);
@@ -559,7 +566,7 @@ export function buildStreetProps(world) {
   const barrierB = new THREE.BoxGeometry(0.34, 0.36, 1.55);
   const cone = new THREE.ConeGeometry(0.16, 0.55, 10);
   let works = 0;
-  for (let s = track.length * (0.2 + rnd() * 0.15); !seaface && s < track.length - 40 && works < 2; s += 23) {
+  for (let s = track.length * (0.2 + rnd() * 0.15); !seaface && !abroad && s < track.length - 40 && works < 2; s += 23) {
     const side = rnd() < 0.5 ? -1 : 1;
     if (!room(s, side, kerb + 1.4, 1.5, 7.5)) continue;
     works++;
@@ -618,7 +625,7 @@ export function buildStreetProps(world) {
     if (!track.divided[i] || track.divided[prev]) continue;
     for (let k = 0; k < 4; k++) {
       track.frameAt((i + 0.8 + k * 1.3) * track.ds, fr);
-      const d = kerb + 0.3;
+      const d = track.warpD(i, kerb + 0.3);
       const x = fr.x + fr.rx * d;
       const z = fr.z + fr.rz * d;
       const y = fr.y + FOOT + 0.04;
@@ -632,7 +639,7 @@ export function buildStreetProps(world) {
   }
 
   // ------------------------------------------ traffic police at the signals
-  for (let k = 0; k < lights.length; k += 2) {
+  for (let k = 0; !abroad && k < lights.length; k += 2) {
     const l = lights[k];
     track.project(l.x, l.z, -1, proj0);
     const side = proj0.d < 0 ? -1 : 1;
