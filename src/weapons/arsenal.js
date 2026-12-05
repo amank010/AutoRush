@@ -24,21 +24,50 @@
  * a pickup gives; heat: what a round adds to the guns' heat (1: overheated);
  * arc: how far off its nose a CPU rival will loose a rocket at the player, led
  * at where the player will be (it needn't have it locked on).
+ *
+ * A round does the same damage whoever fires it (the user's rule, 2026-12-06: a
+ * rival's guns hurt a stock auto exactly as much as the player's hurt a rival's;
+ * before that a rival's round did a twentieth of the player's and the rivals'
+ * health melted while the player's hardly moved). What changes with the
+ * difficulty is how well the rivals shoot (RIVAL_GUNS), never how hard a round
+ * hits; the player's GUNS and ARMOUR upgrades are the only edge.
  */
 export const WEAPONS = {
-  mg: { label: 'GUNS', kind: 'hitscan', rate: 10, damage: 2.2, range: 45, cone: 0.2, acc: 0.9, heat: 0.034 },
-  rifle: { label: 'RIFLE', kind: 'hitscan', rate: 7, damage: 5, range: 70, cone: 0.14, acc: 0.95, ammo: 30 },
-  shotgun: { label: 'SHOTGUN', kind: 'pellets', rate: 1.25, damage: 4, pellets: 8, range: 25, close: 10, cone: 0.32, acc: 0.85, ammo: 8 },
-  grenade: { label: 'GRENADE', kind: 'lob', rate: 1, damage: 45, radius: 7, fuse: 1.5, ammo: 3 },
-  rocket: { label: 'ROCKET', kind: 'missile', rate: 0.8, damage: 55, splash: 30, radius: 4.5, speed: 80, turn: 1.6, life: 3, range: 60, cone: 0.4, arc: 0.75, ammo: 2 },
+  mg: { label: 'GUNS', kind: 'hitscan', rate: 10, damage: 1.2, range: 45, cone: 0.2, acc: 0.9, heat: 0.034 },
+  rifle: { label: 'RIFLE', kind: 'hitscan', rate: 7, damage: 1.2, range: 70, cone: 0.14, acc: 0.95, ammo: 20 },
+  shotgun: { label: 'SHOTGUN', kind: 'pellets', rate: 1.25, damage: 1, pellets: 8, range: 25, close: 10, cone: 0.32, acc: 0.85, ammo: 5 },
+  grenade: { label: 'GRENADE', kind: 'lob', rate: 1, damage: 22, radius: 7, fuse: 1.5, ammo: 3 },
+  rocket: { label: 'ROCKET', kind: 'missile', rate: 0.8, damage: 22, splash: 12, radius: 4.5, speed: 80, turn: 1.6, life: 3, range: 60, cone: 0.4, arc: 0.75, ammo: 1 },
+  // laid on the road behind (the user's pick, 2026-12-06): armed after `arm` s, it goes off
+  // under whoever drives over it (a rival's, only under the player), throwing them up and round;
+  // gone by itself after `life` s. back: m behind the auto it's dropped.
+  mine: { label: 'MINES', kind: 'mine', rate: 1.4, damage: 24, splash: 12, radius: 4.5, arm: 0.6, life: 30, back: 1.9, ammo: 3 },
 };
 /**
  * m/s a round flies at, its tracer drawn with it (a real one is faster: this
  * reads on screen), and the hit landing when it gets there (GunFx, Combat).
  */
 export const ROUND_SPEED = 330;
+/**
+ * What a pickup gives by where its taker is in the race (the user's pick, 2026-12-06:
+ * as in kart and combat racers, the back of the field gets the strong stuff, the
+ * leader the basics): x a can's nitro, x a weapon's rounds, x a defensive one's
+ * (grenades, mines, thrown or laid behind), from the leader's (0) to last place's
+ * (1). Single player: online every racer gets the same.
+ */
+export const ITEM_SCALE = { nitro: [0.7, 1.6], attack: [0.6, 1.6], defend: [1, 1.3] };
+/** x for one at `f` (0 the leader … 1 last) of `kind` ('nitro' or a weapon). */
+export function itemScale(kind, f) {
+  const r = kind === 'nitro' ? ITEM_SCALE.nitro : kind === 'grenade' || kind === 'mine' ? ITEM_SCALE.defend : ITEM_SCALE.attack;
+  const t = Math.min(1, Math.max(0, f));
+  return r[0] + (r[1] - r[0]) * t;
+}
+
 /** The pickups laid along the road (WeaponPickups), in the order they come round. */
-export const PICKUPS = ['rifle', 'grenade', 'shotgun', 'rocket', 'rifle', 'shotgun'];
+// (the mine second, 6 Dec: last of six, most tracks, with four or five stations a lap, never had one)
+export const PICKUPS = ['rifle', 'mine', 'shotgun', 'rocket', 'grenade', 'rifle'];
+/** Online, a mine's station holds the shotgun it held before (a mine isn't sent to the room's other browsers). */
+export const ONLINE_PICKUP = { mine: 'shotgun' };
 export const HEAT_COOL = 0.45; // heat lost a second (the guns cooling)
 export const HEAT_RESUME = 0.35; // an overheated pair fires again once down to this
 
@@ -50,8 +79,9 @@ export const HEAT_RESUME = 0.35; // an overheated pair fires again once down to 
  */
 export const TOUGH = {
   auto: { hp: 100, taken: 1 },
-  jeep: { hp: 500, taken: 0.35 },
-  bike: { hp: 320, taken: 0.35 },
+  // (cut with the guns' damage on 6 Dec, so taking a unit down takes the player as long as before)
+  jeep: { hp: 270, taken: 0.35 },
+  bike: { hp: 175, taken: 0.35 },
 };
 export const AUTO_HP = TOUGH.auto.hp;
 
@@ -65,45 +95,61 @@ export const FLIP_DAMAGE = { base: 6, perMs: 0.8, min: 10, max: 28 };
 
 /**
  * The CPU rivals' shooting, by difficulty. Get in front of a rival and it opens
- * fire (the user's rule), for as long as you stay in its sights:
+ * fire (the user's rule), for as long as you stay in its sights. Their rounds do
+ * what the player's do (WEAPONS: the same gun, the same damage); the difficulty
+ * is how good a shot they are:
  *  react: s from the player coming into its sights to its first shot;
- *  burst / rest: s firing, and between bursts;
+ *  burst / rest: s the pack's guns fire, and the breather after, the pack as one
+ *    (Combat._rivalGuns: rival after rival in turn would have the player under
+ *    fire all the time, as every round now hits as hard as the player's);
  *  acc: its aim (x a weapon's acc): with the player locked on, a round hits (the
  *    user's call: no tracers flying past from right behind), less often far off or
  *    across a fast-crossing target (hitChance);
- *  damage: x every round's (the guns', a rifle's, a shotgun's pellets): small, as
- *    nearly every one lands;
- *  shooters: how many rivals' worth of fire the player takes: all with it in their
- *    sights fire, and hit, but the damage is shared out among them (a pack behind a
- *    leader would otherwise be a wall of lead nobody could drive through);
- *  blast: x a rocket's or a grenade's;
- *  special: how readily it spends a pickup (a rocket, the shotgun) on the player;
+ *  shooters: how many of them fire their guns on the player at once (the nearest
+ *    with a clear shot: one can't fire through another auto); the rest hold their
+ *    fire till they're among the nearest (a whole pack at once would be a wall of
+ *    lead nobody could drive through);
+ *  special: s it takes to loose a weapon it picked up on the player once it has
+ *    them in its sights: then it keeps firing it, round after round, till it's
+ *    empty or the player gets out of its sights (the user's rule, 2026-12-06);
+ *  gap: s after one rival has spent a picked-up weapon on the player (or lost
+ *    it from its sights) before another may start on it with one: one at a
+ *    time, as an action game's enemies take turns (with every round as hard as
+ *    the player's, seven armed rivals all at once wrecked the player in a minute);
  *  calm: s after the start before anyone fires (none: the user's call, they fire from the green light).
  * A driver's own aggression (AIDriver) makes it a little quicker or slower than this.
  * They shoot at the player and nobody else (the user's rule: the race's guns are
  * all turned on you, not on each other).
  */
 export const RIVAL_GUNS = {
-  easy: { react: [0.9, 1.5], burst: [0.4, 0.8], rest: [2.4, 3.8], shooters: 1, acc: 0.88, damage: 0.042, blast: 0.13, special: 0.25, calm: 0 },
-  normal: { react: [0.45, 0.8], burst: [0.7, 1.2], rest: [1.5, 2.5], shooters: 1, acc: 0.95, damage: 0.048, blast: 0.15, special: 0.45, calm: 0 },
-  hard: { react: [0.2, 0.4], burst: [1, 1.7], rest: [0.9, 1.5], shooters: 2, acc: 1, damage: 0.061, blast: 0.16, special: 0.75, calm: 0 },
+  easy: { react: [0.8, 1.3], burst: [0.3, 0.5], rest: [14, 18], shooters: 1, acc: 0.88, special: [0.6, 1], gap: [20, 26], calm: 0 },
+  normal: { react: [0.35, 0.6], burst: [0.5, 0.8], rest: [9, 12], shooters: 1, acc: 0.95, special: [0.15, 0.3], gap: [13, 18], calm: 0 },
+  hard: { react: [0.15, 0.3], burst: [0.6, 1], rest: [3, 4.5], shooters: 2, acc: 1, special: [0.05, 0.12], gap: [4, 6], calm: 0 },
 };
+/**
+ * Play Online's bots (net/personas.js), which pass for people: their rounds on a
+ * person hit as hard as they did before the single-player guns were made even on
+ * 6 Dec (damage: x every round's, blast: x a rocket's or a grenade's, the old
+ * Normal rival's against the new damage table): online racing is left as it was.
+ */
+export const BOT_GUNS = { damage: 0.088, blast: 0.34 };
 
 /**
  * The police's guns: they open fire as soon as a chase is on, from further off
- * than an auto's guns reach, and keep firing near enough non-stop (the user's
- * rules). Their mounted guns fire forward like the autos'; a jeep's officer
- * also leans out of a window with a rifle at a player alongside.
- * burst / rest: seconds firing and between bursts (the breathers short);
+ * than an auto's guns reach, and keep firing for as long as they have a shot (the
+ * user's rules, 2026-12-06: "just like I keep firing, they should too": no
+ * breathers between bursts). Their mounted guns fire forward like the autos'; a
+ * jeep's officer also leans out of a window with a rifle at a player alongside,
+ * a motorbike's rider raises a pistol.
  * acc: aim at point-blank range (with the player in their sights a round lands:
  * the user's call); damage: x every round's (small, as nearly every one lands,
- * and they keep firing); range: metres; shooters: how many units fire at once
+ * and they never stop); range: metres; shooters: how many units fire at once
  * (the nearest with a shot: the rest of the squad drives).
  */
 export const POLICE_GUNS = {
-  easy: { burst: [1.6, 2.6], rest: [0.9, 1.5], acc: 0.8, damage: 0.028, range: 55, shooters: 1 },
-  normal: { burst: [2.5, 4], rest: [0.4, 0.8], acc: 0.9, damage: 0.038, range: 62, shooters: 2 },
-  hard: { burst: [3, 5], rest: [0.3, 0.6], acc: 0.95, damage: 0.1, range: 70, shooters: 2 },
+  easy: { acc: 0.8, damage: 0.018, range: 55, shooters: 2 },
+  normal: { acc: 0.9, damage: 0.025, range: 62, shooters: 3 },
+  hard: { acc: 0.95, damage: 0.1, range: 70, shooters: 3 },
 };
 /**
  * A roadblock's grenades (the user's rule): its officers lean out of their
@@ -115,9 +161,10 @@ export const POLICE_GUNS = {
  * Easy has no roadblocks (POLICE.easy.roadblock), nor does online.
  */
 export const ROADBLOCK_GRENADES = {
-  easy: { every: [2.8, 3.6], throwers: 1, reach: 34, blast: 0.06, miss: 3.5 },
-  normal: { every: [2.2, 3], throwers: 1, reach: 40, blast: 0.08, miss: 3 },
-  hard: { every: [1.5, 2.2], throwers: 2, reach: 44, blast: 0.13, miss: 2.4 },
+  // (blast raised on 6 Dec as the grenade's own damage came down, 45 to 22: the same hurt as before)
+  easy: { every: [2.8, 3.6], throwers: 1, reach: 34, blast: 0.123, miss: 3.5 },
+  normal: { every: [2.2, 3], throwers: 1, reach: 40, blast: 0.164, miss: 3 },
+  hard: { every: [1.5, 2.2], throwers: 2, reach: 44, blast: 0.266, miss: 2.4 },
 };
 /**
  * How a grenade is lobbed: its flight is s0 + metres / perS long, between min and

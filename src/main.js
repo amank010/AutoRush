@@ -10,6 +10,8 @@ import '@fontsource/baloo-tamma-2/700.css';
 import '@fontsource/baloo-tamma-2/800.css';
 import './styles.css';
 import { HomeLayout } from './ui/home.js';
+import * as arsenal from './weapons/arsenal.js';
+import { RIVAL } from './vehicles/AIDriver.js';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
 import { ownSite, localSite } from './core/ads.js';
@@ -54,7 +56,11 @@ new HomeLayout();
 // Console handle for debugging and the browser tests (built with VITE_DEBUG=1).
 // Never in a release build: it would let anyone hand their auto to the AI
 // (__game.debugAutopilot()), online races included.
-if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) window.__game = game;
+if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) {
+  window.__game = game;
+  // (the balance tables, live, for tuning sims: the rivals', the guns')
+  window.__tune = { ...arsenal, RIVAL };
+}
 // (from the moment it's up: progress merged in from another device makes the game re-read its saves)
 accounts?.then((service) => service && (service.onMerged = () => game.reloadProgress()));
 

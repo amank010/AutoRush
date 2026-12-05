@@ -8,6 +8,8 @@ import {
   AUTO_HP,
   FLIP_DAMAGE,
   RIVAL_GUNS,
+  BOT_GUNS,
+  ONLINE_PICKUP,
   POLICE_GUNS,
   POLICE_MG,
   POLICE_RIFLE,
@@ -24,6 +26,7 @@ import {
   ROUND_SPEED,
 } from './arsenal.js';
 import { UFLAG } from '../race/Police.js';
+import { knock } from '../vehicles/Vehicle.js';
 
 /**
  * Guns in the race (weapons/arsenal.js has the numbers). Every auto fires the
@@ -56,6 +59,7 @@ const NET_EVERY = 0.1; // s: online, the shots fired are sent this often (in one
 const NET_HP_EVERY = 0.25; // s: … and the player's own health, when it changes
 const MAX_SHOTS = 3; // shots one gun can fire in a single frame (a slow frame)
 const HOLES = 28; // bullet holes kept on the player's auto (the oldest go)
+const CRACK_HP = 26; // damage landing on the back of an auto, round its rear window, that breaks the window out entirely (_crack)
 const HOLE = {}; // (their shared geometry and materials)
 const WRECK_CREDIT = 3; // s: online, a friend's health gone this soon after the player hit them is the player's doing
 const CEASE = [0.5, 0.85]; // s (game time) the guns on the player keep firing into its wreck before they let up
@@ -69,7 +73,8 @@ const W_ID = { mg: 0, rifle: 1, shotgun: 2, grenade: 3, rocket: 4, police: 5, gu
 const HIT_FADE = 4; // 1/s: how fast the screen's red edges fade after a hit (half gone in 0.17 s)
 // the player's own fire, felt (the user's feedback: shooting didn't feel like it hit anything):
 // degrees the camera's view punches in per shot, by weapon (ChaseCamera.punch)
-const KICK = { mg: 0.32, rifle: 0.85, shotgun: 2.2, rocket: 2.6, grenade: 0.5 };
+const KICK = { mg: 0.32, rifle: 0.85, shotgun: 2.2, rocket: 2.6, grenade: 0.5, mine: 0.3 };
+const FEEL_ROUND = 0.12; // how hard a gun's round on the player is felt at most (flash, shake, shove, buzz): what a rival's was before 6 Dec
 const TICK_GAP = 0.05; // s (game) between two hit ticks in the ears (a stream of rounds: one each, near enough)
 const MUZZLE_MINE = 1.3; // x the size of the muzzle flashes on the player's own guns
 const W_NAME = Object.fromEntries(Object.entries(W_ID).map(([k, v]) => [v, k]));
@@ -97,7 +102,7 @@ export class Combat {
     this.fx = fx;
     this.meshes = meshes;
     this.projectiles = [];
-    this.pool = { rocket: [], grenade: [] };
+    this.pool = { rocket: [], grenade: [], mine: [] };
     this.lock = null; // what the player's guns are locked on to (for the HUD's reticle)
     this.netT = 0;
     this.netHpT = 0;
@@ -126,6 +131,9 @@ export class Combat {
     this.ceaseT = 0; // s the guns go on firing into the player's wreck
     this.wrecker = null; // { v, weapon, target }: whoever shot a wreck to pieces (the player, or a rival in its shot), with what
     this.shotAt = new Map(); // online: when the player last hit each friend (their wreck is ours if it follows)
+    // the rivals' guns' one rhythm (s of the burst going on, s of the breather), and whose turn it
+    // is to spend a picked-up weapon on the player (special), s before the next may (gap)
+    this.pack = { burst: 0, rest: 0, special: null, gap: 0 };
   }
 
   /** Full health and the plain guns. */
@@ -140,6 +148,7 @@ export class Combat {
     v.wrecked = 0; // s left lying burning (0: not wrecked)
     v.mending = false;
     v.pending = 0; // damage the player's rounds on their way to it will do (one that will finish it: WreckCine.follow)
+    this._mendPane(v);
     // (sight: s a rival has had the player in its sights; react: s it takes to open fire; lost: s since it lost them)
     v.arms = { weapon: 'mg', ammo: Infinity, cool: 0, heat: 0, hot: false, side: 0, trigger: false, hold: 0, target: null, burst: 0, rest: rand(1, 3), sight: 0, react: 0, lost: 0 };
   }
@@ -270,7 +279,7 @@ export class Combat {
     a.trigger = live && !!g.input?.fire;
     const w = WEAPONS[a.weapon];
     a.target = live ? this._aim(p, w.cone ?? 0.25, w.range ?? 80) : null;
-    if (a.weapon === 'grenade') a.target = null; // (thrown back: no lock ahead)
+    if (a.weapon === 'grenade' || a.weapon === 'mine') a.target = null; // (thrown back, laid behind: no lock ahead)
     this.lock = a.target;
     // (a rival, or a Play Online bot, with the player's guns on it from behind weaves to spoil the aim)
     if (a.trigger && a.target) g.ai?.get(a.target)?.underFire?.();
@@ -282,10 +291,14 @@ export class Combat {
   /**
    * The CPU rivals. With the player in front of it, in its sights, a rival
    * opens fire (the user's rule): a moment to react, then bursts for as long as
-   * the player stays there, quicker, longer and truer the harder the race; a
-   * rocket or the shotgun (close up) goes on the player too, and a grenade back
-   * at the player right behind it. They never shoot at each other (the user's
-   * rule: in single player every gun in the race is turned on the player).
+   * the player stays there, quicker, longer and truer the harder the race (the
+   * nearest RIVAL_GUNS.shooters with a clear shot: never through another auto).
+   * A weapon it picked up it fires as soon as it has the player in its sights,
+   * and keeps firing till it's empty (the user's rule, 2026-12-06): the rifle
+   * round after round, the shotgun shell after shell close up, rockets one after
+   * the other, grenades back at the player right behind it. They never shoot at
+   * each other (the user's rule: in single player every gun in the race is
+   * turned on the player).
    */
   _rivalGuns(dt) {
     const g = this.game;
@@ -294,10 +307,19 @@ export class Combat {
     const calm = (g.race && g.race.time < cfg.calm) || !!g.race?.starter;
     const p = g.player;
     const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent ? p : null;
-    const ready = (this._ready ||= []); // (rivals with the player in their sights, ready to fire)
+    const ready = (this._ready ||= []); // (rivals with the player in their guns' sights, ready to fire)
     const aside = (this._aside ||= []); // (online bots firing on someone else: Play Online)
     ready.length = 0;
     aside.length = 0;
+    // (the rival whose turn it is with a picked-up weapon: done once it's empty, out of the race,
+    // or has lost the player from its sights a moment; then the others wait RIVAL_GUNS.gap)
+    const pack = this.pack;
+    pack.gap -= dt;
+    const turn = pack.special;
+    if (turn && (turn.arms.weapon === 'mg' || turn.crash || turn.wrecked || turn.finished || !g.ai.has(turn) || turn.arms.lost > 0.6 || turn.arms.sight <= 0)) {
+      pack.special = null;
+      pack.gap = rand(cfg.gap[0], cfg.gap[1]);
+    }
     for (const [v, drv] of g.ai) {
       const a = v.arms;
       if (!a) continue;
@@ -309,19 +331,30 @@ export class Combat {
         continue;
       }
       const w = WEAPONS[a.weapon];
+      const special = a.weapon !== 'mg';
       // (a hot-headed driver is a little quicker to it, and slower to let up; a Play
       // Online bot by its character too: a gunner far more, a noob far less)
       const temper = (1.3 - 0.55 * drv.aggression) / (drv.gunMul || 1);
-      if (a.weapon === 'grenade') {
-        // a grenade goes back at the player, right behind it
-        const behind = prey && this._behind(v, 24) === prey;
+      a.share = 1;
+      if (a.weapon === 'grenade' || a.weapon === 'mine') {
+        // a grenade goes back at the player, right behind it, a mine down in its way: one after
+        // the other while it's there
+        const behind = prey && this._behind(v, a.weapon === 'mine' ? 34 : 24) === prey;
         a.target = null;
-        a.trigger = behind && Math.random() < dt * 4 * cfg.special;
+        if (!behind) {
+          a.sight = 0;
+          a.trigger = false;
+          continue;
+        }
+        if (a.sight <= 0) a.react = rand(cfg.special[0], cfg.special[1]) * temper;
+        a.sight += dt;
+        a.trigger = a.sight >= a.react && this._turn(v);
         continue;
       }
       // (a rocket goes at the player anywhere well ahead, led at where it will be: it needn't be locked on)
       const arc = a.weapon === 'rocket' ? WEAPONS.rocket.arc : w.cone ?? 0.25;
-      const onPlayer = prey && this._aim(v, arc, w.range ?? 80, (o) => o === prey);
+      // (a round can't go through another auto, or a police unit, in the way: a rocket flies round)
+      const onPlayer = prey && this._aim(v, arc, w.range ?? 80, (o) => o === prey) && (a.weapon === 'rocket' || this._clear(v, prey));
       // Play Online: with the player out of its sights, now and then another racer in
       // them (they go at each other too, most of all at the player); its guns only, and
       // never to finish anyone off (the operator's rule: they don't take each other down)
@@ -335,9 +368,10 @@ export class Combat {
         a.lost = 0;
         const switched = !!a.target && a.target !== target;
         if (a.sight <= 0 || switched) {
-          // (just got them in its sights: the first burst comes as soon as it has reacted;
-          // someone other than the player takes it longer to bother with)
-          a.react = rand(cfg.react[0], cfg.react[1]) * temper * (onPlayer ? 1 : 2.5);
+          // (just got them in its sights: the first round goes as soon as it has reacted, a
+          // weapon it picked up the soonest; someone other than the player takes it longer to bother with)
+          const r = special && onPlayer ? cfg.special : cfg.react;
+          a.react = rand(r[0], r[1]) * temper * (onPlayer ? 1 : 2.5);
           a.rest = 0;
           a.burst = 0;
           if (switched) a.sight = 0;
@@ -346,7 +380,13 @@ export class Combat {
         a.target = target;
         a.trigger = false;
         a.temper = temper;
-        if (a.sight >= a.react) (onPlayer ? ready : aside).push(v);
+        if (a.sight < a.react) continue;
+        if (!onPlayer) aside.push(v);
+        else if (special) {
+          // a weapon it picked up: on the player till it's empty, as long as it has them
+          // (the shotgun only close enough for it to tell)
+          a.trigger = (a.weapon !== 'shotgun' || prey.pos.distanceTo(v.pos) < WEAPONS.shotgun.range * 0.8) && this._turn(v);
+        } else ready.push(v);
         continue;
       }
       // the player out of its sights: it holds its fire (it shoots at the player and
@@ -357,10 +397,6 @@ export class Combat {
       a.target = null;
       a.trigger = false;
     }
-    // every one of them opens up on the player, and with it locked on, their rounds
-    // land (the user's call); but the pack shares RIVAL_GUNS.shooters rivals' worth
-    // of damage among them: a whole pack behind a leader at full strength is a wall
-    // of lead nobody could drive through
     const burst = (v) => {
       const a = v.arms;
       const temper = a.temper;
@@ -374,29 +410,77 @@ export class Combat {
       v.arms.share = 0.5; // (light: a scrap on the way past, not a kill)
       burst(v);
     }
+    // the pack's guns keep one rhythm between them (RIVAL_GUNS burst / rest): a burst, then
+    // a breather for all of them, as one rival on the player's tail would. Each with its own,
+    // a pack of them behind the player took turns and it was under fire all the time (every
+    // round now hits as hard as the player's: 6 Dec)
+    if (pack.burst > 0) {
+      pack.burst -= dt;
+      if (pack.burst <= 0) pack.rest = rand(cfg.rest[0], cfg.rest[1]);
+    } else pack.rest -= dt;
     if (!ready.length) return;
-    const share = Math.min(1, cfg.shooters / ready.length);
     ready.sort((x, y) => x.pos.distanceToSquared(prey.pos) - y.pos.distanceToSquared(prey.pos));
-    ready.forEach((v) => {
+    // (the nearest ready rival opens the next burst as soon as the breather is over; a hot head
+    // keeps it going longer)
+    if (pack.burst <= 0 && pack.rest <= 0) pack.burst = rand(cfg.burst[0], cfg.burst[1]) / ready[0].arms.temper;
+    // the nearest few open up on the player (RIVAL_GUNS.shooters), and with it locked on
+    // their rounds land (the user's call); the rest hold their fire till they're among them
+    ready.forEach((v, k) => {
       const a = v.arms;
-      const temper = a.temper;
-      a.share = share;
-      if (a.weapon === 'mg' || a.weapon === 'rifle') {
-        // bursts and breathers, for as long as the player stays in front of it
-        burst(v);
-      } else {
-        // a rocket, or the shotgun close up: spent on the player, sooner the harder the race
-        const close = a.weapon !== 'shotgun' || prey.pos.distanceTo(v.pos) < WEAPONS.shotgun.close * 1.6;
-        a.trigger = close && Math.random() < (dt * 4 * cfg.special) / temper;
-      }
+      a.trigger = k < cfg.shooters && pack.burst > 0;
+      a.burst = a.trigger ? pack.burst : 0;
     });
   }
 
   /**
+   * Nothing in the way between `v` and `target` that a round would hit first:
+   * another auto or a police unit across the line of fire.
+   */
+  _clear(v, target) {
+    const dx = target.pos.x - v.pos.x;
+    const dz = target.pos.z - v.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 3) return true;
+    const fx = dx / d;
+    const fz = dz / d;
+    for (const o of this.targets) {
+      if (o === v || o === target || o.wrecked || o.absent) continue;
+      if (Math.abs(o.pos.y - v.pos.y) > TARGET_DY) continue;
+      const ox = o.pos.x - v.pos.x;
+      const oz = o.pos.z - v.pos.z;
+      const along = ox * fx + oz * fz;
+      if (along < 1.5 || along > d - 1.5) continue;
+      if (Math.abs(ox * fz - oz * fx) < (o.halfW ?? 0.7) + 0.35) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether it's `v`'s turn to spend a picked-up weapon on the player: one rival at a
+   * time, and the next only RIVAL_GUNS.gap s after the last has done (an action game's
+   * enemies take turns; every round hitting as hard as the player's, seven armed rivals
+   * at once wrecked it in a minute). Online bots aren't held to it (their rounds are light).
+   */
+  _turn(v) {
+    if (v.netBot) return true;
+    const pack = this.pack;
+    if (pack.special === v) return true;
+    if (pack.special || pack.gap > 0) return false;
+    pack.special = v;
+    return true;
+  }
+
+  /** x a CPU auto's round: 1 (a single-player rival's hits as hard as anyone's), a Play Online bot's as it always was. */
+  _botMul(v) {
+    return v.netBot ? BOT_GUNS.damage : 1;
+  }
+
+  /**
    * The police after the player: they open fire as soon as a chase is on (the
-   * user's rule). Each unit with the player in front of it fires its mounted
-   * guns in bursts; a jeep with the player alongside sends an officer out of
-   * that window with a rifle (a roadblock's too).
+   * user's rule), and keep firing for as long as they have a shot (the user's
+   * rule, 2026-12-06: no breathers). Each unit with the player in front of it
+   * fires its mounted guns; a jeep with the player alongside sends an officer out
+   * of that window with a rifle (a roadblock's too), a bike's rider his pistol.
    */
   _policeGuns(dt) {
     const g = this.game;
@@ -425,11 +509,7 @@ export class Combat {
         if (gun) gun.want = gun.firing = 0;
         continue;
       }
-      // bursts and breathers
-      if (a.burst > 0) {
-        a.burst -= dt;
-        if (a.burst <= 0) a.rest = rand(cfg.rest[0], cfg.rest[1]);
-      } else if ((a.rest -= dt) <= 0) a.burst = rand(cfg.burst[0], cfg.burst[1]);
+      // (no breathers: with a shot at the player they keep firing, as the player does, the user's rule)
       const dist = u.pos.distanceTo(p.pos);
       const seen = dist < cfg.range && Math.abs(u.pos.y - p.pos.y) < TARGET_DY && police._sees(u, p);
       // where the player is from the unit: ahead (its guns) or off to one side (the officer)
@@ -462,13 +542,13 @@ export class Combat {
         return;
       }
       a.target = inCone ? p : null;
-      a.trigger = inCone && a.burst > 0;
+      a.trigger = inCone;
       if (gun) {
         gun.want = beside ? 1 : 0;
         if (beside) {
           if (gun.weapon !== 'pistol') gun.side = left >= 0 ? 0 : 1; // 0: the front passenger's window (left), 1: the rear right one
           gun.aimAt(p.renderPos, u);
-          gun.firing = a.burst > 0 && gun.out > 0.92;
+          gun.firing = gun.out > 0.92;
         } else gun.firing = false;
         if (gun.firing) this._gunner(u, gun, dt, cfg);
       }
@@ -725,6 +805,7 @@ export class Combat {
       else if (kind === 'rifle') this._mg(v, { damage: WEAPONS.rifle.damage, acc: WEAPONS.rifle.acc, range: WEAPONS.rifle.range, weapon: 'rifle', both: true });
       else if (kind === 'shotgun') this._shotgun(v);
       else if (kind === 'grenade' || kind === 'rocket') this._launch(v, kind, a.target);
+      else if (kind === 'mine') this._lay(v);
       if (v === this.game.player) this._kick(kind);
       if (kind === 'mg' && a.hot) break;
       if (kind !== 'mg' && kind !== 'police' && --a.ammo <= 0) {
@@ -762,9 +843,9 @@ export class Combat {
     const isRival = !v.isPlayer && !v.police;
     const cfg = RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal;
     const w = WEAPONS.mg;
-    // (a CPU rival's aim and punch, by the difficulty, whatever it fires, its guns' damage
-    // shared with the rest of the pack firing on the player: the police bring their own)
-    const damage = (opts.damage ?? w.damage) * (isRival ? cfg.damage * (opts.weapon === 'rifle' ? 1 : a.share ?? 1) : 1);
+    // (a CPU rival's round hits as hard as the player's, the same gun (the user's rule): its aim
+    // is the difficulty's; a Play Online bot's as it always was, BOT_GUNS; the police bring their own)
+    const damage = (opts.damage ?? w.damage) * (isRival ? this._botMul(v) * (a.share ?? 1) : 1);
     const acc = (opts.acc ?? w.acc) * (isRival ? cfg.acc : 1);
     const flash = (opts.weapon === 'rifle' ? 0.5 : 0.62) * (v.isPlayer ? MUZZLE_MINE : 1);
     this._round(v, from, a.target, { weapon: opts.weapon || 'mg', damage, acc, range: opts.range ?? w.range, flash });
@@ -920,7 +1001,7 @@ export class Combat {
     const close = clamp(1 - (dist - w.close) / (w.range - w.close), 0.15, 1);
     for (let k = 0; k < w.pellets; k++) {
       const acc = w.acc * (isRival ? cfg.acc : 1) * (dist < w.close ? 1.05 : 0.8);
-      this._round(v, from, target, { weapon: k ? 'pellet' : 'shotgun', damage: w.damage * close * (isRival ? cfg.damage : 1), acc, range: w.range, flash: k ? 0 : 0.85, width: 0.045 });
+      this._round(v, from, target, { weapon: k ? 'pellet' : 'shotgun', damage: w.damage * close * (isRival ? this._botMul(v) : 1), acc, range: w.range, flash: k ? 0 : 0.85, width: 0.045 });
     }
     v.guns?.kick(a.side);
   }
@@ -963,6 +1044,26 @@ export class Combat {
   }
 
   /**
+   * A mine laid on the road behind `v` (WEAPONS.mine): it sits there, its lamp blinking
+   * once it's armed, and goes off under whoever drives over it (_stepProjectiles); a
+   * rival's under the player alone (they're all turned on the player, never on each other).
+   */
+  _lay(v) {
+    const g = this.game;
+    const W = WEAPONS.mine;
+    const h = v.heading;
+    const pos = new THREE.Vector3(v.pos.x - Math.sin(h) * W.back, v.pos.y, v.pos.z - Math.cos(h) * W.back);
+    const pj = { index: v.proj?.index ?? -1, s: 0, d: 0, y: 0 };
+    g.track.project(pos.x, pos.z, pj.index, pj, v.pos.y);
+    pos.y = pj.y + 0.01;
+    const mesh = this._projectileMesh('mine');
+    if (mesh) mesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
+    const rival = !v.isPlayer && !v.police && !v.remote;
+    this.projectiles.push({ kind: 'mine', pos, vel: new THREE.Vector3(), shooter: v, target: null, t: 0, mesh, spin: 0, remote: false, only: rival ? g.player : null, pj });
+    this._sound('throw', pos);
+  }
+
+  /**
    * Where `target` will be by the time a rocket from `from` gets to it: moved on by
    * its own speed (less the shooter's, which the rocket keeps: `shooter`, or its
    * velocity `vel` once in flight) over the flight time.
@@ -978,7 +1079,7 @@ export class Combat {
 
   _projectileMesh(kind) {
     if (!this.meshes) return null;
-    const m = this.pool[kind].pop() || this.meshes(kind === 'rocket' ? 'rocket' : 'grenade', { scale: kind === 'rocket' ? 1.15 : 1.5 });
+    const m = this.pool[kind].pop() || this.meshes(kind, { scale: kind === 'rocket' ? 1.15 : kind === 'mine' ? 1 : 1.5 });
     if (!m.parent) this.game.scene.add(m);
     m.visible = true;
     return m;
@@ -1019,6 +1120,44 @@ export class Combat {
         if (Math.random() < Math.min(1, dt * 70)) g.particles?.smokePuff(_v.copy(p.pos).addScaledVector(p.vel, -0.012), _w.set(0, 0, 0), false);
         g.particles?.nitroFlame(p.pos, _f.copy(p.vel).normalize().negate(), _w.set(0, 0, 0));
         if (p.t > W.life) boom = p.pos;
+      } else if (p.kind === 'mine') {
+        // a mine: lying where it was laid, its lamp blinking once it's armed; past its life, gone
+        const W = WEAPONS.mine;
+        if (p.t > W.life) {
+          this._dropProjectile(p);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        const lamp = p.mesh?.userData.lamp;
+        if (lamp) lamp.visible = p.t > W.arm && (p.t * 2.2) % 1 < 0.35;
+        if (p.t > W.arm) {
+          for (const o of this.targets) {
+            if (o === p.shooter || o.wrecked || o.crash || o.absent || (p.only && o !== p.only)) continue;
+            const dy = o.pos.y - p.pos.y;
+            if (dy < -0.4 || dy > 0.8) continue;
+            const r = (o.radius ?? 0.7) * 0.85;
+            const off = o.circleOffset ?? 0.6;
+            const fx = Math.sin(o.heading);
+            const fz = Math.cos(o.heading);
+            for (const ca of [-1, 0, 1]) {
+              const dx = o.pos.x + fx * off * ca - p.pos.x;
+              const dz = o.pos.z + fz * off * ca - p.pos.z;
+              if (dx * dx + dz * dz < r * r) {
+                boom = p.pos;
+                p.direct = o;
+                break;
+              }
+            }
+            if (boom) break;
+          }
+        }
+        if (p.mesh) p.mesh.position.copy(p.pos);
+        if (boom) {
+          this._dropProjectile(p);
+          this.projectiles.splice(i, 1);
+          this._explode(p.pos.clone(), 'mine', p.shooter, p.direct, p);
+        }
+        continue;
       } else {
         // a grenade: thrown, falling, bouncing down the road
         p.vel.y -= 9.81 * dt;
@@ -1097,11 +1236,11 @@ export class Combat {
     const w = WEAPONS[kind];
     this._boomFx(at, kind);
     if (g.net && (shooter === g.player || shooter?.netBot)) this._send(NET.boom, [W_ID[kind], ...this._r3(at)], null, this._as(shooter));
-    // (a CPU rival's rocket or grenade hits as hard as the difficulty says its guns do,
-    // and only the player: the rivals' guns are all turned on the player, never on each other)
+    // (a CPU rival's rocket or grenade hits as hard as the player's (a Play Online bot's as it
+    // always did), and only the player: the rivals' guns are all turned on the player, never on each other)
     const rival = !!shooter && !shooter.isPlayer && !shooter.police && !shooter.remote;
     const only = pr?.only || null;
-    const scale = only ? pr.blast ?? 1 : rival ? (RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal).blast : 1;
+    const scale = only ? pr.blast ?? 1 : rival && shooter.netBot ? BOT_GUNS.blast : 1;
     for (const o of this.targets) {
       if (o.wrecked || (only && o !== only) || (rival && o !== shooter && !o.isPlayer && !o.police && this.game.ai?.has(o))) continue;
       const d = Math.max(0, o.pos.distanceTo(at) - 0.8);
@@ -1117,7 +1256,15 @@ export class Combat {
         o.vx += nx * push;
         o.vz += nz * push;
         o.upset = Math.max(o.upset || 0, 0.8 * (1 - d / w.radius));
-        o.yawKick = (o.yawKick || 0) + (Math.random() - 0.5) * 2.4 * (1 - d / w.radius);
+        if (kind === 'mine' && !o.police) {
+          // from under it: up off the road, and round by where it went off under it
+          knock(o, at.x - o.pos.x, at.z - o.pos.z, nx, nz, push * 1.6);
+          if (!o.air && o === direct) {
+            o.air = true;
+            o.airTime = 0;
+            o.vy = Math.max(o.vy || 0, 4.2);
+          }
+        } else o.yawKick = (o.yawKick || 0) + (Math.random() - 0.5) * 2.4 * (1 - d / w.radius);
       }
       this._hit(o, dmg, shooter, kind, at, at, true);
     }
@@ -1153,6 +1300,7 @@ export class Combat {
       if (!blast && at) this._ricochet(o, at);
       return;
     }
+    this._crack(o, at, amount, blast, from);
     const mine = shooter === g.player && o !== g.player;
     if (mine) this._impact(o, at, from, blast);
     if (!blast) {
@@ -1174,7 +1322,7 @@ export class Combat {
     // (a Play Online bot's rounds on anyone but the player: a scrap, never the end of them)
     if (shooter?.netBot && o !== g.player) dmg = Math.min(dmg, Math.max(0, o.hp - (o.hpMax || AUTO_HP) * 0.25));
     o.hp = Math.max(0, o.hp - dmg);
-    if (o === g.player) this._playerHit(dmg, shooter, at);
+    if (o === g.player) this._playerHit(dmg, shooter, at, blast);
     if (o.hp <= 0) this._wreck(o, shooter, at, from, weapon);
   }
 
@@ -1353,14 +1501,19 @@ export class Combat {
    * knocked a little off its line away from the shot, a clang on top of the
    * ping, the pad's buzz.
    */
-  _playerHit(dmg, shooter, at) {
+  _playerHit(dmg, shooter, at, heavy = false) {
     const g = this.game;
     const v = g.player;
+    // how hard it's felt: a round from the guns as a round always was (the user, 6 Dec: when
+    // a rival's rounds came to hit as hard as the player's, ten times what they did, each one
+    // flashed, shook, shoved and clanged like a crash: "earlier was better"); a blast (heavy),
+    // or a friend's round online, by what it took
+    const feel = heavy ? dmg : Math.min(dmg, FEEL_ROUND);
     // (by how hard: under fire the rounds come in streams of small ones, now they land)
-    this.hitFlash = Math.min(1, this.hitFlash + 0.12 + dmg * 0.16);
+    this.hitFlash = Math.min(1, this.hitFlash + 0.12 + feel * 0.16);
     this.lastHit = this.t;
     g.rewards?.scratch();
-    g.chase?.addShake(Math.min(0.6, 0.06 + dmg * 0.07));
+    g.chase?.addShake(Math.min(0.6, 0.06 + feel * 0.07));
     // where it came from, flattened (for the sparks' spray and the shove)
     let dx = 0, dz = 0;
     if (at && shooter?.pos) {
@@ -1374,19 +1527,19 @@ export class Combat {
       // (streaks of fire thrown back off the tin: lines, not dots)
       g.particles?.hitSparks?.(at, new THREE.Vector3(-dx, 0.4, -dz), 14, 1.2);
       // (a heavy round or a blast: a puff of smoke off the hit; the auto's own smoke comes as its health runs low)
-      if (dmg >= 3) g.particles?.smokePuff?.(at, new THREE.Vector3(v.vx * 0.5, 0.8, v.vz * 0.5), false);
+      if (feel >= 3) g.particles?.smokePuff?.(at, new THREE.Vector3(v.vx * 0.5, 0.8, v.vz * 0.5), false);
       this._hole(v, at);
     }
     // the shove: off its line, away from the shot (a round's a tap, a burst a push)
     if (dx || dz) {
-      const k = Math.min(1.4, 0.18 + dmg * 0.16);
+      const k = Math.min(1.4, 0.18 + feel * 0.16);
       v.vx += dx * k;
       v.vz += dz * k;
     }
-    if (dmg >= 1) g.audio?.impact?.('metal', Math.min(8, 2 + dmg * 1.5), 0.9, 0);
+    if (feel >= 1) g.audio?.impact?.('metal', Math.min(8, 2 + feel * 1.5), 0.9, 0);
     if (g.state === 'race' && this.t - (this.buzzT ?? -9) > 0.1) {
       this.buzzT = this.t;
-      g.haptics?.pulse(Math.min(0.9, 0.18 + dmg * 0.08), 0.35, 80);
+      g.haptics?.pulse(Math.min(0.9, 0.18 + feel * 0.08), 0.35, 80);
     }
     if (this.sentHp - g.player.hp > 0) this._hpDirty = true;
   }
@@ -1434,6 +1587,49 @@ export class Combat {
   _clearHoles() {
     for (const h of this.holes || []) h.removeFromParent();
     this.holes = [];
+  }
+
+  /**
+   * A round or a blast landing on the back of an auto, up by its rear window: the
+   * window takes it (the user's call, 2026-12-06): it cracks, its pieces break out
+   * one by one, glass spilling off the back, and under fire for long enough it all
+   * goes (CRACK_GLSL in autoModel.js draws it). amount: the hit's damage.
+   */
+  _crack(o, at, amount, blast, from) {
+    const pane = o?.model?.rearPane;
+    const ch = o?.model?.chassis;
+    if (!pane || !ch || !at || pane.level.value >= 1) return;
+    const p = ch.worldToLocal(_v.copy(at));
+    // (the back of it, the window's height or near: a blast anywhere behind)
+    if (p.z > -0.85 || (!blast && (p.y < 0.85 || p.y > 1.6))) return;
+    if (blast && from && ch.worldToLocal(_w.copy(from)).z > -0.5) return;
+    const was = pane.level.value;
+    const now = Math.min(1, was + (amount / CRACK_HP) * (blast ? 1.6 : 1));
+    pane.level.value = now;
+    if (now >= 1 && was < 1) pane.down = 6;
+    else for (const f of pane.falls) if (was <= f && now > f) pane.down++;
+    if (pane.down > 0) this._shed(o, pane, from);
+  }
+
+  /** Glass off the back of `o` as a piece of its rear window (or all of it) breaks out. */
+  _shed(o, pane, from) {
+    const g = this.game;
+    const all = pane.down >= 6;
+    const n = all ? 16 : 5 * pane.down;
+    pane.down = 0;
+    const at = o.model.chassis.localToWorld(_q.copy(pane.centre));
+    const dir = from ? _v.subVectors(at, from).setY(0).normalize() : _v.set(-Math.sin(o.heading), 0, -Math.cos(o.heading));
+    g.crashes?.debris?.scatter(g.track, 'glass', at, _w.set(o.vx * 0.8 + dir.x * 3, 0, o.vz * 0.8 + dir.z * 3), n, [GLASS], { spread: 1.4, up: 1.2, size: all ? 1 : 0.8, along: 1 });
+    const near = g.crashes?._near?.(at);
+    if (near?.vol > 0.05) g.audio?.impact?.('glass', all ? 5 : 3, near.vol, near.pan);
+  }
+
+  /** A whole rear window again (a new race, a rival patched up). */
+  _mendPane(v) {
+    const pane = v.model?.rearPane;
+    if (!pane) return;
+    pane.level.value = 0;
+    pane.down = 0;
   }
 
   /**
@@ -1615,6 +1811,7 @@ export class Combat {
     v.wrecked = 0;
     v.mending = false;
     v.hp = v.hpMax;
+    this._mendPane(v);
     if (v.crash) v.crash.hold = false;
     if (v === this.game.player) this._hpDirty = true;
   }
@@ -1637,15 +1834,18 @@ export class Combat {
 
   // ------------------------------------------------------------- pickups
   /** `v` drove through a pickup (WeaponPickups): a weapon, and its shots. */
-  pickup(v, kind) {
+  /** mul: x its rounds (by the taker's place in the race, arsenal.itemScale). */
+  pickup(v, kind, mul = 1) {
     const g = this.game;
     const a = v.arms;
+    if (g.net && ONLINE_PICKUP[kind]) kind = ONLINE_PICKUP[kind]; // (no mines online)
     const w = WEAPONS[kind];
     if (!a || !w?.ammo) return;
-    if (a.weapon === kind) a.ammo += w.ammo;
+    const n = Math.max(1, Math.round(w.ammo * mul));
+    if (a.weapon === kind) a.ammo += n;
     else {
       a.weapon = kind;
-      a.ammo = w.ammo;
+      a.ammo = n;
     }
     a.cool = Math.min(a.cool, 0.15);
     if (v === g.player) g.hud?.toast(`${w.label} ×${a.ammo}`, 'gun');
@@ -1769,7 +1969,8 @@ export class Combat {
       g.audio?.bulletHit?.('tin', 1, 0);
       p.hp = Math.max(0, p.hp - dmg);
       p.hpShowT = SHOW_HP;
-      this._playerHit(dmg, v, at);
+      this._crack(p, at, amount, false, v.pos);
+      this._playerHit(dmg, v, at, true); // (a friend's round, felt as it always was online)
       if (p.hp <= 0) this._wreck(p, v, at, v.pos);
     } else if (kind === NET.hp) {
       const was = v.hp;

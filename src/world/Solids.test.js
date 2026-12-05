@@ -58,7 +58,11 @@ test('an auto driving into a solid post stops against it, never through it', () 
   solids.circle(x, z, 0.3, 0, 3, 'concrete');
   const v = auto(tr, 385, tr.halfWidth + 2, 22);
   v.controls.throttle = 1;
+  const h0 = v.heading;
   let gap = Infinity;
+  let slowest = Infinity;
+  let turned = 0;
+  let hitGround = null; // (where it was as it struck the post)
   for (let i = 0; i < 240; i++) {
     v.step(1 / 120);
     for (const ca of [-1, 1]) {
@@ -66,13 +70,19 @@ test('an auto driving into a solid post stops against it, never through it', () 
       const cz = v.pos.z + Math.cos(v.heading) * 0.62 * ca;
       gap = Math.min(gap, Math.hypot(cx - x, cz - z) - 0.74 - 0.3);
     }
+    if (v.solidImpact > 0) {
+      slowest = Math.min(slowest, v.speedAbs);
+      hitGround ??= { ground: v.ground, y: v.pos.y };
+    }
+    turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(v.heading - h0), Math.cos(v.heading - h0))));
   }
   assert.ok(gap > -0.02, 'never inside it: ' + gap);
-  assert.ok(v.speedAbs < 8, 'stopped by it');
+  assert.ok(slowest < 8, `stopped by it (down to ${slowest.toFixed(1)} m/s; foot down, it may drive off after)`);
+  assert.ok(turned > 0.3, `and knocked round by it, never square (${turned.toFixed(2)} rad; the user, 6 Dec)`);
   assert.ok(v.solidImpact > 15, 'and it was a hard hit');
   assert.equal(v.solidMat, 'concrete');
-  assert.equal(v.ground, 'grass', 'up on the median');
-  assert.ok(Math.abs(v.pos.y - 0.26) < 0.01);
+  assert.equal(hitGround.ground, 'grass', 'up on the median');
+  assert.ok(Math.abs(hitGround.y - 0.26) < 0.01);
 });
 
 test('a breakable holds against a nudge and folds away under a real hit, costing speed', () => {

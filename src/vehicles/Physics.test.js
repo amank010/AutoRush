@@ -148,3 +148,37 @@ test('gapTo: how far a point is from the outside of the body, 0 inside it', () =
   assert.ok(Math.abs(at(0, 1, v.circleOffset + v.radius + 3) - 3) < 1e-9, 'behind or ahead of it');
   assert.ok(Math.abs(at(0, v.bodyTop + 1, 0) - 1) < 1e-9, 'above its roof: a car passing under the camera is not inside it');
 });
+
+test('a hit knocks an auto about by where it lands (the user, 6 Dec): off its middle it slews, head on it goes one way or the other, hard it slides', async () => {
+  const { knock, COLLIDE } = await import('./Vehicle.js');
+  const body = () => ({ vx: 0, vz: 20, yawKick: 0, upset: 0, heading: 0 });
+  // struck on its nose's right corner, pushed back (-z): the nose turns away from the blow
+  const a = body();
+  knock(a, -0.6, 1.2, 0, -1, 10);
+  const b = body();
+  knock(b, 0.6, 1.2, 0, -1, 10);
+  assert.ok(Math.sign(a.yawKick) === -Math.sign(b.yawKick) && Math.abs(a.yawKick) > 1, `either corner its own way (${a.yawKick.toFixed(2)}, ${b.yawKick.toFixed(2)} rad/s)`);
+  // dead square on the nose: never straight back, and not always the same way
+  const ways = new Set();
+  let least = Infinity;
+  for (let i = 0; i < 40; i++) {
+    const c = body();
+    knock(c, 0, 1.2, 0, -1, 12);
+    ways.add(Math.sign(c.yawKick));
+    least = Math.min(least, Math.abs(c.yawKick));
+  }
+  assert.equal(ways.size, 2, 'square on, it goes off one way or the other');
+  assert.ok(least > 0.5, `and always turns (${least.toFixed(2)} rad/s at least)`);
+  // a tap doesn't loosen the tyres; a hard hit does; never past the limits
+  const tap = body();
+  knock(tap, 0.3, 1.2, 0, -1, 2);
+  assert.equal(tap.upset, 0);
+  const hard = body();
+  knock(hard, 0.3, 1.2, 0, -1, 30);
+  assert.ok(hard.upset > 0.5 && hard.upset <= COLLIDE.upsetMax);
+  assert.ok(Math.abs(hard.yawKick) <= COLLIDE.maxKick);
+  // what holds (a police box's unit, a friend's auto) isn't moved
+  const held = { ...body(), fixed: true };
+  knock(held, 0.6, 1.2, 0, -1, 10);
+  assert.equal(held.yawKick, 0);
+});

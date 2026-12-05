@@ -7,6 +7,7 @@ import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_HARD, withCityAO } from '../world/materials.js';
 import { ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/envLight.js';
 import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
+import { crackFalls } from './rearPane.js';
 import { lamps, TAIL } from './lamps.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
 
@@ -306,7 +307,9 @@ function paintMaterial(livery) {
       .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `#include <normal_fragment_maps>
-        if (vCanvas > 0.5) {
+        // (the canvas's sags and creases on its outside only: on its inside, seen through the
+        // windscreen, they broke the hard light band into dark and orange blotches, 2026-12-06)
+        if (vCanvas > 0.5 && gl_FrontFacing) {
           vec3 cp = -vViewPosition;
           vec3 dpx = dFdx(cp), dpy = dFdy(cp);
           float h = canvasH(vObj) * 0.02;
@@ -415,7 +418,10 @@ function paintMaterial(livery) {
           paint = mix(paint, vec3(0.92), (1.0 - cowl) * bandY(y, 0.598, 0.61, aa));
           }
         }
-        if (vCanvas > 0.5) {
+        if (vCanvas > 0.5 && !gl_FrontFacing) {
+          // the canvas's inside: plain and in its own shade, the roof over the passengers
+          paint *= 0.62;
+        } else if (vCanvas > 0.5) {
           // canvas: a fine weave (fading out before it would shimmer), dust settled in the sags
           float wv = sin(vObj.x * 520.0) * sin((vObj.y + vObj.z) * 520.0);
           float fw = fwidth(vObj.x * 520.0) + fwidth((vObj.y + vObj.z) * 520.0);
@@ -501,19 +507,65 @@ function tailMaterial() {
   return m;
 }
 
-/** Tinted glass with painted diagonal reflection streaks. */
-function glassMaterial() {
+/**
+ * The rear window's cracks (crack: its rectangle, [x0, y0, x1, y1] in the chassis's
+ * frame): Combat raises `level` as rounds and blasts land on the back of the auto
+ * (the user's call, 2026-12-06: cracked, then breaking piece by piece, then gone):
+ * a spider of cracks from where it was first struck, the pane's pieces outlined in
+ * white as it goes, each piece falling out at its own level, all of it at 1.
+ */
+const CRACK_GLSL = /* glsl */ `
+  if (uCrack > 0.001) {
+    vec2 cuv = (vGl.xy - uRect.xy) / (uRect.zw - uRect.xy);
+    float best = 9.0, second = 9.0, cid = 0.0;
+    for (int i = 0; i < 6; i++) {
+      float fi = float(i);
+      vec2 site = vec2((mod(fi, 3.0) + 0.2 + 0.6 * crackHash(fi * 7.1 + uCrackSeed)) / 3.0, (floor(fi / 3.0) + 0.2 + 0.6 * crackHash(fi * 3.7 + uCrackSeed * 1.3)) / 2.0);
+      float d = length((cuv - site) * vec2(2.0, 1.0));
+      if (d < best) { second = best; best = d; cid = fi; } else if (d < second) { second = d; }
+    }
+    // (this piece gone once the level passes its own: CRACK_FALL in JS has the same)
+    if (uCrack >= 1.0 || uCrack > 0.45 + 0.5 * crackHash(cid * 5.3 + uCrackSeed)) discard;
+    float edge = (1.0 - smoothstep(0.0, 0.012 + 0.01 * uCrack, second - best)) * smoothstep(0.12, 0.45, uCrack);
+    vec2 c0 = vec2(0.3 + 0.4 * crackHash(uCrackSeed * 9.1), 0.35 + 0.3 * crackHash(uCrackSeed * 4.7));
+    vec2 dv = (cuv - c0) * vec2(2.0, 1.0);
+    float r = length(dv);
+    float ang = atan(dv.y, dv.x);
+    float spokes = abs(sin(ang * 4.5 + uCrackSeed * 6.0 + sin(r * 18.0) * 0.4));
+    float spider = (1.0 - smoothstep(0.0, 0.05, spokes * r * 3.0)) * (1.0 - smoothstep(0.08, 0.1 + 0.9 * uCrack, r));
+    float ring = (1.0 - smoothstep(0.0, 0.01, abs(r - 0.11 - 0.04 * sin(ang * 3.0)))) * step(0.18, uCrack);
+    float crack = max(max(edge, spider), ring);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 1.0), crack * 0.9);
+    // (and the pane goes milky round the breaks as it takes more)
+    diffuseColor.a = max(max(diffuseColor.a, crack * 0.85), 0.14 * smoothstep(0.15, 0.9, uCrack));
+  }
+`;
+
+/** Tinted glass with painted diagonal reflection streaks (crack: a rear pane's rectangle, see CRACK_GLSL). */
+function glassMaterial(crack = null) {
   // one pass (see Rain.js): the panes are one faint tint, so the order
   // they blend in barely shows, and the draw calls halve
-  const m = new THREE.MeshBasicMaterial({ color: 0x6f96b8, transparent: true, opacity: 0.15, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  // (a faint tint: at 15% with the sky in it the driver and passengers behind it went pale and
+  // hazy, the user's "the front window glass is not clear, earlier was clearer", 2026-12-06)
+  const m = new THREE.MeshBasicMaterial({ color: 0x7fa2c0, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  if (crack) {
+    m.userData.crack = { value: 0 };
+    m.userData.crackSeed = { value: Math.random() * 100 };
+    m.userData.rect = { value: new THREE.Vector4(...crack) };
+  }
   m.onBeforeCompile = (shader) => {
     envUniforms(shader);
+    if (crack) {
+      shader.uniforms.uCrack = m.userData.crack;
+      shader.uniforms.uCrackSeed = m.userData.crackSeed;
+      shader.uniforms.uRect = m.userData.rect;
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;\nvarying vec3 vGlN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGl = position;\nvGlN = normalMatrix * normal;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvGlV = -mvPosition.xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;\nvarying vec3 vGlN;\n${ENV_PARS}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vGl;\nvarying vec3 vGlV;\nvarying vec3 vGlN;\n${ENV_PARS}${crack ? '\nuniform float uCrack;\nuniform float uCrackSeed;\nuniform vec4 uRect;\nfloat crackHash(float n) { return fract(sin(n) * 43758.5453); }' : ''}`)
       .replace(
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
@@ -529,19 +581,54 @@ function glassMaterial() {
           float gF = envFresnel(saturate(dot(gN, gV)), 0.06);
           // (glass reflects a few per cent head on: at 22% a rear window read as a navy hole, the
           // passengers and the road beyond it gone)
-          float gK = (0.07 + 0.75 * gF) * uEnv;
+          // (and less again on 6 Dec: clear glass shows what's behind it head on, the sky only at a glance)
+          float gK = (0.025 + 0.6 * gF) * uEnv;
           diffuseColor.rgb = mix(diffuseColor.rgb, envDome(gR), gK);
-          diffuseColor.a = mix(diffuseColor.a, 0.92, gK * 0.8);
+          diffuseColor.a = mix(diffuseColor.a, 0.85, gK * 0.7);
         } else {
         float s = fract((vGl.x * 0.8 + vGl.y + vGl.z * 0.3) * 1.1);
         float streak = step(0.1, s) * step(s, 0.155) + step(0.2, s) * step(s, 0.22);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), streak * 0.8);
-        diffuseColor.a = mix(diffuseColor.a, 0.45, streak);
-        }`
+        diffuseColor.a = mix(diffuseColor.a, 0.32, streak);
+        }
+        ${crack ? CRACK_GLSL : ''}`
       );
   };
-  m.customProgramCacheKey = () => 'autoGlass';
+  m.customProgramCacheKey = () => (crack ? 'autoGlassCrack' : 'autoGlass');
   return m;
+}
+
+/**
+ * The glass cut in two: the rear window (every triangle behind z = -0.6), which each
+ * auto gets a pane of its own of, to crack and break (CRACK_GLSL), and the rest.
+ * Returns { front, rear, rect: [x0, y0, x1, y1] of the rear one }.
+ */
+function splitRearGlass(geo) {
+  const pos = geo.attributes.position;
+  const idx = geo.index;
+  const front = [];
+  const rear = [];
+  const rect = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let t = 0; t < idx.count; t += 3) {
+    const a = idx.getX(t);
+    const b = idx.getX(t + 1);
+    const c = idx.getX(t + 2);
+    const back = (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3 < -0.6;
+    (back ? rear : front).push(a, b, c);
+    if (!back) continue;
+    for (const i of [a, b, c]) {
+      rect[0] = Math.min(rect[0], pos.getX(i));
+      rect[1] = Math.min(rect[1], pos.getY(i));
+      rect[2] = Math.max(rect[2], pos.getX(i));
+      rect[3] = Math.max(rect[3], pos.getY(i));
+    }
+  }
+  const part = (list) => {
+    const g = geo.clone();
+    g.setIndex(list);
+    return g;
+  };
+  return { front: part(front), rear: rear.length ? part(rear) : null, rect };
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,7 +1200,7 @@ function prepareTemplate(gltf) {
     meta,
     chassis,
     chassisInk,
-    glass: ch.slots.glass,
+    ...(({ front, rear, rect }) => ({ glass: front, rearGlass: rear, rearRect: rect }))(splitRearGlass(ch.slots.glass)),
     head: capLamps(ch.slots.head),
     tail: ch.slots.tail,
     front,
@@ -1816,6 +1903,16 @@ export function buildAuto(livery, opts = {}) {
   const glass = new THREE.Mesh(T.glass, mats.glass);
   glass.renderOrder = 2;
   chassis.add(glass);
+  // (the rear window: a pane of its own, to crack and break under fire, Combat._crack)
+  let rearPane = null;
+  if (T.rearGlass) {
+    const mat = glassMaterial(T.rearRect);
+    const mesh = new THREE.Mesh(T.rearGlass, mat);
+    mesh.renderOrder = 2;
+    chassis.add(mesh);
+    const [x0, y0, x1, y1] = T.rearRect;
+    rearPane = { mesh, mat, level: mat.userData.crack, seed: mat.userData.crackSeed.value, falls: crackFalls(mat.userData.crackSeed.value), down: 0, centre: new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, -1.37) };
+  }
   const headLens = new THREE.Mesh(T.head, mats.head); // (lit from dusk: setAutoLamps)
   chassis.add(headLens);
   // the windscreen's wiper (it sweeps in the rain: setAutoWipers)
@@ -2010,7 +2107,9 @@ export function buildAuto(livery, opts = {}) {
     exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
     detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
     setCrew,
+    rearPane,
     dispose() {
+      rearPane?.mat.dispose();
       decalTex.dispose();
       decalMat.dispose();
       tailMat.dispose();

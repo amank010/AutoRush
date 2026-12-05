@@ -352,7 +352,8 @@ export class AudioEngine {
     // a soft air rush that only comes in at speed (a quiet pink-noise bed,
     // pitched up as the auto goes faster)
     const air = Math.max(0, (speed - 12) / 34);
-    this.windNoise.gain.gain.setTargetAtTime(Math.min(0.07, air * air * 0.07), this.now, 0.25);
+    // (louder towards the top speed, and with the roar of another's slipstream: 2026-12-06)
+    this.windNoise.gain.gain.setTargetAtTime(Math.min(0.11, air * air * 0.085 + (this.draft || 0) * 0.04), this.now, 0.25);
     this.windNoise.filter.frequency.setTargetAtTime(450 + speed * 14, this.now, 0.3);
   }
 

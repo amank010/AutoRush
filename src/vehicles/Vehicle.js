@@ -52,8 +52,78 @@ export const UPSET = { handling: 0.35, lateral: 0.62, time: 1.1, kickFade: 3.2 }
  */
 export const LAND = { scrubFrom: 4, scrub: 0.01, scrubMax: 0.07, upsetFrom: 2.5, upset: 0.06, upsetMax: 0.45 };
 
+/**
+ * How a hit knocks an auto about (the user's call, 2026-12-06: off a block or a
+ * wall it only ever bounced straight back, the same every time): the push goes
+ * through the point it was struck at, so struck off its middle it slews round,
+ * and a hard one breaks its tyres loose a moment, so it slides on sideways.
+ * inertia: m² (what turning it costs against pushing it: (L² + W²) / 12 for an
+ * auto's box); spin: how much of a real body's turn it takes (an arcade's share);
+ * maxKick: rad/s it can be slewed at; upsetFrom / upset / upsetMax: m/s of the
+ * hit past which its grip goes, per m/s, at most; vary: ± the share each hit
+ * differs by; square: m from dead centre, at least, any hit lands (nothing strikes
+ * a post or a wall square: it goes off one way or the other), to square[1].
+ */
+export const COLLIDE = { inertia: 0.65, spin: 0.42, maxKick: 4, upsetFrom: 3, upset: 0.075, upsetMax: 0.85, vary: 0.25, square: [0.12, 0.36] };
+
+/**
+ * A hit on `v`: a push of j m/s along (nx, nz), the way it's driven off, at the
+ * point (rx, rz) from its middle. Turns it by where the push lands (COLLIDE), loosens
+ * its tyres for a hard one, and scatters the push a little: no two hits alike.
+ * k: how much of the spin it takes (a vehicle hitting another: less).
+ */
+export function knock(v, rx, rz, nx, nz, j, k = 1) {
+  if (!(j > 0) || v.fixed || v.remote) return;
+  const C = COLLIDE;
+  let lever = nx * rz - nz * rx;
+  if (Math.abs(lever) < C.square[0]) lever = (Math.random() < 0.5 ? -1 : 1) * (C.square[0] + Math.random() * (C.square[1] - C.square[0]));
+  const vary = 1 + (Math.random() * 2 - 1) * C.vary;
+  const dw = ((j * lever) / C.inertia) * C.spin * k * vary;
+  v.yawKick = THREE.MathUtils.clamp((v.yawKick || 0) + dw, -C.maxKick, C.maxKick);
+  if (j > C.upsetFrom) v.upset = Math.max(v.upset || 0, Math.min(C.upsetMax, (j - C.upsetFrom) * C.upset * k));
+  // (off along the surface a little, one way or the other)
+  const sc = (Math.random() * 2 - 1) * C.vary * 0.3 * j;
+  v.vx += -nz * sc;
+  v.vz += nx * sc;
+}
+
+/**
+ * The slipstream, made more of than in life (the user's pick, 2026-12-06: as arcade
+ * racers do, so a car behind can slingshot past on a straight): tucked in behind
+ * another vehicle, within `reach` m and inside its wake (`width` m either side, a
+ * little wider further back), both going faster than `min` m/s, an auto's top speed
+ * rises by up to `top` and its pull by `accel`, building up at `rise` a second and
+ * gone at `fall` once it pulls out.
+ */
+export const DRAFT = { reach: 24, near: 2.5, width: 1.5, top: 0.1, accel: 0.4, rise: 1.4, fall: 2.5, min: 13 };
+
+/** Every vehicle's slipstream now (v.draft 0..1, see DRAFT): after the physics, once a frame. */
+export function computeDrafts(vehicles, dt) {
+  const D = DRAFT;
+  for (const v of vehicles) {
+    let want = 0;
+    if (!v.absent && !v.crash && !v.air && !v.remote && v.speed > D.min) {
+      const fx = Math.sin(v.heading);
+      const fz = Math.cos(v.heading);
+      for (const o of vehicles) {
+        if (o === v || o.absent || o.crash || o.speed < D.min) continue;
+        const dx = o.pos.x - v.pos.x;
+        const dz = o.pos.z - v.pos.z;
+        const along = dx * fx + dz * fz;
+        if (along < D.near || along > D.reach || Math.abs(o.pos.y - v.pos.y) > 1.5) continue;
+        if (Math.abs(dx * fz - dz * fx) > D.width + along * 0.02) continue;
+        if (Math.sin(o.heading) * fx + Math.cos(o.heading) * fz < 0.9) continue; // (going the same way)
+        want = Math.max(want, Math.pow(1 - (along - D.near) / (D.reach - D.near), 0.7));
+      }
+    }
+    const d = v.draft || 0;
+    v.draft = THREE.MathUtils.clamp(d + (want - d) * Math.min(1, (want > d ? D.rise : D.fall) * dt), 0, 1);
+  }
+}
+
 const tmpV = new THREE.Vector3();
 const KERB_MID = 0.11; // m: half a kerb's height
+const WALL_SPIN = 0.45; // s after a hard hit on a wall that the nose isn't steered back along it (its spin shows)
 
 export class Vehicle {
   constructor({ track, model, livery, name, isPlayer = false }) {
@@ -159,6 +229,7 @@ export class Vehicle {
     this.pitch = 0;
     this.wallTimer = 0;
     this.wallImpact = 0;
+    this.wallSpinT = 0; // s left of a hard hit's spin off a wall
     this.hitImpact = 0;
     this.solidImpact = 0; // m/s: hardest hit on something solid this frame (read and cleared by the game)
     this.solidMat = 'concrete';
@@ -271,8 +342,10 @@ export class Vehicle {
 
     // ---- longitudinal (paving stones and grass are slower than asphalt)
     const G = GROUNDS[this.ground] || GROUNDS.road;
-    const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill * G.speed;
-    const accel = (nitroOn ? P.nitroAccel : P.accel) * st.accel * (0.92 + 0.08 * this.skill);
+    // (in another's slipstream: quicker, DRAFT)
+    const draft = this.draft || 0;
+    const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
+    const accel = (nitroOn ? P.nitroAccel : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
     let a = 0;
     // (in the air the wheels have nothing to push on)
     const throttle = this.frozen || this.air ? 0 : c.throttle;
@@ -385,21 +458,33 @@ export class Vehicle {
         this.vx -= nx * vn * 1.3;
         this.vz -= nz * vn * 1.3;
         this.wallImpact = Math.max(this.wallImpact, vn);
+        // a real hit (not a scrape): struck at the corner that met the wall, the leading one, it
+        // slews round and slides (knock), and for a moment isn't straightened up along the wall
+        // (not where a two-way road's far side ends: that edge only eases it back across)
+        if (vn > 2.5 && !this.crash && !tr.eased?.[this.proj.index]) {
+          const hf = Math.sin(this.heading);
+          const hz = Math.cos(this.heading);
+          const lead = Math.sign(this.vx * hf + this.vz * hz) || 1;
+          const reach = (this.circleOffset + this.radius * 0.6) * lead;
+          knock(this, hf * reach + nx * this.halfW, hz * reach + nz * this.halfW, -nx, -nz, vn * 1.3);
+          this.wallSpinT = WALL_SPIN;
+        }
       }
       // scraping friction (where a two-way road's far side ends, it just eases the auto across)
       const glide = tr.eased?.[this.proj.index] && vn < 1;
       const fric = Math.min(1, (glide ? 0.15 : 1.6 + vn * 0.35) * dt);
       this.vx *= 1 - fric;
       this.vz *= 1 - fric;
-      // steer the nose back along the wall
+      // steer the nose back along the wall (hardly, just after a hard hit: its spin plays out)
       const along = Math.sign(Math.sin(this.heading) * fr.tx + Math.cos(this.heading) * fr.tz) || 1;
       const wallHeading = along > 0 ? fr.heading : wrapAngle(fr.heading + Math.PI);
-      this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, 4 * dt));
+      this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, (this.wallSpinT > 0 ? 0.6 : 4) * dt));
       if (!glide) this.wallTimer = 0.12;
       this.driftWall = true; // (a drift that hits a wall scores nothing)
       this.proj.d = side * edge;
     }
     this.wallTimer = Math.max(0, this.wallTimer - dt);
+    if (this.wallSpinT > 0) this.wallSpinT -= dt;
     if (lane) {
       // (lanes are at street level)
       this.pos.y = 0;
@@ -836,6 +921,8 @@ const _crashS = new THREE.Vector3();
  * browser, and a police roadblock (`fixed`): nothing bumping into them may
  * move them. A heavier vehicle (a police jeep) shoves a lighter one about.
  */
+const VEHICLE_SPIN = 0.6; // of COLLIDE's spin a vehicle hitting another takes (they're softer than a wall, and they push back)
+
 export function collideVehicles(vehicles, onHit) {
   const n = vehicles.length;
   for (let a = 0; a < n; a++) {
@@ -884,17 +971,19 @@ export function collideVehicles(vehicles, onHit) {
             // restitution-ish: each vehicle takes its own share of the
             // impulse (a remote auto gets its half in its own browser)
             const j = -rv * 0.6;
-            // a little spin for drama
-            const spin = THREE.MathUtils.clamp(-rv * 0.012, 0, 0.06);
+            // each turned by where it was struck (knock: a shunt on its back corner swings
+            // its tail out, one on its nose slews it off, square on it goes one way or the other)
+            const cx = (ax + bx) / 2;
+            const cz = (az + bz) / 2;
             if (wa) {
               A.vx -= dx * j * ka;
               A.vz -= dz * j * ka;
-              A.heading = wrapAngle(A.heading + spin * ca * cbb * ka);
+              knock(A, cx - A.pos.x, cz - A.pos.z, -dx, -dz, j * ka, VEHICLE_SPIN);
             }
             if (wb) {
               B.vx += dx * j * kb;
               B.vz += dz * j * kb;
-              B.heading = wrapAngle(B.heading - spin * ca * cbb * kb);
+              knock(B, cx - B.pos.x, cz - B.pos.z, dx, dz, j * kb, VEHICLE_SPIN);
             }
             A.hitImpact = Math.max(A.hitImpact, -rv);
             B.hitImpact = Math.max(B.hitImpact, -rv);

@@ -203,7 +203,8 @@ export class ChaseCamera {
 
     // shake
     this.shake = Math.max(0, this.shake - dt * 2.2);
-    const sh = this.shake * this.shake * 0.35 + (boosting ? 0.03 : 0) + speedRatio * speedRatio * 0.01;
+    // (and a fine buzz near the top speed, the road's own: the sense of speed, 2026-12-06)
+    const sh = this.shake * this.shake * 0.35 + (boosting ? 0.03 : 0) + speedRatio * speedRatio * 0.01 + Math.max(0, speedRatio - 0.75) * 0.025;
     const t = performance.now() * 0.001;
     cam.position.set(
       this.pos.x + Math.sin(t * 47) * sh,
@@ -219,7 +220,8 @@ export class ChaseCamera {
 
     // speed FOV. On a portrait screen the vertical FOV opens up so the view
     // stays wide (screenFov).
-    const targetFov = this.screenFov(m.fov + Math.min(speedRatio, 1.5) * 6 + (boosting ? 8 : 0));
+    // (wider still near the top speed, and in a slipstream: the user's pick, 2026-12-06)
+    const targetFov = this.screenFov(m.fov + Math.min(speedRatio, 1.5) * 6 + Math.max(0, Math.min(speedRatio, 1.5) - 0.7) * 7 + (vehicle.draft || 0) * 4 + (boosting ? 8 : 0));
     this.fov += (targetFov - this.fov) * (1 - Math.exp(-dt * 4));
     // (the player's own shot: the view punched in, straight back out)
     this.kick *= Math.exp(-dt * KICK_BACK);

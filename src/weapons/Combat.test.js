@@ -450,7 +450,8 @@ test('a rival opens fire whenever the player is in front of it: sooner, and more
     let first = null;
     let n = 0;
     let ahead = 0;
-    for (let i = 0; i < 60 * 20; i++) {
+    // (long enough for several of the pack's breathers: a minute or two)
+    for (let i = 0; i < 60 * 150; i++) {
       combat._rivalGuns(1 / 60);
       if (b.arms.trigger) {
         n++;
@@ -482,26 +483,203 @@ test('a rival opens fire whenever the player is in front of it: sooner, and more
   }
 });
 
-test('every rival with the player locked on fires, and its rounds land; the pack shares out the damage', () => {
-  const { game, a, b, combat } = fakeGame();
-  game.settings.difficulty = 'normal';
-  // two rivals behind the player, both with it dead ahead
-  a.place(260, 0);
-  b.place(282, 0);
-  for (const v of [a, b]) v.snapRender();
-  const fired = new Map([[a, 0], [b, 0]]);
-  for (let i = 0; i < 60 * 20; i++) {
-    combat._rivalGuns(1 / 60);
-    for (const v of [a, b]) if (v.arms.trigger) fired.set(v, fired.get(v) + 1);
+test('the nearest rivals with the player locked on fire, and their rounds land as hard as the player’s; the rest hold their fire', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { game, p, a, b, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    // two rivals behind the player, both with it dead ahead: b nearer, a further back, off b's line
+    a.place(262, 2.2);
+    b.place(282, -2.2);
+    for (const v of [a, b]) v.snapRender();
+    const fired = new Map([[a, 0], [b, 0]]);
+    for (let i = 0; i < 60 * 60; i++) {
+      combat._rivalGuns(1 / 60);
+      // (from when both have had time to react: till the nearer one has, the other is the nearest ready)
+      if (i > 60 * 3) for (const v of [a, b]) if (v.arms.trigger) fired.set(v, fired.get(v) + 1);
+    }
+    assert.ok(fired.get(b) > 0, `${diff}: the nearer fires (${fired.get(b)} frames)`);
+    if (RIVAL_GUNS[diff].shooters < 2) assert.equal(fired.get(a), 0, `${diff}: the one further back holds its fire`);
+    else assert.ok(fired.get(a) > 0, `${diff}: both fire (${fired.get(a)} frames)`);
+    assert.equal(b.arms.share, 1, 'no sharing out: every round is a whole one');
   }
-  assert.ok(fired.get(a) > 0 && fired.get(b) > 0, `both fire: ${fired.get(a)}, ${fired.get(b)} frames`);
-  assert.equal(a.arms.share, RIVAL_GUNS.normal.shooters / 2, 'one rival’s worth of damage between the two');
   // (the user's call) locked on and close, a round lands: no tracers flying past from right behind
   for (const d of ['easy', 'normal', 'hard']) {
     for (const cfg of [RIVAL_GUNS[d], POLICE_GUNS[d]]) {
       const w = cfg === RIVAL_GUNS[d] ? WEAPONS.mg : { acc: 1, range: cfg.range };
       assert.ok(hitChance(cfg.acc * w.acc, 8, w.range) > 0.7, `${d}: ${hitChance(cfg.acc * w.acc, 8, w.range).toFixed(2)} at 8 m`);
     }
+  }
+});
+
+test('a pack behind the player keeps one rhythm: four on its tail fire no more of the time than one would', () => {
+  const share = (n, diff) => {
+    const { game, p, a, b, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    const extra = [];
+    for (let k = 2; k < n; k++) {
+      const v = new Vehicle({ track: game.track, livery: LIVERIES[3 + k], model: {} });
+      v.syncModel = () => {};
+      combat.arm(v);
+      extra.push(v);
+      game.vehicles.push(v);
+      game.ai.set(v, { aggression: 0.5, calm: false });
+    }
+    const pack = [b, a, ...extra].slice(0, n);
+    if (n < 2) game.ai.delete(a);
+    // side by side across the road behind the player, each with a clear shot
+    pack.forEach((v, k) => {
+      v.place(285 - 4 * k, (k % 2 ? 1 : -1) * 1.4 * Math.ceil(k / 2));
+      v.snapRender();
+    });
+    combat._refresh();
+    let firing = 0;
+    const T = 60 * 120;
+    for (let i = 0; i < T; i++) {
+      combat._rivalGuns(1 / 60);
+      if (pack.some((v) => v.arms.trigger)) firing++;
+    }
+    return firing / T;
+  };
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const one = share(1, diff);
+    const four = share(4, diff);
+    const cfg = RIVAL_GUNS[diff];
+    const most = cfg.burst[1] / (cfg.burst[1] + cfg.rest[0]) * 1.6; // (a hot head's bursts run a little longer)
+    assert.ok(one > 0, `${diff}: it fires`);
+    assert.ok(four <= most, `${diff}: four under fire ${(four * 100).toFixed(1)}% of the time (one: ${(one * 100).toFixed(1)}%)`);
+  }
+});
+
+test('a round hits as hard whoever fires it (the user’s rule, 6 Dec): a rival’s on a stock auto takes what the player’s takes off a rival', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { game, p, a, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    p.stats = { gun: 1, armour: 1 }; // (a stock auto)
+    const landed = [];
+    const hit = combat._hit.bind(combat);
+    combat._hit = (o, amount, shooter, ...rest) => {
+      landed.push([o, amount, shooter]);
+      hit(o, amount, shooter, ...rest);
+    };
+    combat.fx = { flash() {}, tracer: (from, to, o) => o.onArrive(to), update() {}, clear() {} };
+    // the player's round on rival a, and a's on the player, both locked on, 10 m off
+    a.place(310, 0);
+    a.snapRender();
+    p.arms.target = a;
+    a.arms.target = p;
+    a.heading = p.heading + Math.PI;
+    for (let k = 0; k < 400; k++) {
+      combat._mg(p);
+      combat._mg(a);
+    }
+    const mine = landed.filter(([o, , s]) => o === a && s === p).map(([, n]) => n);
+    const theirs = landed.filter(([o, , s]) => o === p && s === a).map(([, n]) => n);
+    assert.ok(mine.length > 50 && theirs.length > 50, `${diff}: rounds landed both ways (${mine.length}, ${theirs.length})`);
+    assert.ok(mine.every((n) => n === WEAPONS.mg.damage) && theirs.every((n) => n === WEAPONS.mg.damage), `${diff}: one round, the same damage either way`);
+    // health the same at the end: the same gun, the same body
+    assert.ok(Math.abs(combat._dmgOf(p, WEAPONS.mg.damage, a) - combat._dmgOf(a, WEAPONS.mg.damage, p)) < 1e-9);
+  }
+  // the player's upgrades are its only edge
+  const { p, a, combat } = fakeGame();
+  p.stats = { gun: 1.6, armour: 1.75 };
+  assert.ok(combat._dmgOf(a, 10, p) > 10 && combat._dmgOf(p, 10, a) < 10);
+});
+
+test('a rival can’t fire through another auto: the one behind it holds its fire till the line is clear', () => {
+  const { game, p, a, b, combat } = fakeGame();
+  game.settings.difficulty = 'hard';
+  a.place(270, 0); // 30 m behind the player
+  b.place(285, 0); // right between them, on the same line
+  for (const v of [a, b]) v.snapRender();
+  game.ai.delete(b); // (b just sits there in the way)
+  let fired = 0;
+  for (let i = 0; i < 60 * 6; i++) {
+    combat._rivalGuns(1 / 60);
+    if (a.arms.trigger) fired++;
+  }
+  assert.equal(fired, 0, 'blocked');
+  b.place(285, 5); // (out of the way)
+  b.snapRender();
+  for (let i = 0; i < 60 * 6; i++) {
+    combat._rivalGuns(1 / 60);
+    if (a.arms.trigger) fired++;
+  }
+  assert.ok(fired > 0, `clear: it opens up (${fired} frames)`);
+});
+
+test('a weapon a rival picked up it fires as soon as it has the player in its sights, and keeps firing till it is empty (the user’s rule, 6 Dec)', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { game, p, b, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    b.place(270, 0); // 30 m behind, the player dead ahead
+    b.snapRender();
+    combat.pickup(b, 'rifle');
+    let first = null;
+    let gaps = 0;
+    let rounds = 0;
+    for (let i = 0; i < 60 * 12 && b.arms.weapon === 'rifle'; i++) {
+      combat._rivalGuns(1 / 60);
+      if (b.arms.trigger) first ??= i / 60;
+      else if (first !== null) gaps++;
+      const was = b.arms.ammo;
+      combat._fire(b, 1 / 60);
+      if (b.arms.ammo < was || b.arms.weapon !== 'rifle') rounds++;
+    }
+    assert.ok(first !== null && first <= RIVAL_GUNS[diff].special[1] * 1.3 + 0.02, `${diff}: first round ${first?.toFixed(2)} s in`);
+    assert.equal(gaps, 0, `${diff}: no let-up once it has started`);
+    assert.equal(b.arms.weapon, 'mg', `${diff}: all ${WEAPONS.rifle.ammo} rounds gone (${rounds} frames firing), back to its guns`);
+  }
+});
+
+test('rivals take turns with the weapons they picked up: one at a time on the player, the next only a while after', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { game, a, b, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    a.place(262, 2.5);
+    b.place(276, -2.5);
+    for (const v of [a, b]) {
+      v.snapRender();
+      combat.pickup(v, 'rifle');
+    }
+    combat._refresh();
+    let both = 0;
+    let firstDone = null;
+    let secondStart = null;
+    let first = null;
+    for (let i = 0; i < 60 * 40; i++) {
+      combat._rivalGuns(1 / 60);
+      // (a picked-up weapon going: once one's empty its own guns may join the pack's bursts)
+      const on = [a, b].filter((v) => v.arms.trigger && v.arms.weapon !== 'mg');
+      if (on.length > 1) both++;
+      if (on.length === 1 && !first) first = on[0];
+      for (const v of [a, b]) combat._fire(v, 1 / 60);
+      const t = i / 60;
+      if (first && firstDone === null && first.arms.weapon === 'mg') firstDone = t;
+      const other = first === a ? b : a;
+      if (first && secondStart === null && other.arms.trigger && other.arms.weapon !== 'mg') secondStart = t;
+    }
+    assert.equal(both, 0, `${diff}: never both at once`);
+    assert.ok(firstDone !== null && secondStart !== null, `${diff}: each had its turn (${firstDone?.toFixed(1)} s, ${secondStart?.toFixed(1)} s)`);
+    assert.ok(secondStart - firstDone >= RIVAL_GUNS[diff].gap[0] - 0.05, `${diff}: the second waited ${(secondStart - firstDone).toFixed(1)} s`);
+  }
+});
+
+test('the police keep firing for as long as they have a shot: no breathers (the user’s rule, 6 Dec)', () => {
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { game, combat } = fakeGame();
+    game.settings.difficulty = diff;
+    const u = new Vehicle({ track: game.track, livery: LIVERIES[3], model: {} });
+    Object.assign(u, { police: true, kind: 'jeep', mode: 'pursue', spinT: 0, parked: false, syncModel() {}, guns: { muzzles: [new THREE.Vector3(0.9, 1.2, 1.8), new THREE.Vector3(-0.9, 1.2, 1.8)], kick() {}, update() {} } });
+    u.place(280, 0);
+    u.snapRender();
+    combat.arm(u);
+    Object.assign(game.police, { units: [u], drawn: [u], active: true, online: false, level: 3, _sees: () => true });
+    let on = 0;
+    for (let i = 0; i < 60 * 15; i++) {
+      combat._policeGuns(1 / 60);
+      if (u.arms.trigger) on++;
+    }
+    assert.equal(on, 60 * 15, `${diff}: the trigger held every frame`);
   }
 });
 
@@ -830,4 +1008,122 @@ test('a hit’s flash is bigger the further off it is, so a hit down the road st
     combat._hit(a, 0, p, 'mg', at, p.pos.clone());
   }
   assert.ok(sizes[1] > sizes[0] * 2, `${sizes[0].toFixed(2)} m from 4 m, ${sizes[1].toFixed(2)} m from 40 m`);
+});
+
+test('mines (the user’s pick, 6 Dec): laid behind, armed after a moment, they go off under whoever drives over them; a rival’s only under the player', () => {
+  const { game, p, a, combat } = fakeGame();
+  combat.pickup(p, 'mine');
+  assert.equal(p.arms.weapon, 'mine');
+  assert.equal(p.arms.ammo, WEAPONS.mine.ammo);
+  p.arms.trigger = true;
+  combat._fire(p, 1 / 60);
+  p.arms.trigger = false;
+  const mine = combat.projectiles.find((x) => x.kind === 'mine');
+  assert.ok(mine, 'laid');
+  const behind = (p.pos.x - mine.pos.x) * Math.sin(p.heading) + (p.pos.z - mine.pos.z) * Math.cos(p.heading);
+  assert.ok(Math.abs(behind - WEAPONS.mine.back) < 0.2, `behind the auto (${behind.toFixed(2)} m)`);
+  assert.equal(p.arms.ammo, WEAPONS.mine.ammo - 1);
+  // the one who laid it drives on over it: nothing
+  const step = (s) => {
+    for (let i = 0; i < s * 60; i++) combat._stepProjectiles(1 / 60);
+  };
+  step(1);
+  assert.ok(combat.projectiles.includes(mine), 'the player’s own never goes off under it');
+  // a rival onto it, armed by now: up it goes, hurt
+  a.place(0, 0);
+  a.pos.copy(mine.pos);
+  a.snapRender();
+  combat._refresh();
+  const hp = a.hp;
+  step(0.1);
+  assert.ok(!combat.projectiles.includes(mine), 'gone off');
+  assert.ok(a.hp < hp - WEAPONS.mine.damage * 0.9, `the rival hurt (${(hp - a.hp).toFixed(1)})`);
+  assert.ok(a.air && a.vy > 3, 'thrown up off the road');
+  assert.ok(Math.abs(a.yawKick) > 0.2, 'and round');
+  // a rival's mine: another rival drives over it untouched, the player sets it off
+  const { combat: c2, p: p2, a: a2, b: b2 } = fakeGame();
+  c2.pickup(a2, 'mine');
+  a2.arms.trigger = true;
+  c2._fire(a2, 1 / 60);
+  const m2 = c2.projectiles.find((x) => x.kind === 'mine');
+  for (let i = 0; i < 60; i++) c2._stepProjectiles(1 / 60);
+  b2.pos.copy(m2.pos);
+  b2.snapRender();
+  c2._refresh();
+  for (let i = 0; i < 6; i++) c2._stepProjectiles(1 / 60);
+  assert.ok(c2.projectiles.includes(m2), 'another rival over it: nothing');
+  const php = p2.hp;
+  p2.pos.copy(m2.pos);
+  p2.snapRender();
+  for (let i = 0; i < 6; i++) c2._stepProjectiles(1 / 60);
+  assert.ok(!c2.projectiles.includes(m2) && p2.hp < php, 'the player over it: it goes off');
+  // fresh, not yet armed: nothing goes off
+  c2.pickup(a2, 'mine');
+  a2.arms.trigger = true;
+  // (its launcher a moment from ready after the last one)
+  let m3 = null;
+  for (let i = 0; i < 60 && !m3; i++) {
+    c2._fire(a2, 1 / 60);
+    m3 = c2.projectiles.find((x) => x.kind === 'mine');
+  }
+  p2.pos.copy(m3.pos);
+  for (let i = 0; i < 6; i++) c2._stepProjectiles(1 / 60);
+  assert.ok(c2.projectiles.includes(m3), 'not yet armed');
+  // online there are none: the station's pickup is the shotgun
+  const { combat: c3, p: p3, game: g3 } = fakeGame();
+  g3.net = { byPid: new Map() };
+  c3.pickup(p3, 'mine');
+  assert.equal(p3.arms.weapon, 'shotgun');
+});
+
+test('the rear window under fire (the user’s call, 6 Dec): it cracks, breaks out piece by piece with glass spilling, then goes; mended with the auto', async () => {
+  const { crackFalls } = await import('../vehicles/rearPane.js');
+  const { game, p, a, combat } = fakeGame();
+  // (a's model: its chassis where it stands, its rear pane as the real model has it)
+  const chassis = new THREE.Object3D();
+  chassis.position.copy(a.pos);
+  chassis.rotation.y = a.heading;
+  chassis.updateMatrixWorld(true);
+  const seed = 12.3;
+  a.model = { chassis, rearPane: { level: { value: 0 }, seed, falls: crackFalls(seed), down: 0, centre: new THREE.Vector3(0, 1.23, -1.37) } };
+  const shed = [];
+  game.crashes.debris = { scatter: (tr, kind, at, vel, n) => shed.push([kind, n]) };
+  const pane = a.model.rearPane;
+  const back = (y, z = -1.42) => chassis.localToWorld(new THREE.Vector3(0.05, y, z));
+  // a round on its front, or low on its tail: the window doesn't feel it
+  combat._hit(a, 1.2, p, 'mg', back(1.2, 0.9), p.pos.clone());
+  combat._hit(a, 1.2, p, 'mg', back(0.4), p.pos.clone());
+  assert.equal(pane.level.value, 0);
+  // rounds up by the window: cracks first, no glass yet
+  combat._hit(a, 1.2, p, 'mg', back(1.25), p.pos.clone());
+  assert.ok(pane.level.value > 0 && pane.level.value < 0.2, `cracked (${pane.level.value.toFixed(2)})`);
+  assert.equal(shed.length, 0, 'nothing broken out yet');
+  // more: pieces break out one by one, each spilling glass, and at last it all goes
+  let levels = 0;
+  for (let i = 0; i < 40 && pane.level.value < 1; i++) {
+    a.hp = 100; // (kept going: it's the window under test)
+    combat._hit(a, 1.2, p, 'mg', back(1.2), p.pos.clone());
+    levels++;
+  }
+  assert.equal(pane.level.value, 1, `gone after ${levels} more rounds`);
+  assert.ok(shed.length >= 3 && shed.every(([k]) => k === 'glass'), `glass spilt as pieces broke out (${shed.length} times)`);
+  assert.ok(shed.at(-1)[1] > shed[0][1], 'the most as the whole of it went');
+  // patched up after a wreck, or a new race: whole again
+  combat.mend(a);
+  assert.equal(pane.level.value, 0);
+  assert.deepEqual(pane.falls, crackFalls(seed), 'its pieces fall as the shader draws them');
+  assert.ok(pane.falls.every((f) => f > 0.4 && f < 1));
+});
+
+test('what a pickup gives goes by place (the user’s pick, 6 Dec): the back of the field the most, the leader less, defence the same for all', async () => {
+  const { itemScale } = await import('./arsenal.js');
+  assert.ok(itemScale('nitro', 0) < 1 && itemScale('nitro', 1) > 1.4);
+  assert.ok(itemScale('rifle', 0) < itemScale('rifle', 0.5) && itemScale('rifle', 0.5) < itemScale('rifle', 1));
+  assert.ok(itemScale('mine', 0) === 1 && itemScale('grenade', 1) > 1, 'the leader keeps its defence');
+  const { p, combat } = fakeGame();
+  combat.pickup(p, 'rifle', itemScale('rifle', 1));
+  assert.equal(p.arms.ammo, Math.round(WEAPONS.rifle.ammo * itemScale('rifle', 1)), 'last: more rounds');
+  combat._empty(p);
+  combat.pickup(p, 'rocket', itemScale('rocket', 0));
+  assert.equal(p.arms.ammo, 1, 'at least one, however far in front');
 });

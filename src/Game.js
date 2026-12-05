@@ -20,9 +20,11 @@ import { METALS } from './world/solids.js';
 import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
 import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from './vehicles/liveries.js';
-import { Vehicle, PHYS, collideVehicles } from './vehicles/Vehicle.js';
-import { AIDriver, RacingData, rivalHits } from './vehicles/AIDriver.js';
-import { NitroPickups } from './race/Pickups.js';
+import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
+import { AIDriver, RacingData, rivalHits, rivalStats } from './vehicles/AIDriver.js';
+import { NitroPickups, leftBehind, whoTakes, CAN } from './race/Pickups.js';
+import { itemScale } from './weapons/arsenal.js';
+import { starGoals, starsMet, starCount, goalsLine, STAR_POINTS, STARS_ON } from './progress/stars.js';
 import { loadGunModels, mountGuns, weaponMesh } from './weapons/gunModels.js';
 import { Combat, WRECK_VIEW } from './weapons/Combat.js';
 import { GunFx } from './weapons/GunFx.js';
@@ -165,7 +167,8 @@ const RENDER_KEY = 'autorush.renderScale2';
 const BOTTOM_OUT = 3;
 const FRAME_FRONT = new THREE.Vector3(0, 0.1, 0.85);
 const FRAME_REAR = new THREE.Vector3(0, 0.1, -1.15);
-const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station
+const SLIP_EVERY = 8; // s at least between two SLIPSTREAM! calls
+const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station, or drove past
 const RESULT_KEEP = new Set(['place', 'firstRace', 'cup', 'streak', 'challenge', 'fine', 'lost']); // (reward lines never folded away: ui/resultsFit.js)
 const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
 // test and dev builds: ?track= races any track of an owned city (in a real
@@ -1017,6 +1020,7 @@ export class Game {
     }
     this.pickups.setTrack(this.track);
     this.weaponPickups.setTrack(this.track);
+    this.weaponPickups.setOnline(!!this.net); // (online, no mines: what isn't sent round the room)
     pairStations(this.pickups.items, this.weaponPickups.items);
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
@@ -1592,6 +1596,8 @@ export class Game {
     this.player.stats = this.profile.statsFor(this.player.livery.id); // with the player's upgrades
     this.player.skill = 1;
     this.player.gripMul = 1;
+    // (rivals in autos about as quick as the player's: AIDriver.rivalStats)
+    for (const v of others) v.stats = rivalStats(v.livery.stats, this.player.livery.stats, this.player.stats, s.difficulty);
     // grid: player 6th, CPUs fill the rest
     const order = [...others];
     order.splice(GRID_SLOT_PLAYER, 0, this.player);
@@ -1624,6 +1630,7 @@ export class Game {
     this._headlightOn(this.player.model);
 
     this.pickups.reset();
+    this.weaponPickups.setOnline(!!this.net); // (online, no mines: what isn't sent round the room)
     this.weaponPickups.reset();
     this.crashes.reset();
     this.police.reset(); // (after this.vehicles is set: the police steer round them)
@@ -2292,6 +2299,11 @@ export class Game {
         this.hud.countdown(this._goWord(), true);
         this.audio.beep(true);
         this.haptics.pulse(0.45, 0.6, 200);
+        // the track's three-star goals (progress/stars.js), the ones already met starred
+        if (STARS_ON && !this.net && this.track?.layout?.id) {
+          const id = this.track.layout.id;
+          this.hud.toast(goalsLine(starGoals(id, this.laps), this.profile.starBits(id)), 'stars');
+        }
         for (const v of this.vehicles) {
           v.frozen = false;
           v.lapStart = 0;
@@ -2364,6 +2376,19 @@ export class Game {
       steps++;
     }
     if (steps >= 8) this.acc = 0; // don't try to catch up after a long stall
+    // who is in whose slipstream (Vehicle.DRAFT): the autos racing, single player and online alike
+    if (this.state === 'race') computeDrafts(this.vehicles, dt);
+    this._slipstream(dt);
+    // (a rival's locked wheels, AIDriver SLIPS: smoke off its back tyres)
+    for (const v of this.vehicles) {
+      if (!(v.lockSmoke > 0)) continue;
+      v.lockSmoke -= dt;
+      if (v.speed > 4 && Math.random() < dt * 30) {
+        const b = Math.random() < 0.5 ? -1 : 1;
+        const at = new THREE.Vector3(v.pos.x - Math.sin(v.heading) * 1.1 + Math.cos(v.heading) * 0.45 * b, v.pos.y + 0.25, v.pos.z - Math.cos(v.heading) * 1.1 - Math.sin(v.heading) * 0.45 * b);
+        this.particles.smokePuff(at, new THREE.Vector3(v.vx * 0.3, 0.6, v.vz * 0.3), false);
+      }
+    }
     // draw every auto part-way between its last two physics steps
     const alpha = this.acc / STEP;
     for (const v of this.vehicles) v.interpolate(alpha);
@@ -2439,7 +2464,7 @@ export class Game {
     this.hud.drift(this.state === 'race' ? this.rewards.driftDist : 0);
 
     // ---- pickups
-    for (const ev of this.pickups.update(dt, this.vehicles, this.time)) {
+    for (const ev of this.pickups.update(dt, this.vehicles, this.time, null, (v) => CAN * this._itemScale(v, 'nitro'))) {
       if (ev.vehicle === p) {
         this._leftOver(ev.item);
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
@@ -2453,7 +2478,7 @@ export class Game {
     }
     for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time)) {
       if (ev.vehicle.remote) continue; // (a friend's: their game hands it over)
-      this.combat.pickup(ev.vehicle, ev.kind);
+      this.combat.pickup(ev.vehicle, ev.kind, this._itemScale(ev.vehicle, ev.kind));
       if (ev.vehicle === p) {
         this._leftOver(ev.item);
         this.audio.pickup();
@@ -2461,6 +2486,8 @@ export class Game {
         this.particles.burst(ev.pos, new THREE.Color(2.2, 1.1, 0.3), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(1.8, 0.9, 0.3), 14);
     }
+
+    this._leftBehind();
 
     // ---- impacts (felt through the controller only while we are racing, not
     // when the autopilot drives us home after the finish)
@@ -2703,8 +2730,12 @@ export class Game {
     const pp = this.post.params;
     const racing = this.state === 'race';
     const boost = racing && p.nitroActive ? 1 : 0;
-    pp.speedBlur += (boost * 0.1 + (racing ? Math.max(0, speedRatio - 0.7) * 0.05 : 0) - pp.speedBlur) * Math.min(1, realDt * 5);
-    pp.speedLines += (boost * 0.9 - pp.speedLines) * Math.min(1, realDt * 6);
+    // (the sense of speed, the user's pick, 2026-12-06: as the auto nears its top speed the lines come
+    // in at the screen's edges and the blur grows; in a slipstream, more; on the nitro, the most)
+    const fast = racing ? THREE.MathUtils.smoothstep(speedRatio, 0.75, 1.15) : 0;
+    const draft = racing ? p.draft || 0 : 0;
+    pp.speedBlur += (boost * 0.1 + (racing ? Math.max(0, speedRatio - 0.7) * 0.07 : 0) + draft * 0.03 - pp.speedBlur) * Math.min(1, realDt * 5);
+    pp.speedLines += (Math.max(boost * 0.9, fast * 0.35, draft * 0.6) - pp.speedLines) * Math.min(1, realDt * 6);
     pp.aberration = Math.max(pp.speedBlur * 0.08, pp.aberration - realDt * 0.06);
     pp.flash = Math.max(0, pp.flash - realDt * 1.6);
     // under an underpass's roof: the light drops and the headlight comes on
@@ -2989,7 +3020,60 @@ export class Game {
     const other = item?.pair;
     if (!other?.active || this.net) return;
     other.hot = LEFTOVER_HOT;
-    for (const ai of this.ai.values()) ai.seekT = 0;
+    this._handOn([other]);
+  }
+
+  /**
+   * What the player just left goes to the rival nearest behind it (whoTakes: the user's
+   * rule, 2026-12-06), and every other rival looks round again at once.
+   */
+  _handOn(items) {
+    for (const it of items) whoTakes(this.track, this.player, it, this.ai)?.takeLeft(it);
+    for (const ai of this.ai.values()) ai.seekT = Math.min(ai.seekT, 0);
+  }
+
+  /**
+   * A can or a weapon the player has just driven past without taking it (the user's
+   * rule, 2026-12-06: "when I leave the nitro behind, the rivals should take advantage
+   * and pick it quickly"): marked for the rivals as one left at a station is (_leftOver),
+   * and every rival looks again at once. Single player: online there are no CPU rivals.
+   */
+  _leftBehind() {
+    const p = this.player;
+    if (this.net || this.state !== 'race' || !p?.proj || p.finished || !this.ai.size) return;
+    const left = leftBehind(this.track, p, [this.pickups.items, this.weaponPickups.items], LEFTOVER_HOT);
+    if (left) this._handOn(left);
+  }
+
+  /**
+   * The player in another's slipstream (Vehicle.DRAFT): a word when it really takes hold,
+   * the wind loud in the ears, the view a little wider (ChaseCamera); the speed lines are
+   * the post effects' (update).
+   */
+  _slipstream(dt) {
+    const p = this.player;
+    const d = this.state === 'race' ? p?.draft || 0 : 0;
+    this.slipCool = Math.max(0, (this.slipCool || 0) - dt);
+    if (d > 0.65 && !this.slipOn && this.slipCool <= 0) {
+      this.slipOn = true;
+      this.slipCool = SLIP_EVERY;
+      this.hud.toast('SLIPSTREAM!', 'slip');
+      this.audio.whoosh?.();
+    } else if (d < 0.2) this.slipOn = false;
+    if (this.audio) this.audio.draft = d;
+  }
+
+  /** x what a pickup gives `v` by its place in the race (arsenal.itemScale: the back gets more); online, 1. */
+  _itemScale(v, kind) {
+    if (this.net || this.state !== 'race') return 1;
+    let ahead = 0;
+    let n = 0;
+    for (const o of this.vehicles) {
+      if (o.absent || o.police) continue;
+      n++;
+      if (o !== v && o.progress > v.progress) ahead++;
+    }
+    return itemScale(kind, n > 1 ? ahead / (n - 1) : 0);
   }
 
   _onPlayerLap(lapTime) {
@@ -3300,11 +3384,22 @@ export class Game {
     this._starterSetup(); // (a new player's next race: its laps and rivals, progress/starter.js)
     const chalBefore = this.challenges.rows();
     const chal = busted || wrecked || timeUp ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
+    // the track's three-star goals (progress/stars.js): single player, a race finished
+    let stars = null;
+    if (STARS_ON && !busted && !wrecked && !timeUp && !this.net && this.track?.layout?.id) {
+      const id = this.track.layout.id;
+      const p = this.player;
+      const goals = starGoals(id, this.laps);
+      const met = starsMet(goals, { ...this.rewards.stats(pos), healthPct: Math.round((100 * p.hp) / (p.hpMax || 100)) });
+      const fresh = this.profile.addStars(id, met);
+      stars = { goals, met, fresh, points: fresh * STAR_POINTS, have: starCount(this.profile.starBits(id)) };
+    }
+    this.lastStars = stars;
     const sum = busted
       ? this.rewards.busted(busted.taken, cup)
       : wrecked || timeUp
         ? this.rewards.wreckedOut(cup, timeUp ? 'Out of time — no finishing bonus' : undefined)
-        : this.rewards.finish(pos, streak, { challenges: chal, cup, first: !!this.race?.first });
+        : this.rewards.finish(pos, streak, { challenges: chal, cup, first: !!this.race?.first, stars });
     if (this.race?.first && !busted && !wrecked && !timeUp) track('first_race_finish', { position: pos, secs: Math.round(this.race.time) });
     pr.add(sum.total);
     const list = $('rwList');

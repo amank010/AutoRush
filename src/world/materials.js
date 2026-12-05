@@ -447,7 +447,14 @@ const GRASS_COLOR = /* glsl */ `
     float b1 = texture2D(uBrush, vWPos.xz * vec2(1.7, 5.3)).r;
     float b2 = texture2D(uBrush, vWPos.zx * vec2(2.3, 7.1) + 0.21).r;
     float b3 = texture2D(uBrush, vWPos.xz * 11.0 + 0.5).r;
-    diffuseColor.rgb *= 0.7 + 0.62 * (b1 * 0.42 + b2 * 0.38 + b3 * 0.2);
+    // (the blades only where a pixel is smaller than they are: further off, at a glance, they were
+    // finer than the screen and shimmered as the camera moved, worse under the sky lighting, the
+    // user's flickering median, 2026-12-06; each layer fades to its own average)
+    float gpx = max(fwidth(vWPos.x), fwidth(vWPos.z));
+    float k1 = 1.0 - smoothstep(0.03, 0.09, gpx);
+    float k3 = 1.0 - smoothstep(0.012, 0.04, gpx);
+    float blades = mix(0.5, b1, k1) * 0.42 + mix(0.5, b2, k1) * 0.38 + mix(0.5, b3, k3) * 0.2;
+    diffuseColor.rgb *= 0.7 + 0.62 * blades;
   }
 `;
 
@@ -458,7 +465,9 @@ const GRASS_COLOR_LITE = /* glsl */ `
     vec3 patchC = mix(vec3(0.17, 0.29, 0.09), vec3(0.42, 0.39, 0.2), smoothstep(0.38, 0.66, mac));
     diffuseColor.rgb = mix(diffuseColor.rgb, patchC, GRASS_MIX);
     float b1 = texture2D(uBrush, vWPos.xz * vec2(1.7, 5.3)).r;
-    diffuseColor.rgb *= 0.7 + 0.62 * b1;
+    // (only where a pixel is smaller than the blades: see GRASS_COLOR)
+    float gpx = max(fwidth(vWPos.x), fwidth(vWPos.z));
+    diffuseColor.rgb *= 0.7 + 0.62 * mix(0.5, b1, 1.0 - smoothstep(0.03, 0.09, gpx));
   }
 `;
 

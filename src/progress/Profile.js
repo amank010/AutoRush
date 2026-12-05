@@ -1,5 +1,6 @@
 import { LIVERIES, liveryOffered } from '../vehicles/liveries.js';
 import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice } from '../track/layouts/index.js';
+import { mergeStars, starCount } from './stars.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -104,6 +105,8 @@ export class Profile {
         for (const id of cityLadder(city)) this.trackPurchases[id] ||= { price: 0, at, via: 'city' };
       }
     }
+    // three-star goals met, by track (progress/stars.js): bits, goal i as 1 << i
+    this.stars = Object.fromEntries(Object.entries(mergeStars(d.stars, null)).filter(([id]) => trackById.has(id)));
     // (someone who raced before this: told once why tracks they raced are locked now)
     this.olderSave = old && this.races > 0;
     if (old || !d.cityPurchases || !d.trackPurchases) this.save();
@@ -118,6 +121,7 @@ export class Profile {
       cities: ['gurugram', ...Object.keys(this.cityPurchases).filter((id) => id !== 'gurugram')],
       cityPurchases: structuredClone(this.cityPurchases),
       trackPurchases: structuredClone(this.trackPurchases),
+      stars: { ...this.stars },
       levels: this.levels,
       winStreak: this.winStreak,
       bestStreak: this.bestStreak,
@@ -128,6 +132,27 @@ export class Profile {
       cups: this.cups,
       cupWins: this.cupWins,
     });
+  }
+
+  /** The three-star goals met on a track: bits (goal i as 1 << i). */
+  starBits(trackId) {
+    return this.stars[trackId] || 0;
+  }
+
+  /** Stars earned across every track. */
+  starTotal() {
+    return Object.values(this.stars).reduce((n, b) => n + starCount(b), 0);
+  }
+
+  /** A race met goals `bits` on `trackId`: kept with any met before. Returns how many are new. */
+  addStars(trackId, bits) {
+    if (!trackById.has(trackId)) return 0;
+    const was = this.starBits(trackId);
+    const now = was | (bits & 7);
+    if (now === was) return 0;
+    this.stars[trackId] = now;
+    this.save();
+    return starCount(now) - starCount(was);
   }
 
   add(points) {

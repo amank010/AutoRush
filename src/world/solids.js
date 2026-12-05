@@ -1,6 +1,6 @@
 import { capture, recordGeometry, stopRecording } from '../core/GeoBuilder.js';
 import { openWall, surfaceAt } from './corridor.js';
-import { wrapAngle } from '../track/Track.js';
+import { knock } from '../vehicles/Vehicle.js';
 
 /**
  * Everything an auto can run into beside the road: the city's builders
@@ -299,11 +299,10 @@ export class Solids {
           const rub = Math.min(Math.abs(vt), j * M.rub) * Math.sign(vt);
           v.vx -= tx * rub;
           v.vz -= tz * rub;
-          // hit off-centre, the auto slews round (the front or back circle)
-          const rx = fx * off * ca;
-          const rz = fz * off * ca;
-          const torque = rz * nx * j - rx * nz * j;
-          v.heading = wrapAngle(v.heading + Math.max(-0.08, Math.min(0.08, torque * 0.018)));
+          // struck where it met it (the front or back circle, on the side facing it): off its
+          // middle it slews round, a hard one breaks its tyres loose so it slides (Vehicle.knock:
+          // the user's call, 2026-12-06, it only ever bounced straight back)
+          knock(v, fx * off * ca - nx * R, fz * off * ca - nz * R, nx, nz, j);
           if (-vn > v.solidImpact) {
             v.solidImpact = -vn;
             v.solidMat = col.mat;

@@ -353,3 +353,222 @@ test('a Play Online bot is never quicker than a person could be in the same auto
   const rival = flatOut(false);
   assert.ok(rival.skill > 1.1 && rival.top > person + 5, `single player is as it was: a Hard rival catches up (skill ${rival.skill.toFixed(3)}, ${rival.top.toFixed(1)} m/s)`);
 });
+
+test('behind the player and after it, a rival burns its nitro to catch it up, all of it: sooner the harder the race (the user’s rule, 6 Dec)', () => {
+  const when = {};
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { p, v, ai, pilot } = straightPair(diff, -100, { nitro: 0.6, at: 1400 }); // (100 m behind the player)
+    let at = null;
+    let hunting = false;
+    race([ai, pilot], [p, v], 6, (t) => {
+      if (at === null && v.nitroActive) {
+        at = t;
+        hunting = ai.hunting && ai.vsPlayer === -1;
+      }
+    });
+    assert.ok(at !== null, `${diff}: on the nitro`);
+    assert.ok(hunting, `${diff}: behind the player and after it when it went on`);
+    // (no later than it takes to react: a long straight's own roll of the dice may put it on sooner)
+    assert.ok(at <= ai.huntReact + 0.05, `${diff}: on by ${at.toFixed(2)} s, reacting in ${ai.huntReact.toFixed(2)} s`);
+    assert.ok(v.nitro < 0.05, `${diff}: the whole tank (${v.nitro.toFixed(2)} left)`);
+    // (how long it takes to react, over many drivers)
+    let sum = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = straightPair(diff, -100, { seed, at: 1400 });
+      r.ai._placeVs(r.p);
+      r.ai.update(1 / 60, [r.p, r.v], r.p);
+      sum += r.ai.huntReact;
+    }
+    when[diff] = sum / 40;
+  }
+  assert.ok(when.hard < when.normal && when.normal < when.easy, `it reacts sooner on Hard (${when.hard.toFixed(2)} s) than Normal (${when.normal.toFixed(2)}) than Easy (${when.easy.toFixed(2)})`);
+  // too far back to bother: no hunting
+  const far = straightPair('easy', -200, { at: 1600 });
+  far.ai._placeVs(far.p);
+  assert.equal(far.ai.hunting, false, 'Easy: 200 m back is out of its range');
+});
+
+test('after the player, a rival moves onto its line to get it in its sights: well over on Hard, a little on Easy', () => {
+  const off = {};
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const { p, v, ai, pilot } = straightPair(diff, -30, { nitro: 0, at: 1450 });
+    let sum = 0;
+    let n = 0;
+    race([ai, pilot], [p, v], 4, (t) => {
+      const gap = p.progress - v.progress;
+      if (t > 1.5 && gap > 12 && gap < 50) {
+        sum += Math.abs(p.proj.d - v.proj.d);
+        n++;
+      }
+    });
+    assert.ok(n > 60, `${diff}: in range a while (${n})`);
+    off[diff] = sum / n;
+  }
+  assert.ok(off.hard < off.normal && off.normal < off.easy, `across from the player's line: Hard ${off.hard.toFixed(2)} m, Normal ${off.normal.toFixed(2)}, Easy ${off.easy.toFixed(2)}`);
+  assert.ok(off.hard < 3.5, `Hard: close to it (${off.hard.toFixed(2)} m)`);
+});
+
+test('behind the player, close up a weapon is the one to take; further back, a can as much (to catch it up with)', () => {
+  const { v, ai, p } = straightPair('normal', -20);
+  const can = { s: 0, d: 0 };
+  const rifle = { s: 0, d: 0, kind: 'rifle' };
+  ai._placeVs(p);
+  assert.ok(ai.hunting && ai.vsPlayer === -1);
+  assert.equal(ai._worth(rifle), 2, '20 m back: the rifle');
+  assert.equal(ai._worth(can), 1, 'the can only failing that');
+  p.place(v.proj.s + 120, 3);
+  p.progress = p.proj.s;
+  ai._placeVs(p);
+  assert.equal(ai._worth(can), 2, '120 m back: the can as much');
+  assert.equal(ai._worth(rifle), 2);
+});
+
+test('the player coming past: a rival covers its line and swings into it once alongside: most passes on Hard, few on Easy (the user’s rule, 6 Dec)', () => {
+  const swings = {};
+  const blocks = {};
+  for (const diff of ['easy', 'normal', 'hard']) {
+    swings[diff] = 0;
+    blocks[diff] = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const p = auto(LIVERIES[0], 300, 1, { player: true });
+      const v = auto(LIVERIES[1], 310, -2);
+      v.isPlayer = false;
+      const ai = rival(v, diff, seed, { aggression: 0.8, defence: 0.8, attackCool: 99, defendCool: 99 });
+      ai.player = p;
+      p.speed = 28; // (coming up on it, 6 m/s quicker)
+      for (let i = 0; i < 10; i++) ai._racecraft(1 / 60, v.proj.s, 22, [p, v], null, -2, Infinity);
+      if (ai.defendT > 0 && ai.defendWho === p) blocks[diff]++;
+      // alongside it now
+      p.place(310.5, 1.2);
+      let swung = false;
+      for (let i = 0; i < 72; i++) {
+        ai._racecraft(1 / 60, v.proj.s, 22, [p, v], null, -2, Infinity);
+        if (ai.attack && ai.attack.who === p) swung = true;
+      }
+      if (swung) swings[diff]++;
+    }
+  }
+  assert.ok(swings.hard >= 18, `Hard: swings into the player on most passes (${swings.hard} of 30)`);
+  assert.ok(swings.easy <= 10, `Easy: on few (${swings.easy})`);
+  assert.ok(swings.hard > swings.normal && swings.normal > swings.easy, `Normal between (${swings.easy} / ${swings.normal} / ${swings.hard})`);
+  assert.ok(blocks.hard > blocks.easy, `and covers the line more (${blocks.easy} / ${blocks.normal} / ${blocks.hard})`);
+});
+
+test('a Play Online bot doesn’t hunt the player down nor guard against it: it races everyone alike', () => {
+  const v = auto(LIVERIES[1], 300, 0);
+  v.isPlayer = false;
+  const ai = rival(v, 'hard', 4);
+  ai.applyPersona({ skill: 'hard' });
+  assert.equal(ai.cfg.hunt, null);
+  assert.equal(ai.cfg.guard, null);
+  const p = auto(LIVERIES[0], 330, 0, { player: true });
+  p.progress = p.proj.s;
+  v.progress = v.proj.s;
+  ai._placeVs(p);
+  assert.equal(ai.hunting, false);
+});
+
+test('rubber banding (the user’s ask, 6 Dec): far behind a rival speeds up, grip and all, and finds a little nitro; far ahead it eases off; up close, nothing', async () => {
+  const { RUBBER } = await import('./AIDriver.js');
+  const at = (diff, gap, nitro = 0) => {
+    const v = auto(LIVERIES[1], 300, 0);
+    v.isPlayer = false;
+    v.nitro = nitro;
+    const ai = rival(v, diff, 3);
+    const p = auto(LIVERIES[0], 300, 3, { player: true });
+    p.progress = v.progress + gap;
+    for (let i = 0; i < 60 * 8; i++) ai.update(1 / 60, [v], p);
+    return { ai, v };
+  };
+  for (const diff of ['easy', 'normal', 'hard']) {
+    const R = RUBBER[diff];
+    const close = at(diff, R.near * 0.6);
+    assert.equal(close.ai.rubber, 0, `${diff}: within ${R.near} m, a straight fight`);
+    const behind = at(diff, R.far * 1.5);
+    assert.ok(Math.abs(behind.ai.rubber - R.up) < 1e-9, `${diff}: far behind, the full catch-up`);
+    assert.ok(behind.v.gripMul > behind.ai.cornerSkill, `${diff}: in the corners too`);
+    assert.ok(behind.v.skill > behind.ai.baseSkill * (1 + R.up * 0.8), `${diff}: its pace up (${behind.v.skill.toFixed(3)})`);
+    const ahead = at(diff, -R.far * 1.5);
+    assert.ok(Math.abs(ahead.ai.rubber + R.down) < 1e-9, `${diff}: far in front, it eases off`);
+    const half = at(diff, (R.near + R.far) / 2);
+    assert.ok(half.ai.rubber > 0 && half.ai.rubber < R.up, `${diff}: in between, in between`);
+  }
+  assert.ok(RUBBER.hard.up > RUBBER.normal.up && RUBBER.normal.up > RUBBER.easy.up, 'catch-up hardest on Hard');
+  assert.ok(RUBBER.easy.down > RUBBER.normal.down && RUBBER.normal.down > RUBBER.hard.down, 'Easy rivals wait the most');
+});
+
+test('rivals race autos about as quick as the player’s (the user, 6 Dec: a stock Neon Tuk won every race): its edge matched, its upgrades partly', async () => {
+  const { rivalStats, MATCH } = await import('./AIDriver.js');
+  const plain = { topSpeed: 1, accel: 1, handling: 1 };
+  const neon = { topSpeed: 1.04, accel: 1.04, handling: 1.02 };
+  const n = rivalStats(plain, neon, neon, 'normal');
+  assert.ok(Math.abs(n.topSpeed - 1.04) < 1e-9 && Math.abs(n.accel - 1.04) < 1e-9, 'Normal: the Neon Tuk’s edge, all of it');
+  const e = rivalStats(plain, neon, neon, 'easy');
+  assert.ok(e.topSpeed > 1 && e.topSpeed < n.topSpeed, 'Easy: half of it');
+  const upgraded = { topSpeed: 1.15, accel: 1.19, handling: 1.14 };
+  const u = rivalStats(plain, neon, upgraded, 'normal');
+  assert.ok(Math.abs(u.topSpeed - (1.04 + 0.11 * MATCH.normal.up)) < 1e-9, 'upgrades: a share');
+  assert.ok(u.topSpeed < upgraded.topSpeed, 'an upgrade still pays');
+  assert.deepEqual(rivalStats(plain, plain, plain, 'hard'), plain, 'the plain auto: rivals as they were');
+});
+
+test('the slipstream (the user’s pick, 6 Dec): tucked in behind another an auto goes quicker; alongside, or too far back, nothing', async () => {
+  const { computeDrafts, DRAFT } = await import('./Vehicle.js');
+  const run = (lead, back, lat, secs = 6) => {
+    const a = auto(LIVERIES[0], lead, 0);
+    const b = auto(LIVERIES[0], lead - back, lat);
+    for (const x of [a, b]) {
+      x.vx = Math.sin(x.heading) * 25;
+      x.vz = Math.cos(x.heading) * 25;
+      x.controls.throttle = 1;
+    }
+    let most = 0;
+    for (let i = 0; i < secs * 120; i++) {
+      a.step(1 / 120);
+      b.step(1 / 120);
+      computeDrafts([a, b], 1 / 120);
+      most = Math.max(most, b.draft);
+    }
+    return { a, b, most };
+  };
+  const tucked = run(1500, 10, 0, 1.5);
+  assert.ok(tucked.most > 0.4, `10 m behind, in its wake: in the slipstream (${tucked.most.toFixed(2)})`);
+  assert.ok(!(tucked.a.draft > 0), 'the one in front: nothing');
+  assert.ok(run(1500, 10, 3.5, 1.5).most < 0.01, 'a lane over: nothing');
+  assert.ok(run(1500, DRAFT.reach + 6, 0, 1.5).most < 0.01, 'too far back: nothing');
+  // on a long straight, the one behind closes on the one in front: the slingshot
+  const s = run(1450, 12, 0, 8);
+  const gap = s.a.progress - s.b.progress;
+  assert.ok(gap < 12, `closed up from 12 m to ${gap.toFixed(1)} m`);
+});
+
+test('with the player well back, rivals in front make mistakes now and then and pick fights: most on Easy, fewest on Hard, none with the player close', async () => {
+  const { SLIPS } = await import('./AIDriver.js');
+  const count = (diff, back) => {
+    let n = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const v = auto(LIVERIES[1], 1500, 0);
+      v.isPlayer = false;
+      v.vx = Math.sin(v.heading) * 25;
+      v.vz = Math.cos(v.heading) * 25;
+      const ai = rival(v, diff, seed);
+      ai.vsPlayer = 1;
+      ai.playerBack = back;
+      for (let i = 0; i < 60 * 20; i++) {
+        ai._slips(1 / 60, v.proj.s, 25, [v]);
+        if (ai.slip && ai.slip.t === undefined) break;
+        if (ai.slip?.t > 0 && !ai._counted) {
+          n++;
+          ai._counted = true;
+        }
+        if (!ai.slip) ai._counted = false;
+      }
+    }
+    return n;
+  };
+  const easy = count('easy', 200);
+  const hard = count('hard', 200);
+  assert.ok(easy > hard, `Easy ${easy} mistakes against Hard ${hard} (12 rivals, 20 s each)`);
+  assert.ok(easy >= 5, 'Easy: a fair few');
+  assert.equal(count('normal', SLIPS.normal.from * 0.5), 0, 'the player close: none');
+});

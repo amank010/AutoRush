@@ -370,12 +370,85 @@ export function mountGuns(model, kind, opts = {}) {
   return rig;
 }
 
-/** A weapon on its own (a pickup's, a thrown grenade, a rocket in flight): mesh + ink. */
+/**
+ * A road mine (a pickup, or one laid on the road), made to read as one from a
+ * long way off (the user, 2026-12-06: the first, olive and yellow, couldn't be
+ * told from anything else): a dark gunmetal dome with eight spikes, their tips
+ * red, a red and white hazard band round its rim, a steel pressure plate on top
+ * and a big red lamp that blinks once it's armed (Combat). 0.66 m across.
+ */
+let MINE = null;
+function mineGeometry() {
+  if (MINE) return MINE;
+  const parts = [];
+  const add = (geo, rgb, at = null) => {
+    if (at) geo.applyMatrix4(at);
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set(rgb, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    parts.push(geo.index ? geo.toNonIndexed() : geo);
+  };
+  const T = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
+  const metal = [0.13, 0.135, 0.15];
+  const red = [0.92, 0.07, 0.09];
+  // (the dome, squat)
+  add(new THREE.SphereGeometry(0.27, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1), metal, T(0, 0.045, 0));
+  // (its rim: a hazard band, red and white by turns)
+  for (let k = 0; k < 12; k++) {
+    const seg = new THREE.CylinderGeometry(0.33, 0.33, 0.055, 4, 1, true, (k / 12) * Math.PI * 2, (Math.PI * 2) / 12);
+    add(seg, k % 2 ? [0.95, 0.95, 0.95] : red, T(0, 0.028, 0));
+  }
+  add(new THREE.CylinderGeometry(0.33, 0.33, 0.012, 24), metal, T(0, 0.002, 0));
+  // (the spikes, out of the dome at a slant, red at the tips)
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+    const dir = new THREE.Vector3(Math.cos(a) * 0.8, 0.6, Math.sin(a) * 0.8).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const base = new THREE.Vector3(Math.cos(a) * 0.19, 0.1, Math.sin(a) * 0.19);
+    const shaft = new THREE.CylinderGeometry(0.014, 0.02, 0.09, 6).applyQuaternion(q);
+    add(shaft, metal, T(base.x + dir.x * 0.045, base.y + dir.y * 0.045, base.z + dir.z * 0.045));
+    const tip = new THREE.ConeGeometry(0.022, 0.06, 6).applyQuaternion(q);
+    add(tip, red, T(base.x + dir.x * 0.115, base.y + dir.y * 0.115, base.z + dir.z * 0.115));
+  }
+  // (the pressure plate)
+  add(new THREE.CylinderGeometry(0.085, 0.095, 0.03, 16), [0.5, 0.52, 0.55], T(0, 0.205, 0));
+  const merged = new THREE.BufferGeometry();
+  let count = 0;
+  for (const g of parts) count += g.attributes.position.count;
+  const pos = new Float32Array(count * 3);
+  const nor = new Float32Array(count * 3);
+  const col = new Float32Array(count * 3);
+  let o = 0;
+  for (const g of parts) {
+    pos.set(g.attributes.position.array, o * 3);
+    nor.set(g.attributes.normal.array, o * 3);
+    col.set(g.attributes.color.array, o * 3);
+    o += g.attributes.position.count;
+  }
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  merged.computeBoundingSphere();
+  MINE = merged;
+  return MINE;
+}
+const LAMP_MAT = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.15, 0.08) });
+const LAMP_GEO = new THREE.SphereGeometry(0.05, 12, 8);
+
+/** A weapon on its own (a pickup's, a thrown grenade, a rocket in flight, a laid mine): mesh + ink. */
 export function weaponMesh(name, { scale = 1, lite = false } = {}) {
-  const geo = gunGeometry(name);
+  const geo = name === 'mine' ? mineGeometry() : gunGeometry(name);
   const group = new THREE.Group();
   const mesh = new THREE.Mesh(geo, (shared[name] ||= gunMaterial()));
   group.add(mesh);
+  if (name === 'mine') {
+    // (its lamp: Combat blinks it once the mine's armed)
+    const lamp = new THREE.Mesh(LAMP_GEO, LAMP_MAT);
+    lamp.position.set(0, 0.24, 0);
+    group.add(lamp);
+    group.userData.lamp = lamp;
+  }
   if (!lite) group.add(new THREE.Mesh((outlines[name] ||= outlineGeometry(geo)), ink(0.016 / Math.max(0.5, scale))));
   group.scale.setScalar(scale);
   return group;

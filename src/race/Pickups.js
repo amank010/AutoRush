@@ -4,6 +4,64 @@ import { spotsFor } from './nitroSpots.js';
 
 /** Canisters further than this from the camera aren't drawn (6 draw calls each). */
 const DRAW_DISTANCE = 220;
+export const CAN = 0.34; // of a tank, a can (before ITEM_SCALE)
+export const LEFT_NEAR = 10; // m across from the player's line: a can or weapon it drives past this close it left behind
+const LEFT_ALONG = 40; // m along the road either side of one that the player counts as going by it
+
+/**
+ * A can or a weapon the player has just driven past without taking it (the user's
+ * rule, 2026-12-06: "when I leave the nitro behind, the rivals should take advantage
+ * and pick it quickly"): marked hot for `hot` s, as the one left at a station is
+ * (Game._leftOver), for the rivals to go for (AIDriver._seekPickup). Each item keeps
+ * whether the player was still short of it (it.passing). lists: the cans' and the
+ * weapons' items. Returns those left behind just now, or null.
+ */
+export function leftBehind(track, player, lists, hot) {
+  const way = track.wayAt(player.proj.s);
+  let any = null;
+  for (const list of lists) {
+    for (const it of list) {
+      if (!it.active) {
+        it.passing = undefined;
+        continue;
+      }
+      const ds = track.deltaS(player.proj.s, it.s); // (+ : still ahead of the player)
+      // (only near it, along the player's way: short of it, then past it)
+      const near = Math.abs(ds) < LEFT_ALONG && Math.abs(it.d - player.proj.d) < LEFT_NEAR && track.wayAt(it.s) === way;
+      if (near && it.passing && ds <= 0 && !(it.hot > 0)) {
+        it.hot = hot;
+        (any ||= []).push(it);
+      }
+      it.passing = near ? ds > 0 : undefined;
+    }
+  }
+  return any;
+}
+
+export const HAND_BACK = 150; // m behind the player a rival can be to be handed what the player left
+
+/**
+ * Who has what the player just left (leftBehind, or the other half of a station):
+ * the rival nearest behind the player, still short of it, on its way round, with a
+ * use for it (room in its tank for a can; only its own guns, for a weapon that
+ * fires forward). drivers: [vehicle, AIDriver] pairs. Returns the driver, or null.
+ */
+export function whoTakes(track, player, it, drivers) {
+  let best = null;
+  let bestGap = Infinity;
+  const way = track.wayAt(it.s);
+  for (const [v, ai] of drivers) {
+    if (!ai.mind || v.crash || v.wrecked || v.finished || v.absent || !v.proj) continue;
+    const back = player.progress - v.progress;
+    if (back <= 0 || back > HAND_BACK || back >= bestGap) continue;
+    if (track.wayAt(v.proj.s) !== way || track.deltaS(v.proj.s, it.s) < 4) continue;
+    // (a weapon only to one on its own guns, and never one thrown back, of no use behind the player)
+    if (it.kind ? (v.arms && v.arms.weapon !== 'mg') || it.kind === 'grenade' || it.kind === 'mine' : v.nitro >= 0.95) continue;
+    best = ai;
+    bestGap = back;
+  }
+  return best;
+}
 
 function labelTexture() {
   const c = makeCanvas(256, 128);
@@ -149,7 +207,8 @@ export class NitroPickups {
   }
 
   /** Animate, and hand out nitro to anyone driving through. Returns pickups. */
-  update(dt, vehicles, time, camera = null) {
+  /** amountOf(v): the tank a can gives `v` (Game: by its place in the race, ITEM_SCALE); none, CAN. */
+  update(dt, vehicles, time, camera = null, amountOf = null) {
     const events = [];
     if (camera) this.hideNear(camera);
     for (const it of this.items) {
@@ -173,8 +232,10 @@ export class NitroPickups {
         if (Math.abs(v.pos.y - it.y) > 2.5) continue;
         const ds = Math.abs(this.track.deltaS(v.proj.s, it.s));
         if (ds < 1.9 && Math.abs(v.proj.d - it.d) < 1.7) {
-          if (v.nitro >= 0.999 && !v.isPlayer) continue;
-          v.nitro = Math.min(1, v.nitro + 0.34);
+          // (a rival with a full tank leaves it, unless it's in front of the player: then it takes it
+          // all the same, so the player can't have it, AIDriver.denyCans)
+          if (v.nitro >= 0.999 && !v.isPlayer && !v.denyCans) continue;
+          v.nitro = Math.min(1, v.nitro + (amountOf ? amountOf(v) : CAN));
           it.active = false;
           it.timer = 7;
           it.root.visible = false;

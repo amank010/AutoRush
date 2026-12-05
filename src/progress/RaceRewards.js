@@ -238,7 +238,7 @@ export class RaceRewards {
    * scaled by the difficulty; cup: { position, points } when this race ended
    * a cup; first: a new player's very first race (REWARD.firstRace).
    */
-  finish(position, streak, { challenges, cup, first = false } = {}) {
+  finish(position, streak, { challenges, cup, first = false, stars = null } = {}) {
     const lapScale = 0.25 + this.laps * 0.25; // 1 lap 0.5x, 3 laps 1x, 5 laps 1.5x
     const place = Math.round(PLACE[Math.min(position, PLACE.length) - 1] * lapScale);
     this._award('place', place, `${position}${ordinal(position).toUpperCase()} PLACE`);
@@ -250,6 +250,11 @@ export class RaceRewards {
       this.total += challenges.total;
       this.tally.set('challenge', { count: challenges.done.length, points: challenges.total });
     }
+    // (stars: new ones, at their own price, as the daily challenges' isn't scaled by the difficulty)
+    if (stars?.fresh) {
+      this.total += stars.points;
+      this.tally.set('stars', { count: stars.fresh, points: stars.points });
+    }
     const t = (k) => this.tally.get(k);
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
@@ -258,6 +263,7 @@ export class RaceRewards {
     if (cup) add('cup', `Cup bonus · ${cup.position}${ordinal(cup.position)} overall`);
     add('streak', `${streak?.streak ?? 0} wins in a row`);
     add('challenge', challenges?.sweep ? 'Daily challenges + sweep' : 'Daily challenges');
+    add('stars', `New star${stars?.fresh > 1 ? 's' : ''} ${'★'.repeat(stars?.have || 0)}${'☆'.repeat(3 - (stars?.have || 0))}`);
     add('overtake', 'Overtakes');
     add('throttleKm', 'Full-throttle kilometres');
     add('lapLeader', 'Laps led');

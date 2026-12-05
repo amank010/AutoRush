@@ -8,6 +8,7 @@ import { Lanes, LanePlan } from './lanes.js';
 import { AIDriver, RacingData } from './AIDriver.js';
 import { farSpots, spotsFor, stations, STATION_EVERY, NITRO_GAP } from '../race/nitroSpots.js';
 import { weaponSpots, WeaponPickups } from '../weapons/WeaponPickups.js';
+import { leftBehind, whoTakes } from '../race/Pickups.js';
 import { PICKUPS } from '../weapons/arsenal.js';
 
 /** A track with one long stretch of two-way road, flags set by hand as in Corridor.test.js. */
@@ -205,11 +206,13 @@ test('what the player leaves at a station, the rivals go for at once', () => {
     gun.pair = can;
     return { can, gun };
   };
-  // a rival by the can, nearly full of nitro: neither is worth its while (the gun is a long way across)
+  // a rival right on the can's line, nearly full of nitro: it never drives past a can on its
+  // line (the user's rule, 6 Dec); the gun, a long way across, isn't worth its while
   const a = rival(3, 0.9);
   const st = station();
   a._seekPickup(1, s, { items: [st.can] }, { items: [st.gun] });
-  assert.equal(a.goal, null);
+  assert.ok(a.goal === st.can, 'the can on its line');
+
   // the player takes the can: the gun is left, and it goes across the road for it
   st.can.active = false;
   st.gun.hot = 6;
@@ -625,4 +628,95 @@ test('a police unit goes over without waiting for the one it is after, and back 
   unit.dwell = 3;
   const u = driver(L.farC[i] + L.offset(1, L.farHW[i]), i);
   assert.ok(driveUntilCross(unit, u, i + 70), 'a unit comes back');
+});
+
+test('a can or a weapon the player drives past without taking it is left for the rivals, at once (the user’s rule, 6 Dec)', () => {
+  const tr = new Track(TRACKS[1]);
+  const can = { s: 500, d: -3, active: true };
+  const gun = { s: 520, d: 3.2, active: true, kind: 'rifle' };
+  const far = { s: 540, d: 14, active: true }; // (over the median: never near the player's line)
+  const lists = [[can, far], [gun]];
+  const player = { proj: { s: 470, d: 0 } };
+  const drive = (to) => {
+    const left = [];
+    for (let s = player.proj.s; s <= to; s += 0.5) {
+      player.proj.s = s;
+      if (leftBehind(tr, player, lists, 6)) left.push(s);
+    }
+    return left;
+  };
+  assert.deepEqual(drive(499), [], 'short of them: nothing left yet');
+  assert.equal(drive(505).length, 1, 'by the can');
+  assert.equal(can.hot, 6, 'the can is the rivals’ to go for');
+  assert.ok(!(gun.hot > 0), 'not yet the rifle');
+  drive(560);
+  assert.equal(gun.hot, 6, 'by the rifle too');
+  assert.ok(!(far.hot > 0), 'one on the far side of the road wasn’t left: it was never in reach');
+  // taken (inactive) as the player went by: nothing left
+  const taken = { s: 600, d: 0, active: true };
+  const p2 = { proj: { s: 580, d: 0 } };
+  leftBehind(tr, p2, [[taken]], 6);
+  taken.active = false;
+  for (let s = 580; s < 620; s += 1) {
+    p2.proj.s = s;
+    leftBehind(tr, p2, [[taken]], 6);
+  }
+  assert.ok(!(taken.hot > 0));
+});
+
+test('what the player leaves goes to the rival nearest behind it, short of it and with a use for it (the user’s rule, 6 Dec)', () => {
+  const tr = new Track(TRACKS[1]);
+  const data = new RacingData(tr);
+  const mk = (s, nitro = 0.3, weapon = 'mg') => {
+    const v = { proj: { s, d: 0, index: tr.indexAt(s) }, progress: s, nitro, arms: { weapon }, isPlayer: false, stats: {}, halfW: 0.7 };
+    return [v, new AIDriver(v, tr, data, () => 0.3, 'normal')];
+  };
+  const player = { proj: { s: 520, d: 0 }, progress: 520 };
+  const can = { s: 505, d: -3, active: true };
+  const far = mk(400); // 120 m back
+  const near = mk(470); // 50 m back: the one
+  const past = mk(510); // already by it
+  const full = mk(490, 0.99); // nearer, but a full tank
+  const pairs = [far, near, past, full];
+  assert.equal(whoTakes(tr, player, can, pairs), near[1], 'the nearest behind, short of it, with room in its tank');
+  assert.ok(near[1].takeLeft(can));
+  assert.ok(near[1].goal === can && can.claim === near[1], 'it goes for it');
+  // a rifle: only to one on its own guns; grenades nobody behind wants
+  const rifle = { s: 505, d: 3, active: true, kind: 'rifle' };
+  near[0].arms.weapon = 'rocket';
+  assert.equal(whoTakes(tr, player, rifle, pairs), full[1], 'the armed one passed over');
+  assert.equal(whoTakes(tr, player, { ...rifle, kind: 'grenade' }, pairs), null);
+});
+
+test('a rival never leaves a can on its own line, nor goes off its side of a two-way road for the other with one coming up (the user, 6 Dec)', () => {
+  const tr = twoWayTrack();
+  const s = 400 * tr.ds;
+  const mk = (d, nitro, front) => {
+    const v = { proj: { index: 400, s, d }, nitro, isPlayer: false, stats: {}, speed: 25, arms: { weapon: 'mg' }, progress: s };
+    const ai = new AIDriver(v, tr, new RacingData(tr), () => 0.99, 'easy'); // (never looking out, by the dice)
+    ai.lookT = 99;
+    ai.looking = false;
+    ai.vsPlayer = front ? 1 : -1;
+    v.denyCans = front;
+    return ai;
+  };
+  // on Easy, not looking out, a can 50 m on along its line: it goes for it
+  const can = canister(tr, 50, 0.5);
+  const a = mk(0, 0.5, false);
+  a._seekPickup(1, s, { items: [can] }, null);
+  assert.ok(a.goal === can, 'on its line: taken');
+  // in front of the player with a full tank: still taken (so the player can't have it)
+  const can2 = canister(tr, 50, 0.5);
+  const b = mk(0, 1, true);
+  b._seekPickup(1, s, { items: [can2] }, null);
+  assert.ok(b.goal === can2, 'full tank, in front: taken all the same');
+  // behind the player, full: it leaves it (no use to it)
+  const can3 = canister(tr, 50, 0.5);
+  const c = mk(0, 1, false);
+  c._seekPickup(1, s, { items: [can3] }, null);
+  assert.equal(c.goal, null);
+  // a can coming up on this side: kept to this side
+  const d = mk(0, 0.5, false);
+  assert.ok(d._canAhead(s, { items: [canister(tr, 150, 0)] }, false), 'a can ahead on the race road side');
+  assert.equal(d._canAhead(s, { items: [canister(tr, 400, 0)] }, false), null, 'too far on to count');
 });

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { stations } from '../race/nitroSpots.js';
+import { ONLINE_PICKUP } from './arsenal.js';
 
 /**
  * Weapons lying in the road: a rifle, a shotgun, grenades and a rocket
@@ -18,6 +19,8 @@ const SHOW = {
   shotgun: { mesh: 'shotgun', scale: 2.1, tilt: 0.3, color: '#ff7a2e' },
   grenade: { mesh: 'grenade', scale: 7.5, tilt: 0, color: '#ff7a2e' },
   rocket: { mesh: 'launcher', scale: 1.7, tilt: 0.25, color: '#ff4a3a' },
+  // (hot red-pink: none of the other pickups' orange, the rocket's red or the nitro's blue)
+  mine: { mesh: 'mine', scale: 2.6, tilt: 0.5, color: '#ff2a6a' },
 };
 
 /**
@@ -103,7 +106,33 @@ export class WeaponPickups {
       const proj = { index: 0, s: 0, d: 0, y: 0 };
       // (from its own place round the lap: a shuttle's way back runs over the same road)
       track.project(root.position.x, root.position.z, track.indexAt(s), proj, fr.y);
-      this.items.push({ kind, root, show, spin, glow, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
+      this.items.push({ kind, base: kind, root, show, spin, glow, ring, beam, s: proj.s, d: proj.d, y: fr.y, active: true, timer: 0, phase: Math.random() * 6 });
+    }
+    this.online = false;
+  }
+
+  /**
+   * Online or not: a station with what isn't sent round a room (a mine) holds what it
+   * held before online (ONLINE_PICKUP), so every browser in the race has the same.
+   */
+  setOnline(on) {
+    on = !!on;
+    if (on === this.online) return;
+    this.online = on;
+    for (const it of this.items) {
+      const kind = on ? ONLINE_PICKUP[it.base] || it.base : it.base;
+      if (kind === it.kind) continue;
+      it.kind = kind;
+      const sh = SHOW[kind];
+      it.spin.clear();
+      const model = this.meshes(sh.mesh, { scale: sh.scale });
+      model.rotation.z = sh.tilt;
+      it.spin.add(model);
+      if (it.glow) it.spin.add(it.glow);
+      const m = this.mats[kind];
+      it.ring.material = m.ring;
+      it.beam.material = m.beam;
+      if (it.glow && m.glow) it.glow.material = m.glow;
     }
   }
 

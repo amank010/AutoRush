@@ -1,3 +1,4 @@
+import { mergeStars } from '../progress/stars.js';
 /**
  * What a cloud save holds, how it is made from the game's saves on this
  * device (core/storage.js) and written back to them, and how two copies that
@@ -124,6 +125,7 @@ export function mergeProfiles(base, mine, theirs) {
   out.cities = union(theirs.cities, mine.cities);
   out.cityPurchases = { ...objectOr(mine.cityPurchases), ...objectOr(theirs.cityPurchases) };
   out.trackPurchases = { ...objectOr(mine.trackPurchases), ...objectOr(theirs.trackPurchases) };
+  out.stars = mergeStars(mine.stars, theirs.stars); // (a star earned on either device stays)
   out.levels = mergeLevels(theirs.levels, mine.levels);
   out.bestStreak = Math.max(num(mine.bestStreak), num(theirs.bestStreak));
   out.winStreak = gained('races') > 0 ? num(mine.winStreak) : num(theirs.winStreak);
