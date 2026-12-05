@@ -23,7 +23,9 @@ const PUBLISHER = 'ca-pub-9020731041350452';
  * same before and after the account is approved.
  */
 export const SLOTS = {
-  results: '', // display unit on the post-race results screen
+  // "results-screen" display unit on the post-race results screen (compiled
+  // out of the CrazyGames and itch builds along with the rest of the ad code)
+  results: __ADS__ ? '6807667957' : '',
 };
 
 const OUR_SITE = /^(www\.)?autorush\.autos$/;
