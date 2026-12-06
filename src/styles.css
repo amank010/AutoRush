@@ -10849,3 +10849,10 @@ body.touch.coach-steer .hud-btn.brake {
     box-shadow: 0 0 0 max(1.5px, 0.035em) #8dff8a, 0 0 0.35em 0.08em rgba(60, 255, 120, 0.85);
   }
 }
+
+/* Over the line: the auto drifting to a stop by itself, a camera by the road (race/FinishCine.js).
+   A clean picture: everything off but the WINNER! / 4TH! call-out (and pause). */
+#hud.finish-cine > :not(#countdown):not(.pause-btn) {
+  visibility: hidden; /* (not opacity: the speed label over the auto sets its own, inline) */
+  pointer-events: none;
+}

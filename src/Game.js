@@ -21,6 +21,8 @@ import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
 import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
+import { IGNITIONS, pickIgnition, ignitionEvents, liftPops } from './vehicles/nitroIgnite.js';
+import { FinishCine } from './race/FinishCine.js';
 import { AIDriver, RacingData, rivalHits, rivalStats } from './vehicles/AIDriver.js';
 import { NitroPickups, leftBehind, whoTakes, CAN } from './race/Pickups.js';
 import { itemScale, REPAIR } from './weapons/arsenal.js';
@@ -172,6 +174,13 @@ const SLIP_EVERY = 8; // s at least between two SLIPSTREAM! calls
 const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station, or drove past
 const RESULT_KEEP = new Set(['place', 'firstRace', 'cup', 'streak', 'challenge', 'fine', 'lost']); // (reward lines never folded away: ui/resultsFit.js)
 const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
+// Sliding sideways (Game._slide): past SIDESLIP.from of the speed going sideways (the sine of
+// the angle between the nose and the way it's going), the tyres scrub, all of it SIDESLIP.span
+// further on; never below SIDESLIP.speed m/s.
+const SIDESLIP = { from: 0.24, span: 0.4, speed: 7 };
+// A pass (Game._passBys): within PASS.lat m to the side, closing at PASS.rel m/s or more.
+const PASS = { lat: 3.4, rel: 7 };
+const OTHERS_BANG = 0.6; // others' nitro bangs and backfires, against ours at the same distance
 // test and dev builds: ?track= races any track of an owned city (in a real
 // build only an owned one: tracks are bought one by one)
 const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
@@ -422,6 +431,7 @@ export class Game {
     this.skids = new SkidMarks(this.scene);
     this.beam = new HeadlightPool(this.scene, this.world.mats.lightPool);
     this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
+    this.finishCine = new FinishCine(this); // over the line: the auto drifts to a stop by itself, a camera by the road
     // lamp posts, signs, bins… knocked flat (world/solids.js decides what breaks);
     // a lamp's lit glass falls as plain painted glass: it has gone out
     this.wreckage = new Wreckage(this.scene, { lite: this.lite, lampOff: this.world.mats.plain });
@@ -1474,6 +1484,7 @@ export class Game {
     this.paused = false;
     this.netMenu = false;
     this.autopilot = null;
+    this.finishCine.end();
     ['pause', 'results', 'upPop', 'menu', 'lobby', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     this.garage.close();
     $(state).classList.remove('hidden');
@@ -1595,6 +1606,7 @@ export class Game {
       this.ai.set(v, drv);
     });
     this.autopilot = null;
+    this.finishCine.end();
     this.player.name = 'You';
     this.player.isPlayer = true;
     this.player.stats = this.profile.statsFor(this.player.livery.id); // with the player's upgrades
@@ -2335,8 +2347,7 @@ export class Game {
     }
 
     // ---- controls
-    if (!this.autopilot && !this.crashes.pilot) {
-      const wasNitro = p.nitroActive;
+    if (!this.autopilot && !this.crashes.pilot && !this.finishCine.holds(p)) {
       // online the race goes on behind the menu: coast (and nobody drives a flipped
       // auto, or one the police have stopped)
       const busted = this.state === 'busted';
@@ -2346,10 +2357,7 @@ export class Game {
       p.controls.steer = live ? input.steer : 0;
       p.controls.nitro = live && input.nitro;
       p.controls.drift = live && input.drift;
-      if (!wasNitro && p.controls.nitro && p.nitro > 0.05 && this.state === 'race') {
-        this.audio.nitroBurst();
-        this.haptics.pulse(0.4, 0.55, 150); // the kick, then a buzz while it burns (below)
-      }
+      // (nitro lighting, its pops and its hit and the kick of them, comes as the burn goes: _nitroFx)
     } else p.controls.drift = false; // (the autopilot doesn't drift)
     const onHorn = (v) => {
       this._rivalHorn(v);
@@ -2378,13 +2386,14 @@ export class Game {
     while (this.acc >= STEP && steps < 8) {
       // a flipped auto tumbles in every browser (see CrashBody), even a friend's
       for (const v of this.vehicles) if (v.crash) v.crash.step(STEP);
-      else if (!v.remote) v.step(STEP);
+      else if (!v.remote && !v.scripted) v.step(STEP); // (scripted: driven to its stop, FinishCine)
       this.police.physics(STEP);
       collideVehicles(traffic, (a, b, imp, at) => hits.push({ a, b, imp, at: at.clone() }));
       this.acc -= STEP;
       steps++;
     }
     if (steps >= 8) this.acc = 0; // don't try to catch up after a long stall
+    this.finishCine.drive(dt); // (over the line: the player's auto on its way to its stop)
     // who is in whose slipstream (Vehicle.DRAFT): the autos racing, single player and online alike
     if (this.state === 'race') computeDrafts(this.vehicles, dt);
     this._slipstream(dt);
@@ -2523,6 +2532,7 @@ export class Game {
         if (!other.police) this.police.ram(other, h.imp); // (the police see a shunt into a rival)
         this.audio.hit(h.imp); // (tin on tin)
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
+        this.chase.wiggle(Math.min(1, h.imp / 11), this._sideOf(p, other.pos));
         // a nudge is a tap, a side-swipe a thump (imp: closing speed, m/s)
         if (feel) this.haptics.pulse(Math.min(1, h.imp / 12), Math.min(1, 0.2 + h.imp / 9), Math.min(320, 90 + h.imp * 16));
       }
@@ -2535,6 +2545,7 @@ export class Game {
       const bang = this.world.solids?.matNear(p.pos.x - this.track.tz[k] * sd * 1.1, p.pos.z + this.track.tx[k] * sd * 1.1, 1.4);
       this.audio.impact(bang || 'concrete', p.wallImpact * 0.8);
       this.chase.addShake(Math.min(0.9, p.wallImpact * 0.07));
+      this.chase.wiggle(Math.min(1, p.wallImpact / 11), sd);
       if (feel) this.haptics.pulse(Math.min(1, p.wallImpact / 10), 0.6, Math.min(340, 120 + p.wallImpact * 18));
     }
     // posts, trees, piers, barriers…: each sounds like what it is made of
@@ -2548,6 +2559,7 @@ export class Game {
       if (v !== p) continue;
       if (imp > 4.5) this.rewards.scratch();
       this.chase.addShake(Math.min(0.9, imp * 0.07));
+      this.chase.wiggle(Math.min(1, imp / 11), this._sideOf(p, v.solidAt));
       if (feel) this.haptics.pulse(Math.min(1, imp / 10), 0.6, Math.min(340, 120 + imp * 18));
     }
     // over a kerb: a thump through the tyres
@@ -2571,6 +2583,7 @@ export class Game {
         if (wet && imp > 1) this.particles.landSplash(v.pos, vel, k);
       }
       if (v !== p) continue;
+      p.tookOff = false;
       if (imp > 1) {
         this.audio.land(k);
         this.chase.addShake(Math.min(0.6, 0.12 + k * 0.45));
@@ -2580,6 +2593,13 @@ export class Game {
       }
       if (this.state === 'race') this.rewards.air(v.airTime);
     }
+    // off a crest at speed, a real jump (a tenth of a second up and going): the whoomp of it
+    if (p.air && !p.crash && !p.tookOff && p.airTime > 0.1 && p.speedAbs > 16 && (this.state === 'race' || this.state === 'countdown')) {
+      p.tookOff = true;
+      this.audio.takeoff(Math.min(1, (p.speedAbs - 16) / 26));
+    }
+    this._nitroFx(dt);
+    this._passBys(traffic);
     const scrape = (p.wallTimer > 0 || p.solidTimer > 0) && Math.abs(p.speed) > 3 ? 0.15 + Math.min(0.35, Math.abs(p.speed) * 0.012) : 0;
     const grind = Math.max(scrape, this.crashes.scrapeLevel * 0.45);
     this.audio.setScrape(grind);
@@ -2588,7 +2608,7 @@ export class Game {
     // tyres: a drift squeals and judders; so do tyres past their grip in a hard corner
     const slideP = this._slide(p);
     const scrub = Math.abs(p.speed) > 10 ? Math.min(1, Math.max(0, Math.abs(p.slip) - 0.15) * 2) * 0.4 : 0;
-    const onRoad = this.state === 'race' || this.state === 'countdown';
+    const onRoad = this.state === 'race' || this.state === 'countdown' || this.finishCine.sliding;
     const dusty = this.track.zones[this.track.zoneIndex[p.proj.index]].style === 'bazaar';
     // (a rival sliding a corner nearby squeals too, quieter the further off)
     let others = 0;
@@ -2652,10 +2672,14 @@ export class Game {
         v.localToWorld(v.model.exhaustPos, tmp);
         this.particles.exhaust(tmp, vel, v.controls.throttle && Math.abs(v.speed) < 12);
       }
-      if (v.nitroActive) {
-        v.localToWorld(v.model.exhaustPos, tmp);
-        const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
-        this.particles.nitroFlame(tmp, back, vel);
+      if (v.nitroActive && !v.crash) {
+        // (before its hit, nitroIgnite.js, only a flicker of the jet between the pops)
+        const lit = this._nitroLit(v);
+        if (lit || Math.random() < 0.3) {
+          v.localToWorld(v.model.exhaustPos, tmp);
+          const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
+          this.particles.nitroFlame(tmp, back, vel, lit ? 1 : 0.45);
+        }
       }
       if (WORLD_FX.uWet.value > 0.4 && Math.abs(v.speed) > 7 && Math.random() < dt * 40) {
         const side = Math.random() < 0.5 ? -1 : 1;
@@ -2721,9 +2745,10 @@ export class Game {
     } else {
       this.chase.lookBack = this.state === 'race' && input.lookBack && !p.crash && !this.crashes.cine && !this.crashes.wreckCine.active;
       this.chase.setTail(this._tailgater(p), realDt);
-      this.chase.update(realDt, p, speedRatio, p.nitroActive);
+      this.chase.update(realDt, p, speedRatio, p.nitroActive && this._nitroLit(p));
     }
     this.crashes.camera(realDt); // the takedown cut scene (or our own flip) takes over
+    this.finishCine.camera(realDt); // (over the line: the roadside camera, and behind the results)
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
     this.pickups.focusS = p.proj.s;
     this.pickups.hideNear(this.camera);
@@ -2752,7 +2777,7 @@ export class Game {
     // ---- post effects
     const pp = this.post.params;
     const racing = this.state === 'race';
-    const boost = racing && p.nitroActive ? 1 : 0;
+    const boost = racing && p.nitroActive && this._nitroLit(p) ? 1 : 0;
     // (the sense of speed, the user's pick, 2026-12-06: as the auto nears its top speed the lines come
     // in at the screen's edges and the blur grows; in a slipstream, more; on the nitro, the most)
     const fast = racing ? THREE.MathUtils.smoothstep(speedRatio, 0.75, 1.15) : 0;
@@ -2795,7 +2820,7 @@ export class Game {
 
     // ---- audio
     this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown', p.air && !p.crash);
-    this.audio.setNitro(p.nitroActive);
+    this.audio.setNitro(p.nitroActive && this._nitroLit(p)); // (its roar from the hit on: the pops before it are their own)
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.vehicles
       .filter((v) => v !== p && !v.absent)
@@ -2823,14 +2848,21 @@ export class Game {
       const pos = race.standings.indexOf(p) + 1;
       this.hud.countdown(pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()}!`, pos === 1);
       this.audio.fanfare(pos <= 3);
-      // hand the wheel to an autopilot for the cool-down lap (a sprint's: the run-out, to a stop)
-      this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
-      this.autopilot.laps = this.laps;
+      // the auto drifts to a stop by itself, a camera by the road (FinishCine: the user's
+      // call, 2026-12-06, every race's end); until it can (still in the air from a jump over
+      // the line) an autopilot has the wheel, as it does on its cool-down lap if it never can
+      if (this.finishCine.start()) this.autopilot = null; // (a debug autopilot too: it would think the stopped auto stuck)
+      else {
+        this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
+        this.autopilot.laps = this.laps;
+      }
       this._saveBests();
       if (this.net) this.mp.finish(this.net.id, p.finishTime, p.bestLap);
     }
     if (this.state === 'finished') {
       this.finishTimer += dt;
+      // (landed after a jump over the line, soon enough: the drift to a stop after all)
+      if (this.autopilot && this.finishTimer < 1.2 && !this.finishCine.active && this.finishCine.start()) this.autopilot = null;
       // a moment to see the WINNER / 4TH! pop, then the leaderboard. With a
       // finish grid (single player): first the field lining up on it as it
       // started, the player's auto driving in to its own place (AIDriver._park),
@@ -2839,7 +2871,7 @@ export class Game {
         const parked = (v) => v.hazard && v.finished;
         const rest = this.vehicles.every((v) => v === p || parked(v));
         if ((parked(p) && (rest || this.finishTimer > 12)) || this.finishTimer > 16) this._showResults();
-      } else if (this.finishTimer > 1.5) this._showResults();
+      } else if (this.finishCine.active ? this.finishCine.ready : this.finishTimer > 1.5) this._showResults();
     }
     // caught: a moment to see it, then the results (online: back to the start line, racing on)
     if (this.state === 'busted' && (this.bustT += realDt) > (this.net ? BUST_VIEW_NET : 2.8)) {
@@ -2966,8 +2998,138 @@ export class Game {
   /** A rival (CPU or friend) honking: heard nearby, panned, and spelled out. */
   /** 0..1: how hard an auto is drifting (0 when it isn't). */
   _slide(v) {
-    if (v.driftAmt < 0.3 || v.crash || v.speedAbs < 5) return 0;
-    return THREE.MathUtils.clamp((Math.abs(v.driftAngle) - 0.08) / 0.35, 0, 1) * v.driftAmt;
+    if (v.crash || v.speedAbs < 5) return 0;
+    const drift = v.driftAmt < 0.3 ? 0 : THREE.MathUtils.clamp((Math.abs(v.driftAngle) - 0.08) / 0.35, 0, 1) * v.driftAmt;
+    // (knocked round by a hit, or spun off a wall, and sliding on sideways without a drift held:
+    // the user's drift clip, a car smoking and screeching as it slides: its tyres as hard)
+    if (v.air || v.speedAbs < SIDESLIP.speed) return drift;
+    const beta = Math.atan2(v.vx, v.vz) - v.heading;
+    const side = THREE.MathUtils.clamp((Math.abs(Math.sin(beta)) - SIDESLIP.from) / SIDESLIP.span, 0, 1);
+    return Math.max(drift, side);
+  }
+
+  /** The side of `v` that `at` is on: 1 its right, -1 its left. */
+  _sideOf(v, at) {
+    if (!at) return 0;
+    const dx = at.x - v.pos.x;
+    const dz = at.z - v.pos.z;
+    return dx * -Math.cos(v.heading) + dz * Math.sin(v.heading) >= 0 ? 1 : -1;
+  }
+
+  /** Whether `v`'s nitro has had its hit yet (nitroIgnite.js): the pops before it are their own thing. */
+  _nitroLit(v) {
+    const I = v.ign && IGNITIONS[v.ign.name];
+    return !I || v.ign.t >= I.kick;
+  }
+
+  /**
+   * Nitro lighting and backfires, for every auto near enough to see or hear
+   * (vehicles/nitroIgnite.js): each pop a gout of flame out of the pipe and a bang, its hit
+   * a blue-white burst, the bang and a shove; ours felt through the camera and the pad
+   * too. Friends' autos online have no physics here: their nitro lights the same way, the
+   * way of it picked here. Off the throttle at speed, and as the nitro runs out or is let
+   * go, a pop or two (liftPops).
+   */
+  _nitroFx(dt) {
+    const p = this.player;
+    const racing = this.state === 'race' || this.state === 'finished';
+    for (const v of this.vehicles) {
+      const on = v.nitroActive && !v.crash && !v.absent;
+      if (v.remote) {
+        if (on && !v.ignOn) v.ign = { name: pickIgnition(), t: 0 };
+        if (on && v.ign) v.ign.t += dt;
+      }
+      if (on && v.ign) {
+        if (!v.ignOn) {
+          v.ignSeen = -1;
+          const I = IGNITIONS[v.ign.name];
+          if (I?.hiss) {
+            const near = v === p ? { vol: 1, pan: 0 } : this.crashes._near(v.pos);
+            this.audio.nitroHiss(Math.max(0.08, I.kick - v.ign.t), near.vol * (v === p ? 1 : 0.7), near.pan);
+          }
+        }
+        for (const e of ignitionEvents(v.ign.name, v.ignSeen, v.ign.t)) this._ignite(v, e);
+        v.ignSeen = v.ign.t;
+      } else if (!on && v.ignOn && racing) {
+        // (let go, or run dry: a pop or two as it goes off)
+        v.popQ = [this.time + 0.04, this.time + 0.16 + Math.random() * 0.1];
+      }
+      v.ignOn = on;
+      // off the throttle at speed: it cracks and spits (not every time)
+      const thr = v.controls.throttle > 0;
+      if (racing && !on && v.lastThr && !thr && !v.remote && (v === p || v.pos.distanceToSquared(this.camera.position) < 35 * 35) && this.time > (v.popCool || 0)) {
+        const at = liftPops(Math.abs(v.speed) / (PHYS.topSpeed * (v.stats?.topSpeed || 1)));
+        if (at.length) {
+          v.popQ = at.map((t) => this.time + t);
+          v.popCool = this.time + (v === p ? 1.2 : 3);
+        }
+      }
+      v.lastThr = thr;
+      if (v.popQ?.length && v.popQ[0] <= this.time) {
+        v.popQ.shift();
+        if (!v.crash && Math.abs(v.speed) > 6) this._ignite(v, { kind: 'pop', i: 0, of: 1, lift: true });
+      }
+    }
+  }
+
+  /** One pop (or nitro's hit, e.kind 'kick') out of `v`'s exhaust: the flame, the bang, and on ours the kick of it. */
+  _ignite(v, e) {
+    const p = this.player;
+    const ours = v === p;
+    const near = ours ? { vol: 1, pan: 0, d: 0 } : this.crashes._near(v.pos);
+    if (near.vol < 0.05 || !v.model?.exhaustPos) return;
+    const at = v.localToWorld(v.model.exhaustPos, new THREE.Vector3());
+    const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
+    const vel = new THREE.Vector3(v.vx, 0, v.vz);
+    if (e.kind === 'kick') {
+      this.particles.backfire(at, back, vel, 1.5, true);
+      this.audio.nitroKick(near.vol * (ours ? 1 : OTHERS_BANG), near.pan); // (a pack lighting up: not every bang as loud as ours)
+      if (!ours) return;
+      this.chase.hitSurge(1);
+      this.haptics.pulse(0.5, 0.75, 180); // (then a buzz while it burns)
+      const pp = this.post.params;
+      pp.aberration = Math.max(pp.aberration, 0.025);
+      pp.flashColor.setRGB(0.65, 0.82, 1);
+      pp.flash = Math.max(pp.flash, 0.1);
+      return;
+    }
+    // (a run of pops builds: each a little bigger than the last; one off the throttle, smaller)
+    const k = e.lift ? 0.55 + Math.random() * 0.25 : 0.75 + (0.35 * e.i) / Math.max(1, e.of - 1);
+    this.particles.backfire(at, back, vel, k);
+    this.audio.backfire(k, near.vol * (ours ? 1 : OTHERS_BANG), near.pan);
+    if (!ours) return;
+    this.chase.wiggle(e.lift ? 0.12 : 0.3 * k, 0, -0.5);
+    this.haptics.pulse(0.2 * k, 0.45 * k, 60);
+  }
+
+  /**
+   * Something going past close and fast, either way (an overtake, a rival or the police
+   * coming by): the rush of air of it (audio.passBy), on the side it went by.
+   */
+  _passBys(traffic) {
+    const p = this.player;
+    if (this.state !== 'race' || p.crash || p.air) return;
+    const fx = Math.sin(p.heading);
+    const fz = Math.cos(p.heading);
+    for (const o of traffic) {
+      if (o === p || o.absent || o.crash) continue;
+      const dx = o.pos.x - p.pos.x;
+      const dz = o.pos.z - p.pos.z;
+      if (Math.abs(o.pos.y - p.pos.y) > 2.5 || dx * dx + dz * dz > 400) {
+        o.pbAlong = undefined;
+        continue;
+      }
+      const along = dx * fx + dz * fz;
+      const lat = dx * -fz + dz * fx;
+      const was = o.pbAlong;
+      o.pbAlong = along;
+      if (was === undefined || Math.sign(was) === Math.sign(along) || Math.abs(lat) > PASS.lat) continue;
+      const rel = Math.hypot(o.vx - p.vx, o.vz - p.vz);
+      if (rel < PASS.rel || this.time < (o.pbCool || 0)) continue;
+      o.pbCool = this.time + 1;
+      const k = Math.min(1, (rel - PASS.rel) / 18 + 0.25) * (1 - (0.5 * Math.abs(lat)) / PASS.lat);
+      this.audio.passBy(k, Math.sign(lat) * 0.75); // (lat: + on our right)
+    }
   }
 
   /**
@@ -3820,6 +3982,7 @@ export class Game {
     this.comms?.setMode('away');
     this.paused = false;
     this.autopilot = null;
+    this.finishCine.end();
     CG.gameplayStop();
     ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
     $('soundHint').classList.add('hidden');
@@ -4119,6 +4282,8 @@ export class Game {
     const mp = (this.mp = new Multiplayer(url));
     mp.ownedTracks = () => this.profile.allOwnedTracks(); // (a host's Random race is on one of them)
     $('mpBtn').classList.remove('hidden');
+    // the Online screen's banner keeps its room only where one can be shown (styles.css .lobby-ad)
+    $('lobby').classList.toggle('has-ad', !!SLOTS.lobby && ownSite());
     // the "new update" card (chat and voice chat): only where there is multiplayer to try
     this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname), onClose: () => this._newsDone() });
     // (Android phones on our own site: join the app's test on Google Play, first)
@@ -4154,6 +4319,11 @@ export class Game {
       onPlayer: (pid) => this.playerMenu.open(pid),
       // (game.beforeOnline: the Android app's chat rules, the first time online, src/app/chatRules.js)
       beforeOnline: () => this.beforeOnline?.() ?? true,
+      // the first screen showing: its banner (our own site only; none where the panel had no room for it)
+      onEntry: () => {
+        if ($('lobby').querySelector('.lobby-panel').dataset.ad !== 'off') showAd($('lobbyAd'), SLOTS.lobby);
+        showAd($('lobbyAdTop'), SLOTS.lobby);
+      },
     });
     this.comms = new CommsUI({
       mp,
@@ -4497,6 +4667,7 @@ export class Game {
     net.grid = m.grid; // (the start line's places: see _backToStart)
     this.ai = new Map();
     this.autopilot = null;
+    this.finishCine.end();
     p.remote = false;
     p.isPlayer = true;
     p.name = 'You';

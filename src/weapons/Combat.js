@@ -60,8 +60,8 @@ const NET_EVERY = 0.1; // s: online, the shots fired are sent this often (in one
 const NET_HP_EVERY = 0.25; // s: … and the player's own health, when it changes
 const MAX_SHOTS = 3; // shots one gun can fire in a single frame (a slow frame)
 const HOLES = 28; // bullet holes kept on the player's auto (the oldest go)
+const WINDOW_MARGIN = 0.03; // m round a gone rear window in which no bullet hole stays (_inOpening)
 const CRACK_HP = 26; // damage landing on the back of an auto, round its rear window, that breaks the window out entirely (_crack)
-const CRACK_SOUND = [0, 0.3]; // pane levels the crack is heard crossing (its first crack, then the cracks spreading)
 const HOLE = {}; // (their shared geometry and materials)
 const WRECK_CREDIT = 3; // s: online, a friend's health gone this soon after the player hit them is the player's doing
 const CEASE = [0.5, 0.85]; // s (game time) the guns on the player keep firing into its wreck before they let up
@@ -1516,6 +1516,8 @@ export class Combat {
     this.lastHit = this.t;
     g.rewards?.scratch();
     g.chase?.addShake(Math.min(0.6, 0.06 + feel * 0.07));
+    // (a blast, or a friend's heavy round: a wiggle of the view too; a stream of rounds never builds one)
+    if (heavy) g.chase?.wiggle?.(Math.min(0.9, 0.25 + feel * 0.04), shooter?.pos ? g._sideOf?.(v, shooter.pos) || 0 : 0);
     // where it came from, flattened (for the sparks' spray and the shove)
     let dx = 0, dz = 0;
     if (at && shooter?.pos) {
@@ -1572,6 +1574,8 @@ export class Combat {
       n = [0, 1, 0];
     }
     p.y = Math.min(B.y1 + 0.004, Math.max(B.y0 + 0.08, p.y));
+    // (through the opening where the rear window was: nothing there to hole)
+    if (this._inOpening(v.model.rearPane, p)) return;
     // (a round's hole: a centimetre or so across, a thin ring of bare metal round it)
     HOLE.geos ||= [new THREE.CircleGeometry(0.0085, 8), new THREE.RingGeometry(0.0085, 0.017, 10)];
     HOLE.mats ||= [new THREE.MeshBasicMaterial({ color: 0x0c0b0d }), new THREE.MeshBasicMaterial({ color: 0x777b82 })];
@@ -1611,14 +1615,14 @@ export class Combat {
     if (now >= 1 && was < 1) pane.down = 6;
     else for (const f of pane.falls) if (was <= f && now > f) pane.down++;
     if (pane.down > 0) this._shed(o, pane, from);
-    else if (CRACK_SOUND.some((c) => was <= c && now > c)) {
-      // (the pane cracking, first, and again as the cracks spread: not every round, under a stream of them)
-      const near = this.game.crashes?._near?.(at);
-      if (near?.vol > 0.05) this.game.audio?.glass?.('crack', near.vol, near.pan);
-    }
   }
 
-  /** Glass off the back of `o` as a piece of its rear window (or all of it) breaks out. */
+  /**
+   * Glass off the back of `o` as a piece of its rear window (or all of it) breaks out.
+   * Heard only when the whole window goes (the user, 2026-12-06: "i want to hear window
+   * shattered sfx only, when the auto window gets shattered fully"): the cracks and the
+   * pieces before it are seen, not heard. With it gone, the bullet holes that were in it go too.
+   */
   _shed(o, pane, from) {
     const g = this.game;
     const all = pane.down >= 6;
@@ -1627,8 +1631,28 @@ export class Combat {
     const at = o.model.chassis.localToWorld(_q.copy(pane.centre));
     const dir = from ? _v.subVectors(at, from).setY(0).normalize() : _v.set(-Math.sin(o.heading), 0, -Math.cos(o.heading));
     g.crashes?.debris?.scatter(g.track, 'glass', at, _w.set(o.vx * 0.8 + dir.x * 3, 0, o.vz * 0.8 + dir.z * 3), n, [GLASS], { spread: 1.4, up: 1.2, size: all ? 1 : 0.8, along: 1 });
-    const near = g.crashes?._near?.(at);
-    if (near?.vol > 0.05) g.audio?.glass?.(all ? 'shatter' : 'break', near.vol, near.pan);
+    if (!all) return;
+    this._unhole(o, pane);
+    const near = o === g.player ? { vol: 1, pan: 0 } : g.crashes?._near?.(at);
+    if (near?.vol > 0.05) g.audio?.glass?.('window', near.vol, near.pan);
+  }
+
+  /** Whether the point p (the chassis's own space) is in the opening of `pane`, once its glass is gone. */
+  _inOpening(pane, p) {
+    if (!pane?.rect || pane.level.value < 1) return false;
+    const [x0, y0, x1, y1] = pane.rect;
+    const m = WINDOW_MARGIN;
+    return p.z < -1.2 && p.x > x0 - m && p.x < x1 + m && p.y > y0 - m && p.y < y1 + m;
+  }
+
+  /** The bullet holes in a rear window that has just gone: nothing left to hold them. */
+  _unhole(o, pane) {
+    if (o !== this.game.player || !this.holes?.length) return;
+    this.holes = this.holes.filter((h) => {
+      if (!this._inOpening(pane, h.position)) return true;
+      h.removeFromParent();
+      return false;
+    });
   }
 
   /** A whole rear window again (a new race, a rival patched up). */

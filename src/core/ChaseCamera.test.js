@@ -178,3 +178,74 @@ test('flat out and on nitro the view is steady (no buzz); a knock shakes it, and
   big.addShake(5);
   assert.ok(big.shake ** 2 * 0.2 <= 0.2 + 1e-9);
 });
+
+test('a hit wiggles the view a little (the user, 6 Dec), and it rings out in well under half a second', () => {
+  const v = driving();
+  const c = chase(v);
+  film(c, v, 10);
+  c.wiggle(1, 1);
+  let most = 0;
+  let roll = 0;
+  film(c, v, 12, () => {
+    most = Math.max(most, ...c.wig.map(Math.abs));
+    roll = Math.min(roll, c.wig[2]);
+  });
+  assert.ok(most > 0.008, `felt: ${(most * 57.3).toFixed(2)}°`);
+  assert.ok(most < 0.035, `but little: ${(most * 57.3).toFixed(2)}°`);
+  assert.ok(roll < 0, 'struck on the right, the view leans away from it');
+  film(c, v, 24);
+  assert.ok(Math.max(...c.wig.map(Math.abs)) < 0.002, 'gone by 0.6 s');
+  // a pile of them at once never builds past its cap
+  for (let i = 0; i < 20; i++) c.wiggle(1);
+  assert.ok(c.wigV.every((w) => Math.abs(w) <= 1.4 + 1e-9));
+  // nothing of it on a new race
+  c.snap(v);
+  assert.deepEqual(c.wig, [0, 0, 0]);
+});
+
+test('nitro’s hit punches the view out wide and lets it back in, with a nod', () => {
+  const v = driving();
+  const c = chase(v);
+  film(c, v, 240); // (settled at its speed's view first)
+  const rest = c.camera.fov;
+  c.hitSurge(1);
+  let widest = 0;
+  film(c, v, 20, () => (widest = Math.max(widest, c.camera.fov - rest)));
+  assert.ok(widest > 4 && widest < 12, `punched out ${widest.toFixed(1)}°`);
+  film(c, v, 150);
+  assert.ok(Math.abs(c.camera.fov - rest) < 0.3, 'back in after a couple of seconds');
+});
+
+test('knocked round and sliding on sideways, the camera keeps to the way the auto is going (the drift clip)', () => {
+  // an auto going along +z at 25 m/s with its nose slewed 80° round
+  const slid = () => ({ ...driving(), vx: 0, vz: 25, renderHeading: 1.4, driftAmt: 0 });
+  const v = slid();
+  const c = chase(v);
+  c.snap({ ...v, renderHeading: 0 });
+  film(c, v, 40, (v) => (v.vz = 25));
+  assert.ok(c.slideK > 0.8, `following the slide (${c.slideK.toFixed(2)})`);
+  assert.ok(Math.abs(c.yaw) < 0.5, `still looking down the road it slides along (yaw ${c.yaw.toFixed(2)})`);
+  // the same auto driving straight with its nose that way: the camera goes round behind it
+  const w = { ...driving(), vx: Math.sin(1.4) * 25, vz: Math.cos(1.4) * 25, renderHeading: 1.4 };
+  const d = chase(w);
+  d.snap({ ...w, renderHeading: 0 });
+  film(d, w, 60);
+  assert.equal(d.slideK, 0);
+  assert.ok(Math.abs(d.yaw - 1.4) < 0.1, 'behind it');
+  // a held drift has its own: not this
+  const h = { ...slid(), driftAmt: 1 };
+  const e = chase(h);
+  film(e, h, 30);
+  assert.equal(e.slideK, 0);
+  // reversing (nose one way, going the other, slowly): the camera stays behind the nose
+  const r = { ...driving(), vx: 0, vz: -8, renderHeading: 0 };
+  const g = chase(r);
+  film(g, r, 40, (r) => (r.renderPos.z -= 1));
+  assert.equal(g.slideK, 0);
+  assert.ok(Math.abs(g.yaw) < 0.05);
+  // no velocity known (a test's dummy, a friend's auto between poses): as it always was
+  const n = driving();
+  const f = chase(n);
+  film(f, n, 10);
+  assert.equal(f.slideK, 0);
+});

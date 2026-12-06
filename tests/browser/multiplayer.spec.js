@@ -55,8 +55,16 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await guest.evaluate(() => { const g = window.__game; g.player.progress = g.track.length + 1; });
     await expect(guest.locator('#results')).toBeVisible();
     await expect(page.locator('#resultsTable')).toContainText('Guest racer');
-    await page.locator('#mpRoomBtn').click();
-    await guest.locator('#mpRoomBtn').click();
+    // (an upgrade offer comes up over the results once the rewards have counted up: with each
+    // finish now a few seconds' drift to a stop, race/FinishCine.js, the host's is up by now.
+    // Put off, as a player would, then back to the room)
+    const toRoom = (p) =>
+      expect(async () => {
+        if (await p.locator('#upPopLater').isVisible()) await p.locator('#upPopLater').click();
+        await p.locator('#mpRoomBtn').click({ timeout: 2000 });
+      }).toPass({ timeout: 20_000 });
+    await toRoom(page);
+    await toRoom(guest);
     await expect(page.locator('#roomPin')).toHaveText(pin);
     await expect(guest.locator('#roomPin')).toHaveText(pin);
     await expect(page.locator('#mpStart')).toBeEnabled();

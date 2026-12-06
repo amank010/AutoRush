@@ -54,6 +54,32 @@ const ROCK_W = 9; // (and of the rock)
 const ROCK_Z = 0.4;
 const KICK_MAX = 4; // degrees: the most the player's own shots punch the view in (punch)
 const KICK_BACK = 16; // 1/s: how fast it springs back (half gone in 0.04 s)
+// A wiggle (the user, 2026-12-06: "a little bit of camera shake, little wiggle on hit, or
+// nitro boost"): the view turned a little about its own axes, pitch, yaw and roll, on a
+// quick spring that rings out in a third of a second; never a buzz that goes on. WIG_W
+// rad/s (~4.5 Hz) and damping; WIG_KICK rad/s per unit of wiggle (~1.3° at the most);
+// WIG_MAX the most it builds to.
+const WIG_W = 28;
+const WIG_Z = 0.28;
+const WIG_KICK = 0.65;
+const WIG_MAX = 1.4;
+// Nitro's hit (surge): the view punched out by SURGE_FOV degrees, springing in at SURGE_IN
+// per s and fading at SURGE_OUT; at most SURGE_MAX.
+const SURGE_FOV = 7;
+const SURGE_IN = 22;
+const SURGE_OUT = 2.6;
+const SURGE_MAX = 11;
+// Sliding (the user's drift clip: a car knocked round at speed slides on sideways, and the
+// camera stays on the way it is going, so the car is seen turning under it, side on): past
+// SLIDE_FROM rad between the nose and the way the auto is going (and SLIDE_FULL for all of
+// it), the camera keeps SLIDE_FOLLOW of the way of travel and comes round at SLIDE_RATE
+// rather than its usual rate. A held drift has its own (the drift's half angle).
+const SLIDE_FROM = 0.25;
+const SLIDE_FULL = 0.7;
+const SLIDE_FOLLOW = 0.85;
+const SLIDE_RATE = 2.4;
+const SLIDE_MIN = 5; // m/s
+const SLIDE_BACK = 12; // m/s going backwards past which it's a spin, not reversing (reverse tops out at 9)
 
 export class ChaseCamera {
   constructor(camera) {
@@ -76,6 +102,11 @@ export class ChaseCamera {
     this.dipV = 0;
     this.rock = 0; // rad (and rad/s): its rock
     this.rockV = 0;
+    this.wig = [0, 0, 0]; // rad: the wiggle, about the view's own pitch, yaw and roll (wiggle)
+    this.wigV = [0, 0, 0];
+    this.surge = 0; // degrees the view is punched out by nitro's hit (surge), and where it's headed
+    this.surgeT = 0;
+    this.slideK = 0; // 0..1: how far the camera is keeping to the way of travel in a slide
     this.initialized = false;
   }
 
@@ -110,6 +141,9 @@ export class ChaseCamera {
     this.shake = 0; // (a new race starts still, whatever the last one ended in)
     this.kick = 0;
     this.airK = this.dip = this.dipV = this.rock = this.rockV = 0;
+    this.wig = [0, 0, 0];
+    this.wigV = [0, 0, 0];
+    this.surge = this.surgeT = this.slideK = 0;
     this.lookBack = this._wasBack = false;
     this.update(0, vehicle, 0, false);
   }
@@ -141,6 +175,27 @@ export class ChaseCamera {
     this.rockV += (Math.random() < 0.5 ? -1 : 1) * 0.012 * deg;
   }
 
+  /**
+   * A wiggle: the view knocked a little round its own axes and ringing out in a third of
+   * a second (k 0..1: a tap to a hard hit). side: -1 struck from the left, 1 the right, 0
+   * not known: the roll leans away from it. up: how much of it is a nod (nitro's shove).
+   */
+  wiggle(k, side = 0, up = 0) {
+    if (!(k > 0)) return;
+    const r = () => (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.4);
+    const kick = Math.min(1, k) * WIG_KICK;
+    this.wigV[0] += kick * (up ? up : r() * 0.7);
+    this.wigV[1] += kick * r() * 0.6;
+    this.wigV[2] += kick * (side ? -side : r());
+    for (let i = 0; i < 3; i++) this.wigV[i] = THREE.MathUtils.clamp(this.wigV[i], -WIG_MAX, WIG_MAX);
+  }
+
+  /** Nitro's full hit (nitroIgnite.js): the view punched out wide, springing back in, with a nod. k: how big. */
+  hitSurge(k = 1) {
+    this.surgeT = Math.min(SURGE_MAX, this.surgeT + SURGE_FOV * k);
+    this.wiggle(0.55 * k, 0, -0.8);
+  }
+
   /** Our auto back on the road after a jump, imp m/s into it: the camera drops with it, nods and rocks. */
   land(imp) {
     this.dipV -= Math.min(LAND_DIP_MAX, LAND_DIP0 + imp * LAND_DIP);
@@ -154,11 +209,26 @@ export class ChaseCamera {
     // follow the drawn (interpolated) pose, not the raw physics one, or the
     // auto and the camera step out of phase and the auto judders on screen
     const p = vehicle.renderPos;
-    const h = vehicle.renderHeading + vehicle.drift * 0.5;
+    let h = vehicle.renderHeading + vehicle.drift * 0.5;
+    // (sliding, knocked round or spun off a wall: the camera keeps to the way of travel, SLIDE_*)
+    const vx = vehicle.vx || 0;
+    const vz = vehicle.vz || 0;
+    const travel = Math.atan2(vx, vz);
+    let slide = 0;
+    const moving = Math.hypot(vx, vz);
+    if (!m.roof && !this.lookBack && !vehicle.crash && moving > SLIDE_MIN) {
+      const beta = Math.abs(wrapAngle(travel - vehicle.renderHeading));
+      slide = THREE.MathUtils.smoothstep(beta, SLIDE_FROM, SLIDE_FULL) * (1 - Math.min(1, (vehicle.driftAmt || 0) * 1.5));
+      // (going backwards slower than a spin goes: reversing, and the camera stays behind the nose)
+      if (beta > Math.PI / 2 && moving < SLIDE_BACK) slide = 0;
+    }
+    this.slideK += (slide - this.slideK) * (1 - Math.exp(-dt * (slide > this.slideK ? 6 : 1.8)));
+    if (this.slideK < 0.002) this.slideK = 0;
+    if (this.slideK) h = wrapAngle(h + wrapAngle(travel - h) * this.slideK * SLIDE_FOLLOW);
     if (!this.initialized) {
       this.yaw = h;
     } else {
-      this.yaw += wrapAngle(h - this.yaw) * (1 - Math.exp(-dt * (m.roof ? 14 : 5.5)));
+      this.yaw += wrapAngle(h - this.yaw) * (1 - Math.exp(-dt * (m.roof ? 14 : THREE.MathUtils.lerp(5.5, SLIDE_RATE, this.slideK))));
     }
     // looking back: the same view from in front of the auto, facing the other way
     const flip = this.lookBack ? -1 : 1;
@@ -191,8 +261,9 @@ export class ChaseCamera {
       // never sink below the road the auto is on
       this.pos.y = Math.max(this.pos.y, p.y + 1.0);
     }
-    const fx = Math.sin(vehicle.renderHeading) * flip;
-    const fz = Math.cos(vehicle.renderHeading) * flip;
+    const lookYaw = this.slideK ? wrapAngle(vehicle.renderHeading + wrapAngle(travel - vehicle.renderHeading) * this.slideK) : vehicle.renderHeading;
+    const fx = Math.sin(lookYaw) * flip;
+    const fz = Math.cos(lookYaw) * flip;
     const lookTarget = new THREE.Vector3(p.x + fx * m.lookAhead, p.y + m.lookH - (m.roof ? 0 : this.tilt), p.z + fz * m.lookAhead);
     if (!this.initialized || cut) this.look.copy(lookTarget);
     else this.look.lerp(lookTarget, 1 - Math.exp(-dt * 12));
@@ -207,7 +278,15 @@ export class ChaseCamera {
         this.dip += this.dipV * s;
         this.rockV += (-ROCK_W * ROCK_W * this.rock - 2 * ROCK_Z * ROCK_W * this.rockV) * s;
         this.rock += this.rockV * s;
+        for (let j = 0; j < 3; j++) {
+          this.wigV[j] += (-WIG_W * WIG_W * this.wig[j] - 2 * WIG_Z * WIG_W * this.wigV[j]) * s;
+          this.wig[j] += this.wigV[j] * s;
+        }
       }
+      for (let j = 0; j < 3; j++) if (Math.abs(this.wig[j]) + Math.abs(this.wigV[j]) < 1e-5) this.wig[j] = this.wigV[j] = 0;
+      this.surge += (this.surgeT - this.surge) * (1 - Math.exp(-dt * SURGE_IN));
+      this.surgeT *= Math.exp(-dt * SURGE_OUT);
+      if (this.surgeT < 0.01 && this.surge < 0.01) this.surge = this.surgeT = 0;
       if (Math.abs(this.dip) + Math.abs(this.dipV) < 1e-4) this.dip = this.dipV = 0;
       if (Math.abs(this.rock) + Math.abs(this.rockV) < 1e-4) this.rock = this.rockV = 0;
     }
@@ -229,6 +308,11 @@ export class ChaseCamera {
     const targetRoll = -vehicle.steerSmooth * 0.06 * flip * Math.min(1, speedRatio * 1.5);
     this.roll += (targetRoll - this.roll) * (1 - Math.exp(-dt * 4));
     cam.rotateZ(this.roll + this.rock);
+    if (this.wig[0] || this.wig[1] || this.wig[2]) {
+      cam.rotateX(this.wig[0]);
+      cam.rotateY(this.wig[1]);
+      cam.rotateZ(this.wig[2]);
+    }
 
     // speed FOV. On a portrait screen the vertical FOV opens up so the view
     // stays wide (screenFov).
@@ -238,7 +322,7 @@ export class ChaseCamera {
     // (the player's own shot: the view punched in, straight back out)
     this.kick *= Math.exp(-dt * KICK_BACK);
     if (this.kick < 0.01) this.kick = 0;
-    const fov = this.fov - this.kick;
+    const fov = this.fov - this.kick + this.surge;
     if (Math.abs(cam.fov - fov) > 0.01) {
       cam.fov = fov;
       cam.updateProjectionMatrix();

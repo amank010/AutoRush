@@ -65,9 +65,12 @@ export const GLASS = {
   'glass-soft': [[0, 0.1619],  [0.2119, 0.2245],  [0.4864, 0.26]],
   'glass-break': [[0.7964, 0.3404],  [1.1868, 0.3884],  [1.6251, 0.4666]],
   'glass-shatter': [[2.1417, 1.0315],  [3.2232, 0.6987],  [3.9719, 0.6067]],
+  // (an auto's own rear window going: the two fullest takes, falling glass after each)
+  'glass-window': [[2.1417, 1.0315],  [3.9719, 0.6067]],
 };
 /** glass(kind): how loud each kind plays (x the hearer's vol). */
-const GLASS_GAIN = { crack: 0.5, break: 0.62, shatter: 0.78 };
+const GLASS_GAIN = { crack: 0.5, break: 0.62, shatter: 0.78, window: 0.85 };
+const LAND_DEEP = 0.4; // land(strength) past which the deep boom comes in (strength 1: ~6 m/s into the road)
 export const MAX_IMPACTS = 10; // voices at once (a run through a row of chevrons)
 /**
  * Gunfire, recorded (public/sfx/guns.wav, see CREDITS.txt): [start, length]
@@ -752,21 +755,103 @@ export class AudioEngine {
     }
   }
 
-  /** Nitro lit: the flame's roar bursting in high and settling, over a low thump. */
+  /** Nitro lit all at once (an online perfect start): its full hit. */
   nitroBurst() {
-    if (!this.live) return;
+    this.nitroKick(1, 0);
+  }
+
+  /**
+   * A backfire: fuel lighting in the exhaust, a hard crack and the boom of it in the pipe,
+   * then a crackle (vehicles/nitroIgnite.js: nitro's pops one by one, and the throttle
+   * lifting at speed). k: how big (0.5..1.5); vol/pan place it in the world.
+   */
+  backfire(k = 1, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.03) return;
+    const t = this.now + Math.random() * 0.004;
+    const g = vol * Math.min(1.5, k);
+    const out = this._out(pan, 0.28);
+    const c = this._noiseBurst(t, 0.05 + 0.03 * k, 0.5 * g, 'bandpass', 1300 * (0.85 + Math.random() * 0.3), 0.8, out);
+    c.f.frequency.exponentialRampToValueAtTime(360, t + 0.08);
+    this._tone(150 * (0.88 + Math.random() * 0.24), 'sine', t, 0.11 + 0.06 * k, 0.48 * g, out, 46);
+    const grains = 3 + Math.round(3 * k);
+    for (let i = 0; i < grains; i++) {
+      this._noiseBurst(t + 0.025 + Math.random() * 0.13, 0.01 + Math.random() * 0.018, (0.05 + 0.11 * Math.random()) * g, 'bandpass', 2200 + Math.random() * 3200, 2.5, out);
+    }
+  }
+
+  /** The gas going in before a clean hit (nitroIgnite.js 'clean'): a hiss rising for `dur` s. */
+  nitroHiss(dur = 0.2, vol = 1, pan = 0) {
+    if (!this.live || vol < 0.03) return;
     const t = this.now;
+    const n = this._noiseBurst(t, dur + 0.08, 0.3 * vol, 'bandpass', 2300, 1.3, this._out(pan, 0.1));
+    n.g.gain.cancelScheduledValues(t);
+    n.g.gain.setValueAtTime(0.002, t);
+    n.g.gain.exponentialRampToValueAtTime(0.3 * vol, t + dur * 0.85);
+    n.g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.06);
+    n.f.frequency.exponentialRampToValueAtTime(4300, t + dur);
+  }
+
+  /**
+   * Nitro's full hit (the clip: a bang, the flame, and the engine's note dropping into a
+   * deeper roar): a big backfire, a sub drop felt as much as heard, the flame's roar
+   * bursting in high and settling, and a rush of air.
+   */
+  nitroKick(vol = 1, pan = 0) {
+    if (!this.live || vol < 0.03) return;
+    const t = this.now;
+    this.backfire(1.5, vol, pan);
+    const out = this._out(pan, 0.3);
+    this._tone(74, 'sine', t, 0.65, 0.6 * vol, out, 30);
     const buf = this.samples?.['nitro-loop'];
     if (buf) {
-      const { src, g } = this._play(buf, { gain: 0, rate: 1.6, wet: 0.2 });
+      const { src, g } = this._play(buf, { gain: 0, rate: 1.6, pan, wet: 0.2 });
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(1.1, t + 0.04);
+      g.gain.linearRampToValueAtTime(1.1 * vol, t + 0.04);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
       src.playbackRate.setValueAtTime(1.6 * this.warp, t);
       src.playbackRate.exponentialRampToValueAtTime(0.95 * this.warp, t + 0.5);
       src.stop(t + 1);
     }
-    this._tone(78, 'sine', t, 0.35, 0.4, this.sfx, 40);
+    const w = this._noiseBurst(t, 0.55, 0.2 * vol, 'bandpass', 520, 0.9, out);
+    w.f.frequency.exponentialRampToValueAtTime(2800, t + 0.45);
+  }
+
+  /**
+   * Something going past close and fast (another auto overtaken or overtaking, the auto
+   * past the lens at the race's end): a rush of air sweeping down in pitch as it goes by.
+   * k: how fast and near (0..1); pan: the side it passes on.
+   */
+  passBy(k = 1, pan = 0) {
+    if (!this.live || k < 0.05) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.1;
+    f.frequency.setValueAtTime(1900, t);
+    f.frequency.exponentialRampToValueAtTime(480, t + 0.55);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.42 * Math.min(1, k), t + 0.16);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+    const sp = ctx.createStereoPanner();
+    sp.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), t);
+    sp.pan.linearRampToValueAtTime(Math.max(-1, Math.min(1, pan * 0.3)), t + 0.5);
+    src.connect(f).connect(g).connect(sp).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + 0.7);
+  }
+
+  /** The race's song dipped under a big moment (a heavy landing, the auto drifting in at the end), then back. */
+  _duckMusic(depth, hold = 0.2, back = 0.35) {
+    if (!this.musicOn || this.musicMode !== 'race') return;
+    const t = this.now;
+    const g = this.music.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(MUSIC_RACE * (1 - depth), t, 0.02);
+    g.setTargetAtTime(MUSIC_RACE, t + hold, back);
   }
 
   /** An N₂O canister: gas rushing into the tank, the can's hollow knock, two clinks. */
@@ -805,6 +890,8 @@ export class AudioEngine {
       for (const f of [233, 409, 677]) this._tone(f * j() * (wall ? 0.8 : 1), 'triangle', t + 0.004, 0.07 + v * 0.2, 0.02 + (0.03 + 0.06 * v) * Math.random(), out);
     }
     if (wall) this._noiseBurst(t, 0.16 + v * 0.12, 0.04 + 0.12 * v, 'highpass', 2600, 0.6, out);
+    // (a hard one goes through you: the drift clip's side-swipe was nearly all under 150 Hz)
+    if (v > 0.4) this._tone(54 * j(), 'sine', t, 0.32 + 0.3 * v, 0.2 + 0.55 * (v - 0.4), out, 27);
   }
 
   /**
@@ -860,8 +947,17 @@ export class AudioEngine {
    */
   glass(kind = 'break', vol = 1, pan = 0) {
     if (!this.live || vol < 0.02) return;
-    const key = kind === 'crack' ? 'glass-soft' : kind === 'shatter' ? 'glass-shatter' : 'glass-break';
-    this._sprite(key, vol * (GLASS_GAIN[kind] ?? GLASS_GAIN.break), 0.95 + Math.random() * 0.12, pan, kind === 'shatter' ? 0.22 : 0.14);
+    const key = kind === 'crack' ? 'glass-soft' : kind === 'shatter' ? 'glass-shatter' : kind === 'window' ? 'glass-window' : 'glass-break';
+    this._sprite(key, vol * (GLASS_GAIN[kind] ?? GLASS_GAIN.break), (kind === 'window' ? 0.9 : 0.95) + Math.random() * 0.12, pan, kind === 'shatter' || kind === 'window' ? 0.22 : 0.14);
+    if (kind !== 'window') return;
+    // (an auto's rear window going all at once, the only time it's heard (the user, 2026-12-06):
+    // the recordings are all sparkle, 6-7 kHz and nothing under 300 Hz, so the pane giving way
+    // gets a body under it: the knock of the round that does it, the crunch of the pane)
+    const t = this.now;
+    const out = this._out(pan, 0.2);
+    this._tone(125 * (0.9 + Math.random() * 0.2), 'sine', t, 0.16, 0.34 * vol, out, 58);
+    const c = this._noiseBurst(t, 0.16, 0.3 * vol, 'bandpass', 1900, 0.8, out);
+    c.f.frequency.exponentialRampToValueAtTime(700, t + 0.15);
   }
 
   /** Over a kerb: a rubbery thump through the tyres (k 0..1: how hard). */
@@ -1014,7 +1110,7 @@ export class AudioEngine {
       if (this.samples?.glass) {
         list = GLASS[key];
         buf = this.samples.glass;
-      } else list = IMPACTS[key === 'glass-shatter' ? 'glass-break' : key];
+      } else list = IMPACTS[key === 'glass-shatter' || key === 'glass-window' ? 'glass-break' : key];
     } else if (METAL_HITS[key]) {
       // (until that file has arrived, the old metal knock stands in)
       if (this.samples?.['metal-hits']) {
@@ -1058,6 +1154,71 @@ export class AudioEngine {
     for (let i = 0; i < grains; i++) {
       this._noiseBurst(t + 0.03 + Math.random() * 0.15, 0.02 + Math.random() * 0.03, (0.04 + 0.12 * k) * (0.4 + Math.random() * 0.6), 'bandpass', 1900 + Math.random() * 2600, 3, out);
     }
+    // off a real height, a deep boom with a long tail under it (the user's clip, 2026-12-06:
+    // its landings were a sub-bass hit, 40-90 Hz, ringing on for a second), the song dipping for it
+    if (k > LAND_DEEP) {
+      const d = (k - LAND_DEEP) / (1 - LAND_DEEP);
+      const deep = this._out(0, 0.4);
+      this._tone(50 * (0.94 + Math.random() * 0.12), 'sine', t, 0.7 + 0.6 * d, 0.38 + 0.5 * d, deep, 23);
+      this._noiseBurst(t, 0.45 + 0.35 * d, 0.22 + 0.32 * d, 'lowpass', 170, 0.7, deep);
+      this._duckMusic(0.25 + 0.35 * d, 0.15 + 0.2 * d);
+    }
+  }
+
+  /**
+   * Off the ground over a crest at speed (the clip: a deep "whoomp" as the car goes over
+   * the drop): the springs letting go with a hollow clunk, a low swell of air. k 0..1: how big a jump.
+   */
+  takeoff(k = 0.5) {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t = this.now;
+    const out = this._out(0, 0.3);
+    this._tone(112, 'triangle', t, 0.12, 0.05 + 0.07 * k, out, 72);
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(64, t);
+    o.frequency.exponentialRampToValueAtTime(34, t + 0.7);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.22 + 0.3 * k, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + 0.8);
+    const w = this._noiseBurst(t, 0.6, 0.08 + 0.1 * k, 'lowpass', 300, 0.7, out);
+    w.f.frequency.exponentialRampToValueAtTime(1300, t + 0.5);
+  }
+
+  /**
+   * The race's end (race/FinishCine.js, after the user's clip): the auto slid to a stop in
+   * front of the camera, a deep boom with a shimmer over it, and a low hum held after it.
+   */
+  finishBoom() {
+    if (!this.live) return;
+    const t = this.now;
+    const verb = this._verb();
+    this._tone(56, 'sine', t, 1.4, 0.75, this.cine, 26);
+    this._noiseBurst(t, 0.5, 0.3, 'lowpass', 380, 0.7, verb);
+    for (const [f, d] of [[1568, 0.9], [2093, 0.8], [3136, 0.6]]) this._tone(f, 'triangle', t + 0.02, d, 0.035, verb);
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 41;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, t + 0.2);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 3.6);
+    o.connect(g).connect(this.cine);
+    o.start(t + 0.2);
+    o.stop(t + 3.7);
+  }
+
+  /** The race's song sinking away under the auto's finishing slide (it stops for the results). */
+  musicDown(to = 0.35, over = 0.6) {
+    if (!this.musicOn) return;
+    const t = this.now;
+    this.music.gain.cancelScheduledValues(t);
+    this.music.gain.setTargetAtTime(MUSIC_RACE * to, t, over / 3);
   }
 
   beep(go = false) {
@@ -1222,8 +1383,9 @@ export class AudioEngine {
 
   // ---------------------------------------------------------------- crashes
   /**
-   * An auto flipped by a hit: a crunch of panels, a metal clank, glass and a
-   * low boom. strength ~ closing speed (m/s); vol/pan place it in the world.
+   * An auto flipped by a hit: a crunch of panels, a metal clank and a low boom (no
+   * glass: an auto's window is heard only when it goes, Combat._shed). strength ~
+   * closing speed (m/s); vol/pan place it in the world.
    */
   crash(strength = 10, vol = 1, pan = 0) {
     if (!this.live || vol < 0.02) return;
@@ -1235,9 +1397,6 @@ export class AudioEngine {
     this._tone(95, 'sine', t, 0.7, 0.9 * k, out, 38);
     // clank: a few inharmonic metal partials
     for (const [f, d] of [[187, 0.5], [311, 0.42], [523, 0.35], [847, 0.28], [1290, 0.2]]) this._tone(f * (0.95 + Math.random() * 0.1), 'triangle', t + 0.005, d, 0.16 * k, out);
-    // (its windows: the recorded glass once it has arrived, the synthesised tinkle till then)
-    if (this.samples?.glass) this.glass('break', 0.9 * k, pan);
-    else this._glass(t + 0.03, 0.55 * k, out);
   }
 
   /** The tumbling wreck landing again (smaller crunch, no glass). */

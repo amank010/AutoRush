@@ -1127,3 +1127,46 @@ test('what a pickup gives goes by place (the user’s pick, 6 Dec): the back of 
   combat.pickup(p, 'rocket', itemScale('rocket', 0));
   assert.equal(p.arms.ammo, 1, 'at least one, however far in front');
 });
+
+test('an auto’s rear window is heard only when the whole of it goes (the user, 6 Dec), and its bullet holes go with it', async () => {
+  const { crackFalls } = await import('../vehicles/rearPane.js');
+  const { game, p, a, combat } = fakeGame();
+  const heard = [];
+  game.audio = new Proxy({}, { get: (_, k) => (k === 'glass' ? (kind) => heard.push(kind) : () => {}) });
+  game.crashes.debris = { scatter() {} };
+  // the player's own auto, its rear pane where the model has it
+  const chassis = new THREE.Object3D();
+  chassis.position.copy(p.pos);
+  chassis.rotation.y = p.heading;
+  chassis.updateMatrixWorld(true);
+  const seed = 4.2;
+  const rect = [-0.257, 1.098, 0.266, 1.359];
+  p.model = { chassis, rearPane: { level: { value: 0 }, seed, falls: crackFalls(seed), down: 0, centre: new THREE.Vector3(0, 1.23, -1.37), rect } };
+  const pane = p.model.rearPane;
+  const back = (x, y) => chassis.localToWorld(new THREE.Vector3(x, y, -1.42));
+  // rounds through the glass, and one low on the tail (its hole stays whatever happens)
+  combat._hole(p, back(0.05, 1.2));
+  combat._hole(p, back(-0.1, 1.3));
+  combat._hole(p, back(0.1, 0.6));
+  assert.equal(combat.holes.length, 3);
+  // cracked, then pieces breaking out one by one: seen, never heard
+  for (let i = 0; i < 60 && pane.level.value < 1; i++) {
+    combat._crack(p, back(0, 1.2), 1.2, false, a.pos);
+    if (pane.level.value < 1) assert.deepEqual(heard, [], `not a sound yet (${pane.level.value.toFixed(2)})`);
+  }
+  assert.equal(pane.level.value, 1);
+  assert.deepEqual(heard, ['window'], 'once, the whole of it going');
+  // nothing left to hold them: the holes in it are gone, the one in the tin stays
+  assert.equal(combat.holes.length, 1);
+  assert.ok(combat.holes[0].position.y < 0.9);
+  // and rounds through the opening leave none
+  combat._hole(p, back(0, 1.25));
+  assert.equal(combat.holes.length, 1);
+  combat._hole(p, back(0.4, 0.9));
+  assert.equal(combat.holes.length, 2, 'beside it, in the tin: a hole');
+  // whole again for a new race
+  combat.mend(p);
+  assert.equal(pane.level.value, 0);
+  combat._hole(p, back(0, 1.25));
+  assert.equal(combat.holes.length, 3, 'glass again to hole');
+});

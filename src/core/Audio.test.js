@@ -156,3 +156,76 @@ test('every recorded impact lies inside the sprite file, and every material has 
   }
   for (const m of ['pole', 'barricade', 'sheet', 'frame']) for (const set of ['soft', 'hard']) assert.ok(METAL_HITS[`${m}-${set}`], `${m}-${set}`);
 });
+
+/** A fake context with oscillators and filters too: which tones were made, and every recorded take played. */
+function fullAudio() {
+  const plays = [];
+  const tones = [];
+  const param = (v = 0) => ({ value: v, setValueAtTime(x) { this.value = x; return this; }, linearRampToValueAtTime() { return this; }, exponentialRampToValueAtTime() { return this; }, setTargetAtTime() { return this; }, cancelScheduledValues() { return this; } });
+  const node = () => ({ gain: param(1), pan: param(0), frequency: param(0), Q: param(1), connect: (n) => n || node(), start() {}, stop() {} });
+  const ctx = {
+    state: 'running',
+    currentTime: 1,
+    sampleRate: 44100,
+    createGain: node,
+    createStereoPanner: node,
+    createBiquadFilter: node,
+    createConvolver: node,
+    createBuffer: (ch, len) => ({ getChannelData: () => new Float32Array(len) }),
+    createOscillator: () => {
+      const o = node();
+      tones.push(o);
+      return o;
+    },
+    createBufferSource: () => ({ ...node(), playbackRate: param(1), start: (t, t0, len) => plays.push([t0, len]) }),
+  };
+  const audio = new AudioEngine();
+  Object.assign(audio, { ctx, ready: true, warp: 1, sfx: node(), spaceIn: node(), cine: node(), music: node(), noiseBuf: {}, pinkBuf: {}, samples: { impacts: {}, glass: {} } });
+  return { audio, plays, tones };
+}
+
+test('an auto’s rear window going: one of the two fullest shatters, with a body under it; a crash flipping an auto, no glass', () => {
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const { audio, plays, tones } = fullAudio();
+  const isGlass = ([t0, len]) => Object.values(GLASS).some((list) => list.some(([s, l]) => s === t0 && l === len));
+  audio.glass('window', 1);
+  const take = plays.find(isGlass);
+  assert.ok(GLASS['glass-window'].some(([s, l]) => s === take[0] && l === take[1]), 'a window take');
+  assert.ok(GLASS['glass-window'].length === 2 && GLASS['glass-window'].every(([s]) => GLASS['glass-shatter'].some(([t]) => t === s)));
+  assert.ok(tones.some((o) => o.frequency.value > 90 && o.frequency.value < 160), 'the knock of the pane going');
+  plays.length = 0;
+  audio.ctx.currentTime += 5;
+  audio.crash(14, 1, 0);
+  assert.equal(plays.filter(isGlass).length, 0, 'no window heard in a crash');
+});
+
+test('a landing off a real height booms deep and long; a hop does not', () => {
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const deep = (k) => {
+    const { audio, tones } = fullAudio();
+    audio.land(k);
+    return tones.filter((o) => o.frequency.value < 53.6).length; // (the ordinary thump is 54-66 Hz; the boom 47-53)
+  };
+  assert.equal(deep(0.25), 0, 'a hop');
+  assert.ok(deep(1) > 0, 'off a flyover’s deck');
+});
+
+test('the new sounds go off without a hitch: backfires, nitro’s hiss and hit, a pass, a take-off, the finish', () => {
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const { audio, tones } = fullAudio();
+  audio.samples['nitro-loop'] = {};
+  audio.backfire(1, 0.8, -0.3);
+  audio.nitroHiss(0.2);
+  audio.nitroKick(1, 0);
+  audio.nitroBurst();
+  audio.passBy(0.7, 0.5);
+  audio.takeoff(0.6);
+  audio.finishBoom();
+  audio.musicDown();
+  assert.ok(tones.length > 8);
+  // too far off to hear: nothing made
+  const { audio: far, tones: none } = fullAudio();
+  far.backfire(1, 0.01);
+  far.nitroKick(0.01);
+  assert.equal(none.length, 0);
+});

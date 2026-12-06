@@ -528,13 +528,98 @@ export class Particles {
     this.smoke.spawn(p.x, p.y, p.z, vel.x * 0.25 + (r() - 0.5) * 0.5, 0.35 + r() * 0.4, vel.z * 0.25 + (r() - 0.5) * 0.5, 0.6 + r() * 0.4, 0.15, heavy ? 0.9 : 0.6, g, g, g + 0.06, heavy ? 0.28 : 0.16, 2.2, -0.15);
   }
 
-  nitroFlame(p, back, vel) {
+  /**
+   * Nitro burning (2026-12-06, after the user's clip of a street racer): a jet out of the
+   * pipe, white-hot at its root and blue along it, a halo of its light on the back of the
+   * auto, and now and then an orange tongue licking off its tip. k: how fierce (0..1).
+   */
+  nitroFlame(p, back, vel, k = 1) {
     const r = Math.random;
-    for (let k = 0; k < 2; k++) {
-      const sp = 3 + r() * 3;
-      const hue = r() < 0.5;
-      this.glow.spawn(p.x, p.y, p.z, back.x * sp + vel.x * 0.85 + (r() - 0.5), back.y * sp + (r() - 0.5) * 0.6, back.z * sp + vel.z * 0.85 + (r() - 0.5), 0.18 + r() * 0.12, 0.5, 0.1, hue ? 0.4 : 0.8, hue ? 0.9 : 0.4, 1.8, 0.9, 2, 0);
+    for (let i = 0; i < 3; i++) {
+      const core = i === 0;
+      const sp = (core ? 4 : 6) + r() * 5;
+      this.glow.spawn(
+        p.x,
+        p.y,
+        p.z,
+        vel.x * 0.92 + back.x * sp + (r() - 0.5) * 0.7,
+        back.y * sp + (r() - 0.5) * 0.4,
+        vel.z * 0.92 + back.z * sp + (r() - 0.5) * 0.7,
+        core ? 0.1 : 0.15 + r() * 0.1,
+        (core ? 0.5 : 0.7) * (0.75 + 0.25 * k),
+        core ? 0.14 : 0.08,
+        core ? 1.6 : 0.32,
+        core ? 1.75 : 0.62,
+        core ? 2.4 : 2.2,
+        core ? 1 : 0.8,
+        2.2,
+        0
+      );
     }
+    // (its light on the bumper: a big faint halo that goes with the auto)
+    this.glow.spawn(p.x - back.x * 0.25, p.y + 0.15, p.z - back.z * 0.25, vel.x, 0, vel.z, 0.05, 1.5, 1.4, 0.35, 0.55, 1.4, 0.22 * k, 0, 0);
+    if (r() < 0.22 * k) {
+      const sp = 7 + r() * 3;
+      const s0 = 0.18 + r() * 0.12;
+      this.fire.spawn(p.x + back.x * 0.5, p.y, p.z + back.z * 0.5, vel.x * 0.9 + back.x * sp, 0.3 + r() * 0.5, vel.z * 0.9 + back.z * sp, 0.09 + r() * 0.06, s0, s0 * 1.7, 1.05, r(), 0, 0.8, 5, -1);
+    }
+  }
+
+  /**
+   * A backfire out of an exhaust (vehicles/nitroIgnite.js: a pop as nitro lights, or the
+   * throttle lifting at speed): a gout of flame thrown back, a white-hot flash at the
+   * pipe, a few sparks. back: the way the pipe points (unit); vel: the auto's velocity;
+   * k: how big (0.5..1.6); blue: nitro's own blue-white (its full hit), not a fuel pop's orange.
+   */
+  backfire(p, back, vel, k = 1, blue = false) {
+    const r = Math.random;
+    const n = Math.round(4 + 5 * k);
+    for (let i = 0; i < n; i++) {
+      const sp = (6 + r() * 7) * (0.6 + 0.4 * k);
+      const s0 = (0.3 + r() * 0.25) * (0.7 + 0.5 * k);
+      this.fire.spawn(
+        p.x,
+        p.y,
+        p.z,
+        vel.x * 0.92 + back.x * sp + (r() - 0.5) * 1.6,
+        back.y * sp + 0.3 + r() * 0.8,
+        vel.z * 0.92 + back.z * sp + (r() - 0.5) * 1.6,
+        0.12 + r() * 0.14,
+        s0,
+        s0 * (1.8 + r()),
+        blue ? 1.2 : 1.05 + r() * 0.15,
+        r(),
+        0,
+        0.95,
+        7,
+        -1.5
+      );
+    }
+    // the flash at the pipe (it goes with the auto), white-hot: blue for nitro, orange for a pop
+    const [fr, fg, fb] = blue ? [0.8, 1.1, 2.4] : [2, 1.15, 0.45];
+    this.glow.spawn(p.x, p.y, p.z, vel.x, 0, vel.z, 0.08 + 0.04 * k, 1.2 * k, 0.5 * k, fr, fg, fb, 1, 0, 0);
+    // (its light thrown on the back of the auto and the road: a big soft halo, a moment)
+    this.glow.spawn(p.x, p.y + 0.25, p.z, vel.x, 0, vel.z, 0.1 + 0.06 * k, 2.4 * k, 1.2 * k, fr * 0.3, fg * 0.3, fb * 0.3, 0.6, 0, 0);
+    if (blue) this.glow.spawn(p.x, p.y + 0.2, p.z, vel.x, 0, vel.z, 0.18, 3.6, 1.6, 0.4, 0.6, 1.6, 0.45, 0, 0);
+    for (let i = 0; i < Math.round(2 + 3 * k); i++) {
+      const sp = 4 + r() * 7;
+      this.streaks.spawn(p.x, p.y, p.z, vel.x * 0.9 + back.x * sp + (r() - 0.5) * 3, 0.6 + r() * 2.5, vel.z * 0.9 + back.z * sp + (r() - 0.5) * 3, 0.14 + r() * 0.18, 0.014 + r() * 0.008, 0.03, blue ? 1.2 : 1.8, blue ? 1.3 : 0.95, blue ? 1.9 : 0.32, 1.4, 9);
+    }
+  }
+
+  /**
+   * Golden sparks showering off an auto that has slid to a stop at the end of a race
+   * (race/FinishCine.js, the user's clip: the car drifts in and a burst goes up off it):
+   * fanned up and out, falling back.
+   */
+  finishSparks(p, n = 40) {
+    const r = Math.random;
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2;
+      const sp = 3 + r() * 6;
+      this.streaks.spawn(p.x + Math.cos(a) * 0.6, p.y + 0.4 + r() * 0.6, p.z + Math.sin(a) * 0.6, Math.cos(a) * sp, 3 + r() * 6, Math.sin(a) * sp, 0.4 + r() * 0.5, 0.02 + r() * 0.012, 0.035, 2, 1.3, 0.45, 1.1, 9);
+    }
+    this.burst(p.clone ? p.clone().setY(p.y + 0.8) : p, new THREE.Color(1.8, 1.2, 0.4), Math.round(n * 0.4));
   }
 
   /** Sparks off metal (a scrape, a round striking, a wreck): streaks flung every way, a little up, falling. */

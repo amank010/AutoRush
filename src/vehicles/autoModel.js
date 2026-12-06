@@ -1911,7 +1911,7 @@ export function buildAuto(livery, opts = {}) {
     mesh.renderOrder = 2;
     chassis.add(mesh);
     const [x0, y0, x1, y1] = T.rearRect;
-    rearPane = { mesh, mat, level: mat.userData.crack, seed: mat.userData.crackSeed.value, falls: crackFalls(mat.userData.crackSeed.value), down: 0, centre: new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, -1.37) };
+    rearPane = { mesh, mat, level: mat.userData.crack, seed: mat.userData.crackSeed.value, falls: crackFalls(mat.userData.crackSeed.value), down: 0, centre: new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, -1.37), rect: [x0, y0, x1, y1] };
   }
   const headLens = new THREE.Mesh(T.head, mats.head); // (lit from dusk: setAutoLamps)
   chassis.add(headLens);

@@ -5,6 +5,7 @@ import { Suspension } from './Suspension.js';
 import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
 import { Indicators } from './indicators.js';
 import { lightLamps } from './lamps.js';
+import { pickIgnition, ignitionGate } from './nitroIgnite.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, and nitro takes
 // them on to ~230 (twice that, the buildings flying by; past any police unit):
@@ -335,17 +336,23 @@ export class Vehicle {
     let vf = vx0 * fx + vz0 * fz;
     let vl = vx0 * rx + vz0 * rz;
 
-    // ---- nitro
+    // ---- nitro (each burn lights its own way, nitroIgnite.js: clean, or in pops one by
+    // one before the full hit; until the hit only a share of its shove, and of its drain)
     const nitroOn = !this.frozen && c.nitro && this.nitro > 0.005;
+    if (nitroOn && !this.nitroActive) this.ign = { name: pickIgnition(), t: 0 };
     this.nitroActive = nitroOn;
-    if (nitroOn) this.nitro = Math.max(0, this.nitro - P.nitroDrain * dt);
+    const gate = nitroOn && this.ign ? ignitionGate(this.ign.name, this.ign.t) : 1;
+    if (nitroOn) {
+      this.nitro = Math.max(0, this.nitro - P.nitroDrain * gate * dt);
+      if (this.ign) this.ign.t += dt;
+    }
 
     // ---- longitudinal (paving stones and grass are slower than asphalt)
     const G = GROUNDS[this.ground] || GROUNDS.road;
     // (in another's slipstream: quicker, DRAFT)
     const draft = this.draft || 0;
     const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
-    const accel = (nitroOn ? P.nitroAccel : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
+    const accel = (nitroOn ? P.accel + (P.nitroAccel - P.accel) * gate : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
     let a = 0;
     // (in the air the wheels have nothing to push on)
     const throttle = this.frozen || this.air ? 0 : c.throttle;
