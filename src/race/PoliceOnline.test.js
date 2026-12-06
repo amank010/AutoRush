@@ -6,7 +6,7 @@ import { TRACKS } from '../track/layouts/index.js';
 import { Vehicle, collideVehicles } from '../vehicles/Vehicle.js';
 import { RacingData } from '../vehicles/AIDriver.js';
 import { LIVERIES } from '../vehicles/liveries.js';
-import { Police, POLICE, SQUAD, BUST_TIME, ONLINE_UNITS, onlinePolice, UFLAG } from './Police.js';
+import { Police, POLICE, SQUAD, BUST_TIME, ONLINE_UNITS, onlinePolice, UFLAG, RED_LEVEL_EVERY } from './Police.js';
 
 /** A unit's model without the drawing (the lettering needs a DOM canvas). */
 const fakeModel = (kind) => ({
@@ -156,7 +156,7 @@ test('online the case climbs through all five levels whatever the difficulty, ea
     assert.equal(police.online, true);
     for (let i = 0; i < 12; i++) {
       police.redLight();
-      police.t += 3;
+      police.t += RED_LEVEL_EVERY.normal; // (online: Normal's, whatever the difficulty)
     }
     assert.equal(police.level, 5, difficulty);
     assert.equal(police.cfg.heat, 5);

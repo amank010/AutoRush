@@ -43,7 +43,8 @@ import { knock } from '../vehicles/Vehicle.js';
  * police open fire as soon as a chase is on, from further off and near enough
  * non-stop: their mounted guns forward, and a jeep's officer leaning out of the
  * window with a rifle.
- * Nothing in the road mends an auto: its ARMOUR upgrade keeps it going.
+ * Its ARMOUR upgrade keeps an auto going, and the repair kits in the road
+ * (RepairPickups, the user's call 2026-12-06) mend some of the damage: repair().
  *
  * Online, each racer's browser shoots for its own auto and tells the room
  * (Multiplayer.gun): the shots, to be seen, and the hits, which the victim's
@@ -60,6 +61,7 @@ const NET_HP_EVERY = 0.25; // s: … and the player's own health, when it change
 const MAX_SHOTS = 3; // shots one gun can fire in a single frame (a slow frame)
 const HOLES = 28; // bullet holes kept on the player's auto (the oldest go)
 const CRACK_HP = 26; // damage landing on the back of an auto, round its rear window, that breaks the window out entirely (_crack)
+const CRACK_SOUND = [0, 0.3]; // pane levels the crack is heard crossing (its first crack, then the cracks spreading)
 const HOLE = {}; // (their shared geometry and materials)
 const WRECK_CREDIT = 3; // s: online, a friend's health gone this soon after the player hit them is the player's doing
 const CEASE = [0.5, 0.85]; // s (game time) the guns on the player keep firing into its wreck before they let up
@@ -1609,6 +1611,11 @@ export class Combat {
     if (now >= 1 && was < 1) pane.down = 6;
     else for (const f of pane.falls) if (was <= f && now > f) pane.down++;
     if (pane.down > 0) this._shed(o, pane, from);
+    else if (CRACK_SOUND.some((c) => was <= c && now > c)) {
+      // (the pane cracking, first, and again as the cracks spread: not every round, under a stream of them)
+      const near = this.game.crashes?._near?.(at);
+      if (near?.vol > 0.05) this.game.audio?.glass?.('crack', near.vol, near.pan);
+    }
   }
 
   /** Glass off the back of `o` as a piece of its rear window (or all of it) breaks out. */
@@ -1621,7 +1628,7 @@ export class Combat {
     const dir = from ? _v.subVectors(at, from).setY(0).normalize() : _v.set(-Math.sin(o.heading), 0, -Math.cos(o.heading));
     g.crashes?.debris?.scatter(g.track, 'glass', at, _w.set(o.vx * 0.8 + dir.x * 3, 0, o.vz * 0.8 + dir.z * 3), n, [GLASS], { spread: 1.4, up: 1.2, size: all ? 1 : 0.8, along: 1 });
     const near = g.crashes?._near?.(at);
-    if (near?.vol > 0.05) g.audio?.impact?.('glass', all ? 5 : 3, near.vol, near.pan);
+    if (near?.vol > 0.05) g.audio?.glass?.(all ? 'shatter' : 'break', near.vol, near.pan);
   }
 
   /** A whole rear window again (a new race, a rival patched up). */
@@ -1814,6 +1821,21 @@ export class Combat {
     this._mendPane(v);
     if (v.crash) v.crash.hold = false;
     if (v === this.game.player) this._hpDirty = true;
+  }
+
+  /** Has `v` anything a repair kit could mend (RepairPickups)? Up and racing, below full health. */
+  hurt(v) {
+    return !!v.arms && !v.wrecked && v.hp > 0 && v.hp < (v.hpMax || AUTO_HP) - 0.5;
+  }
+
+  /** A repair kit taken (RepairPickups): `amount` of the damage mended, never past full. Returns what it mended. */
+  repair(v, amount) {
+    if (!this.hurt(v)) return 0;
+    const before = v.hp;
+    v.hp = Math.min(v.hpMax || AUTO_HP, v.hp + amount);
+    v.hpShowT = SHOW_HP;
+    if (v === this.game.player) this._hpDirty = true;
+    return v.hp - before;
   }
 
   /** The middle of the cab (a wreck burns there too), in the world. */

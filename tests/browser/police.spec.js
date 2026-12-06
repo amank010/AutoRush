@@ -51,16 +51,22 @@ test('a chase: the siren pill, the police on the road and the minimap, then a ge
     window.__step(1.5);
     const mid = { state: document.getElementById('polState').textContent, fill: parseFloat(document.getElementById('polFill').style.width), time: document.getElementById('polTime').textContent };
     const before = g.rewards.total;
+    const said = [];
+    const toast = g.hud.toast.bind(g.hud);
+    g.hud.toast = (text, cls) => (said.push(text), toast(text, cls));
     for (let t = 0; t < 15 && po.active; t += 0.1) {
       po.alert = 0;
       window.__step(0.1);
     }
-    return { mid, active: po.active, heat: po.heat, paid: g.rewards.total - before, counts: g.rewards.counts.escape, pop: document.getElementById('countdown').textContent };
+    return { mid, active: po.active, heat: po.heat, paid: g.rewards.total - before, counts: g.rewards.counts.escape, said, pop: document.getElementById('countdown').textContent };
   });
   expect(away.mid.state).toBe('EVADING');
   expect(away.mid.fill).toBeGreaterThan(0);
   expect(away.mid.time).toMatch(/^\d\.\d$/);
-  expect(away).toMatchObject({ active: false, heat: 0, counts: 1, pop: 'ESCAPED!' });
+  expect(away).toMatchObject({ active: false, heat: 0, counts: 1 });
+  // (a call-out the size of the others, never the big word in the middle over the road)
+  expect(away.said).toContain('ESCAPED!');
+  expect(away.pop).not.toBe('ESCAPED!');
   expect(away.paid).toBeGreaterThanOrEqual(300);
   await expect(page.locator('#police')).toBeHidden();
   expect(await page.evaluate(() => document.body.classList.contains('chase'))).toBe(false);

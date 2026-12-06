@@ -966,6 +966,12 @@ export class HUD {
         void el.hp.offsetWidth;
         el.hp.classList.add('hit');
       }
+      // (a repair kit: the bar swells green as it fills)
+      if (hp > this._hp + 0.04) {
+        el.hp.classList.remove('heal');
+        void el.hp.offsetWidth;
+        el.hp.classList.add('heal');
+      }
       this._hp = hp;
       this.last.hp = hk;
     }

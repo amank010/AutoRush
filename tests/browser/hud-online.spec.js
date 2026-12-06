@@ -113,7 +113,7 @@ function popsOnHud(me) {
     const g = window.__game;
     const c = document.getElementById('countdown');
     const out = [];
-    for (const [text, go, cls] of [['BUSTED!', false, 'busted'], ['ESCAPED!', false, 'escaped'], ['WINNER!', true, '']]) {
+    for (const [text, go, cls] of [['BUSTED!', false, 'busted'], ['WINNER!', true, '']]) {
       g.hud.countdown(text, go, cls);
       const box = g.hud._popBox(c, true);
       for (const sel of fixed) {

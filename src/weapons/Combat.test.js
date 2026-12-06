@@ -741,7 +741,7 @@ test('the rivals shoot at the player and nobody else: never at each other, nor t
   }
 });
 
-test('a pickup gives its shots and then the guns come back; nothing in the road mends', () => {
+test('a pickup gives its shots and then the guns come back; a weapon station never mends', () => {
   const { p, combat } = fakeGame();
   combat.pickup(p, 'rocket');
   assert.equal(p.arms.weapon, 'rocket');
@@ -755,7 +755,7 @@ test('a pickup gives its shots and then the guns come back; nothing in the road 
   p.arms.cool = 0;
   combat._fire(p, 1 / 60);
   assert.equal(p.arms.weapon, 'mg', 'empty: back to the guns');
-  // the user's rule: no repairs on the track, the ARMOUR upgrade is what keeps an auto going
+  // (mending is the repair kits' alone, between the stations: RepairPickups.test.js)
   assert.ok(PICKUPS.length && PICKUPS.every((k) => WEAPONS[k]?.ammo > 0), 'every pickup is a weapon');
   p.hp = 20;
   combat.pickup(p, 'repair');

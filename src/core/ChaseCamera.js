@@ -45,6 +45,9 @@ const LAND_DIP0 = 0.8;
 const LAND_DIP = 0.45;
 const LAND_DIP_MAX = 5.8;
 const LAND_NOD = 0.12;
+const SHAKE_MAX = 1; // (addShake: how far a knock can build)
+const SHAKE_PILE = 0.15; // of a second knock while one is still felt that adds to it
+const SHAKE_M = 0.2; // m the camera wobbles at the most (it was 0.35 x 1.2²: half a metre, boxed in)
 const DIP_W = 11; // rad/s and damping of the camera's drop and spring back
 const DIP_Z = 0.45;
 const ROCK_W = 9; // (and of the rock)
@@ -116,8 +119,16 @@ export class ChaseCamera {
     this.tail += (k - this.tail) * (1 - Math.exp(-dt * (k > this.tail ? 3.5 : 1.5)));
   }
 
+  /**
+   * A knock felt through the camera. Hits at the same moment don't pile up (the user,
+   * 2026-12-06: boxed in by the police, every jeep's shove added to the last and the
+   * view shook wildly): the hardest sets it, the others add only a little (SHAKE_PILE).
+   */
   addShake(amount) {
-    this.shake = Math.min(1.2, this.shake + amount);
+    if (!(amount > 0)) return;
+    const hi = Math.max(this.shake, amount);
+    const lo = Math.min(this.shake, amount);
+    this.shake = Math.min(SHAKE_MAX, hi + lo * SHAKE_PILE);
   }
 
   /**
@@ -201,15 +212,16 @@ export class ChaseCamera {
       if (Math.abs(this.rock) + Math.abs(this.rockV) < 1e-4) this.rock = this.rockV = 0;
     }
 
-    // shake
+    // shake: only for a knock (a hit, a landing, a blast), never for speed or nitro (the user,
+    // 2026-12-06: the 6 Dec buzz near top speed shook the view; speed reads from the FOV and
+    // the speed lines). A gentler wobble than before, at most SHAKE_M m.
     this.shake = Math.max(0, this.shake - dt * 2.2);
-    // (and a fine buzz near the top speed, the road's own: the sense of speed, 2026-12-06)
-    const sh = this.shake * this.shake * 0.35 + (boosting ? 0.03 : 0) + speedRatio * speedRatio * 0.01 + Math.max(0, speedRatio - 0.75) * 0.025;
+    const sh = this.shake * this.shake * SHAKE_M;
     const t = performance.now() * 0.001;
     cam.position.set(
-      this.pos.x + Math.sin(t * 47) * sh,
-      Math.max(p.y + 0.6, this.pos.y + this.dip) + Math.sin(t * 59 + 1.3) * sh,
-      this.pos.z + Math.cos(t * 43) * sh
+      this.pos.x + Math.sin(t * 23) * sh,
+      Math.max(p.y + 0.6, this.pos.y + this.dip) + Math.sin(t * 29 + 1.3) * sh,
+      this.pos.z + Math.cos(t * 19) * sh
     );
     cam.lookAt(this.look);
     if (this.dip) cam.rotateX(this.dip * LAND_NOD);

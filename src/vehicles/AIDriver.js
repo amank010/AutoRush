@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PHYS, DRAFT } from './Vehicle.js';
+import { REPAIR } from '../weapons/arsenal.js';
 import { Lanes, LanePlan, CROSS_SPEED } from './lanes.js';
 
 /**
@@ -577,6 +578,46 @@ export class AIDriver {
   }
 
   /**
+   * Hurt (below REPAIR.seek of its health, the autopilot REPAIR.pilot), it goes for a
+   * repair kit coming up on its side of the road, nearer than its seek reach and
+   * within reach across, nobody else's. True while it has one in mind (then it goes
+   * for nothing else). repairs: RepairPickups, or null (online, none).
+   */
+  _seekRepair(s, repairs) {
+    const v = this.v;
+    const goal = this.goal;
+    if (goal?.repair) {
+      const off = this.track.deltaS(s, goal.s);
+      if (goal.active && off > 0 && repairs && v.hp < (v.hpMax || 100) - 0.5) return true;
+      if (goal.claim === this) goal.claim = null;
+      this.goal = null;
+    }
+    if (!repairs?.items.length || !v.arms || v.finished) return false;
+    const want = v.isPlayer ? REPAIR.pilot : REPAIR.seek;
+    if (v.hp >= (v.hpMax || 100) * want) return false;
+    const tr = this.track;
+    const L = this.data.lanes;
+    const reach = v.isPlayer ? 160 : this.cfg.seek.reach * 1.5;
+    const across = v.isPlayer ? 12 : this.cfg.seek.want + 3;
+    let best = null;
+    let bg = Infinity;
+    for (const it of repairs.items) {
+      if (!it.active || (it.claim && it.claim !== this && it.claim.goal === it)) continue;
+      const gap = tr.deltaS(s, it.s);
+      if (gap < 8 || gap > reach || gap >= bg) continue;
+      if (L.isFar(tr.indexAt(it.s), it.d) !== this.plan.onFar) continue;
+      if (Math.abs(it.d - v.proj.d) > across) continue;
+      best = it;
+      bg = gap;
+    }
+    if (!best) return false;
+    if (this.goal?.claim === this) this.goal.claim = null;
+    this.goal = best;
+    best.claim = this;
+    return true;
+  }
+
+  /**
    * With the player fallen well back (SLIPS): now and then a mistake, or a scrap with
    * the rival beside it. s: where it is round the lap; speed: m/s.
    */
@@ -975,7 +1016,7 @@ export class AIDriver {
     c.steer = THREE.MathUtils.clamp((spot.d - v.proj.d) * 0.22 + yaw * 0.9, -0.5, 0.5);
   }
 
-  update(dt, vehicles, player, onHorn, pickups = null, weapons = null) {
+  update(dt, vehicles, player, onHorn, pickups = null, weapons = null, repairs = null) {
     const v = this.v;
     const tr = this.track;
     const data = this.data;
@@ -1040,7 +1081,8 @@ export class AIDriver {
     if (this.mind) this._placeVs(player); // (in front of the player, or behind it: what it goes for, and its nitro)
     v.denyCans = this.mind && this.vsPlayer > 0; // (in front: every can on its line, full tank or not, Pickups)
     this._slips(dt, s, speed, vehicles); // (the player well back: a mistake now and then, SLIPS)
-    this._seekPickup(dt, s, pickups, weapons);
+    // (hurt, a repair kit first: _seekRepair; while it's after one, nothing else)
+    if (!this._seekRepair(s, repairs)) this._seekPickup(dt, s, pickups, weapons);
     const goal = this.goal;
     if (goal) plan.wantFar = data.lanes.isFar(tr.indexAt(goal.s), goal.d);
     // (over a median it follows its line closely: nothing cut across the way it checked)

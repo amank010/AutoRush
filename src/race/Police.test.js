@@ -10,7 +10,7 @@ import { PoliceUnit, UNITS } from '../vehicles/PoliceUnit.js';
 import { Signals, LAMP } from '../world/signals.js';
 import { RaceRewards } from '../progress/RaceRewards.js';
 import { Profile } from '../progress/Profile.js';
-import { Police, POLICE, BUST_TIME, TACTICS, planRoadblock, jeepAcross } from './Police.js';
+import { Police, POLICE, BUST_TIME, TACTICS, planRoadblock, jeepAcross, HEAT, RED_LEVEL_EVERY, LURE_PER_KM, signalOdds } from './Police.js';
 import { buildCorridor } from '../world/corridor.js';
 
 /** A unit's model without the drawing (the lettering needs a DOM canvas). */
@@ -75,6 +75,24 @@ const run = (police, secs, dt = 1 / 60) => {
   for (let t = 0; t < secs; t += dt) police.update(dt);
 };
 
+test('a street of lights has no more red lights a km than any other: fewer lured, the rest a green wave', () => {
+  // Cyber City: 2 lights on a 2.4 km lap, under LURE_PER_KM: as it always was, no wave
+  const cyber = signalOdds(0.65, 2, 2423);
+  assert.equal(cyber.lure, 0.65);
+  assert.equal(cyber.wave, 0);
+  // Marine Drive: 13 on 4.5 km (the user's "the police were on me the whole race", 2026-12-06)
+  const marine = signalOdds(0.65, 13, 4465);
+  const perKm = 13 / 4.465;
+  assert.ok(Math.abs(marine.lure - (0.65 * LURE_PER_KM) / perKm) < 1e-9, 'each light lured less, by how many a km');
+  assert.ok(Math.abs(marine.wave - (1 - LURE_PER_KM / perKm)) < 1e-9, 'and the rest mostly green as the player comes');
+  // lured lights a km: the same as a road with LURE_PER_KM a km
+  assert.ok(Math.abs(marine.lure * perKm - 0.65 * LURE_PER_KM) < 1e-9);
+  // (a red at a light that's neither lured nor in the wave: its own cycle; on Marine Drive far fewer reds a km than before)
+  const reds = (o, n, km, own = 0.3) => (n / km) * (o.lure + (1 - o.lure) * (1 - o.wave) * own);
+  assert.ok(reds(marine, 13, 4.465) < 0.45 * reds({ lure: 0.65, wave: 0 }, 13, 4.465));
+  assert.ok(reds(marine, 13, 4.465) < 1.5 * reds(cyber, 2, 2.423), 'about Cyber City’s a km');
+});
+
 test('a red light or a takedown starts a chase at once; smashing up the street only adds up to one', () => {
   const { police } = fakeGame();
   police.smash({ kind: 'bin' });
@@ -92,10 +110,16 @@ test('a red light or a takedown starts a chase at once; smashing up the street o
   b.t += 1;
   b.redLight();
   assert.equal(b.level, 1, 'both heads of one junction are the one red light');
+  // (but on a street of lights, no more than a level every RED_LEVEL_EVERY s: one sooner adds a little heat)
   b.t += 3;
+  const h = b.heat;
   b.redLight();
-  assert.equal(b.level, 2);
-  // … or a takedown, however it was done
+  assert.equal(b.level, 1, 'a second red light soon after the first: no new level');
+  assert.ok(Math.abs(b.heat - h - HEAT.redAgain) < 1e-9, 'just a little more heat');
+  b.t += RED_LEVEL_EVERY.normal;
+  b.redLight();
+  assert.equal(b.level, 2, 'a red light RED_LEVEL_EVERY s on: up a level');
+  // … or a takedown, however it was done (any time)
   b.takedown();
   assert.equal(b.level, 3);
   b.heat = 3.9; // (nearly at the next level anyway: still just the one level)
@@ -135,7 +159,7 @@ test('the heat level each difficulty allows, and the units it sends', () => {
     const { police } = fakeGame({ difficulty });
     for (let i = 0; i < 12; i++) {
       police.redLight();
-      police.t += 3;
+      police.t += RED_LEVEL_EVERY[difficulty];
     }
     assert.equal(police.level, top, difficulty);
     assert.equal(police.cfg, POLICE[difficulty]);
@@ -252,7 +276,7 @@ test('in a chase, opening fire on the police takes the case up a level; firing o
 test('stopped with the police on you for BUST_TIME: caught, and fined by the heat level', () => {
   const { police, p, busted } = fakeGame();
   police.redLight();
-  police.t += 3;
+  police.t += RED_LEVEL_EVERY.normal;
   police.redLight(); // a red light in the chase: level 2
   police.cfg = { ...police.cfg, units: 0 }; // (just the one placed below)
   police._place('jeep', p.proj.s - 4.5, 0.5, 0);

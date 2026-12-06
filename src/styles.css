@@ -8222,20 +8222,19 @@ body.pol-up .toast {
     opacity: 1;
   }
 }
-/* the arrest and the getaway, popped in the middle like WINNER! */
+/* the arrest, popped in the middle like WINNER! (the race is over); the getaway is a
+   call-out like the others, mid-race, never a big word over the road (the user, 2026-12-06) */
 .countdown.busted {
   font-size: 170px;
   color: #ff3b4f;
   text-shadow: 10px 10px 0 #2c68ff;
 }
-.countdown.escaped {
-  font-size: 160px;
-  color: #7ff3ff;
-  text-shadow: 10px 10px 0 #2c68ff;
-}
 .toast.cop {
   color: #fff;
   text-shadow: 5px 5px 0 #2c68ff;
+}
+.toast.cop.escaped {
+  color: #7ff3ff;
 }
 @media (max-height: 520px), (max-aspect-ratio: 4/5) {
   .police {
@@ -8290,8 +8289,7 @@ body.pol-up .toast {
   body.pol-up .toast {
     top: 122px;
   }
-  .countdown.busted,
-  .countdown.escaped {
+  .countdown.busted {
     font-size: 96px;
   }
   .toast.cop {
@@ -8315,8 +8313,7 @@ body.pol-up .toast {
   body.pol-up .toast {
     top: 46%;
   }
-  .countdown.busted,
-  .countdown.escaped {
+  .countdown.busted {
     font-size: calc(100 * var(--u));
   }
 }
@@ -10829,5 +10826,26 @@ body.touch.coach-steer .hud-btn.brake {
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) and (max-width: 700px) {
   .set-panel .set-tabs svg {
     display: none;
+  }
+}
+
+/* a repair kit taken (weapons/RepairPickups.js): the call-out in green, and the health
+   bar swelling with a green glow as it fills back up (hud.js: .cl-hp.heal) */
+.toast.repair {
+  color: #d9ffe3;
+  text-shadow: 5px 5px 0 #13843d;
+}
+@media (max-height: 520px), (max-aspect-ratio: 4/5) {
+  .toast.repair {
+    text-shadow: 3px 3px 0 #13843d;
+  }
+}
+.cl-hp.heal {
+  animation: hpHeal 0.7s ease-out;
+}
+@keyframes hpHeal {
+  25% {
+    transform: scale(1.14);
+    box-shadow: 0 0 0 max(1.5px, 0.035em) #8dff8a, 0 0 0.35em 0.08em rgba(60, 255, 120, 0.85);
   }
 }

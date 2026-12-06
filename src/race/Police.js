@@ -142,6 +142,7 @@ export const HEAT = {
   takedown: 1,
   obstruct: 1, // online: driving into somebody else's police in their chase
   again: 0.75, // (in one: up a level, and never less heat than this, however near the next level it was)
+  redAgain: 0.25, // a red jumped in a chase within RED_LEVEL_EVERY s of the last that took it up a level
   obstructAgain: 0.5,
   ram: 0.25, // a hard shunt into a rival
   hitPolice: 0.35, // ramming a police unit
@@ -160,6 +161,33 @@ export const BUST_TIME = 3; // s stopped with police on you: caught
  * time to stop; one still going when it turns red, and on over the line, has jumped it.
  */
 const LURE = { easy: 0.45, normal: 0.65, hard: 0.8, at: [2.8, 5] };
+/**
+ * Lights a km that LURE's chances are for (Cyber City has 0.8): on a road with
+ * more, each light is lured less, and the rest mostly meet the player green (a
+ * green wave, as a city's main roads have), so a race anywhere has about as many
+ * red lights a km (the user, 2026-12-06: Marine Drive, 13 lights a lap to Cyber
+ * City's 2, had the police on them the whole race). signalOdds().
+ */
+export const LURE_PER_KM = 1;
+/**
+ * For a lap of `length` m with `lights` lights, the chance a light is turned against
+ * the player as it comes up (lure: base, less on a street of lights) and the chance
+ * one it isn't is green for it when it gets there (wave: 0 up to LURE_PER_KM a km).
+ */
+export function signalOdds(base, lights, length) {
+  const perKm = lights / Math.max(0.5, length / 1000);
+  const k = Math.min(1, LURE_PER_KM / Math.max(1e-6, perKm));
+  return { lure: base * k, wave: 1 - k };
+}
+/**
+ * In a chase, a red light jumped takes the case up a level (the user's rule) no
+ * more than once in this many s, by difficulty; one sooner after the last adds
+ * HEAT.redAgain. On a street of lights, one after another took the case to its
+ * top level in a minute and it never ended (the user, 2026-12-06, on Marine Drive).
+ */
+export const RED_LEVEL_EVERY = { easy: 60, normal: 40, hard: 25 };
+/** The tables a balance sim may change live (main.js window.__tune, debug builds only). */
+export const POLICE_TUNE = { SQUAD, HEAT, RED_LEVEL_EVERY, LURE };
 const SHOT_EVERY = 1.5; // s: firing on them goes on counting as an offence, this often
 const OPEN_FIRE = 5; // s without a shot at them: firing again is opening fire again (a level up, in a chase)
 const CAUSE = { 'RED LIGHT JUMPED!': 'red_light', 'TAKEDOWN!': 'takedown', 'RAMMED THE POLICE!': 'obstruct' }; // (for the analytics)
@@ -471,6 +499,7 @@ export class Police {
     this.t = 0;
     this.prevS = null;
     this.lastRed = -99;
+    this.redLevelT = -99; // (when a red last took the case up a level: RED_LEVEL_EVERY)
     this.lastShot = -99; // (when the player last fired on them: opening fire again, see firedOn)
     this.cooldown = new Map(); // offences that mustn't count twice in a moment
     this.lastSeen = { s: 0, d: 0 };
@@ -532,8 +561,16 @@ export class Police {
   redLight() {
     if (this.t - this.lastRed < 2) return; // (both heads of one junction)
     this.lastRed = this.t;
-    if (this.active) this._levelUp('RED LIGHT JUMPED!');
-    else this._offence(HEAT.redLight, 'RED LIGHT JUMPED!', true);
+    if (!this.active) {
+      this.redLevelT = this.t;
+      return this._offence(HEAT.redLight, 'RED LIGHT JUMPED!', true);
+    }
+    // (a level at most every RED_LEVEL_EVERY s: a street of lights is no reason for the top level)
+    const every = this.online ? RED_LEVEL_EVERY.normal : RED_LEVEL_EVERY[this.game.settings?.difficulty] ?? RED_LEVEL_EVERY.normal;
+    if (this.t - this.redLevelT >= every) {
+      this.redLevelT = this.t;
+      this._levelUp('RED LIGHT JUMPED!');
+    } else this._offence(HEAT.redAgain * this.cfg.heatMul, 'RED LIGHT JUMPED!');
   }
 
   /**
@@ -995,7 +1032,8 @@ export class Police {
     this.cue = null;
     if (!sig?.lights.length || this.prevS === null) return;
     const tr = this.game.track;
-    const lure = this.online ? LURE.normal : LURE[this.game.settings?.difficulty] ?? LURE.normal;
+    // (fewer each on a street of lights, and the rest a green wave: LURE_PER_KM)
+    const { lure, wave } = signalOdds(this.online ? LURE.normal : LURE[this.game.settings?.difficulty] ?? LURE.normal, sig.lights.length, tr.length);
     let nearest = 141;
     for (let k = 0; k < sig.lights.length; k++) {
       const l = sig.lights[k];
@@ -1012,7 +1050,7 @@ export class Police {
             const red = sig.redLeft(k);
             if (red > 0 && red < eta + 0.5) sig.holdRed(k);
           }
-        }
+        } else if (wave > 0 && this.rnd() < wave) sig.greenFor(k, eta + 1.5);
       }
       const state = sig.state(k);
       // (through a lane, round a signal, or tumbling: no offence)

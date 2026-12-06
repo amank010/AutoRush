@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AudioEngine, IMPACTS, METAL_HITS, MAX_IMPACTS } from './audio.js';
+import { AudioEngine, IMPACTS, METAL_HITS, GLASS, MAX_IMPACTS } from './audio.js';
 
 test('restoring saved volume preserves mute; an explicit volume change unmutes', () => {
   const saved = new Map([['autorush.muted', '1']]);
@@ -99,6 +99,37 @@ test('each kind of steel beside the road has its own crisp hits; two autos are t
   audio.impact('body', 8);
   assert.equal(crunch, 1);
   assert.equal(plays.length, 0);
+});
+
+test('window glass is the crisp set once it has arrived: a crack, a piece breaking out, the whole pane shattering', () => {
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const { audio, plays } = fakeAudio();
+  audio.samples.glass = {};
+  const of = ([t0]) => Object.entries(GLASS).find(([, list]) => list.some(([s]) => s === t0))?.[0];
+  for (const [kind, key] of [['crack', 'glass-soft'], ['break', 'glass-break'], ['shatter', 'glass-shatter']]) {
+    plays.length = 0;
+    audio.ctx.currentTime += 5;
+    audio.glass(kind, 1);
+    assert.equal(of(plays[0]), key, kind);
+  }
+  // a glass prop knocked, or giving way: crisp too
+  plays.length = 0;
+  audio.ctx.currentTime += 5;
+  audio.impact('glass', 3);
+  assert.equal(of(plays[0]), 'glass-soft');
+  plays.length = 0;
+  audio.ctx.currentTime += 5;
+  audio.smash('glass', 12);
+  assert.equal(of(plays[0]), 'glass-shatter');
+  // the file at full bandwidth, every take inside it
+  const wav = readFileSync(new URL('../../public/sfx/glass.wav', import.meta.url));
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(wav.readUInt32LE(24), 44100);
+  const end = wav.readUInt32LE(40) / (44100 * 2);
+  for (const [key, list] of Object.entries(GLASS)) {
+    assert.ok(list.length >= 2, key + ': a choice of takes');
+    for (const [t0, len] of list) assert.ok(t0 >= 0 && len > 0.1 && t0 + len <= end + 1e-3, key);
+  }
 });
 
 test('every recorded impact lies inside the sprite file, and every material has its sets', () => {

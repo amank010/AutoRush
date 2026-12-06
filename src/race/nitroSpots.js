@@ -1,5 +1,5 @@
 import { farCarriageway, FAR } from '../world/corridor.js';
-import { PICKUPS } from '../weapons/arsenal.js';
+import { PICKUPS, REPAIR } from '../weapons/arsenal.js';
 
 /**
  * Where the pickups lie round a lap. All worked out from the track alone, so
@@ -36,6 +36,37 @@ export function stations(track) {
       out.push({ s, nitro: side * off, weapon: -side * off, kind: PICKUPS[k % PICKUPS.length] });
       k++;
       s += every - 10;
+    }
+  }
+  return out;
+}
+
+/**
+ * Where the repair kits lie, [s, d]: in the middle of the race road halfway between
+ * two stations, one gap in every REPAIR.every (from the first, so the first comes
+ * early in a lap), on a straight or a gentle bend (looked for either way from the
+ * halfway mark), never past the leg's last station. Worked out from the track alone.
+ */
+export function repairSpots(track) {
+  const st = stations(track);
+  const out = [];
+  const gentle = (s) => {
+    for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) return false;
+    return true;
+  };
+  for (let k = 0; k + 1 < st.length; k += REPAIR.every) {
+    const a = st[k].s;
+    const b = st[k + 1].s;
+    // (both in one leg of the race: never across a shuttle's turning bay or a sprint's finish)
+    if (!track.legs.some(([x, y]) => a >= x && b <= y)) continue;
+    const mid = (a + b) / 2;
+    const room = (b - a) / 2 - 40; // (well clear of either station)
+    for (let o = 0; o <= room; o += 10) {
+      const s = [mid + o, mid - o].find(gentle);
+      if (s !== undefined) {
+        out.push([s, 0]);
+        break;
+      }
     }
   }
   return out;

@@ -100,6 +100,16 @@ export class Signals {
     this._from(k, CYCLE[0][1]);
   }
 
+  /**
+   * Signal k is green from now for `t` s or more (and its junction's other): a green
+   * wave meeting a driver coming up to it (Police, on a street of lights). Already
+   * green that long, it's left be.
+   */
+  greenFor(k, t) {
+    if (this.greenLeft(k) >= t) return;
+    this._from(k, Math.max(0, CYCLE[0][1] - Math.max(t, 0) - 1));
+  }
+
   /** Signal k's red starts over (a full red from now), with the other one at its junction. */
   holdRed(k) {
     this._from(k, CYCLE[0][1] + CYCLE[1][1]);

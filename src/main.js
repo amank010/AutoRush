@@ -11,7 +11,8 @@ import '@fontsource/baloo-tamma-2/800.css';
 import './styles.css';
 import { HomeLayout } from './ui/home.js';
 import * as arsenal from './weapons/arsenal.js';
-import { RIVAL } from './vehicles/AIDriver.js';
+import { RIVAL, RUBBER, MATCH } from './vehicles/AIDriver.js';
+import { POLICE, POLICE_TUNE } from './race/Police.js';
 import { Game } from './Game.js';
 import { CG } from './core/crazygames.js';
 import { ownSite, localSite } from './core/ads.js';
@@ -59,7 +60,7 @@ new HomeLayout();
 if (import.meta.env.DEV || import.meta.env.VITE_DEBUG) {
   window.__game = game;
   // (the balance tables, live, for tuning sims: the rivals', the guns')
-  window.__tune = { ...arsenal, RIVAL };
+  window.__tune = { ...arsenal, RIVAL, RUBBER, MATCH, POLICE, ...POLICE_TUNE };
 }
 // (from the moment it's up: progress merged in from another device makes the game re-read its saves)
 accounts?.then((service) => service && (service.onMerged = () => game.reloadProgress()));

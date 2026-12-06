@@ -138,3 +138,43 @@ test('a new race starts with the camera still, whatever the last landing left it
   assert.equal(c.rock, 0);
   assert.equal(c.airK, 0);
 });
+
+test('flat out and on nitro the view is steady (no buzz); a knock shakes it, and a crowd of knocks no more than the hardest', () => {
+  // flat out on nitro, nothing hit: frame to frame the camera moves only as the auto does
+  // (the wobble runs on the wall clock: a fake one, a frame a step)
+  const now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  const v = driving();
+  const c = chase(v);
+  let pos = null;
+  let worst = 0;
+  for (let i = 0; i < 240; i++) {
+    clock += 1000 / 60;
+    v.renderPos.z += 0.75;
+    c.update(1 / 60, v, 1.45, true);
+    const p = c.camera.position.clone().sub(v.renderPos);
+    if (pos && i > 120) worst = Math.max(worst, p.distanceTo(pos));
+    pos = p;
+  }
+  assert.ok(worst < 1e-4, `the view keeps still against the auto at top speed: ${worst}`);
+  performance.now = now;
+  // boxed in: five police shoves at once shake it no more than the hardest of them, and a little
+  const one = chase(driving());
+  one.addShake(0.6);
+  const five = chase(driving());
+  for (const k of [0.6, 0.5, 0.6, 0.4, 0.55]) five.addShake(k);
+  assert.ok(five.shake <= 0.6 * 1.6 && five.shake < 1, `piled up: ${five.shake}`);
+  assert.ok(five.shake >= one.shake);
+  // a shove every frame for a second (wedged between jeeps) never builds past the top
+  const wedged = chase(driving());
+  for (let i = 0; i < 60; i++) {
+    wedged.addShake(0.45);
+    wedged.update(1 / 60, driving(), 0.1, false);
+  }
+  assert.ok(wedged.shake <= 1, `wedged: ${wedged.shake}`);
+  // and how far the camera moves for the biggest knock: a fifth of a metre at most
+  const big = chase(driving());
+  big.addShake(5);
+  assert.ok(big.shake ** 2 * 0.2 <= 0.2 + 1e-9);
+});

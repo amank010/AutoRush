@@ -220,6 +220,10 @@ const lensFrag = /* glsl */ `
   uniform vec3 hazeColor;
   uniform vec3 hazeSun;
   uniform float hazeDensity;
+  #ifdef USE_AO
+  uniform vec4 uMask[MASKS]; // (the vehicles' boxes, as the composite has them: setCameraRiders)
+  uniform vec4 uMaskS[MASKS];
+  #endif
   varying vec2 vUv;
   vec4 tent(sampler2D t, vec2 k) {
     return (texture2D(t, vUv + k * vec2(-1.0, -1.0)) + texture2D(t, vUv + k * vec2(1.0, -1.0)) + texture2D(t, vUv + k * vec2(-1.0, 1.0)) + texture2D(t, vUv + k * vec2(1.0, 1.0))) * 0.25;
@@ -232,6 +236,20 @@ const lensFrag = /* glsl */ `
     #ifdef USE_AO
       if (sky < 0.5) {
         float ao = texture2D(tAO, vUv).r;
+        // (none on the vehicles near the lens: with their insides drawn two-sided, the people sat
+        // in an auto among its panels, seats and canopy came out in crawling dark and orange blotches,
+        // the user's flickering driver and passengers, 2026-12-06; they're shaded by their own light)
+        vec3 wp = (camWorld * vec4(viewPos(vUv, d), 1.0)).xyz;
+        float ride = 0.0;
+        for (int k = 0; k < MASKS; k++) {
+          vec4 B = uMaskS[k];
+          if (B.x <= 0.0) continue;
+          vec3 dw = wp - uMask[k].xyz;
+          float cH = uMask[k].w;
+          vec3 q = vec3(dw.x * cH - dw.z * B.w, dw.y, dw.x * B.w + dw.z * cH) / B.xyz;
+          ride = max(ride, 1.0 - smoothstep(0.94, 1.1, max(abs(q.x), max(abs(q.y), abs(q.z)))));
+        }
+        ao = mix(ao, 1.0, ride);
         float lum = max(col.r, max(col.g, col.b));
         // (a lit sign or lamp isn't shaded by what's beside it)
         col *= mix(mix(1.0, ao, aoAmount), 1.0, smoothstep(1.2, 3.0, lum));
@@ -891,8 +909,10 @@ export class PostFX {
         hazeSun: { value: new THREE.Color() },
         hazeDensity: { value: 0 },
         focus: { value: new THREE.Vector3() },
+        uMask: { value: this.masks },
+        uMaskS: { value: this.maskS },
       },
-      top ? { USE_AO: 1, USE_DOF: 1 } : {}
+      top ? { USE_AO: 1, USE_DOF: 1, MASKS } : {}
     );
   }
 
@@ -906,8 +926,13 @@ export class PostFX {
     return !!this.compMat.defines.USE_MOTION;
   }
 
+  /** Whether anything uses the vehicles' boxes: the motion blur (none on them) or the ambient shading (none on them either). */
+  get ridersWanted() {
+    return this.motionOn || !!this.lensMat?.defines.USE_AO;
+  }
+
   setCameraRiders(list, camera) {
-    if (!this.motionOn) return;
+    if (!this.ridersWanted) return;
     for (let k = 0; k < MASKS; k++) {
       const o = list[k];
       if (!o) {

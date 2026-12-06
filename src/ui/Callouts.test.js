@@ -70,7 +70,7 @@ test('the same words never queue twice, old news is dropped, and the queue stays
   assert.deepEqual(r3.shown(), ['first'], 'waited too long: dropped');
 });
 
-test('call-outs wait while a centre pop (चलो!, ESCAPED!) is playing', () => {
+test('call-outs wait while a centre pop (चलो!, WINNER!) is playing', () => {
   const { c, shown } = rig();
   c.push('PERFECT START!', 'nitro', 0);
   c.update(0, true);

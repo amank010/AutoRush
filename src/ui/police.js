@@ -67,8 +67,9 @@ export class PoliceHUD {
     this._bump();
   }
 
+  /** Got away: a call-out the size of the others (the user, 2026-12-06: the big centre pop covered the road). */
   escaped() {
-    this.hud.countdown('ESCAPED!', false, 'escaped');
+    this.hud.toast('ESCAPED!', 'cop escaped');
   }
 
   busted() {

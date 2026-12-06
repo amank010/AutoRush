@@ -54,6 +54,20 @@ export const METAL_HITS = {
   'frame-soft': [[11.8354, 0.2854],  [12.1508, 0.2489],  [12.4298, 0.2315],  [12.6913, 0.35]],
   'frame-hard': [[13.0713, 0.2041],  [13.3053, 0.131],  [13.4663, 0.2511],  [13.7474, 0.1066]],
 };
+/**
+ * Window glass, crisp, at full bandwidth (public/sfx/glass.wav, see CREDITS.txt; the user,
+ * 2026-12-06: "crisp and good like the other sfx"; the old glass knock was a dull 22 kHz
+ * thud). soft: a round or a knock cracking a pane; break: a piece of it breaking out;
+ * shatter: the whole window going, its pieces raining onto the road after it. Until the
+ * file has arrived, impacts.wav's glass stands in (_sprite).
+ */
+export const GLASS = {
+  'glass-soft': [[0, 0.1619],  [0.2119, 0.2245],  [0.4864, 0.26]],
+  'glass-break': [[0.7964, 0.3404],  [1.1868, 0.3884],  [1.6251, 0.4666]],
+  'glass-shatter': [[2.1417, 1.0315],  [3.2232, 0.6987],  [3.9719, 0.6067]],
+};
+/** glass(kind): how loud each kind plays (x the hearer's vol). */
+const GLASS_GAIN = { crack: 0.5, break: 0.62, shatter: 0.78 };
 export const MAX_IMPACTS = 10; // voices at once (a run through a row of chevrons)
 /**
  * Gunfire, recorded (public/sfx/guns.wav, see CREDITS.txt): [start, length]
@@ -426,7 +440,7 @@ export class AudioEngine {
    * until they arrive (or if they can't) those sounds just stay quiet.
    */
   _loadSamples() {
-    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits', 'guns'];
+    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits', 'guns', 'glass'];
     this.samples = {};
     this.samplesReady = Promise.all(
       names.map(async (n) => {
@@ -833,10 +847,21 @@ export class AudioEngine {
       this.hit(strength * vol, true);
       return;
     }
-    const key = METAL_HITS[mat + '-break'] || IMPACTS[mat + '-break'] ? mat + '-break' : mat === 'stone' ? 'concrete-break' : 'metal-break';
+    // (a pane of glass beside the road giving way: the whole of it, shattering)
+    const key = mat === 'glass' ? 'glass-shatter' : METAL_HITS[mat + '-break'] || IMPACTS[mat + '-break'] ? mat + '-break' : mat === 'stone' ? 'concrete-break' : 'metal-break';
     this._sprite(key, vol * (0.55 + 0.45 * k), 0.94 + Math.random() * 0.12, pan, 0.22);
     this.impact(mat, strength * 0.8, vol * 0.8, pan);
     if (lamp) this._fizz(vol, pan);
+  }
+
+  /**
+   * Window glass (GLASS): 'crack' (a round cracking a pane), 'break' (a piece of it breaking
+   * out) or 'shatter' (all of it going). vol/pan place it in the world.
+   */
+  glass(kind = 'break', vol = 1, pan = 0) {
+    if (!this.live || vol < 0.02) return;
+    const key = kind === 'crack' ? 'glass-soft' : kind === 'shatter' ? 'glass-shatter' : 'glass-break';
+    this._sprite(key, vol * (GLASS_GAIN[kind] ?? GLASS_GAIN.break), 0.95 + Math.random() * 0.12, pan, kind === 'shatter' ? 0.22 : 0.14);
   }
 
   /** Over a kerb: a rubbery thump through the tyres (k 0..1: how hard). */
@@ -984,7 +1009,13 @@ export class AudioEngine {
   _sprite(key, gain = 1, rate = 1, pan = 0, wet = 0.15) {
     let list = IMPACTS[key];
     let buf = this.samples?.impacts;
-    if (METAL_HITS[key]) {
+    if (GLASS[key]) {
+      // (until that file has arrived, the old glass stands in: a shatter, its break)
+      if (this.samples?.glass) {
+        list = GLASS[key];
+        buf = this.samples.glass;
+      } else list = IMPACTS[key === 'glass-shatter' ? 'glass-break' : key];
+    } else if (METAL_HITS[key]) {
       // (until that file has arrived, the old metal knock stands in)
       if (this.samples?.['metal-hits']) {
         list = METAL_HITS[key];
@@ -1204,7 +1235,9 @@ export class AudioEngine {
     this._tone(95, 'sine', t, 0.7, 0.9 * k, out, 38);
     // clank: a few inharmonic metal partials
     for (const [f, d] of [[187, 0.5], [311, 0.42], [523, 0.35], [847, 0.28], [1290, 0.2]]) this._tone(f * (0.95 + Math.random() * 0.1), 'triangle', t + 0.005, d, 0.16 * k, out);
-    this._glass(t + 0.03, 0.55 * k, out);
+    // (its windows: the recorded glass once it has arrived, the synthesised tinkle till then)
+    if (this.samples?.glass) this.glass('break', 0.9 * k, pan);
+    else this._glass(t + 0.03, 0.55 * k, out);
   }
 
   /** The tumbling wreck landing again (smaller crunch, no glass). */

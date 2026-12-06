@@ -23,12 +23,13 @@ import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from '.
 import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
 import { AIDriver, RacingData, rivalHits, rivalStats } from './vehicles/AIDriver.js';
 import { NitroPickups, leftBehind, whoTakes, CAN } from './race/Pickups.js';
-import { itemScale } from './weapons/arsenal.js';
+import { itemScale, REPAIR } from './weapons/arsenal.js';
 import { starGoals, starsMet, starCount, goalsLine, STAR_POINTS, STARS_ON } from './progress/stars.js';
 import { loadGunModels, mountGuns, weaponMesh } from './weapons/gunModels.js';
 import { Combat, WRECK_VIEW } from './weapons/Combat.js';
 import { GunFx } from './weapons/GunFx.js';
 import { WeaponPickups, pairStations } from './weapons/WeaponPickups.js';
+import { RepairPickups } from './weapons/RepairPickups.js';
 import { Crashes } from './race/Crashes.js';
 import { Police } from './race/Police.js';
 import { Wreckage } from './fx/Wreckage.js';
@@ -448,6 +449,7 @@ export class Game {
     this.combat = new Combat(this, { fx: new GunFx(this.scene), meshes });
     this.weaponPickups = new WeaponPickups(this.scene, this.track, meshes, mats.tex.glow);
     pairStations(this.pickups.items, this.weaponPickups.items); // (a can and the weapon beside it)
+    this.repairs = new RepairPickups(this.scene, this.track, meshes, mats.tex.glow); // (repair kits, between stations)
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
     this.chase.setMode(this.settings.camera);
@@ -1022,6 +1024,8 @@ export class Game {
     this.weaponPickups.setTrack(this.track);
     this.weaponPickups.setOnline(!!this.net); // (online, no mines: what isn't sent round the room)
     pairStations(this.pickups.items, this.weaponPickups.items);
+    this.repairs.setTrack(this.track);
+    this.repairs.setOnline(!!this.net); // (online, none: the room keeps everyone's health)
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
     // (and their cars, bikes and uniforms: India's or Indonesia's)
@@ -1632,6 +1636,8 @@ export class Game {
     this.pickups.reset();
     this.weaponPickups.setOnline(!!this.net); // (online, no mines: what isn't sent round the room)
     this.weaponPickups.reset();
+    this.repairs.setOnline(!!this.net);
+    this.repairs.reset();
     this.crashes.reset();
     this.police.reset(); // (after this.vehicles is set: the police steer round them)
     this.combat.reset(); // (everyone mended, the guns cold)
@@ -2130,7 +2136,7 @@ export class Game {
   /** What the camera passes need to know: what rides along with it, where it's focused. */
   _cameraWork() {
     const post = this.post;
-    if (!post.motionOn || !this.fleet) return;
+    if (!post.ridersWanted || !this.fleet) return;
     const cam = this.camera;
     cam.updateMatrixWorld();
     const c = cam.position;
@@ -2222,9 +2228,11 @@ export class Game {
       if (this.camera.view?.enabled) this.camera.clearViewOffset();
       this.pickups.focusS = null;
       this.weaponPickups.focusS = null;
+      this.repairs.focusS = null;
       const focus = this.debugCamera(this.time);
       this.pickups.hideNear(this.camera);
       this.weaponPickups.hideNear(this.camera);
+      this.repairs.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
       return;
@@ -2352,9 +2360,10 @@ export class Game {
     const calm = !!this.crashes.cine || this.crashes.wreckCine.active || this.state === 'busted' || this.state === 'wrecked' || this.state === 'countdown';
     for (const ai of this.ai.values()) {
       ai.calm = calm;
-      ai.update(dt, traffic, p, onHorn, this.pickups, this.weaponPickups);
+      ai.update(dt, traffic, p, onHorn, this.pickups, this.weaponPickups, this.repairs);
     }
-    if (this.autopilot) this.autopilot.update(dt, traffic, null);
+    // (the autopilot goes for a repair kit when hurt, as a player would: AIDriver._seekRepair)
+    if (this.autopilot) this.autopilot.update(dt, traffic, null, undefined, null, null, this.state === 'race' ? this.repairs : null);
     this.crashes.drive(dt);
     if (this.net) {
       const now = this.mp.serverNow();
@@ -2485,6 +2494,18 @@ export class Game {
         this.haptics.pulse(0, 0.45, 80);
         this.particles.burst(ev.pos, new THREE.Color(2.2, 1.1, 0.3), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(1.8, 0.9, 0.3), 14);
+    }
+    // (a repair kit: only whoever has something to mend takes one)
+    for (const ev of this.repairs.update(dt, this.vehicles, this.time, (v) => this.combat.hurt(v))) {
+      const mended = this.combat.repair(ev.vehicle, REPAIR.hp);
+      if (ev.vehicle === p) {
+        this.audio.pickup();
+        this.haptics.pulse(0, 0.45, 90);
+        this.hud.toast(`+${Math.round(mended)} REPAIRED`, 'repair');
+        this.post.params.flashColor.setRGB(0.4, 1, 0.55);
+        this.post.params.flash = 0.18;
+        this.particles.burst(ev.pos, new THREE.Color(0.4, 2.2, 0.8), 36);
+      } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.8, 0.6), 14);
     }
 
     this._leftBehind();
@@ -2710,6 +2731,8 @@ export class Game {
     // from the way up they were drawn but couldn't be taken)
     this.weaponPickups.focusS = p.proj.s;
     this.weaponPickups.hideNear(this.camera);
+    this.repairs.focusS = p.proj.s;
+    this.repairs.hideNear(this.camera);
     // nothing on the road ever vanishes just because it is coming past (or is the
     // star of a takedown): right at the lens it dissolves (LENS_FADE), and only
     // one the lens has ended up inside isn't drawn
@@ -3512,7 +3535,7 @@ export class Game {
       $('upPopTitle').textContent = 'UPGRADE READY!';
       const also = track || unlock;
       const fighting = ups.every((k) => k === 'gun' || k === 'armour');
-      // shot to pieces: nothing on the track mends an auto, its armour is what keeps it going
+      // shot to pieces: its armour is what keeps an auto going (with the repair kits on the way)
       const armour = !!this.race?.wrecked && ups.includes('armour');
       $('upPopText').textContent = armour ? `More ARMOUR and your ${lv.name} takes more to wreck` : `Your ${lv.name} can get ${fighting ? 'tougher' : 'faster'}` + (also ? ` — and ${also.name} is ready to unlock` : '');
       if (armour) go.dataset.tab = 'guns';

@@ -49,3 +49,12 @@ guns.wav (gunfire and explosions: the mounted guns, the rifle, the police's guns
   https://freesound.org/people/unfa/sounds/609587/
   Single rounds cut from each take, mixed to mono at 44.1 kHz, trimmed with a short fade, levelled
   per set and packed into one file (src/core/audio.js GUNS lists where each one starts).
+
+glass.wav (window glass, crisp: a pane cracking, a piece breaking out, a whole window shattering)
+  From "75 CC0 breaking / falling / hit sfx" by rubberduck (OpenGameArt) — CC0
+  https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx
+    bfh1_glass_hit_01/02, bfh1_glass_breaking_01-06, bfh1_glass_falling_01/02/04
+  Decoded, mixed to mono at 44.1 kHz (full bandwidth), high-passed at 160 Hz with a gentle lift
+  above 6 kHz, trimmed with a short fade, each shatter layered with falling glass after it,
+  levelled per set with a soft limiter and packed into one file (src/core/audio.js GLASS
+  lists where each one starts).

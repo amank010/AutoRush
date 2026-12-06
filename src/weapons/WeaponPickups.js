@@ -7,8 +7,8 @@ import { ONLINE_PICKUP } from './arsenal.js';
  * launcher, each spinning over a glowing ring, each beside a nitro canister
  * across the road (nitroSpots.stations: the user's call, you take one or the
  * other). Drive through one to take it (anyone can: the rivals go for them too,
- * AIDriver); it comes back a while later. No repairs: an auto's ARMOUR upgrade
- * is what keeps it going (the user's rule). Laid out from the track alone, so
+ * AIDriver); it comes back a while later. A weapon never mends an auto: the
+ * repair kits lie on their own, between stations (RepairPickups). Laid out from the track alone, so
  * every browser in an online race has the same ones in the same places.
  */
 

@@ -433,12 +433,54 @@ function mineGeometry() {
   MINE = merged;
   return MINE;
 }
+/**
+ * A repair kit (RepairPickups): two dark steel spanners crossed behind a white plate,
+ * the way a game says "mends you"; the plate's glowing green cross is RepairPickups'
+ * own, unlit, so it reads on any road in any light (the user, 2026-12-06: the first,
+ * pale spanners in a green beam, was hard to see). Upright in its x-y plane, so it
+ * shows face on as it spins; 0.6 m across.
+ */
+let REPAIR_GEO = null;
+function repairGeometry() {
+  if (REPAIR_GEO) return REPAIR_GEO;
+  const parts = [];
+  const add = (geo, rgb, at) => {
+    geo.applyMatrix4(at);
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set(rgb, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    parts.push(geo.index ? geo.toNonIndexed() : geo);
+  };
+  const steel = [0.42, 0.47, 0.56];
+  const M = (x, y, z, rz = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)), new THREE.Vector3(1, 1, 1));
+  // a spanner along x, open jaws at both ends facing out, turned by a about the plate's middle
+  const spanner = (a) => {
+    const turn = M(0, 0, 0, a);
+    add(new THREE.BoxGeometry(0.42, 0.055, 0.024), steel, turn.clone());
+    for (const sx of [-1, 1]) {
+      const gap = 0.55; // (half the jaw's opening, radians)
+      const jaw = new THREE.TorusGeometry(0.062, 0.024, 6, 14, Math.PI * 2 - gap * 2);
+      add(jaw, steel, turn.clone().multiply(M(sx * 0.25, 0, 0, sx > 0 ? gap : Math.PI + gap)));
+    }
+  };
+  spanner(Math.PI / 4);
+  spanner(-Math.PI / 4);
+  // the white plate the cross sits on (a rounded square: a cylinder of 4 sides with its corners cut)
+  const face = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  add(new THREE.CylinderGeometry(0.16, 0.16, 0.05, 28), [0.97, 0.97, 0.95], face.clone());
+  REPAIR_GEO = mergeGeometries(parts);
+  for (const g of parts) g.dispose();
+  REPAIR_GEO.computeBoundingSphere();
+  return REPAIR_GEO;
+}
+
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.15, 0.08) });
 const LAMP_GEO = new THREE.SphereGeometry(0.05, 12, 8);
 
 /** A weapon on its own (a pickup's, a thrown grenade, a rocket in flight, a laid mine): mesh + ink. */
 export function weaponMesh(name, { scale = 1, lite = false } = {}) {
-  const geo = name === 'mine' ? mineGeometry() : gunGeometry(name);
+  const geo = name === 'mine' ? mineGeometry() : name === 'repair' ? repairGeometry() : gunGeometry(name);
   const group = new THREE.Group();
   const mesh = new THREE.Mesh(geo, (shared[name] ||= gunMaterial()));
   group.add(mesh);

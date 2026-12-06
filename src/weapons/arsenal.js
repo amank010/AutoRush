@@ -10,9 +10,9 @@
  * nitro canisters) give a special weapon with a few shots in it, fired with the
  * same button instead of the guns until it is empty: a rifle (long range,
  * accurate), a shotgun (close range, big hits), grenades (thrown behind, at
- * whoever is chasing) and rockets (forward, homing a little). Nothing in the
- * road mends an auto (the user's rule): its ARMOUR upgrade is what keeps it
- * going.
+ * whoever is chasing) and rockets (forward, homing a little). Its ARMOUR
+ * upgrade keeps an auto going, and the repair kits in the road (REPAIR) mend
+ * some of the damage.
  *
  * kind: hitscan (a stream of rounds), pellets (one shell, many pellets),
  * lob (thrown back, bounces, goes off on a fuse or on touching a vehicle),
@@ -62,6 +62,19 @@ export function itemScale(kind, f) {
   const t = Math.min(1, Math.max(0, f));
   return r[0] + (r[1] - r[0]) * t;
 }
+
+/**
+ * Repair kits in the road (RepairPickups; the user's call, 2026-12-06, after a 3-lap
+ * race on Marine Drive wrecked even a fully upgraded auto: one pool of health for a
+ * whole race, with nothing to win any back, made every long race a war of attrition).
+ * A spanner over a green cross in the middle of the road, between two stations, so it's
+ * a choice of its own: hp, what one gives back (no more than full); every: one between
+ * every this many stations (nitroSpots.repairSpots); reach: m across it's taken from;
+ * respawn: s before it's back. Only an auto that's been hurt takes one (the rest drive
+ * through it); a rival goes for one below `seek` of its health, the autopilot below
+ * `pilot` (AIDriver._seekRepair). Single player only: online, health is the room's.
+ */
+export const REPAIR = { hp: 35, every: 3, reach: 1.6, respawn: 15, seek: 0.4, pilot: 0.7 };
 
 /** The pickups laid along the road (WeaponPickups), in the order they come round. */
 // (the mine second, 6 Dec: last of six, most tracks, with four or five stations a lap, never had one)
