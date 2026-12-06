@@ -25,7 +25,12 @@ const PUBLISHER = 'ca-pub-9020731041350452';
 export const SLOTS = {
   // "results-screen" display unit on the post-race results screen (compiled
   // out of the CrazyGames and itch builds along with the rest of the ad code)
-  results: __ADS__ ? '6807667957' : '',
+  // (`typeof`: outside a build — the unit tests import this — there is no __ADS__ at all)
+  results: typeof __ADS__ === 'boolean' && __ADS__ ? '6807667957' : '',
+  // "online-screen" unit: the Online screen's banner, under FIND RACE / CREATE A
+  // ROOM (the user's call, 2026-12-06). Its <ins> sizes are fixed in styles.css
+  // (.lobby-ad), not "auto": the panel keeps the box's room before the ad arrives.
+  lobby: typeof __ADS__ === 'boolean' && __ADS__ ? '4985245007' : '',
 };
 
 const OUR_SITE = /^(www\.)?autorush\.autos$/;
@@ -51,6 +56,7 @@ export function localSite() {
 }
 
 let loading = null;
+let blocked = false; // the script never arrived (an ad blocker): stop opening slots for it
 
 /** Fetch adsbygoogle.js once, on first use. Resolves false if it never lands. */
 function loadScript() {
@@ -61,7 +67,7 @@ function loadScript() {
     s.crossOrigin = 'anonymous';
     s.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${PUBLISHER}`;
     s.addEventListener('load', () => resolve(true), { once: true });
-    s.addEventListener('error', () => resolve(false), { once: true }); // ad blocker
+    s.addEventListener('error', () => { blocked = true; resolve(false); }, { once: true }); // ad blocker
     document.head.appendChild(s);
   });
   return loading;
@@ -79,6 +85,8 @@ const filled = new WeakSet();
  */
 export async function showAd(container, slot) {
   if (!__ADS__ || !container || !slot || !ownSite()) return;
+  // (blocked: hidden once, then left alone, so a screen shown again doesn't open and shut an empty box)
+  if (blocked) return container.classList.add('hidden');
   const ins = container.querySelector('ins.adsbygoogle');
   if (!ins || filled.has(ins)) return;
 

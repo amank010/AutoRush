@@ -21,6 +21,15 @@ test('the first level that fits comfortably, else the one drawn biggest, else th
   assert.deepEqual(pickLevel(0, of(null), 0.8), { level: 0, scale: null });
 });
 
+test('the Online screen (roomy 1): its banner big, else small, only at full size; else the panel without it, as it was before', () => {
+  const of = (...scales) => (l) => scales[l];
+  assert.deepEqual(pickLevel(2, of(1, 1, 1), 1), { level: 0, scale: 1 }); // room for the big one
+  assert.deepEqual(pickLevel(2, of(0.97, 1, 1), 1), { level: 1, scale: 1 }); // room for the small one
+  assert.deepEqual(pickLevel(2, of(0.9, 0.97, 1), 1), { level: 2, scale: 1 }); // a little short: no banner, nothing shrinks
+  assert.deepEqual(pickLevel(2, of(0.8, 0.84, 0.88), 1), { level: 2, scale: 0.88 }); // short anyway: no banner, the old scale
+  assert.deepEqual(pickLevel(2, of(0.9, 0.9, 0.9), 1), { level: 0, scale: 0.9 }); // no banner on this site: unchanged
+});
+
 test('folded rewards: the smallest go, the finish and the like stay, and nothing is lost from the sum', () => {
   const lines = [
     { points: 500, keep: true }, // the finish

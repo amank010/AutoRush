@@ -637,6 +637,15 @@
           <!-- players this one has blocked (net/blocks.js), and a way to unblock them all -->
           <p class="lobby-blocked hidden" id="mpBlocked"><span id="mpBlockedText"></span> <button class="link-btn" id="mpUnblockAll" type="button">Unblock all</button></p>
           </div>
+          <!-- Sponsored slot (the user's call, 2026-12-06), only on autorush.autos
+               (#lobby.has-ad): under everything on this first screen, never in a
+               room. Its room is kept for it from the start, and only where the
+               screen has it to spare: a screen too short for even the small one
+               drops it (ui/fit.js, data-ad) rather than shrink the buttons. -->
+          <aside class="ad-slot lobby-ad" id="lobbyAd" aria-label="Advertisement">
+            <span class="ad-label">Advertisement</span>
+            <ins class="adsbygoogle"></ins>
+          </aside>
         </div>
 
         <div class="lobby-view hidden" id="lobbyRoom">
@@ -703,6 +712,13 @@
           </div>
         </div>
       </div>
+      <!-- the same slot on a phone held sideways, where the cards reach the foot
+           of the screen: in the empty corner right of the title instead, outside
+           the panel (never scaled with it), far from every button -->
+      <aside class="ad-slot lobby-ad-top" id="lobbyAdTop" aria-label="Advertisement">
+        <span class="ad-label">Advertisement</span>
+        <ins class="adsbygoogle"></ins>
+      </aside>
     </div>
 
     <!-- Settings → Show frame rate (Game._showFps) -->

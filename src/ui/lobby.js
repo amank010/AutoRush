@@ -457,6 +457,8 @@ export class LobbyUI {
     if (room) this._renderRoom(room);
     this._renderBlocked(!room);
     this.fitHead();
+    // (after a frame: ui/fit.js has sized the panel by then, and said whether the banner has room)
+    if (!room && this.o.onEntry) requestAnimationFrame(() => this.visible && !this.mp.room && this.o.onEntry());
   }
 
   /** The first screen: how many players this one has blocked, with a way to unblock them all. */

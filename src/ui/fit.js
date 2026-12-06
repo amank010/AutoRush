@@ -119,7 +119,7 @@ export function fitPanel(panel) {
         return panel.offsetHeight <= height / s + 0.5;
       });
     },
-    matchMedia(PHONE).matches ? ROOMY_PHONE : ROOMY
+    w.roomy ?? (matchMedia(PHONE).matches ? ROOMY_PHONE : ROOMY)
   );
   clear(panel);
   w.onLevel?.(level);
@@ -167,10 +167,15 @@ const shows = typeof MutationObserver === 'undefined' ? null : new MutationObser
   for (const { target } of list) for (const panel of watched.keys()) if (target.contains(panel)) fitPanel(panel);
 });
 
-/** Keep a panel whole from now on. levels: how many shorter versions it has; onLevel(n): be the nth (0: everything). */
-export function watchPanel(panel, { levels = 0, onLevel = null } = {}) {
+/**
+ * Keep a panel whole from now on. levels: how many shorter versions it has;
+ * onLevel(n): be the nth (0: everything); roomy: the smallest scale a level is
+ * kept at before the next is tried (1: only at full size — the Online screen's
+ * banner, which goes before any button shrinks for it).
+ */
+export function watchPanel(panel, { levels = 0, onLevel = null, roomy = null } = {}) {
   const known = watched.get(panel);
-  watched.set(panel, { levels, onLevel, width: 0 });
+  watched.set(panel, { levels, onLevel, roomy, width: 0 });
   if (known) return fitPanel(panel);
   panel.dataset.fit = '';
   for (const el of panel.children) {

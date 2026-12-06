@@ -5603,6 +5603,90 @@ body.touch .pin-actions .pill-btn:last-child::after {
   }
 }
 
+/* The Online screen's banner (the user's call, 2026-12-06): only on our own
+   site (#lobby.has-ad, Game._initMultiplayer), only on its first screen (the
+   bottom one is inside #lobbyEntry; the corner one goes with .in-room), and
+   only where it fits at full size. ui/fit.js picks the panel's data-ad: 'big',
+   else 'small', else 'off' rather than shrink a button for it. Each is a fixed
+   size, so its room is kept before the ad arrives and nothing jumps when it does. */
+.lobby-ad,
+.lobby-ad-top {
+  display: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  line-height: 0;
+}
+.lobby-ad .ad-label,
+.lobby-ad-top .ad-label {
+  font-size: 11px;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+.lobby-ad ins,
+.lobby-ad-top ins {
+  display: inline-block;
+  min-height: 0;
+  width: 320px;
+  height: 50px;
+}
+/* (until an ad is in it, or when none came back, the box keeps its place without a label over nothing) */
+.lobby-ad:not(:has(ins[data-ad-status='filled'])),
+.lobby-ad-top:not(:has(ins[data-ad-status='filled'])) {
+  visibility: hidden;
+}
+#lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+  display: block;
+  align-self: center;
+  margin-top: 10px;
+}
+body.touch #lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+  margin-top: 14px; /* clear of the privacy link's bigger touch area */
+}
+/* one column (big desktops, phones held upright, tablets): 320x100, else 320x50 */
+.lobby-panel[data-ad='big'] .lobby-ad ins {
+  height: 100px;
+}
+/* the two cards side by side (laptops, desktops not very tall): across both, 728x90 where it's wide enough, else 468x60 */
+@media (max-height: 880px) and (min-height: 521px) and (min-width: 801px) {
+  #lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin-top: 10px;
+  }
+  .lobby-panel[data-ad] .lobby-ad ins {
+    width: 468px;
+    height: 60px;
+  }
+}
+@media (max-height: 880px) and (min-height: 521px) and (min-width: 860px) {
+  .lobby-panel[data-ad='big'] .lobby-ad ins {
+    width: 728px;
+    height: 90px;
+  }
+}
+/* phones held sideways: no room under the cards, so the empty corner right of the title (wide phones only: on a narrower one it would crowd the name box) */
+@media (max-height: 520px) {
+  #lobby.has-ad .lobby-ad {
+    display: none !important;
+  }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) and (min-width: 740px) {
+  #lobby.has-ad:not(.in-room) .lobby-ad-top {
+    display: block;
+    position: absolute;
+    top: 6px;
+    right: calc(100vw - min(820px, 100vw) + 18px);
+    pointer-events: auto;
+    text-align: center;
+  }
+}
+@media (max-width: 343px) {
+  #lobby.has-ad .lobby-ad {
+    display: none !important; /* (a 320 px banner doesn't fit inside the panel's padding) */
+  }
+}
+
 /* ============================================================ touch controls
    Phones and tablets, upright or sideways: STEER ◀ ▶ sit together at the
    bottom left, BRAKE / GAS / N2O at the bottom right, one thumb each side.

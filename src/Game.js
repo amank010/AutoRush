@@ -518,6 +518,9 @@ export class Game {
     // every panel whole on the screen, at any window size (ui/fit.js); the results have shorter versions
     this.resultsPanel = $('results').querySelector('.results-panel');
     watchPanel(this.resultsPanel, { levels: RESULT_LEVELS, onLevel: (n) => resultsLevel(this.resultsPanel, n) });
+    // (the Online screen: its banner big, else small, only where everything fits at full size; else none)
+    const lobbyPanel = $('lobby').querySelector('.lobby-panel');
+    watchPanel(lobbyPanel, { levels: 2, roomy: 1, onLevel: (n) => (lobbyPanel.dataset.ad = ['big', 'small', 'off'][n]) });
     watchPanels();
     if (this.params.get('view')) $('menu').classList.add('hidden'); // clean debug shots
     loadText.textContent = 'Warming up the engine…';
