@@ -28,7 +28,9 @@ export const test = base.extend({
  * setup's own defaults.
  */
 export async function boot(page, query = '', { renderContinuously = false, daily = false, starter = false } = {}) {
-  const params = new URLSearchParams('nodaily=1&starter=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
+  // (home=1: a new player's first visit would go straight into race 1: Game, firstGo;
+  // guide=off: no comic panels stopping a fresh profile's race at its first drift (guide.spec.js has them))
+  const params = new URLSearchParams('home=1&nodaily=1&starter=off&guide=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
   new URLSearchParams(query).forEach((v, k) => params.set(k, v));
   if (daily) params.delete('nodaily');
   if (starter) params.delete('starter');
@@ -36,6 +38,31 @@ export async function boot(page, query = '', { renderContinuously = false, daily
   await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
   await page.waitForFunction(() => window.__game?.booted);
   if (!renderContinuously) await checkpointRendering(page);
+}
+
+/**
+ * The rest of Gurugram, Delhi and Mumbai owned (and paid for: the balance is
+ * as it was), so the results' route card offers Bengaluru, far out of reach,
+ * and the upgrade pop-up has its place after a race again: while BUY & RACE
+ * is on offer it stays away (Game._offerUpgrade).
+ */
+export const routeOutOfReach = (page) =>
+  page.evaluate(() => {
+    const g = window.__game;
+    const p = g.profile;
+    p.add(28650);
+    if (![p.unlockTrack('nh48'), p.unlockTrack('mahipalpur'), p.unlockCity('delhi'), p.unlockCity('mumbai')].every(Boolean)) throw new Error('routeOutOfReach: a purchase failed');
+    g._refreshWallet();
+  });
+
+/**
+ * A touch screen's first race asks how to drive (arrows or tilt) before its
+ * countdown runs: answered with arrows, if it is asking (ui/coach.js).
+ */
+export async function answerDrive(page, timeout = 5000) {
+  const ask = page.locator('#coach.asking [data-v=arrows]');
+  await ask.waitFor({ state: 'visible', timeout }).catch(() => {});
+  if (await ask.isVisible()) await ask.click();
 }
 
 export async function checkpointRendering(page) {

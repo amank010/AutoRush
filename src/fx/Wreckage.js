@@ -117,6 +117,7 @@ export class Wreckage {
     const item = { br, group, pos, q, vel, w, inv, pts, half, R: new Array(9).fill(0), idx: -1, still: 0, rest: false, t: 0, restT: 0, out: 0, thud: 0 };
     track.project(pos.x, pos.z, -1, _proj);
     item.idx = _proj.index;
+    item.lane = track.laneGround?.(pos.x, pos.z) != null; // (knocked down on a shortcut's lane or verge)
     this.items.push(item);
     this._sync(item);
     // too many lying about: the oldest one goes now
@@ -206,7 +207,8 @@ export class Wreckage {
         const px = it.pos.x + rx;
         const pz = it.pos.z + rz;
         const d = (px - fr.x) * fr.rx + (pz - fr.z) * fr.rz;
-        const gy = fr.y + surfaceAt(track, it.idx, d);
+        // (on a shortcut's lane: its own ground, whatever the race road nearby is doing)
+        const gy = (it.lane ? track.laneGround?.(px, pz) : null) ?? fr.y + surfaceAt(track, it.idx, d);
         const pen = gy - (it.pos.y + ry);
         if (pen <= 0) continue;
         if (pass === 0) {

@@ -24,7 +24,10 @@
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.0",
     "@fontsource/baloo-tamma-2": "^5.3.0",
+    "@fontsource/baloo-tammudu-2": "^5.3.1",
+    "@fontsource/baloo-thambi-2": "^5.3.1",
     "@fontsource/bangers": "^5.3.0",
+    "@fontsource/barlow": "^5.3.1",
     "@fontsource/teko": "^5.3.0",
     "three": "^0.186.1"
   },

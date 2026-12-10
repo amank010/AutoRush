@@ -29,7 +29,7 @@ export const LIVERIES = [
     maxStats: { topSpeed: 1.08, accel: 1.12, handling: 1.1 },
     tier: 'STARTER',
     price: 0,
-    upgrade: { topSpeed: 300, accel: 250, handling: 200, growth: 1.45 },
+    upgrade: { topSpeed: 720, accel: 600, handling: 480, growth: 1.45 },
   },
   {
     id: 'mumbai',
@@ -48,7 +48,7 @@ export const LIVERIES = [
     maxStats: { topSpeed: 1.06, accel: 1.17, handling: 1.08 },
     tier: 'STARTER',
     price: 0,
-    upgrade: { topSpeed: 320, accel: 220, handling: 240, growth: 1.45 },
+    upgrade: { topSpeed: 770, accel: 530, handling: 580, growth: 1.45 },
   },
   {
     id: 'pink',
@@ -66,8 +66,8 @@ export const LIVERIES = [
     stats: { topSpeed: 0.99, accel: 1.03, handling: 1.09 },
     maxStats: { topSpeed: 1.08, accel: 1.14, handling: 1.21 },
     tier: 'STREET',
-    price: 2500,
-    upgrade: { topSpeed: 400, accel: 350, handling: 280, growth: 1.5 },
+    price: 6000,
+    upgrade: { topSpeed: 960, accel: 840, handling: 670, growth: 1.5 },
   },
   {
     id: 'electric',
@@ -85,8 +85,8 @@ export const LIVERIES = [
     stats: { topSpeed: 1.01, accel: 1.13, handling: 1.04 },
     maxStats: { topSpeed: 1.11, accel: 1.28, handling: 1.16 },
     tier: 'PRO',
-    price: 10000,
-    upgrade: { topSpeed: 600, accel: 450, handling: 500, growth: 1.55 },
+    price: 24000,
+    upgrade: { topSpeed: 1440, accel: 1080, handling: 1200, growth: 1.55 },
   },
   {
     id: 'raja',
@@ -104,8 +104,8 @@ export const LIVERIES = [
     stats: { topSpeed: 1.07, accel: 1.0, handling: 0.97 },
     maxStats: { topSpeed: 1.21, accel: 1.19, handling: 1.17 },
     tier: 'LEGEND',
-    price: 15000,
-    upgrade: { topSpeed: 650, accel: 600, handling: 550, growth: 1.6 },
+    price: 36000,
+    upgrade: { topSpeed: 1560, accel: 1440, handling: 1320, growth: 1.6 },
   },
   {
     id: 'neon',
@@ -123,8 +123,8 @@ export const LIVERIES = [
     stats: { topSpeed: 1.04, accel: 1.04, handling: 1.02 },
     maxStats: { topSpeed: 1.15, accel: 1.19, handling: 1.14 },
     tier: 'PRO',
-    price: 7000,
-    upgrade: { topSpeed: 520, accel: 450, handling: 420, growth: 1.55 },
+    price: 16800,
+    upgrade: { topSpeed: 1250, accel: 1080, handling: 1010, growth: 1.55 },
   },
   {
     id: 'sunshine',
@@ -143,7 +143,7 @@ export const LIVERIES = [
     maxStats: { topSpeed: 1.07, accel: 1.1, handling: 1.13 },
     tier: 'STARTER',
     price: 0,
-    upgrade: { topSpeed: 300, accel: 280, handling: 200, growth: 1.45 },
+    upgrade: { topSpeed: 720, accel: 670, handling: 480, growth: 1.45 },
   },
   {
     id: 'tiger',
@@ -161,8 +161,8 @@ export const LIVERIES = [
     stats: { topSpeed: 1.03, accel: 1.02, handling: 1.0 },
     maxStats: { topSpeed: 1.14, accel: 1.16, handling: 1.13 },
     tier: 'STREET',
-    price: 4500,
-    upgrade: { topSpeed: 450, accel: 380, handling: 380, growth: 1.5 },
+    price: 10800,
+    upgrade: { topSpeed: 1080, accel: 910, handling: 910, growth: 1.5 },
   },
   {
     // Indonesia's: the orange three-wheeler of Jakarta's streets, built as its
@@ -187,8 +187,8 @@ export const LIVERIES = [
     stats: { topSpeed: 1.02, accel: 1.06, handling: 1.0 },
     maxStats: { topSpeed: 1.13, accel: 1.22, handling: 1.12 },
     tier: 'STREET',
-    price: 6000,
-    upgrade: { topSpeed: 450, accel: 400, handling: 380, growth: 1.5 },
+    price: 14400,
+    upgrade: { topSpeed: 1080, accel: 960, handling: 910, growth: 1.5 },
   },
 ];
 

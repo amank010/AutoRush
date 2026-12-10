@@ -218,7 +218,7 @@ test('a race with the police on still reaches the results, however it ends', asy
   await page.evaluate(async () => {
     const g = window.__game;
     g.renderer.setAnimationLoop(null);
-    g.profile.add(5000);
+    g.profile.add(12000);
     g.profile.unlockCity('delhi');
     g.params.set('track', 'cp');
     g.settings.city = 'delhi';

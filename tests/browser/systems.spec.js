@@ -64,13 +64,13 @@ test('both city cups finish, pay once and start a fresh cup', async ({ page }, i
   for (const [city, races, distinct] of [['gurugram', 3, 1], ['delhi', 5, 5]]) {
     if (city === 'delhi') {
       await page.locator('#menuBtn').click();
-      await page.evaluate(() => { const g = window.__game; g.profile.add(5000); g._refreshWallet(); });
+      await page.evaluate(() => { const g = window.__game; g.profile.add(12000); g._refreshWallet(); });
       await page.locator('#menu [data-opt="city"] [data-v="delhi"]').click();
       await page.locator('#cityUnlockBuy').click();
       await expect(page.locator('#loading')).toBeHidden();
       await page.evaluate(() => {
         const g = window.__game;
-        g.profile.add(11000);
+        g.profile.add(26400);
         for (const id of ['cp', 'kartavya', 'redfort', 'cpc']) g.profile.unlockTrack(id);
         g._showCity();
       });

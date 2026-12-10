@@ -380,6 +380,15 @@ export class Track {
     }
   }
 
+  /**
+   * The ground of a shortcut's lane under (x, z), its asphalt or its verge (street level,
+   * whatever the race road nearby is doing), or null off every lane: for what falls there.
+   */
+  laneGround(x, z) {
+    for (const sc of this.shortcuts || []) if (sc.covers(x, z, 0.5)) return sc.groundAt(sc._pr.d);
+    return null;
+  }
+
   /** s-range membership that handles wrap-around ranges. */
   /** Is s on a sprint's closed road (past either barricade, the hidden end between)? */
   isClosed(s) {

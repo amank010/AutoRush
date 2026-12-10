@@ -454,18 +454,25 @@ test('the player coming past: a rival covers its line and swings into it once al
   assert.ok(blocks.hard > blocks.easy, `and covers the line more (${blocks.easy} / ${blocks.normal} / ${blocks.hard})`);
 });
 
-test('a Play Online bot doesn’t hunt the player down nor guard against it: it races everyone alike', () => {
-  const v = auto(LIVERIES[1], 300, 0);
-  v.isPlayer = false;
-  const ai = rival(v, 'hard', 4);
-  ai.applyPersona({ skill: 'hard' });
-  assert.equal(ai.cfg.hunt, null);
-  assert.equal(ai.cfg.guard, null);
-  const p = auto(LIVERIES[0], 330, 0, { player: true });
-  p.progress = p.proj.s;
-  v.progress = v.proj.s;
-  ai._placeVs(p);
-  assert.equal(ai.hunting, false);
+test('a Play Online bot hunts its player down and guards against it as a rival does (the user’s ask, 10 Dec); a noob doesn’t', async () => {
+  const { personaOf } = await import('../net/personas.js');
+  const bot = (persona) => {
+    const v = auto(LIVERIES[1], 300, 0);
+    v.isPlayer = false;
+    const ai = rival(v, 'hard', 4);
+    ai.applyPersona({ ...personaOf(persona), skill: 'hard' });
+    const p = auto(LIVERIES[0], 330, 0, { player: true });
+    p.progress = p.proj.s;
+    v.progress = v.proj.s;
+    ai._placeVs(p);
+    return ai;
+  };
+  const pro = bot('pro');
+  assert.deepEqual([pro.cfg.hunt, pro.cfg.guard], [RIVAL.hard.hunt, RIVAL.hard.guard]);
+  assert.equal(pro.hunting, true, 'behind its player and within range: after it');
+  const noob = bot('noob');
+  assert.deepEqual([noob.cfg.hunt, noob.cfg.guard], [null, null]);
+  assert.equal(noob.hunting, false);
 });
 
 test('rubber banding (the user’s ask, 6 Dec): far behind a rival speeds up, grip and all, and finds a little nitro; far ahead it eases off; up close, nothing', async () => {

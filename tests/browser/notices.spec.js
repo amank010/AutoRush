@@ -1,4 +1,4 @@
-import { test, expect, boot, capture } from './helpers.js';
+import { test, expect, boot, capture, INDONESIA } from './helpers.js';
 
 /** Overlapping pairs among the visible boxes (more than a couple of pixels each way). */
 function clashes(page, sels) {
@@ -134,6 +134,8 @@ test('call-outs that come together are shown one after another, quickly', async 
     const g = window.__game;
     const t = document.getElementById('toast');
     await new Promise((r) => setTimeout(r, 1000)); // (past the चलो! pop)
+    // (and past the track's star goals, called out at the green light)
+    for (const t1 = performance.now(); t.classList.contains('show') && performance.now() - t1 < 6000; ) await new Promise((r) => requestAnimationFrame(r));
     g.hud.toast('RED LIGHT JUMPED!', 'cop');
     g.hud.toast('HEAT 2! THEY DRIFT NOW', 'cop');
     g.hud.toast('+ N₂O', 'nitro');
@@ -162,28 +164,52 @@ test('the "new update" card: a few seconds on the home screen, clear of its butt
   await boot(page, 'nodaily=1&news=1');
   const news = page.locator('#news');
   await expect(news).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
-  await expect(page.locator('#news .news-text')).toContainText('Sky lighting (HDRI)');
+  // (a computer's card since 10 Dec, the user's ask: Indonesia, and a button there; a build without it: Sky lighting)
+  if (INDONESIA) {
+    await expect(page.locator('#newsTitle')).toHaveText('INDONESIA');
+    await expect(page.locator('#news .news-kicker')).toContainText('COUNTRY');
+    await expect(page.locator('#news .news-text')).toContainText('Bandung');
+    await expect(page.locator('#news .news-act')).toHaveText('GO TO INDONESIA');
+  } else {
+    await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
+    await expect(page.locator('#news .news-text')).toContainText('Sky lighting (HDRI)');
+  }
   await expect(page.locator('#newsSupport')).toHaveAttribute('href', 'support.html');
   await expect(page.locator('#news .support-dot')).toBeVisible();
   // it covers none of the home screen's buttons, chips or the sound hint
   // (only pairs with the card: the gear sits inside the chips' bar by design)
   expect((await clashes(page, ['#news', '#startBtn', '#mpBtn', '#setupBtn', '#settingsBtn', '.wallet-bar', '#soundHint', '#siteLinks', '#autoCard', '.home-city'])).filter((c) => c.includes('#news'))).toEqual([]);
   // it goes by itself
-  await expect(news).toBeHidden({ timeout: 6000 });
+  await expect(news).toBeHidden({ timeout: 9000 });
   // × closes it at once; the HDRI card (an `always` one) comes again on the next visit all the same
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');
   await expect(news).toBeVisible();
   await page.locator('#newsClose').click();
   await expect(news).toBeHidden();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.news') || '{}')['hdri-2026-12']?.closed), 'nothing kept that would stop it').toBeFalsy();
+  expect(await page.evaluate((id) => JSON.parse(localStorage.getItem('autorush.news') || '{}')[id]?.closed, INDONESIA ? 'indonesia-2026-12' : 'hdri-2026-12'), 'nothing kept that would stop it').toBeFalsy();
   // anything done elsewhere (a race started) takes it away too
   await page.evaluate(() => localStorage.removeItem('autorush.news'));
   await boot(page, 'news=1&nodaily=1');
   await expect(news).toBeVisible();
   await page.locator('#startBtn').click();
   await expect(news).toBeHidden();
+});
+
+test("a computer's update card takes the home to Indonesia: Bandung picked, START there; racing there already, the Sky lighting tip instead", async ({ page, isMobile }) => {
+  test.skip(isMobile || !INDONESIA, 'the city news is for computers, in a build with Indonesia');
+  await page.route('**/api/config', (route) => route.fulfill({ json: { signIn: false, googleClientId: null } }));
+  await boot(page, 'nodaily=1&news=1');
+  await expect(page.locator('#newsTitle')).toHaveText('INDONESIA');
+  await page.locator('#news .news-act').click();
+  await expect(page.locator('#news')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.__game.settings.city)).toBe('bandung');
+  await expect(page.locator('#countryTabs .ctab[data-v="id"]')).toHaveAttribute('aria-pressed', 'true');
+  // the next visit, the home on Indonesia: no card for it (the Sky lighting tip)
+  await page.waitForTimeout(500);
+  await boot(page, 'nodaily=1&news=1&track=asiaafrika');
+  await expect(page.locator('#news')).toBeVisible();
+  await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
 });
 
 test('in the rain the "new update" card comes first, and the monsoon banner only after it', async ({ page, isMobile }) => {

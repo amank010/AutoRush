@@ -8,8 +8,12 @@ import { wrapAngle } from '../track/Track.js';
  * down the road, so the road shows from a few metres in front of the auto.
  */
 export const CAMERA_MODES = [
-  { name: 'Low', dist: 4.9, height: 2.05, lookH: 1.3, lookAhead: 4.5, fov: 62 },
-  { name: 'Normal', dist: 5.5, height: 2.75, lookH: 1.2, lookAhead: 9, fov: 62 },
+  // (the user, 9 Dec 2026: "low cam and normal cam both look similar", and Normal not zoomed
+  // in enough: Low is down at the auto's waist, Normal closer in on a longer lens. Then, the
+  // same evening: "lift/tilt the camera so I could see the road": Normal up above the roof,
+  // tilted down at the road 13 m on, the auto low in the frame and the road over it)
+  { name: 'Low', dist: 4.6, height: 1.55, lookH: 1.25, lookAhead: 7, fov: 60 },
+  { name: 'Normal', dist: 4.5, height: 2.9, lookH: 0.9, lookAhead: 13, fov: 57 },
   { name: 'High', dist: 7.2, height: 3.6, lookH: 1.1, lookAhead: 11, fov: 60 },
   { name: 'Roof', dist: 2.3, height: 2.7, lookH: 1.9, lookAhead: 14, fov: 68, roof: true },
 ];
@@ -27,7 +31,23 @@ const MAX_WIDEN = 1.3; // ...up to here: past it the road warps and the auto shr
 // A phone is a small screen, and the auto is what it's for: at a laptop's framing
 // it comes out a hundred-odd pixels wide. Closer in and a little zoomed.
 const PHONE = 500; // CSS px on the short side
-const PHONE_DIST = 0.82;
+// The landing shot (the user, 9 Dec 2026, replacing the J1 jump shot: "when i jump from a
+// height, the camera should follow me as usual, but when i hit the ground it should go down
+// too till ground level view smoothly like a hit happened, and then goes back to normal").
+// In the air the camera follows as ever; down on the road after a real drop (Game._landShot
+// says which) it sinks to the road behind the auto, LAND_LOW up, looking up at it, holds
+// LAND_HOLD s and rises back: quick down (LAND_IN per s), slow up (LAND_OUT).
+const JUMP_BACK = 4.5; // m behind the auto
+const JUMP_LOW = 0.5; // m above the road under it
+const JUMP_IN = 10; // 1/s: down in about a quarter of a second
+// the back view (B): up a little more and aimed further down the road behind, so the road
+// the chasers come along shows over the auto (the user, 9 Dec 2026)
+const LANE_CAM = 0.2; // m past a shortcut's asphalt the camera may go (over its drain, short of the awnings)
+const BACK_UP = 0.45;
+const BACK_AHEAD = 1.5;
+const JUMP_OUT = 2.6; // and back up in about a second
+const LAND_HOLD = 0.22; // s at the bottom
+const PHONE_DIST = 0.9; // (0.82 until Normal came in closer, 9 Dec 2026: a phone's auto still a little bigger than it was)
 const PHONE_ZOOM = 1 / 1.14;
 const PHONE_TILT = 1.15; // m the aim drops on a phone held upright: the auto rises clear of the thumb buttons
 
@@ -80,6 +100,10 @@ const SLIDE_FOLLOW = 0.85;
 const SLIDE_RATE = 2.4;
 const SLIDE_MIN = 5; // m/s
 const SLIDE_BACK = 12; // m/s going backwards past which it's a spin, not reversing (reverse tops out at 9)
+// The camera follows by easing to its spot, so on the move it trails speed / rate behind it
+// (3 m at 100 km/h: the auto half the size it is standing still). LAG_COMP of that is made
+// up, so the view is near the same close in at speed as on the grid (the user, 9 Dec 2026).
+const LAG_COMP = 0.5;
 
 export class ChaseCamera {
   constructor(camera) {
@@ -97,6 +121,11 @@ export class ChaseCamera {
     this.lookBack = false; // held: look out of the back, the camera in front of the auto
     this._wasBack = false;
     this._t = new THREE.Vector3();
+    this._j = new THREE.Vector3(); // (the jump shot's spot)
+    this.jumpOn = false;
+    this.jumpK = 0;
+    this.jumpAmp = 1;
+    this.jumpHold = 0;
     this.airK = 0; // 0..1: how far the height is following loosely (in the air, and just after)
     this.dip = 0; // m (and m/s): the camera's drop on a landing, springing back
     this.dipV = 0;
@@ -145,6 +174,10 @@ export class ChaseCamera {
     this.wigV = [0, 0, 0];
     this.surge = this.surgeT = this.slideK = 0;
     this.lookBack = this._wasBack = false;
+    this.jumpOn = false;
+    this.jumpK = 0;
+    this.jumpAmp = 1;
+    this.jumpHold = 0;
     this.update(0, vehicle, 0, false);
   }
 
@@ -196,6 +229,20 @@ export class ChaseCamera {
     this.wiggle(0.55 * k, 0, -0.8);
   }
 
+  /** Down on the road after a drop (Game._landShot): sunk to the road behind the auto, k of the way (0..1), and back. */
+  landShot(k = 1) {
+    this.jumpOn = true;
+    this.jumpAmp = Math.max(0.3, Math.min(1, k));
+    this.jumpHold = LAND_HOLD;
+  }
+
+  /** Off at once (a crash, a cut to another shot): it rises back from wherever it got to. */
+  landShotOff() {
+    this.jumpOn = false;
+    this.jumpHold = 0;
+    if (!this.jumpK) this.jumpFloor = null;
+  }
+
   /** Our auto back on the road after a jump, imp m/s into it: the camera drops with it, nods and rocks. */
   land(imp) {
     this.dipV -= Math.min(LAND_DIP_MAX, LAND_DIP0 + imp * LAND_DIP);
@@ -238,7 +285,21 @@ export class ChaseCamera {
     const boostPull = boosting ? 0.6 : 0;
     const tail = m.roof || this.lookBack ? 0 : this.tail;
     const dist = (m.roof ? m.dist : m.dist * this.pull) + speedRatio * 0.45 + boostPull + tail * TAIL_BACK;
-    const desired = new THREE.Vector3(p.x + back.x * dist, p.y + m.height - Math.min(speedRatio, 1.5) * 0.25 + tail * TAIL_UP, p.z + back.z * dist);
+    const desired = new THREE.Vector3(p.x + back.x * dist, p.y + m.height + (this.lookBack && !m.roof ? BACK_UP : 0) - Math.min(speedRatio, 1.5) * 0.25 + tail * TAIL_UP, p.z + back.z * dist);
+    // the landing shot: down to the road behind the auto, a moment, and back up
+    if (this.jumpOn) {
+      this.jumpHold -= dt;
+      if (this.jumpHold <= 0 && (this.jumpK >= this.jumpAmp * 0.92 || this.jumpHold < -0.6)) this.jumpOn = false;
+    }
+    const jumpWant = this.jumpOn && !this.lookBack && !m.roof && !vehicle.crash ? this.jumpAmp : 0;
+    this.jumpK = (this.jumpK || 0) + (jumpWant - (this.jumpK || 0)) * (1 - Math.exp(-dt * (jumpWant ? JUMP_IN : JUMP_OUT)));
+    if (this.jumpK < 0.002) {
+      this.jumpK = 0;
+      if (!this.jumpOn) this.jumpFloor = null;
+    }
+    const jk = this.jumpK ? THREE.MathUtils.smoothstep(this.jumpK, 0, 1) : 0;
+    const ground = Math.max(vehicle.groundY ?? p.y, this.jumpFloor ?? -Infinity); // (Game: the road under the camera's spot too)
+    if (jk) desired.lerp(this._j.set(p.x + back.x * JUMP_BACK, ground + JUMP_LOW, p.z + back.z * JUMP_BACK), jk);
     // (off the ground: the height follows loosely, and eases back after the landing;
     // a camera on the roof goes up and down with it)
     const flying = vehicle.air && !vehicle.crash && !m.roof;
@@ -253,18 +314,36 @@ export class ChaseCamera {
       const rate = (m.roof ? 30 : 9) * Math.max(1, Math.abs(vehicle.speed) / 46);
       const k = 1 - Math.exp(-dt * rate);
       const y = this.pos.y;
+      if (!m.roof && !this.lookBack) {
+        desired.x += (vehicle.vx || 0) * (LAG_COMP / rate);
+        desired.z += (vehicle.vz || 0) * (LAG_COMP / rate);
+      }
       this.pos.lerp(desired, k);
       if (this.airK) {
         const ky = 1 - Math.exp(-dt * THREE.MathUtils.lerp(rate, AIR_FOLLOW, this.airK));
         this.pos.y = THREE.MathUtils.clamp(y + (desired.y - y) * ky, desired.y - AIR_DOWN, desired.y + AIR_UP);
       }
-      // never sink below the road the auto is on
-      this.pos.y = Math.max(this.pos.y, p.y + 1.0);
+      // never sink below the road the auto is on (the jump shot: the road under it)
+      this.pos.y = Math.max(this.pos.y, jk ? THREE.MathUtils.lerp(p.y + 1.0, ground + JUMP_LOW * 0.7, jk) : p.y + 1.0);
+    }
+    // on a shortcut's lane, the auto up on its verge against the house fronts: the camera stays
+    // over the lane, out of the shops' awnings and the houses (Shortcut.fitVerge)
+    const sc = vehicle.sc;
+    if (sc && !m.roof) {
+      const pr = sc.project(this.pos.x, this.pos.z, (this._lp ||= {}), vehicle.scProj?.index ?? -1);
+      const over = Math.abs(pr.d) - (sc.halfWidth + LANE_CAM);
+      if (over > 0) {
+        const side = Math.sign(pr.d);
+        this.pos.x += sc.tz[pr.index] * side * over;
+        this.pos.z -= sc.tx[pr.index] * side * over;
+      }
     }
     const lookYaw = this.slideK ? wrapAngle(vehicle.renderHeading + wrapAngle(travel - vehicle.renderHeading) * this.slideK) : vehicle.renderHeading;
     const fx = Math.sin(lookYaw) * flip;
     const fz = Math.cos(lookYaw) * flip;
-    const lookTarget = new THREE.Vector3(p.x + fx * m.lookAhead, p.y + m.lookH - (m.roof ? 0 : this.tilt), p.z + fz * m.lookAhead);
+    const ahead = m.lookAhead * (this.lookBack && !m.roof ? BACK_AHEAD : 1);
+    const lookTarget = new THREE.Vector3(p.x + fx * ahead, p.y + m.lookH - (m.roof ? 0 : this.tilt), p.z + fz * ahead);
+    if (jk) lookTarget.lerp(this._j.set(p.x + fx * 2, p.y + 0.7, p.z + fz * 2), jk); // (up at the auto)
     if (!this.initialized || cut) this.look.copy(lookTarget);
     else this.look.lerp(lookTarget, 1 - Math.exp(-dt * 12));
     this.initialized = true;
@@ -299,7 +378,7 @@ export class ChaseCamera {
     const t = performance.now() * 0.001;
     cam.position.set(
       this.pos.x + Math.sin(t * 23) * sh,
-      Math.max(p.y + 0.6, this.pos.y + this.dip) + Math.sin(t * 29 + 1.3) * sh,
+      Math.max(jk ? THREE.MathUtils.lerp(p.y + 0.6, ground + 0.3, jk) : p.y + 0.6, this.pos.y + this.dip) + Math.sin(t * 29 + 1.3) * sh,
       this.pos.z + Math.cos(t * 19) * sh
     );
     cam.lookAt(this.look);

@@ -143,7 +143,7 @@ export class AccountDialog {
     const s = this.summary();
     this.body.innerHTML = `
       <div class="acct-stats acct-have" role="group" aria-label="Your progress on this device">
-        <div><b>${fmtPts(s.points)}</b><small>${plural(s.points, 'point')}</small></div>
+        <div><b>${fmtPts(s.points)}</b><small>${plural(s.points, 'coin')}</small></div>
         <div><b>${s.autos[0]}</b><small>${plural(s.autos[0], 'auto')}</small></div>
         <div><b>${s.tracks[0]}</b><small>${plural(s.tracks[0], 'track')}</small></div>
       </div>
@@ -167,11 +167,11 @@ export class AccountDialog {
     const bonus = this.view === 'signIn' ? this.service.bonusOffer : 0;
     const badge = $(this.root, '#acctBonus');
     badge.hidden = !bonus;
-    badge.textContent = bonus ? `+${fmtPts(bonus)} PTS` : '';
+    badge.textContent = bonus ? `+${fmtPts(bonus)} COINS` : '';
     const pitch = $(this.body, '#acctPitch');
     if (pitch) {
       pitch.textContent = bonus
-        ? `Sign in once: keep them on any phone or laptop, and get ${fmtPts(bonus)} bonus points.`
+        ? `Sign in once: keep them on any phone or laptop, and get ${fmtPts(bonus)} bonus coins.`
         : 'Sign in once to keep them on any phone or laptop.';
     }
   }
@@ -226,10 +226,10 @@ export class AccountDialog {
         <span class="acct-avatar" aria-hidden="true"></span>
         <div class="acct-id"><b class="acct-name"></b><span class="acct-email"></span></div>
       </div>
-      ${bonus ? `<p class="acct-bonus-note">+${fmtPts(bonus)} bonus points added</p>` : ''}
+      ${bonus ? `<p class="acct-bonus-note">+${fmtPts(bonus)} bonus coins added</p>` : ''}
       <p class="acct-sync" id="acctSync" role="status"></p>
       <div class="acct-stats">
-        <div><b>${fmtPts(s.points)}</b><small>points</small></div>
+        <div><b>${fmtPts(s.points)}</b><small>coins</small></div>
         <div><b>${s.autos[0]}/${s.autos[1]}</b><small>autos</small></div>
         <div><b>${s.tracks[0]}/${s.tracks[1]}</b><small>tracks</small></div>
         <div><b>${fmtPts(s.wins)}</b><small>wins</small></div>
@@ -265,7 +265,7 @@ export class AccountDialog {
     this.body.innerHTML = `
       <p class="city-unlock-description"><b>This can’t be undone.</b> Your account and everything saved in it are deleted for good, on every device, including this one:</p>
       <ul class="acct-loss">
-        <li>${fmtPts(s.points)} points</li>
+        <li>${fmtPts(s.points)} coins</li>
         <li>${s.autos[0]} auto${s.autos[0] === 1 ? '' : 's'} and their upgrades</li>
         <li>${s.tracks[0]} track${s.tracks[0] === 1 ? '' : 's'}, your streaks and wins</li>
       </ul>

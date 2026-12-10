@@ -30,15 +30,37 @@ export function missingCities() {
   return fs.existsSync(dir + '/layouts/asiaafrika.js') ? [] : ['bandung'];
 }
 
+/**
+ * Cities in menu order, each in a country (the home screen's country tabs). The first city of
+ * each country comes free (layouts/index.js: cityUnlockPrice); the rest cost `unlockPrice`
+ * coins (doubled 2026-12-09 when races started paying more).
+ */
 export const CITIES = [
-  { id: 'gurugram', name: 'Gurugram', local: 'Gurugram', grandPrix: 'GURUGRAM GRAND PRIX', intro: 'Cyber City, MG Road, NH-48 and Mahipalpur', unlockPrice: 0 },
-  { id: 'delhi', name: 'Delhi', local: 'Dilli', grandPrix: 'DELHI GRAND PRIX', intro: 'Jantar Mantar, Parliament, CP, India Gate and the Red Fort', unlockPrice: 5000 },
-  { id: 'mumbai', name: 'Mumbai', local: 'Mumbai', grandPrix: 'MUMBAI GRAND PRIX', intro: "CSMT, the Marine Lines flyover, Marine Drive's Queen's Necklace and Flora Fountain", unlockPrice: 6000 },
-  { id: 'bengaluru', name: 'Bengaluru', local: 'Namma Bengaluru', grandPrix: 'BENGALURU GRAND PRIX', intro: 'Indiranagar: 100 Feet Road, Double Road and CMH Road under the Purple Line', unlockPrice: 20000 },
-  { id: 'manali', name: 'Manali', local: 'Manali', grandPrix: 'MANALI GRAND PRIX', intro: 'The Atal Tunnel: up the Dhundi hairpins in the snow, through the mountain and over the Chandra into Lahaul', unlockPrice: 35000 },
+  { id: 'gurugram', name: 'Gurugram', local: 'Gurugram', country: 'in', grandPrix: 'GURUGRAM GRAND PRIX', intro: 'Cyber City, MG Road, NH-48 and Mahipalpur', unlockPrice: 0 },
+  { id: 'delhi', name: 'Delhi', local: 'Dilli', country: 'in', grandPrix: 'DELHI GRAND PRIX', intro: 'Jantar Mantar, Parliament, CP, India Gate and the Red Fort', unlockPrice: 12000 },
+  { id: 'mumbai', name: 'Mumbai', local: 'Mumbai', country: 'in', grandPrix: 'MUMBAI GRAND PRIX', intro: "CSMT, the Marine Lines flyover, Marine Drive's Queen's Necklace and Flora Fountain", unlockPrice: 14400 },
+  { id: 'bengaluru', name: 'Bengaluru', local: 'Namma Bengaluru', country: 'in', grandPrix: 'BENGALURU GRAND PRIX', intro: 'Indiranagar: 100 Feet Road, Double Road and CMH Road under the Purple Line', unlockPrice: 48000 },
+  { id: 'manali', name: 'Manali', local: 'Manali', country: 'in', grandPrix: 'MANALI GRAND PRIX', intro: 'The Atal Tunnel: up the Dhundi hairpins in the snow, through the mountain and over the Chandra into Lahaul', unlockPrice: 84000 },
   // (Indonesia: country 'id' — the rivals there drive the Indonesian auto, crews dress for it)
-  { id: 'bandung', name: 'Bandung', local: 'Bandung', country: 'id', grandPrix: 'BANDUNG GRAND PRIX', intro: 'Braga and Asia-Afrika: the Art Deco heart of the Paris of Java, past the hall of the 1955 Asian-African Conference', unlockPrice: 20000 },
+  { id: 'bandung', name: 'Bandung', local: 'Bandung', country: 'id', grandPrix: 'BANDUNG GRAND PRIX', intro: 'Braga and Asia-Afrika: the Art Deco heart of the Paris of Java, past the hall of the 1955 Asian-African Conference', unlockPrice: 0 },
 ].filter((c) => !HIDDEN_CITIES.includes(c.id));
+
+/**
+ * The countries with a city in this build, in menu order (the home's country tabs). `soon`
+ * names countries shown greyed out as "more soon" (nothing to race there yet).
+ */
+export const COUNTRIES = [
+  { id: 'in', name: 'India', short: 'IN' },
+  { id: 'id', name: 'Indonesia', short: 'ID' },
+].filter((k) => CITIES.some((c) => c.country === k.id));
+export const SOON_COUNTRIES = ['Thailand', 'Philippines'];
+
+/** A city's country id ('in' when it names none). */
+export const countryOf = (id) => CITIES.find((c) => c.id === id)?.country || 'in';
+/** The cities of a country, in menu order. */
+export const countryCities = (country) => CITIES.filter((c) => (c.country || 'in') === country);
+/** The first city of each country: free, owned from the start. */
+export const isFreeCity = (id) => CITIES.some((c) => c.id === id) && countryCities(countryOf(id))[0]?.id === id;
 
 /** Whether a city is in Indonesia (its rivals drive the Indonesian auto). */
 export const isIndonesia = (id) => CITIES.find((c) => c.id === id)?.country === 'id';

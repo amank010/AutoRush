@@ -37,6 +37,10 @@ const EMERGE_MAX = 3.4;
 const EXIT = 0.9; // blend back into the chase camera
 const LONGEST = ORBIT + EMERGE_MAX + EXIT + 1.5; // whatever happens, it is over by then
 const SLOWEST = 1 / 14; // s a frame: a game slower than this gets the crash alone (the scene would crawl)
+// in the rain, the scene's lightning (fx/Lightning.js): its leader sets off out of the cloud this far into the
+// orbit, and comes down about BOLT_HIT, the camera round in front of the wreck looking back past it
+const BOLT_AT = 1.45;
+const BOLT_HIT = 2.5;
 const WORDS = ['DHADAAM!', 'DHISHOOM!', 'KHATAAK!', 'DHAMAKA!'];
 
 const $ = (id) => document.getElementById(id);
@@ -73,6 +77,7 @@ export class Crashes {
     this.game.world?.rainFx?.setTimeScale(1);
     this.game.combat?.fx?.setTimeScale(1);
     this.cineUsed = false;
+    this.game.world?.bolts?.stop(); // (a scene's lightning still to come: not in the next race)
     this.debris.clear();
     this.trail.clear();
     this._releaseCam();
@@ -153,9 +158,11 @@ export class Crashes {
       if (striker === g.player) {
         g.rewards?.takedown();
         g.police?.takedown(); // (a friend flipped: the police come for you, as for a rival)
+        g.nitroEarn?.takedown(striker);
       }
       return;
     }
+    if (striker && striker !== victim) g.nitroEarn?.takedown(striker); // (a takedown fills the tank: race/NitroEarn.js)
     const init = CrashBody.launch(victim, striker, closing, Math.random);
     const left = g.track.progressAtLap(g.laps) - g.player.progress;
     const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !this.wreckCine.active && !(g.frameTime > SLOWEST);
@@ -434,6 +441,24 @@ export class Crashes {
     $('cine').classList.remove('hidden');
     g.audio.cineHit();
     g.audio.slowMo(1);
+    this._cineBolt(victim);
+  }
+
+  /**
+   * In the rain (the user, 2026-12-10): lightning in the scene, in slow motion. It comes down
+   * behind the wreck, where the camera looks back past it from in front (a little less far
+   * round than the camera is: it's still in the picture once the camera drops down the road).
+   */
+  _cineBolt(victim) {
+    const g = this.game;
+    const w = g.world;
+    if (!w?.raining || w.snowing || !w.bolts) return;
+    const c = this.cine;
+    const fr = g.track.frameAt(victim.proj.s, this._fr);
+    // (the orbit's angle then, as _cineCamera has it: 0 is straight in front)
+    const a = 0.75 * THREE.MathUtils.lerp(Math.PI * 0.8, Math.PI * 0.12, smooth(BOLT_HIT / ORBIT));
+    const look = new THREE.Vector3(-(fr.tx * Math.cos(a) + fr.rx * c.side * Math.sin(a)), 0, -(fr.tz * Math.cos(a) + fr.rz * c.side * Math.sin(a)));
+    w.bolts.cine({ at: victim.renderPos, look, wait: BOLT_AT, side: c.side });
   }
 
   /** After the AI drivers ran: the cut-scene pilot never fires nitro. */

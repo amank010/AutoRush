@@ -2376,9 +2376,21 @@ function skywalk(ctx) {
     b.addGeometry(g, new THREE.Matrix4().compose(new THREE.Vector3(cx, cy, cz), q, new THREE.Vector3(1, 1, 1)), col);
     g.dispose();
   };
+  const pj = { index: 0, s: 0, d: 0, y: 0 };
   for (const t of [tL, tR]) {
-    const px = mx + ux * t;
-    const pz = mz + uz * t;
+    let px = mx + ux * t;
+    let pz = mz + uz * t;
+    // (where the carriageway beside its flights widens, its columns would stand
+    // in the road: the tower moved out until every one clears the kerb)
+    const out = Math.sign(t === tL ? dL : dR) || 1;
+    let push = 0;
+    for (const al of [-1.4, 1.4, 1.6 + run, 3 + run]) for (const ac of [-1.45, 1.45]) {
+      track.project(px + fr.tx * al + fr.rx * ac, pz + fr.tz * al + fr.rz * ac, -1, pj);
+      const edge = track.hwAt(pj.index) + KERB + 0.2;
+      if (Math.sign(pj.d) === out && Math.abs(pj.d) < edge) push = Math.max(push, edge - Math.abs(pj.d));
+    }
+    px += fr.rx * out * push;
+    pz += fr.rz * out * push;
     const ax = fr.tx;
     const az = fr.tz;
     const sideX = fr.rx;

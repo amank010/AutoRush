@@ -182,3 +182,40 @@ test('a hit knocks an auto about by where it lands (the user, 6 Dec): off its mi
   knock(held, 0.6, 1.2, 0, -1, 10);
   assert.equal(held.yawKick, 0);
 });
+
+test('a rub never steers an auto round by itself; a rival alongside keeps off its side (the user, 10 Dec: "move left and right ... like drifting automatically")', async () => {
+  const { knock, collideVehicles } = await import('./Vehicle.js');
+  const { AIDriver } = await import('./AIDriver.js');
+  // pressed on frame after frame: the rubs' kicks add up to no more than a little
+  const leant = { vx: 0, vz: 25, yawKick: 0, upset: 0, heading: 0 };
+  for (let i = 0; i < 120; i++) knock(leant, 0.6, 0.8, -1, 0, 1.5, 0.3, 0.1);
+  assert.ok(Math.abs(leant.yawKick) <= 0.1 + 1e-9, `rubbed a second: ${leant.yawKick.toFixed(3)} rad/s`);
+  // one slewing faster from a real hit isn't sped up by a rub, nor stopped dead
+  const hit = { vx: 0, vz: 25, yawKick: 2, upset: 0, heading: 0 };
+  knock(hit, 0.6, 0.8, -1, 0, 1.5, 0.3, 0.1);
+  assert.ok(hit.yawKick <= 2 + 1e-9 && hit.yawKick > 1.5);
+  // two autos side by side, one easing into the other at 1 m/s for a second: the player's nose hardly turns
+  const mk = (x, vx) => ({ pos: new THREE.Vector3(x, 0, 0), vx, vz: 25, heading: 0, mass: 1, radius: 0.74, circleOffset: 0.62, halfW: 0.7, yawKick: 0, upset: 0, hitImpact: 0 });
+  const me = mk(0, 0);
+  const rival = mk(1.45, -1);
+  let turned = 0;
+  for (let i = 0; i < 60; i++) {
+    rival.pos.x = me.pos.x + 1.4;
+    rival.vx = -1;
+    me.vx = 0;
+    collideVehicles([me, rival]);
+    turned += Math.abs(me.yawKick) / 60;
+    me.yawKick *= Math.exp(-3.2 / 60);
+  }
+  assert.ok(turned < 0.105, `turned ${(turned * 57.3).toFixed(1)}° in a second of rubbing`);
+  // the rival's line: on its own side of anyone level with it, room for both
+  const tr = { deltaS: (a, b) => b - a };
+  const self = { proj: { d: 0 }, halfW: 0.7, pos: { y: 0 } };
+  const level = { proj: { s: 101, d: 1.6 }, halfW: 0.7, pos: { y: 0 } };
+  const room = (others, d = 1.5, leaning = null) => AIDriver.prototype._sideRoom.call({ v: self, track: tr }, 100, d, [self, ...others], leaning);
+  assert.ok(room([level]) <= 1.6 - 2 + 1e-9, `kept off its side: ${room([level])}`);
+  assert.ok(room([{ ...level, proj: { s: 101, d: -1.6 } }], -1.5) >= -1.6 + 2 - 1e-9, 'either side');
+  assert.equal(room([level], 1.5, level), 1.5, 'the one it means to bump: racecraft\'s');
+  assert.equal(room([{ ...level, proj: { s: 112, d: 1.6 } }]), 1.5, 'one well ahead: the overtaking code\'s');
+  assert.equal(room([{ ...level, proj: { s: 101, d: 5 } }]), 1.5, 'one well clear: nothing to do');
+});

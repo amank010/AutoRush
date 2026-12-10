@@ -27,6 +27,7 @@ const SLUGS = {
   cpc: 'connaught-place', // the real-size CP circles
   marine: 'marine-drive',
   indiranagar: 'indiranagar',
+  asiaafrika: 'asia-afrika',
   atal: 'atal-tunnel', // one way along the road (a shuttle's lap): start to the end in Lahaul, through the tunnel
 };
 

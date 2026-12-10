@@ -25,7 +25,7 @@ const KEY = 'autorush.news';
 const IST = 5.5 * 3600e3;
 /** The arrow after an action button's words: drawn, as START's is (the title font's own › is thin and sits high). */
 const ARROW = '<svg viewBox="8 4 10 16" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg>';
-const MIN_WIDTH = 220; // beside the menu, at least this wide (px)
+const MIN_WIDTH = 200; // beside the route, at least this wide (px)
 
 /** How many times this announcement has been shown (0 for anything odd saved). */
 const seenOf = (state, news = NEWS) => (state?.id === news.id && Number.isInteger(state.seen) && state.seen > 0 ? state.seen : 0);
@@ -125,9 +125,16 @@ export class NewsCard {
       if (e.type === 'keydown' && (e.key === 'Tab' || e.key === 'Shift')) return;
       this.close();
     };
-    // the phone was turned, or split-screen opened: its place is worked out again
+    // the phone was turned, or split-screen opened: its place is worked out
+    // again, once the home has been laid out for the new shape (ui/home.js
+    // does that on the next frame)
     this._resized = () => {
-      if (this.visible && !this._place()) this.close();
+      cancelAnimationFrame(this.reflow);
+      this.reflow = requestAnimationFrame(() => {
+        this.reflow = requestAnimationFrame(() => {
+          if (this.visible && !this._place()) this.close();
+        });
+      });
     };
   }
 
@@ -166,7 +173,7 @@ export class NewsCard {
     this.root.classList.remove('hidden', 'out');
     if (!this._place()) {
       this.root.classList.add('hidden');
-      document.body.classList.remove('news-on-hint');
+      document.body.classList.remove('news-on-hint', 'news-on-plate');
       return false;
     }
     this.shownThisVisit = true;
@@ -179,45 +186,70 @@ export class NewsCard {
   }
 
   /**
-   * Put it where it covers no control, and say whether there is such a place.
-   * Wide screens: top right, in the room the menu's column leaves (narrower if
-   * need be). A phone held upright, or a window with too little room beside
-   * the menu: in the middle, just under the logo and the sound hint, whatever
-   * height they ended up at on this screen.
+   * Put it where it covers no control, and say whether there is such a place
+   * (the home's layout: ui/home.js). On a computer or a phone on its side: in
+   * the room beside the route, under the wallet, narrower if need be. On a
+   * phone upright: across the screen under the wallet, over the logo and the
+   * auto in the scene; if that is too short, the auto's plate steps aside
+   * while it shows, then its body text. A tap anywhere closes the card, and
+   * what stepped aside comes back.
    */
   _place() {
     const root = this.root;
+    const body = document.body.classList;
     root.style.top = '';
     root.style.width = '';
-    root.classList.remove('mid');
-    document.body.classList.remove('news-on-hint');
-    const rects = (sel) => [...document.querySelectorAll(sel)].filter((el) => el.checkVisibility?.() !== false).map((el) => el.getBoundingClientRect()).filter((r) => r.height);
-    const controls = rects('#menu #autoCard, #menu .auto-card, #menu .arrow, #menu .home-city, #startBtn, #menu .home-row');
-    if (innerWidth / innerHeight > 0.8) {
-      if (!controls.length) return true;
-      // (its own box, not getBoundingClientRect: it is still growing in)
-      const free = Math.floor(root.offsetLeft + root.offsetWidth - Math.max(...controls.map((r) => r.right)) - 12);
-      if (free >= MIN_WIDTH) {
-        if (free < root.offsetWidth) root.style.width = `${free}px`;
-        return root.offsetTop + root.offsetHeight <= innerHeight - 8;
+    root.style.right = '';
+    root.classList.remove('mid', 'slim');
+    body.remove('news-on-hint', 'news-on-plate');
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      return el && el.checkVisibility() && el.offsetHeight ? el.getBoundingClientRect() : null;
+    };
+    const wallet = box('#menu .wallet-bar');
+    const main = box('#menu .home-main');
+    const plate = box('#menu .auto-plate');
+    const top = Math.round((wallet ? wallet.bottom : 0) + 10);
+    root.style.top = `${top}px`;
+    const fits = (bottom) => top + root.offsetHeight <= bottom - 8;
+    const sides = (a, l, r) => a && a.left < r && a.right > l;
+    // (a title that wraps reads badly: a spot too narrow for it is no spot)
+    const oneLine = () => {
+      const range = document.createRange();
+      range.selectNodeContents(document.getElementById('newsTitle'));
+      return new Set([...range.getClientRects()].map((q) => Math.round(q.top))).size <= 1;
+    };
+    if (document.getElementById('menu')?.dataset.homeLayout !== 'tall') {
+      const r = innerWidth - 12;
+      const l = (main ? main.right : 0) + 12;
+      const width = Math.min(370, r - l);
+      if (width >= MIN_WIDTH) {
+        root.style.width = `${width}px`;
+        root.style.right = `${innerWidth - r}px`;
+        if (oneLine() && fits(sides(plate, l, r) ? plate.top : innerHeight)) {
+          if (sides(box('#soundHint'), l, r)) body.add('news-on-hint');
+          return true;
+        }
+        root.style.width = '';
+        root.style.right = '';
       }
+      // a nearly square window: over the logo, above the route and the menu
       root.classList.add('mid');
+      body.add('news-on-hint');
+      const nav = box('#homeNav'); // (in the home, or on an upright phone the tab bar: ui/tabBar.js)
+      const room = Math.min(main ? main.top : innerHeight, nav ? nav.top : innerHeight);
+      if (fits(room)) return true;
+      root.classList.add('slim');
+      return fits(room);
     }
-    const below = Math.max(0, ...rects('#menu .home-top, #soundHint').map((r) => r.bottom));
-    if (!below && !controls.length) return true;
-    let top = below + 12;
-    // a short phone has no room there before the auto's card (its arrows,
-    // UPGRADE): then over the logo instead, just under the points chips
-    const room = Math.min(...controls.map((r) => r.top)) - 8;
-    const [wallet] = rects('#menu .wallet-bar');
-    if (top + root.offsetHeight > room && wallet) {
-      top = wallet.bottom + 10;
-      // (and the sound hint under the logo steps aside while it shows: a tap
-      // anywhere closes the card, and the hint comes back, as it says)
-      document.body.classList.add('news-on-hint');
-    }
-    root.style.top = `${Math.round(top)}px`;
-    return Math.round(top) + root.offsetHeight <= room + 4;
+    root.classList.add('mid');
+    body.add('news-on-hint');
+    if (!plate || fits(plate.top)) return true;
+    body.add('news-on-plate');
+    const room = main ? main.top : innerHeight;
+    if (fits(room)) return true;
+    root.classList.add('slim');
+    return fits(room);
   }
 
   /**
@@ -264,7 +296,7 @@ export class NewsCard {
       save(news, { seen: Math.max(1, seenOf(load(news), news)), closed: true });
     }
     this.root.classList.add('out');
-    document.body.classList.remove('news-on-hint');
+    document.body.classList.remove('news-on-hint', 'news-on-plate');
     setTimeout(() => {
       if (!this.visible) this.root.classList.add('hidden');
     }, 220);

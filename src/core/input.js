@@ -1,4 +1,5 @@
 import { Gamepads, PAD } from './gamepad.js';
+import { Tilt } from './touchDrive.js';
 
 /**
  * Keyboard, touch and controller input. Continuous controls are exposed as a
@@ -16,6 +17,10 @@ export class Input {
     this.enabled = true;
     this.pads = new Gamepads();
     this.driving = false; // set by poll(): controllers drive rather than work the menus
+    // Settings → Touch (core/touchDrive.js): 'arrows' (◀ ▶, GAS, BRAKE), 'auto' (◀ ▶, auto-gas)
+    // or 'tilt' (the phone's lean, auto-gas); only on a touch screen
+    this.drive = 'arrows';
+    this.tilt = new Tilt();
     // the controller focus ring only shows while a controller is in use
     const notPad = () => document.body.classList.remove('pad-nav');
     window.addEventListener('pointerdown', notPad, true);
@@ -90,6 +95,16 @@ export class Input {
     if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch');
   }
 
+  /** A touch screen, driven without GAS: Game works the pedals (core/touchDrive.js: AutoGas). */
+  get autoGas() {
+    return this.drive !== 'arrows' && document.body.classList.contains('touch') && !this.keys.size && !this.pads.count;
+  }
+
+  /** Tilt steering: on a touch screen set to Tilt, with the sensor reading. */
+  get tilting() {
+    return this.drive === 'tilt' && this.tilt.listening && this.tilt.state === 'yes' && document.body.classList.contains('touch');
+  }
+
   /** A tab switch or menu must never leave a virtual pedal held down. */
   clear() {
     this.keys.clear();
@@ -160,7 +175,7 @@ export class Input {
   }
   /** Steering target: -1 (left) .. +1 (right); a controller's stick is analogue. */
   get steer() {
-    return (this.right ? 1 : 0) - (this.left ? 1 : 0) || this._pad.steer;
+    return (this.right ? 1 : 0) - (this.left ? 1 : 0) || this._pad.steer || (this.tilting ? this.tilt.steer : 0);
   }
 }
 

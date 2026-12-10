@@ -190,8 +190,18 @@ export class Rain {
 
   /** Streak colour: pale at dusk, dimmer blue-grey at night. */
   setNight(night) {
-    this.streakU.uColor.value.setRGB(...(night ? [0.5, 0.56, 0.72] : [0.8, 0.84, 0.92]));
-    this.splashU.uColor.value.setRGB(...(night ? [0.55, 0.6, 0.75] : [0.82, 0.86, 0.94]));
+    this.baseStreak = new THREE.Color(...(night ? [0.5, 0.56, 0.72] : [0.8, 0.84, 0.92]));
+    this.baseSplash = new THREE.Color(...(night ? [0.55, 0.6, 0.75] : [0.82, 0.86, 0.94]));
+    this.flashK = -1;
+    this.setFlash(0);
+  }
+
+  /** Lightning (World): every drop catching the flash, k 0..~1.3. */
+  setFlash(k) {
+    if (k === this.flashK || !this.baseStreak) return;
+    this.flashK = k;
+    this.streakU.uColor.value.copy(this.baseStreak).multiplyScalar(1 + k * 2.4);
+    this.splashU.uColor.value.copy(this.baseSplash).multiplyScalar(1 + k * 1.6);
   }
 
   /**

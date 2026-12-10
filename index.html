@@ -128,9 +128,70 @@
          screen is black from the start; the clip fades in over it once its
          first frame is up. z-index -1: over the black, under the logo. */
       #loading.has-video { background: #000; }
-      #loading .load-video { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.8s ease; pointer-events: none; }
+      #loading .load-video { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.4s ease; pointer-events: none; }
       #loading .load-video.on { opacity: 0.22; }
     </style>
+    <!-- load-clip:start -->
+    <script>
+      // The race clip behind the logo (public/video): sent for here, at the top of the page,
+      // before the stylesheet and the game's code are (the build puts those last in the head).
+      // From the loader's own script, after the stylesheet, it came last and late (the user,
+      // 2026-12-10: "the intro video of loading screen comes late"). One video, cut twice: an
+      // upright screen gets the tall cut (the middle of the picture, where the auto is),
+      // anything else the wide one, so a phone only downloads what it shows. Each cut comes
+      // twice: HEVC where the browser plays it (Safari, and Chrome with a hardware decoder:
+      // same picture at ~60% of the bytes), else H.264, which also takes over if the HEVC copy
+      // fails to play. Nobody gets it who asked for less motion or less data, or is on a slow
+      // connection: there it would only slow the game's own download. It takes the place of
+      // the <video> in #loading as soon as that is parsed. (Not in the CrazyGames build:
+      // scripts/build-portal.mjs cuts this block out, their own loader comes first.)
+      (function () {
+        var net = navigator.connection;
+        var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (still || (net && (net.saveData || /2g|3g/.test(net.effectiveType || '')))) return;
+        var v = document.createElement('video');
+        v.id = 'loadVideo';
+        v.className = 'load-video';
+        v.muted = true;
+        v.loop = true;
+        v.playsInline = true;
+        v.preload = 'auto';
+        ['muted', 'playsinline', 'disablepictureinpicture', 'disableremoteplayback'].forEach(function (a) {
+          v.setAttribute(a, '');
+        });
+        v.setAttribute('aria-hidden', 'true');
+        var play = function () {
+          var p = v.play();
+          if (p && p.catch) p.catch(function () {}); // (blocked: plain black stays)
+        };
+        v.addEventListener('playing', function () {
+          v.classList.add('on');
+        });
+        var cut = 'video/intro2-' + (window.innerHeight > window.innerWidth ? 'tall' : 'wide');
+        if (v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
+          v.addEventListener('error', function fallBack() {
+            v.removeEventListener('error', fallBack);
+            v.src = cut + '.mp4';
+            play();
+          });
+          v.src = cut + '.hevc.mp4';
+        } else v.src = cut + '.mp4';
+        window.__loadClip = { video: v, play: play };
+        var swap = function () {
+          var spot = document.getElementById('loadVideo');
+          if (!spot || spot === v) return false;
+          spot.replaceWith(v);
+          v.parentNode.classList.add('has-video');
+          play();
+          return true;
+        };
+        var watch = new MutationObserver(function () {
+          if (swap()) watch.disconnect();
+        });
+        watch.observe(document.documentElement, { childList: true, subtree: true });
+      })();
+    </script>
+    <!-- load-clip:end -->
   </head>
   <body class="hud-clean">
     <canvas id="game" tabindex="0"></canvas>
@@ -238,6 +299,30 @@
         <circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.6" />
         <path d="M6 18 18 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
       </symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24">
+        <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2" />
+        <path d="M3.5 9.6h17M8 3v4M16 3v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+        <rect x="7" y="12.4" width="3.6" height="3.4" rx=".8" fill="currentColor" />
+      </symbol>
+      <symbol id="i-ranks" viewBox="0 0 24 24">
+        <path d="M3.5 20.5v-7h5.2v7M9.4 20.5V6.5h5.2v14M15.3 20.5v-10h5.2v10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h9M17 7h3M4 17h3M11 17h9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+        <circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="2.2" /><circle cx="9" cy="17" r="2.4" fill="none" stroke="currentColor" stroke-width="2.2" />
+      </symbol>
+      <symbol id="i-chev-l" viewBox="0 0 24 24"><path d="M15 4.5L7.5 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="M9 4.5l7.5 7.5L9 19.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><path d="M3 16v-5.5C3 7.5 5.5 5 8.5 5H15c2.5 0 4 1.5 4.5 3.5L21 13v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" /><path d="M3 12h18M11 5v7" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="7" cy="17" r="2.3" fill="currentColor" /><circle cx="18" cy="17" r="2.3" fill="currentColor" /></symbol>
+      <symbol id="i-gift" viewBox="0 0 24 24">
+        <rect x="3.5" y="8.5" width="17" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="2.1" />
+        <path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.2-3.6-5.6-4.6-5.6-2.1 0 1.6 2.6 2.1 5.6 2.1zM12 8.5c1.2-3.6 5.6-4.6 5.6-2.1 0 1.6-2.6 2.1-5.6 2.1z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.6l2.8 6.1 6.6.7-4.9 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-4.9-4.5 6.6-.7z" fill="currentColor" /></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5zM4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.2" /><path d="M12 7v5.4l3.4 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></symbol>
       <symbol id="i-flag" viewBox="0 0 24 24">
         <path d="M5.6 21.4V3.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
         <path d="M6.6 3.6h11.8l-2.6 4.3 2.6 4.3H6.6z" fill="currentColor" />
@@ -357,53 +442,34 @@
           sessionStorage.setItem('autorush.loaderCity', name);
         } catch (e) {}
       })();
-      // The race clip behind the logo (public/video): one video, cut twice.
-      // An upright screen gets the tall cut (the middle of the picture, where
-      // the auto is), anything else the wide one, so a phone only downloads
-      // what it shows. Both fill the screen and crop what doesn't fit. Each
-      // cut comes twice: HEVC where the browser plays it (Safari, and Chrome
-      // with a hardware decoder: same picture at ~60% of the bytes), else
-      // H.264, which also takes over if the HEVC copy fails to play.
-      // Nobody gets it who asked for less motion or less data, or is on a
-      // slow connection: there it would only slow the game's own download.
+    </script>
+    <!-- load-clip:start -->
+    <script>
+      // The race clip (the head's load-clip block sent for it and put it in place of the <video>
+      // above): off while the game is up; on a city switch the loader comes back and the clip
+      // carries on from where it stopped. No clip (less motion or data asked for, a slow line):
+      // the empty <video> goes and the loader keeps its purple gradient.
       (function () {
-        var video = document.getElementById('loadVideo');
+        var clip = window.__loadClip;
         var loader = document.getElementById('loading');
-        var net = navigator.connection;
-        var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-        // (no clip at all in the CrazyGames build: scripts/build-portal.mjs, their own loader comes first)
-        if (!video) return;
-        if (still || (net && (net.saveData || /2g|3g/.test(net.effectiveType || '')))) {
-          video.remove(); // (the loader keeps its purple gradient)
+        var spot = document.getElementById('loadVideo');
+        if (!clip) {
+          if (spot) spot.remove();
           return;
         }
-        loader.classList.add('has-video');
-        var play = function () {
-          var p = video.play();
-          if (p && p.catch) p.catch(function () {}); // (blocked: plain black stays)
-        };
-        video.muted = true;
-        video.addEventListener('playing', function () {
-          video.classList.add('on');
-        });
-        var cut = 'video/intro2-' + (window.innerHeight > window.innerWidth ? 'tall' : 'wide');
-        if (video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')) {
-          video.addEventListener('error', function fallBack() {
-            video.removeEventListener('error', fallBack);
-            video.src = cut + '.mp4';
-            play();
-          });
-          video.src = cut + '.hevc.mp4';
-        } else video.src = cut + '.mp4';
-        play();
-        // Off while the game is up; on a city switch the loader comes back
-        // and the clip carries on from where it stopped.
+        // (in case the head's watcher hasn't had its turn yet)
+        if (spot && spot !== clip.video) {
+          spot.replaceWith(clip.video);
+          loader.classList.add('has-video');
+          clip.play();
+        }
         new MutationObserver(function () {
-          if (loader.classList.contains('hidden')) video.pause();
-          else play();
+          if (loader.classList.contains('hidden')) clip.video.pause();
+          else clip.play();
         }).observe(loader, { attributes: true, attributeFilter: ['class'] });
       })();
     </script>
+    <!-- load-clip:end -->
 
     <!-- Game notifications: weather alerts, now playing -->
     <div id="notify" class="notify" role="status" aria-live="polite">
@@ -423,81 +489,73 @@
     <!-- Main menu -->
     <div id="menu" class="screen hidden home">
         <div class="wallet-bar">
-          <button class="chip chal-chip" id="chalChip" title="Daily challenges" aria-label="Daily challenges"><svg><use href="#i-target" /></svg><span id="chalChipN">0/3</span><i class="dot"></i></button>
-            <div class="chip w-item pts" title="Rush points"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
-            <div class="chip w-item streak" title="Win 3 races in a row for a bonus"><svg><use href="#i-trophy" /></svg><span id="walletStreak">0/3</span></div>
-            <div class="chip w-item daily" title="Daily streak"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
-          <button class="chip set-btn" id="settingsBtn" title="Settings: sound and controls" aria-label="Settings"><svg><use href="#i-gear" /></svg></button>
+          <button class="chip w-item box" id="walletBox" aria-label="Free box"><svg><use href="#i-gift" /></svg><span id="walletBoxT">OPEN</span></button>
+          <div class="chip w-item pts" title="Coins"><svg class="coin"><use href="#i-coin" /></svg><span id="walletPts">0</span></div>
+          <div class="chip w-item daily" title="Days in a row"><svg><use href="#i-flame" /></svg><span id="walletDaily">DAY 0</span></div>
+          <span class="hidden" id="walletStreak"></span>
         </div>
-      <div class="home-sidebar">
-      <div class="home-content">
-      <!-- Left column: logo, auto details and race controls. -->
-      <header class="home-top">
-        <div class="logo small">
-          <div class="logo-top">AUTO</div>
-          <div class="logo-main">RUSH</div>
-          <div class="logo-sub">GURUGRAM GRAND PRIX</div>
-          <div class="logo-festive"><span lang="hi">शुभ दीपावली</span> · Happy Diwali</div>
-        </div>
-
-      </header>
-
-      <!-- Choose an auto and city, then start; race details live in Race setup. -->
-      <div class="home-dock">
-        <div class="home-picker">
-          <button class="arrow" id="prevAuto" aria-label="Previous auto" data-pad-prev>‹</button>
-          <div class="auto-card" id="autoCard">
-            <div class="auto-name" id="autoName">Dilli Classic</div>
-            <div class="auto-tag" id="autoTag">The green-yellow CNG legend</div>
-            <div class="stats" id="autoStats"></div>
-            <div class="card-foot">
-              <span class="tier" id="autoTier">STARTER</span>
-              <span class="auto-count" id="autoCount">1 / 8</span>
-              <span class="lock-note" id="lockNote"><svg><use href="#i-lock" /></svg><span id="lockText">LOCKED</span></span>
-              <button class="pill-btn" id="upgradeBtn"><svg><use href="#i-wrench" /></svg>UPGRADE<i class="dot"></i></button>
-            </div>
+      <!-- The home (2026-12-09, "V1 route panel"): logo, the side menu, and the
+           route: country tabs, the country's cities as stops, the city's tracks
+           as cards, the next goal, and START. ui/home.js scales it to fit. -->
+      <div class="home-stage">
+        <header class="home-top">
+          <div class="logo small">
+            <div class="logo-top">AUTO</div>
+            <div class="logo-main">RUSH</div>
+            <div class="logo-sub">GURUGRAM GRAND PRIX</div>
+            <div class="logo-festive"><span lang="hi">शुभ दीपावली</span> · Happy Diwali</div>
           </div>
-          <button class="arrow" id="nextAuto" aria-label="Next auto" data-pad-next>›</button>
-        </div>
-        <div class="opt city-opt home-city">
-          <div class="seg city-tabs" data-opt="city" role="group" aria-label="City">
-            <button data-v="gurugram">Gurugram</button><button data-v="delhi">Delhi</button><button data-v="mumbai">Mumbai</button><button data-v="bengaluru">Bengaluru</button><button data-v="manali">Manali<i class="new-tag">NEW</i></button>
-          </div>
-        </div>
-        <!-- the city's tracks (ui/tracks.js): owned ones are picked, locked ones open the unlock box -->
-        <div class="opt home-tracks">
-          <div class="seg track-tabs" id="trackTabs" role="group" aria-label="Track"></div>
-        </div>
-        <button class="race-line hidden" id="raceLine" aria-label="Race setup: laps, rivals, time and weather">
-          <span id="raceLineText">RACE 1/3 · CYBER CITY</span><span class="race-city" id="raceCity">Gurugram ▾</span>
-        </button>
-        <div class="go-row">
-          <button class="big-btn" id="startBtn"><span id="startLabel">START RACE</span> <span class="hi">चलो!</span><svg class="go-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg></button>
-          <button class="big-btn unlock hidden" id="unlockBtn">UNLOCK <svg class="coin"><use href="#i-coin" /></svg><span id="unlockPrice">0</span></button>
-        </div>
-        <div class="home-row">
-          <button class="btn sec-btn setup-btn" id="setupBtn" aria-haspopup="dialog" aria-controls="setup" aria-expanded="false"><svg><use href="#i-gear" /></svg><span class="secondary-label"><span>Race setup</span><small id="setupSummary">3 laps · Normal</small></span></button>
-          <button class="btn sec-btn mp-btn hidden" id="mpBtn" aria-label="Online: race players online, or friends with a PIN"><svg><use href="#i-friends" /></svg><span>Online</span><i class="mp-dot" aria-hidden="true"></i></button>
-        </div>
-        <div class="best" id="bestLap"></div>
-
-        <!-- Crawlable pages about the game. Dropped on the CrazyGames and
-             itch builds, where they would only 404. Kept short so the menu
-             stays calm: the other pages (The autos, Updates, Terms…) are in
-             every page's footer. -->
-        <nav class="site-links" id="siteLinks" aria-label="About this site">
-          <a href="how-to-play.html">How to play</a>
-          <a href="tracks.html">Tracks</a>
-          <a href="about.html">About</a>
-          <a class="support-link" href="support.html">Support<i class="support-dot" aria-hidden="true"></i></a>
-          <a href="contact.html">Contact</a>
-          <a href="privacy.html">Privacy</a>
+        </header>
+        <nav class="home-nav" id="homeNav" aria-label="Menu">
+          <button class="nav-item on" id="navRace" aria-current="page"><svg><use href="#i-flag" /></svg><span>Race</span></button>
+          <button class="nav-item hidden" id="mpBtn" aria-label="Online: race players online, or friends with a PIN"><svg><use href="#i-friends" /></svg><span>Online</span><i class="mp-dot" aria-hidden="true"></i></button>
+          <button class="nav-item" id="navGarage"><svg><use href="#i-wrench" /></svg><span>Garage</span><i class="dot"></i></button>
+          <button class="nav-item" id="chalChip" aria-label="Missions"><svg><use href="#i-cal" /></svg><span>Missions</span><em id="chalChipN">0/3</em><i class="dot"></i></button>
+          <button class="nav-item" id="navRanks"><svg><use href="#i-ranks" /></svg><span>Ranks</span><em class="new" id="ranksNew">NEW</em></button>
+          <button class="nav-item" id="settingsBtn" aria-label="Settings"><svg><use href="#i-gear" /></svg><span>Settings</span></button>
         </nav>
+        <section class="home-main" aria-label="Your route">
+          <div class="country-tabs" id="countryTabs" role="group" aria-label="Country"></div>
+          <div class="route-sheet">
+            <div class="city-stops seg city-tabs" data-opt="city" role="group" aria-label="City"></div>
+            <div class="track-cards" id="trackTabs" role="group" aria-label="Track"></div>
+            <div class="goal" id="menuGoal"></div>
+          </div>
+          <div class="start-bar">
+            <button class="big-btn go" id="startBtn"><span id="startLabel">START RACE</span><small id="startSub"></small></button>
+            <button class="big-btn go unlock hidden" id="unlockBtn"><span>UNLOCK <svg class="coin"><use href="#i-coin" /></svg><span id="unlockPrice">0</span></span><small id="unlockSub"></small></button>
+            <button class="setup-btn" id="setupBtn" aria-haspopup="dialog" aria-controls="setup" aria-expanded="false"><span class="sb-text"><small>RACE SETUP</small><b id="setupSummary">3 laps · Normal</b></span><svg aria-hidden="true"><use href="#i-sliders" /></svg></button>
+          </div>
+          <!-- Crawlable pages about the game. Dropped on the CrazyGames and
+               itch builds, where they would only 404. -->
+          <nav class="site-links" id="siteLinks" aria-label="About this site">
+            <a href="how-to-play.html">How to play</a>
+            <a href="tracks.html">Tracks</a>
+            <a href="about.html">About</a>
+            <a class="support-link" href="support.html">Support<i class="support-dot" aria-hidden="true"></i></a>
+            <a href="contact.html">Contact</a>
+            <a href="privacy.html">Privacy</a>
+          </nav>
+        </section>
       </div>
-
+      <!-- The auto on show: switch it, or tune it (the garage). -->
+      <!-- (on a computer a card: the name between its arrows, the auto's stats in small bars, then
+           the collection and the garage; on a phone the one row, the auto bigger above it) -->
+      <div class="auto-plate auto-card" id="autoCard">
+        <button class="arrow" id="prevAuto" aria-label="Previous auto" data-pad-prev><svg><use href="#i-chev-l" /></svg></button>
+        <div class="ap-mid">
+          <b class="auto-name" id="autoName">Dilli Classic</b>
+          <span class="ap-sub"><span class="tier" id="autoTier">STARTER</span><span class="auto-count" id="autoCount">1 / 8</span><span class="lock-note" id="lockNote"><svg><use href="#i-lock" /></svg><span id="lockText">LOCKED</span></span></span>
+        </div>
+        <button class="arrow" id="nextAuto" aria-label="Next auto" data-pad-next><svg><use href="#i-chev-r" /></svg></button>
+        <div class="ap-stats" id="apStats" aria-label="Stats"></div>
+        <button class="pill-btn book-btn" id="bookBtn" aria-label="Auto collection"><svg><use href="#i-book" /></svg><span id="bookN">3/9</span><i class="dot"></i></button>
+        <button class="pill-btn" id="upgradeBtn" aria-label="Upgrade this auto"><svg><use href="#i-wrench" /></svg><span>UPGRADE</span><i class="dot"></i></button>
+        <span class="hidden" id="autoTag"></span><span class="hidden" id="autoStats"></span>
       </div>
-
-      </div>
+      <!-- (kept for older code paths: the race line and the tip line are no longer shown) -->
+      <button class="race-line hidden" id="raceLine" tabindex="-1" aria-hidden="true"><span id="raceLineText"></span><span id="raceCity"></span></button>
+      <div class="best hidden" id="bestLap"></div>
 
       <!-- Optional race settings; the homepage starts with the saved defaults. -->
       <div class="sheet hidden" id="setup" role="dialog" aria-modal="true" aria-labelledby="setupTitle" aria-describedby="setupHint">
@@ -542,11 +600,11 @@
       </div>
 
       <!-- Daily challenges and next unlock; compact screens use the wallet chip. -->
+      <!-- Daily challenges: shown in the Daily screen (ui/daily.js moves it there). -->
       <div class="chal-card" id="chalCard">
         <div class="chal-head"><svg><use href="#i-target" /></svg><span>DAILY CHALLENGES</span><span class="chal-reset" id="chalReset"></span></div>
         <ul class="chal-list" id="chalList"></ul>
         <div class="chal-sweep" id="chalSweep"></div>
-        <div class="goal" id="menuGoal"></div>
       </div>
     </div>
 
@@ -572,7 +630,7 @@
           <h3 class="sheet-title" id="updateTitle">NEW UPDATE INCOMING!</h3>
           <p class="city-unlock-description" id="updateText">A new version of Auto Rush is here. The game restarts with it.</p>
           <div class="update-count" aria-live="polite"><small>RESTARTING IN</small><b id="updateCount">10</b><span>s</span></div>
-          <p class="update-note">Your points, autos and tracks are saved.</p>
+          <p class="update-note">Your coins, autos and tracks are saved.</p>
           <button class="big-btn small" id="updateNow">RESTART NOW</button>
         </div>
       </dialog>
@@ -615,22 +673,22 @@
           </label>
           <section class="po-card mode-card" id="poCard" aria-labelledby="poTitle">
             <div class="mode-head"><svg class="mode-ico" aria-hidden="true"><use href="#i-globe" /></svg><h2 class="po-title" id="poTitle">PLAY ONLINE</h2></div>
-            <p class="mode-sub">Race players anywhere. No PIN, no sign-up.</p>
-            <p class="po-hint">The race starts within 10 seconds: join one already counting down and you share its clock. Up to 8 racers.</p>
+            <p class="mode-sub">Race players anywhere. No sign-up.</p>
+            <p class="po-hint">Starts within 10 seconds · up to 8 racers</p>
             <button class="big-btn po-find" id="poFind">FIND RACE <svg class="go-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg></button>
           </section>
           </div>
           <div class="entry-col">
           <section class="po-card mode-card friends-card" id="friendsCard" aria-labelledby="friendsTitle">
             <div class="mode-head"><svg class="mode-ico" aria-hidden="true"><use href="#i-friends" /></svg><h2 class="po-title" id="friendsTitle">PLAY WITH FRIENDS</h2></div>
-            <p class="mode-sub">Make a room and share its 4-digit PIN.</p>
+            <p class="mode-sub">Make a room, share its PIN.</p>
             <button class="big-btn" id="mpCreate">CREATE A ROOM</button>
             <div class="or"><span>or join a friend</span></div>
             <form class="join-row" id="mpJoinForm" autocomplete="off">
               <input class="text-in pin-in" id="mpPin" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="PIN" aria-label="Room PIN" enterkeyhint="go" />
               <button class="big-btn" id="mpJoin" type="submit">JOIN</button>
             </form>
-            <p class="lobby-help">Friends type the PIN here, on their own phone or computer. Up to 8 racers.</p>
+            <p class="lobby-help">Up to 8 racers</p>
           </section>
           <div class="lobby-msg" id="mpMsg" role="status"></div>
           <a class="privacy-link" href="privacy.html" target="_blank" rel="noopener">How your name, chat and IP are used online</a>
@@ -762,12 +820,13 @@
       </div>
 
       <div class="hud-btn nitro" id="nitroBtn">
+        <i class="tc-fill" aria-hidden="true"></i>
         <svg viewBox="0 0 100 100" class="ring"><circle cx="50" cy="50" r="44" class="ring-bg" /><circle cx="50" cy="50" r="44" class="ring-fill" id="nitroRing" /></svg>
         <div class="nitro-icon"><span>N<sub>2</sub>O</span></div>
         <div class="key-hint">SPACE</div>
       </div>
       <div class="hud-btn drift" id="driftBtn">
-        <div class="drift-icon"><span>DRIFT</span></div>
+        <div class="drift-icon"><span>DRIFT</span><small class="tc-sub">+ BRAKE</small></div>
         <div class="key-hint">SHIFT</div>
       </div>
       <div class="hud-btn fire" id="fireBtn">
@@ -782,10 +841,12 @@
         <div class="rear-icon"><svg><use href="#i-rear" /></svg><span>REAR</span></div>
         <div class="key-hint">B</div>
       </div>
-      <div class="hud-btn brake" id="brakeBtn"><div class="chev down"></div><div class="key-hint">↓</div></div>
-      <div class="hud-btn gas" id="gasBtn"><div class="chev up"></div><div class="key-hint">↑</div></div>
+      <div class="hud-btn brake" id="brakeBtn"><div class="chev down"></div><span class="tc-lbl">BRAKE</span><div class="key-hint">↓</div></div>
+      <div class="hud-btn gas" id="gasBtn"><div class="chev up"></div><span class="tc-lbl">GAS</span><div class="key-hint">↑</div></div>
       <div class="steer-zone left" id="steerL"></div>
       <div class="steer-zone right" id="steerR"></div>
+      <!-- Settings → Touch → Tilt: how far the phone leans (ui/touch.css) -->
+      <div class="tilt-meter" id="tiltMeter" aria-hidden="true"><i></i></div>
 
       <div class="name-tags" id="nameTags"></div>
       <div class="hp-tags" id="hpTags" aria-hidden="true"></div>
@@ -816,7 +877,7 @@
     <div id="pause" class="screen hidden">
       <div class="panel pause-panel">
         <h2 id="pauseTitle">PAUSED</h2>
-        <div class="pause-note"><svg class="coin"><use href="#i-coin" /></svg><span id="pausePts">0</span> points banked when you finish</div>
+        <div class="pause-note"><svg class="coin"><use href="#i-coin" /></svg><span id="pausePts">0</span> coins banked when you finish</div>
         <div class="pause-note mp-only">The race goes on while this menu is open!</div>
         <!-- the soundtrack is CC BY: its credit has to be somewhere in the game -->
         <div class="pause-note song-note hidden" id="pauseSongRow"><svg><use href="#i-music" /></svg><span id="pauseSong"></span><em id="pauseSongLic">CC BY 3.0</em></div>
@@ -833,17 +894,22 @@
     <!-- Results -->
     <div id="results" class="screen hidden">
       <div class="panel wide results-panel">
-        <h2 id="resultTitle">FINISHED!</h2>
-        <div class="result-sub" id="resultSub"></div>
+        <div class="res-head">
+          <span class="ui-kicker" id="resultKicker"></span>
+          <h2 id="resultTitle">FINISHED!</h2>
+          <div class="result-sub" id="resultSub"></div>
+        </div>
         <div class="results-body">
           <table class="results-table" id="resultsTable"></table>
           <div class="rewards">
-            <div class="rw-title">REWARDS</div>
+            <div class="rw-title">COINS</div>
+            <!-- the track's three stars: each goal, met or not (progress/stars.js) -->
+            <ol class="rw-stars hidden" id="rwStars" aria-label="Stars"></ol>
             <ul class="rw-list" id="rwList"></ul>
             <div class="rw-total">
               <span>TOTAL</span>
               <!-- on CrazyGames: watch a rewarded ad to double the race's points -->
-              <button class="rw-double hidden" id="rwDouble" title="Watch an ad to double this race's points"><svg><use href="#i-play" /></svg><span id="rwDoubleText">×2</span><small>AD</small></button>
+              <button class="rw-double hidden" id="rwDouble" title="Watch an ad to double this race's coins"><svg><use href="#i-play" /></svg><span id="rwDoubleText">×2</span><small>AD</small></button>
               <span class="rw-num"><svg class="coin"><use href="#i-coin" /></svg><b id="rwTotal">0</b></span>
             </div>
             <div class="rw-foot">
@@ -859,10 +925,17 @@
             <div class="rw-tomorrow" id="rwTomorrow"><svg aria-hidden="true"><use href="#i-coin" /></svg><span id="rwTomorrowText"></span></div>
           </div>
         </div>
+        <!-- the next stop: the city's next track (BUY & RACE once there are enough coins) -->
+        <div class="res-route hidden" id="resRoute">
+          <span class="rr-ph" id="rrPh" aria-hidden="true"></span>
+          <div class="rr-tt"><span class="ui-kicker" id="rrKicker">NEXT ON YOUR ROUTE</span><b id="rrName"></b><small id="rrSub"></small></div>
+          <div class="rr-cost"><span class="rr-num"><svg class="coin"><use href="#i-coin" /></svg><b id="rrHave">0</b><small id="rrPrice"></small></span><div class="ui-bar"><i id="rrBar"></i></div></div>
+          <button class="ui-btn buy" id="rrBuy">BUY &amp; RACE<small id="rrBuySub"></small></button>
+        </div>
         <div class="row sp-only">
           <button class="big-btn" id="againBtn">RACE AGAIN</button>
           <button class="btn sec-btn with-dot" id="garageBtn"><svg><use href="#i-wrench" /></svg><span>Garage</span><i class="dot"></i></button>
-          <button class="btn sec-btn" id="menuBtn"><span>Main menu</span></button>
+          <button class="btn sec-btn" id="menuBtn"><span>Menu</span></button>
         </div>
         <div class="row mp-only">
           <button class="big-btn" id="mpRoomBtn">BACK TO ROOM</button>
@@ -938,27 +1011,50 @@
 
     <!-- Daily bonus -->
     <div id="daily" class="screen hidden" role="dialog" aria-labelledby="dailyTitle">
-      <div class="panel daily-panel">
-        <h2 id="dailyTitle">DAILY BONUS</h2>
-        <div class="result-sub" id="dailySub">Play every day — the bonus grows!</div>
-        <div class="daily-days" id="dailyDays"></div>
-        <div class="daily-chal">
-          <div class="chal-head"><svg><use href="#i-target" /></svg><span>TODAY’S CHALLENGES</span></div>
-          <ul class="chal-list" id="dailyChalList"></ul>
-        </div>
-        <button class="big-btn" id="dailyClaim">CLAIM <svg class="coin"><use href="#i-coin" /></svg><span id="dailyAmt">100</span></button>
+      <!-- the 7-day gift calendar (progress/Profile.js GIFTS, ui/comeback.css) -->
+      <div class="panel daily-panel ui-sheet">
+        <div class="ui-kicker" id="dailySub">DAY 1 OF 7</div>
+        <h2 id="dailyTitle" class="ui-title">DAILY GIFT</h2>
+        <ol class="gift-cal" id="dailyDays"></ol>
+        <p class="gift-note">Miss a day and it waits for you.</p>
+        <button class="ui-btn buy gift-claim" id="dailyClaim"><span id="dailyAmt">CLAIM</span></button>
       </div>
     </div>
 
     <!-- Daily challenges on phones (the target chip in the wallet) -->
     <div id="chalPop" class="screen hidden" role="dialog" aria-labelledby="chalPopTitle">
       <div class="panel chal-panel">
-        <h2 id="chalPopTitle">CHALLENGES</h2>
-        <div class="result-sub" id="chalPopSub"></div>
+        <div class="ui-kicker" id="chalPopSub"></div>
+        <h2 id="chalPopTitle">MISSIONS</h2>
         <ul class="chal-list" id="chalPopList"></ul>
         <div class="chal-sweep" id="chalPopSweep"></div>
-        <div class="goal" id="popGoal"></div>
-        <button class="big-btn small" id="chalPopClose" data-pad-back>GOT IT</button>
+        <div class="goal hidden" id="popGoal"></div>
+        <button class="ui-btn ghost" id="chalPopClose" data-pad-back>CLOSE</button>
+      </div>
+    </div>
+
+    <!-- The auto collection book (Profile.BOOK): every auto, greyed till owned, and coins for owning 3, 5, 7 and all -->
+    <div id="bookPop" class="screen hidden cb-pop" role="dialog" aria-labelledby="bookTitle">
+      <div class="panel cb-panel book-panel">
+        <div class="ui-kicker">AUTO COLLECTION</div>
+        <h2 class="ui-title" id="bookTitle">3 / 9 AUTOS</h2>
+        <ul class="book-autos" id="bookAutos"></ul>
+        <ol class="book-steps" id="bookSteps"></ol>
+        <button class="ui-btn ghost cb-close" id="bookClose" data-pad-back>CLOSE</button>
+      </div>
+    </div>
+
+    <!-- Ranks: this week's best laps on a track, world-wide or in the player's country (ui/ranks.js, api/src/routes/laps.js) -->
+    <div id="ranksPop" class="screen hidden cb-pop" role="dialog" aria-labelledby="ranksTitle">
+      <div class="panel cb-panel ranks-panel">
+        <div class="ui-kicker" id="ranksSub">WEEKLY BEST LAP</div>
+        <h2 class="ui-title" id="ranksTitle">RANKS</h2>
+        <div class="rk-tracks" id="ranksTracks" role="group" aria-label="Track"></div>
+        <div class="rk-scope" id="ranksScope" role="group" aria-label="Board"><button data-scope="world" class="on"><svg><use href="#i-globe" /></svg>WORLD</button><button data-scope="country">MY COUNTRY</button></div>
+        <ol class="ranks-list" id="ranksList"></ol>
+        <div class="rk-me" id="ranksMe"></div>
+        <p class="rk-you" id="ranksYou"></p>
+        <div class="rk-btns"><button class="ui-btn ghost" id="ranksClose" data-pad-back>CLOSE</button><button class="ui-btn" id="ranksGo">RACE IT<small></small></button></div>
       </div>
     </div>
 
@@ -984,9 +1080,23 @@
             <button class="vol-btn" data-delta="1" aria-label="Effects louder">+</button>
             <output class="vol-num" aria-live="polite">80%</output>
           </div>
-          <p class="set-note">Effects: engines, horns, crashes and the city.</p>
-          <p class="set-note mp-only">In multiplayer the music has a level of its own, lower to start with, so friends in voice chat are easy to hear.</p>
-          <p class="set-note set-credit">Tyre squeal: “car tire squeal skid loop” by audible-edge (CC BY 3.0). Nitro, coins and impacts: Kenney, rubberduck (CC0). 3D models, adapted: alnmathew, Bongblender, 99.Miles, Nikitos &amp; 3130, Nodeaxis Interactive (see model-credits.txt).</p>
+          <p class="set-note mp-only">Online, the music has its own lower level, so voice chat is easy to hear.</p>
+          <!-- (who guides: Rani and Ustaad, or Ustaad alone everywhere; what they talk in: ui/guide.js, progress/talkLang.js) -->
+          <div class="talk-opts">
+          <div class="rumble-opt host-opt">
+            <span class="rumble-label">Guide</span>
+            <div class="seg" id="hostSeg" role="radiogroup" aria-label="Guide">
+              <button data-v="rani" role="radio">Rani</button><button data-v="ustaad" role="radio">Ustaad</button>
+            </div>
+          </div>
+          <div class="rumble-opt talk-opt">
+            <span class="rumble-label">Guide talks in</span>
+            <div class="seg talk-seg" id="talkSeg" role="group" aria-label="Rani and Ustaad's language">
+              <button data-d="-1" aria-label="Previous language">‹</button><output id="talkName" aria-live="polite">Auto</output><button data-d="1" aria-label="Next language">›</button>
+            </div>
+          </div>
+          </div>
+          <details class="set-credit"><summary>Credits</summary><p class="set-note">Tyre squeal: “car tire squeal skid loop” by audible-edge (CC BY 3.0). Nitro, coins and impacts: Kenney, rubberduck (CC0). 3D models, adapted: alnmathew, Bongblender, 99.Miles, Nikitos &amp; 3130, Nodeaxis Interactive (see model-credits.txt).</p></details>
         </section>
 
         <section class="set-view" aria-label="Camera and graphics">
@@ -994,7 +1104,7 @@
           <div class="seg" id="camSeg" role="radiogroup" aria-label="Camera view">
             <button data-v="0" role="radio">Low</button><button data-v="1" role="radio">Normal</button><button data-v="2" role="radio">High</button><button data-v="3" role="radio">Roof</button>
           </div>
-          <p class="set-note">Higher shows more of the road ahead. In a race, <kbd>C</kbd> or <b class="pb xy">Y</b> switches view.</p>
+          <p class="set-note">In a race, <kbd>C</kbd> or <b class="pb xy">Y</b> switches view.</p>
           <div class="set-head set-head2">GRAPHICS</div>
           <div class="rumble-opt env-opt">
             <span class="rumble-label">Sky lighting (HDRI)</span>
@@ -1002,7 +1112,7 @@
               <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
             </div>
           </div>
-          <p class="set-note" id="envNote">The sky lights the whole city: its colours in the shade, the sun’s glare and the street lamps on the road, the sky in paint and glass.</p>
+          <p class="set-note" id="envNote">Real-sky light and reflections.</p>
           <!-- (phones and tablets only: what a computer always has, off to start with) -->
           <div class="rumble-opt detail-opt hidden">
             <span class="rumble-label">High detail</span>
@@ -1010,20 +1120,28 @@
               <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
             </div>
           </div>
-          <p class="set-note hidden" id="detailNote">As on a computer. About 8 MB to download; may slow an older phone.</p>
+          <p class="set-note hidden" id="detailNote">As on a computer: 8 MB more, may slow an older phone.</p>
           <div class="rumble-opt blur-opt">
             <span class="rumble-label">Motion blur</span>
             <div class="seg" id="blurSeg" role="radiogroup" aria-label="Motion blur">
               <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
             </div>
           </div>
-          <p class="set-note blur-note">The road and the city streak past at speed and in the turns; your auto stays sharp. Off for a crisper picture or a slow device.</p>
+          <p class="set-note blur-note">Speed streaks; your auto stays sharp.</p>
           <div class="rumble-opt fps-opt">
             <span class="rumble-label">Show frame rate</span>
             <div class="seg" id="fpsSeg" role="radiogroup" aria-label="Show frame rate">
               <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
             </div>
           </div>
+          <!-- (the Android app only: app/reminders.js) -->
+          <div class="rumble-opt remind-opt hidden" id="remindOpt">
+            <span class="rumble-label">Reminders</span>
+            <div class="seg" id="remindSeg" role="radiogroup" aria-label="Reminders">
+              <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+            </div>
+          </div>
+          <p class="set-note remind-note hidden" id="remindNote">One a day at most: when your free box is ready.</p>
         </section>
 
         <section class="set-controls" aria-label="Controls">
@@ -1086,25 +1204,41 @@
           </div>
 
           <div class="set-tab hidden" data-tab="touch" role="tabpanel">
-            <div class="touch-map" aria-hidden="true">
-              <i class="tm-pause"></i>
-              <i class="tm-btn tm-left">◀</i><i class="tm-btn tm-right">▶</i>
-              <i class="tm-btn tm-fire">FIRE</i><i class="tm-btn tm-rear">REAR</i>
-              <i class="tm-btn tm-nitro">N₂O</i><i class="tm-btn tm-drift">DRIFT</i><i class="tm-btn tm-brake">BRAKE</i><i class="tm-btn tm-gas">GAS</i>
+            <!-- ui/settings.js, core/touchDrive.js, ui/touch.css -->
+            <div class="touch-opts">
+              <div class="rumble-opt drive-opt">
+                <span class="rumble-label">Driving</span>
+                <div class="seg" id="driveSeg" role="radiogroup" aria-label="How to drive">
+                  <button data-v="arrows" role="radio">Arrows + GAS</button><button data-v="auto" role="radio">Auto-gas</button><button data-v="tilt" role="radio">Tilt</button>
+                </div>
+              </div>
+              <p class="set-note" id="driveNote"></p>
+              <div class="rumble-opt tilt-opt">
+                <span class="rumble-label">Tilt</span>
+                <div class="seg" id="tiltSeg" role="radiogroup" aria-label="Tilt sensitivity">
+                  <button data-v="1" role="radio">Low</button><button data-v="2" role="radio">Mid</button><button data-v="3" role="radio">High</button>
+                </div>
+                <button class="ui-btn ghost" id="tiltCal">Calibrate</button>
+              </div>
+              <div class="rumble-opt">
+                <span class="rumble-label">Size</span>
+                <div class="seg" id="tsizeSeg" role="radiogroup" aria-label="Button size">
+                  <button data-v="s" role="radio">S</button><button data-v="m" role="radio">M</button><button data-v="l" role="radio">L</button>
+                </div>
+              </div>
+              <div class="rumble-opt">
+                <span class="rumble-label">Opacity</span>
+                <div class="seg" id="talphaSeg" role="radiogroup" aria-label="Button opacity">
+                  <button data-v="0.25" role="radio">25%</button><button data-v="0.4" role="radio">40%</button><button data-v="0.6" role="radio">60%</button><button data-v="0.8" role="radio">80%</button>
+                </div>
+              </div>
+              <div class="rumble-opt">
+                <span class="rumble-label">Left-handed</span>
+                <div class="seg" id="leftySeg" role="radiogroup" aria-label="Left-handed">
+                  <button data-v="0" role="radio">Off</button><button data-v="1" role="radio">On</button>
+                </div>
+              </div>
             </div>
-            <dl class="ctl-list">
-              <dt>Steer</dt><dd><b class="pb sh">◀</b><b class="pb sh">▶</b> bottom left</dd>
-              <dt>Accelerate</dt><dd><b class="pb sh">GAS</b> bottom right</dd>
-              <dt>Brake / reverse</dt><dd><b class="pb sh">BRAKE</b> beside GAS</dd>
-              <dt>Nitro</dt><dd><b class="pb sh">N₂O</b> above GAS, once it glows</dd>
-              <dt>Drift</dt><dd><b class="pb sh">DRIFT</b> above BRAKE: hold it and steer</dd>
-              <dt>Fire</dt><dd><b class="pb sh">FIRE</b> above ◀: steer at a target, hold it</dd>
-              <dt>Look behind</dt><dd><b class="pb sh">REAR</b> above ▶, beside FIRE: hold it</dd>
-              <dt>Pause</dt><dd><b class="pb sh">❚❚</b> top right</dd>
-              <dt>Next song</dt><dd><b class="pb sh">♪</b> left of <b class="pb sh">❚❚</b></dd>
-              <dt>Chat, mic (online)</dt><dd>beside <b class="pb sh">♪</b></dd>
-            </dl>
-            <p class="set-note">Hold your phone sideways to see more of the road.</p>
           </div>
         </section>
 

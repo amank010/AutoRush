@@ -37,10 +37,11 @@ CITIES = {
     "mumbai": ("marine",),
     "bengaluru": ("indiranagar",),
     "manali": ("atal",),
+    "bandung": ("asiaafrika",),
 }
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
-CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali"}
+CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali", "bandung": "bandung"}
 # builds that changed what a race is: roads2 (road widths, underpasses,
 # jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
 # one with a change and one without would race different roads; police
@@ -58,7 +59,7 @@ BUILD_CAPS = {
 # racer's build lists the track's cap races it (cpc: Connaught Place at 1:1)
 TRACK_CAP = {"cpc": "cpc"}
 TRACK_NAMES = {"cpc": "Connaught Place"}
-LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger")
+LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger", "oranye")
 LAPS = (1, 3, 5)
 TIMES = ("morning", "sunset", "night")
 WEATHERS = ("clear", "rain")
@@ -99,7 +100,7 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # next race now (Lobby.next_race) rather than waiting for them all to finish
 # "report": players can block and report each other (moderation.py; the game
 # shows its ⋯ menu only on a server that lists it)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state

@@ -28,7 +28,8 @@ export const PERSONAS = {
     chatty: 0.7,
     skill: 'easy',
     tuned: 0,
-    rival: { drift: 0.15, push: 0, bump: 0, shove: 0.2, pass: 0.15, defend: 0.05, payback: 0.1, reclaim: 0.15, seek: { look: 0.15, reach: 30, side: 2, want: 5, far: false, grab: 4 }, flee: { near: 0, react: [2, 3], keep: 0 } },
+    // (a beginner: no hunting anyone down, nor guarding its line: AIDriver RIVAL hunt / guard)
+    rival: { drift: 0.15, push: 0, bump: 0, shove: 0.2, pass: 0.15, defend: 0.05, payback: 0.1, reclaim: 0.15, seek: { look: 0.15, reach: 30, side: 2, want: 5, far: false, grab: 4 }, flee: { near: 0, react: [2, 3], keep: 0 }, hunt: null, guard: null },
     aggression: [0.1, 0.3],
     drift: [0, 0.2],
     guns: 0.45,

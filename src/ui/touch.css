@@ -1,0 +1,533 @@
+/* ==========================================================================
+   Touch controls: glass squares (the user's pick, 9 Dec 2026)
+   Dark glass with a cream edge, see-through until pressed (Settings → Touch →
+   Opacity, --tc-a), then bright pink-to-orange. Three ways to drive
+   (body[data-drive], core/touchDrive.js):
+     arrows  ◀ ▶ bottom left, FIRE over ◀; GAS tall at the right, BRAKE and
+             DRIFT beside it, N₂O over BRAKE
+     auto    ◀ ▶ bigger; N₂O, DRIFT (+ brake) and FIRE at the right
+     tilt    DRIFT (+ brake) at the left; N₂O and FIRE at the right
+   REAR beside FIRE (over ▶ / DRIFT). Left-handed (--lefty: 1) swaps the
+   sides; the size (data-tsize) scales the square --tq.
+   Every button is placed by --side (0 left, 1 right), --x (from that edge),
+   --y (from the bottom), --w and --h.
+   ========================================================================== */
+
+body.touch[data-drive] {
+  --tsz: 1;
+  --tq: calc(clamp(50px, min(20vw, 21vh), 104px) * var(--tsz));
+  --tg: calc(var(--tq) * 0.11);
+  --tx: calc(var(--tq) * 0.22);
+  --ty: calc(var(--tq) * 0.19);
+  --tr: calc(var(--tq) * 0.2);
+  --tbw: max(2px, calc(var(--tq) * 0.028));
+}
+body.touch[data-drive][data-tsize='s'] {
+  --tsz: 0.85;
+}
+body.touch[data-drive][data-tsize='l'] {
+  --tsz: 1.15;
+}
+/* phones upright: four squares across, whatever the size */
+@media (max-aspect-ratio: 4/5) {
+  body.touch[data-drive] {
+    --tq: min(calc(clamp(48px, 20vw, 100px) * var(--tsz)), calc((100vw - 24px) / 4.7));
+  }
+  /* (and the banner in a race above them: DRIFT over GAS is the top, 2.9 squares up) */
+  body.touch[data-drive].racing .notify {
+    bottom: calc(var(--tq) * 2.9 + 10px + env(safe-area-inset-bottom));
+  }
+}
+/* phones on their side: two squares and a gap high, under the minimap and the
+   coins in the right-hand column (.hud-clean .pts-box ends 199 px down) */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  body.touch[data-drive] {
+    --tq: min(calc(clamp(50px, min(20vw, 21vh), 104px) * var(--tsz)), max(44px, calc((100vh - 205px) / 2.3)));
+  }
+}
+
+/* ---------------------------------------------------------------- the look */
+body.touch[data-drive] :is(#steerL, #steerR, #gasBtn, #brakeBtn, #nitroBtn, #driftBtn, #fireBtn, #rearBtn) {
+  --side: 0;
+  --x: var(--tx);
+  --y: var(--ty);
+  --w: var(--tq);
+  --h: var(--tq);
+  --rs: calc(var(--side) + var(--lefty, 0) - 2 * var(--side) * var(--lefty, 0));
+  position: absolute;
+  top: auto;
+  right: auto;
+  left: calc((1 - var(--rs)) * (var(--x) + env(safe-area-inset-left)) + var(--rs) * (100% - var(--x) - var(--w) - env(safe-area-inset-right)));
+  bottom: calc(var(--y) + env(safe-area-inset-bottom));
+  width: var(--w);
+  height: var(--h);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--tq) * 0.05);
+  border: var(--tbw) solid rgba(255, 244, 232, 0.9);
+  border-radius: var(--tr);
+  background: rgba(18, 11, 36, 0.78);
+  box-shadow: none;
+  color: #fff;
+  font: 600 calc(var(--tq) * 0.22) / 1 var(--f-hud, var(--hud));
+  letter-spacing: 0.06em;
+  opacity: var(--tc-a, 0.4);
+  filter: none;
+  transform: none;
+  transition: opacity 0.12s, transform 0.12s, background-color 0.12s;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+body.touch[data-drive] :is(#steerL, #steerR, #gasBtn, #brakeBtn, #nitroBtn, #driftBtn, #fireBtn, #rearBtn).pressed {
+  opacity: 0.95;
+  transform: scale(0.95);
+  background: linear-gradient(135deg, #ff4f8b, #ff8a3d);
+  filter: none;
+}
+/* a thumb landing in the gap between two squares still counts */
+body.touch[data-drive] :is(#steerL, #steerR, #gasBtn, #brakeBtn, #nitroBtn, #driftBtn, #fireBtn, #rearBtn)::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--tg) * -0.5 - var(--tbw));
+  border: 0;
+  border-radius: var(--tr);
+  background: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.touch[data-drive] :is(#steerL, #steerR, #gasBtn, #brakeBtn, #nitroBtn, #driftBtn, #fireBtn, #rearBtn) {
+    transition: none;
+  }
+}
+
+/* the old round buttons' dressing: gone */
+body.touch[data-drive] #hud :is(#nitroBtn, #fireBtn, #rearBtn) .ring,
+body.touch[data-drive] #hud .hud-btn .key-hint {
+  display: none;
+}
+body.touch[data-drive] #driftBtn::after {
+  content: none;
+}
+body.touch[data-drive] #hud :is(.nitro-icon, .drift-icon, .fire-icon, .rear-icon) {
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transform: none;
+  animation: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--tq) * 0.04);
+}
+body.touch[data-drive] #hud :is(.nitro-icon, .drift-icon, .fire-icon, .rear-icon) span {
+  font: inherit;
+  letter-spacing: inherit;
+  text-shadow: none;
+  padding-top: 0.1em;
+}
+
+/* ◀ ▶: a white double chevron */
+body.touch[data-drive] :is(#steerL, #steerR)::after {
+  width: 44%;
+  height: 44%;
+  background: #fff;
+}
+/* GAS / BRAKE: the chevron and the word */
+body.touch[data-drive] #hud :is(#gasBtn, #brakeBtn) .chev {
+  width: calc(var(--tq) * 0.36);
+  height: calc(var(--tq) * 0.36);
+  background: #fff;
+}
+.tc-lbl,
+.tc-sub,
+.tc-fill {
+  display: none;
+}
+body.touch[data-drive] #hud .tc-lbl {
+  display: block;
+  font-size: calc(var(--tq) * 0.2);
+  padding-top: 0.1em;
+}
+/* N₂O: the word, and the tank filling from the bottom (hud.js: --n) */
+body.touch[data-drive] #hud .nitro-icon span {
+  font-size: calc(var(--tq) * 0.26);
+}
+body.touch[data-drive] #hud .nitro-icon sub {
+  font-size: 0.6em;
+}
+body.touch[data-drive] #hud #nitroBtn .tc-fill {
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--tr) - var(--tbw)); /* (the square's own corners clip it, full or not) */
+  /* solid, with a bright line at its level (the user couldn't see it filling, 10 Dec) */
+  background:
+    linear-gradient(0deg, transparent calc(var(--n, 0) * 100% - 2px), rgba(255, 241, 168, 0.95) calc(var(--n, 0) * 100% - 2px), rgba(255, 241, 168, 0.95) calc(var(--n, 0) * 100%), transparent calc(var(--n, 0) * 100%)),
+    linear-gradient(0deg, rgba(255, 138, 61, 0.95), rgba(255, 79, 139, 0.85)) bottom / 100% calc(var(--n, 0) * 100%) no-repeat;
+  pointer-events: none;
+}
+/* the fuller the tank, the brighter the square: seen from across the screen */
+body.touch[data-drive] #nitroBtn {
+  opacity: min(1, calc(var(--tc-a, 0.4) + var(--n, 0) * 0.5));
+}
+body.touch[data-drive] #nitroBtn.ready:not(.pressed) {
+  opacity: min(1, calc(var(--tc-a, 0.4) + 0.2 + var(--n, 0) * 0.4));
+  border-color: #ff8a3d;
+}
+body.touch[data-drive] #nitroBtn.empty {
+  opacity: calc(var(--tc-a, 0.4) * 0.75);
+}
+/* full (hud.js): lit, and a slow glow round it until it's used */
+body.touch[data-drive] #nitroBtn.full:not(.pressed) {
+  opacity: 1;
+  border-color: #ffd23f;
+  animation: nitroFull 0.9s ease-in-out infinite alternate;
+}
+@keyframes nitroFull {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 138, 61, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 3px rgba(255, 138, 61, 0.85), 0 0 18px rgba(255, 79, 139, 0.75);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.touch[data-drive] #nitroBtn.full:not(.pressed) {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(255, 138, 61, 0.85);
+  }
+}
+/* DRIFT: with auto-gas it is the brake too */
+body.touch[data-drive] #hud .drift-icon span {
+  font-size: calc(var(--tq) * 0.22);
+}
+body.touch:is([data-drive='auto'], [data-drive='tilt']) #hud .tc-sub {
+  display: block;
+  font: 600 calc(var(--tq) * 0.13) / 1 var(--f-hud, var(--hud));
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+}
+/* FIRE: the sight and the word; hot, locked on, a special weapon's shots left */
+body.touch[data-drive] #hud .fire-icon svg {
+  width: calc(var(--tq) * 0.32);
+  height: calc(var(--tq) * 0.32);
+  filter: none;
+}
+body.touch[data-drive] #hud .fire-icon span {
+  font-size: calc(var(--tq) * 0.19);
+}
+body.touch[data-drive] #fireBtn.hot {
+  border-color: #ff5a4a;
+}
+body.touch[data-drive] #fireBtn.locked {
+  border-color: #ffd23f;
+}
+body.touch[data-drive] #fireBtn .fire-ammo {
+  top: calc(var(--tq) * -0.12);
+  right: calc(var(--tq) * -0.12);
+  font-size: calc(var(--tq) * 0.17);
+}
+
+/* ------------------------------------------------------- REAR, beside FIRE
+   (the user, 10 Dec: up beside pause "does not make sense, it was next to fire
+   button earlier which was better") */
+body.touch[data-drive] #hud .rear-icon svg {
+  width: calc(var(--tq) * 0.3);
+  height: calc(var(--tq) * 0.3);
+  color: #fff;
+  filter: none;
+}
+body.touch[data-drive] #hud .rear-icon span {
+  font-size: calc(var(--tq) * 0.19);
+}
+/* (a narrow phone upright, online with chat and voice: the ♪ under the top row, 320 px across) */
+@media (max-aspect-ratio: 4/5) and (max-width: 340px) {
+  body.touch[data-drive] .hud-chat:not(.hidden):not(.solo) ~ .hud-music {
+    top: 58px;
+    right: 124px;
+  }
+}
+
+/* --------------------------------------------- Arrows + GAS (the default) */
+body.touch[data-drive='arrows'] #steerR {
+  --x: calc(var(--tx) + var(--tq) + var(--tg));
+}
+body.touch[data-drive='arrows'] #fireBtn {
+  --y: calc(var(--ty) + var(--tq) + var(--tg));
+}
+/* (REAR over ▶, beside FIRE) */
+body.touch[data-drive='arrows'] #rearBtn {
+  --x: calc(var(--tx) + var(--tq) + var(--tg));
+  --y: calc(var(--ty) + var(--tq) + var(--tg));
+}
+body.touch[data-drive='arrows'] #gasBtn {
+  --side: 1;
+  --h: calc(var(--tq) * 1.9 + var(--tg));
+}
+body.touch[data-drive='arrows'] #brakeBtn {
+  --side: 1;
+  --x: calc(var(--tx) + var(--tq) + var(--tg));
+}
+body.touch[data-drive='arrows'] #nitroBtn {
+  --side: 1;
+  --x: calc(var(--tx) + var(--tq) + var(--tg));
+  --y: calc(var(--ty) + var(--tq) + var(--tg));
+}
+body.touch[data-drive='arrows'] #driftBtn {
+  --side: 1;
+  --x: calc(var(--tx) + 2 * (var(--tq) + var(--tg)));
+}
+/* upright: no room for a third column at the right, so DRIFT sits over a shorter GAS */
+@media (max-aspect-ratio: 4/5) {
+  body.touch[data-drive='arrows'] #gasBtn {
+    --h: calc(var(--tq) * 1.6);
+  }
+  body.touch[data-drive='arrows'] #driftBtn {
+    --x: var(--tx);
+    --y: calc(var(--ty) + var(--tq) * 1.6 + var(--tg));
+  }
+}
+
+/* -------------------------------------------- Auto-gas: no GAS, no BRAKE */
+body.touch:is([data-drive='auto'], [data-drive='tilt']) :is(#gasBtn, #brakeBtn) {
+  display: none;
+}
+body.touch[data-drive='auto'] :is(#steerL, #steerR, #nitroBtn, #driftBtn, #fireBtn) {
+  --w: calc(var(--tq) * 1.12);
+  --h: calc(var(--tq) * 1.12);
+}
+body.touch[data-drive='auto'] #steerR {
+  --x: calc(var(--tx) + var(--tq) * 1.12 + var(--tg));
+}
+body.touch[data-drive='auto'] #nitroBtn {
+  --side: 1;
+}
+body.touch[data-drive='auto'] #driftBtn {
+  --side: 1;
+  --x: calc(var(--tx) + var(--tq) * 1.12 + var(--tg));
+}
+body.touch[data-drive='auto'] #fireBtn {
+  --side: 1;
+  --h: var(--tq);
+  --y: calc(var(--ty) + var(--tq) * 1.12 + var(--tg));
+}
+/* (REAR beside FIRE, over DRIFT) */
+body.touch[data-drive='auto'] #rearBtn {
+  --side: 1;
+  --x: calc(var(--tx) + var(--tq) * 1.12 + var(--tg));
+  --y: calc(var(--ty) + var(--tq) * 1.12 + var(--tg));
+}
+@media (max-aspect-ratio: 4/5) {
+  body.touch[data-drive='auto'] #driftBtn {
+    --x: var(--tx);
+    --y: calc(var(--ty) + var(--tq) * 1.12 + var(--tg));
+  }
+  body.touch[data-drive='auto'] #fireBtn {
+    --y: calc(var(--ty) + 2 * (var(--tq) * 1.12 + var(--tg)));
+  }
+  body.touch[data-drive='auto'] #rearBtn {
+    --y: calc(var(--ty) + 2 * (var(--tq) * 1.12 + var(--tg)));
+  }
+}
+
+/* left-handed: the sides swap, but ◀ stays left of ▶ */
+body.touch[data-drive='arrows'].lefty #steerL {
+  --x: calc(var(--tx) + var(--tq) + var(--tg));
+}
+body.touch[data-drive='auto'].lefty #steerL {
+  --x: calc(var(--tx) + var(--tq) * 1.12 + var(--tg));
+}
+body.touch[data-drive].lefty #steerR {
+  --x: var(--tx);
+}
+
+/* --------------------------------- Tilt: lean to steer, DRIFT at the left */
+body.touch[data-drive='tilt'] :is(#steerL, #steerR) {
+  display: none;
+}
+body.touch[data-drive='tilt'] #driftBtn {
+  --w: calc(var(--tq) * 1.5);
+  --h: calc(var(--tq) * 1.15);
+}
+body.touch[data-drive='tilt'] :is(#nitroBtn, #fireBtn) {
+  --side: 1;
+  --w: calc(var(--tq) * 1.12);
+  --h: calc(var(--tq) * 1.12);
+}
+body.touch[data-drive='tilt'] #fireBtn {
+  --h: var(--tq);
+  --y: calc(var(--ty) + var(--tq) * 1.12 + var(--tg));
+}
+/* (REAR beside FIRE) */
+body.touch[data-drive='tilt'] #rearBtn {
+  --side: 1;
+  --x: calc(var(--tx) + var(--tq) * 1.12 + var(--tg));
+  --y: calc(var(--ty) + var(--tq) * 1.12 + var(--tg));
+}
+/* the lean: a dot along a bar, bottom middle */
+.tilt-meter {
+  display: none;
+}
+body.touch[data-drive='tilt'] .tilt-meter {
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--ty) + var(--tq) * 0.3 + env(safe-area-inset-bottom));
+  width: min(calc(var(--tq) * 2.2), 34vw);
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: rgba(255, 244, 232, 0.35);
+  opacity: min(1, calc(var(--tc-a, 0.4) + 0.3));
+  pointer-events: none;
+}
+.tilt-meter i {
+  position: absolute;
+  top: 50%;
+  left: calc(50% + var(--t, 0) * 50%);
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background: #ffd23f;
+  border: 3px solid #1b1233;
+  box-sizing: border-box;
+}
+#hud.over .tilt-meter {
+  visibility: hidden;
+}
+
+/* ------------------------------------------------- Settings → Touch tab */
+.touch-opts {
+  display: grid;
+  gap: 8px;
+}
+.touch-opts .rumble-opt {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.touch-opts .rumble-label {
+  flex: 0 0 6.2em;
+  font: 600 var(--fs-md, 16px) / 1.1 var(--f-text, inherit);
+  letter-spacing: 0.02em;
+}
+.touch-opts .seg {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 360px;
+}
+.touch-opts .seg button {
+  white-space: nowrap;
+}
+/* the driving modes: buttons as wide as their words, and the row under its label when
+   the three don't fit beside it (theme.css gives every other seg a fixed 56%) */
+#settings .touch-opts .rumble-opt > .seg { flex: 1 1 auto; max-width: 360px; }
+#settings .touch-opts .rumble-opt > .seg button { padding-inline: 3px; }
+#settings .touch-opts .drive-opt { flex-wrap: wrap; row-gap: 6px; }
+#settings .touch-opts .drive-opt > .seg { flex: 1 1 228px; max-width: 360px; }
+#settings .touch-opts .drive-opt > .seg button { flex: 1 1 auto; padding-inline: 8px; }
+.touch-opts .set-note {
+  margin: -2px 0 2px;
+}
+.touch-opts #tiltCal {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 7px 12px 4px;
+  font: 600 var(--fs-md, 16px) / 1 var(--f-hud, var(--hud));
+  letter-spacing: 0.06em;
+}
+
+/* ------------------------- the first race on a phone: arrows or tilt? */
+.coach.asking {
+  pointer-events: auto;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(560px, calc(100vw - 24px));
+}
+.coach-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0 8px;
+}
+.coach-pick button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 112px;
+  padding: 12px 8px 10px;
+  border: 2.5px solid rgba(255, 244, 232, 0.9);
+  border-radius: 16px;
+  background: rgba(18, 11, 36, 0.78);
+  color: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.coach-pick button:first-child {
+  background: linear-gradient(135deg, #ff4f8b, #ff8a3d);
+}
+.coach-pick button:active {
+  transform: scale(0.96);
+}
+.coach-pick .cp-ic {
+  font: 600 30px/1 var(--f-hud, var(--hud));
+  letter-spacing: 0.1em;
+}
+.coach-pick svg {
+  width: 34px;
+  height: 34px;
+}
+.coach-pick b {
+  font: 600 var(--fs-xl, 24px) / 1 var(--f-hud, var(--hud));
+  letter-spacing: 0.08em;
+}
+.coach-pick small {
+  font: 500 var(--fs-sm, 14px) / 1.2 var(--f-text, inherit);
+  opacity: 0.85;
+}
+@media (max-height: 420px) {
+  .coach-pick button {
+    min-height: 0;
+    padding: 8px 6px 7px;
+  }
+}
+
+/* ------------------------------ nitro earned by driving (race/NitroEarn.js) */
+.pts-chip.nitro-gain {
+  border-color: #ff8a3d;
+}
+.pts-chip.nitro-gain b {
+  color: #ff8a3d;
+}
+/* N₂O glows a moment as the tank fills */
+.hud-btn.nitro.gain {
+  animation: nitroGain 0.55s ease-out;
+}
+@keyframes nitroGain {
+  0% {
+    filter: brightness(1.6) drop-shadow(0 0 12px #ff8a3d);
+  }
+  100% {
+    filter: none;
+  }
+}
+body.touch[data-drive] #nitroBtn.gain:not(.pressed) {
+  animation: nitroGainGlass 0.55s ease-out;
+}
+@keyframes nitroGainGlass {
+  0% {
+    opacity: 0.95;
+    border-color: #ff8a3d;
+    box-shadow: 0 0 16px rgba(255, 138, 61, 0.9);
+  }
+  100% {
+    box-shadow: none;
+  }
+}

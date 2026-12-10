@@ -9,8 +9,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  * halfway between two stations (nitroSpots.repairSpots). Drive through one hurt and it
  * mends REPAIR.hp of the damage (Combat.repair); an auto with nothing to mend drives
  * through and leaves it. It comes back REPAIR.respawn s after it's taken. The rivals
- * have them too, when hurt (AIDriver._seekRepair). Single player only: off online
- * (setOnline), where health is the room's.
+ * have them too, when hurt (AIDriver._seekRepair). Online too since 10 Dec 2026 (the
+ * user's ask: the new race online as well): each browser has its own, mends its own
+ * auto and the bots it drives, and tells the room their health (Combat._netTick); a
+ * friend's auto drives through without taking one here. setOnline(true) still hides them.
  */
 
 const DRAW_DISTANCE = 200; // m: further off, not drawn

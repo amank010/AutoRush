@@ -62,6 +62,7 @@ export class HUD {
       brakeBtn: $('brakeBtn'),
       steerL: $('steerL'),
       steerR: $('steerR'),
+      tiltMeter: $('tiltMeter'), // (Settings → Touch → Tilt: the lean, a dot along an arc)
       countdown: $('countdown'),
       toast: $('toast'),
       wrong: $('wrongWay'),
@@ -121,7 +122,7 @@ export class HUD {
     this.sides = all(['.race-info', '#minimap', '#ptsBox', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#chatFeed']);
     // the siren pill's neighbours along the top (_fitPolice), the chat feed's on the right (_fitChat)
     this.polSides = all(['.race-info', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#minimap', '#ptsBox']);
-    this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic']);
+    this.chatSides = all(['#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#rearBtn']);
     this.bottomPads = all(['#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn', '#rearBtn']);
     // what a centre pop (3-2-1, BUSTED!…) must not cover (_fitPop)
     this.popAvoid = all(['.race-info', '#minimap', '#ptsBox', '#police', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#nitroBtn', '#driftBtn', '#brakeBtn', '#gasBtn', '#fireBtn', '#rearBtn']);
@@ -880,6 +881,7 @@ export class HUD {
     this._set('nring', this.el.nitroRing.style, off, 'strokeDashoffset');
     this.el.nitroBtn.classList.toggle('ready', p.nitro > 0.33 && !p.nitroActive);
     this.el.nitroBtn.classList.toggle('empty', p.nitro < 0.01);
+    this.el.nitroBtn.classList.toggle('full', p.nitro > 0.98 && !p.nitroActive); // (touch.css: lit and glowing)
     this.el.nitroBtn.classList.toggle('pressed', p.nitroActive);
     this.el.driftBtn.classList.toggle('pressed', input.drift);
     this.el.gasBtn.classList.toggle('pressed', input.throttle > 0);
@@ -887,6 +889,19 @@ export class HUD {
     this.el.steerL.classList.toggle('pressed', input.left);
     this.el.steerR.classList.toggle('pressed', input.right);
     this.el.rearBtn?.classList.toggle('pressed', input.lookBack);
+    // the glass buttons (ui/touch.css): N2O fills from the bottom; the tilt meter's dot
+    const n = (Math.round(p.nitro * 50) / 50).toFixed(2);
+    if (n !== this.last.nfill) {
+      this.el.nitroBtn.style.setProperty('--n', n);
+      this.last.nfill = n;
+    }
+    if (input.tilting && this.el.tiltMeter) {
+      const t = (Math.round(input.steer * 40) / 40).toFixed(3);
+      if (t !== this.last.tilt) {
+        this.el.tiltMeter.style.setProperty('--t', t);
+        this.last.tilt = t;
+      }
+    }
 
     this.el.wrong.classList.toggle('hidden', p.wrongWay < 1.2);
     if (combat) this._combat(combat, camera, width, height);

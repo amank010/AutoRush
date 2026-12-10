@@ -1031,7 +1031,7 @@ test('the box holds: foot down into the jeep in front gets the auto nowhere, and
     c.steer = 0;
   });
   assert.equal(open.police.caught, false);
-  assert.ok(open.track.deltaS(o0, open.p.proj.s) > 15, 'off it goes');
+  assert.ok(open.track.deltaS(o0, open.p.proj.s) > 15, `off it goes (${open.track.deltaS(o0, open.p.proj.s).toFixed(1)} m, ${open.p.speedAbs.toFixed(1)} m/s)`);
   assert.ok(open.police.units.every((u) => !u.fixed), 'and the units let go of the road');
 });
 

@@ -274,7 +274,7 @@ export class RemoteDriver {
     // (and never through the race road's walls)
     const wall = lane ? 0 : this._inside();
     v.air = !!(p.flags & FLAG.air);
-    const ground = lane ? 0 : v.proj.y + surfaceAt(this.track, v.proj.index, v.proj.d);
+    const ground = lane ? lane.groundAt(this.scProj.d) : v.proj.y + surfaceAt(this.track, v.proj.index, v.proj.d);
     v.groundY = ground;
     v.pos.y = v.air ? Math.max(ground, p.y + p.vy * ahead - 4.9 * ahead * ahead) : ground;
     v.vy = v.air ? p.vy - 9.81 * ahead : 0;
@@ -367,7 +367,7 @@ export class RemoteDriver {
       if (onRoad(tr, v.proj, v.halfW)) return null;
       for (const c of list) {
         c.project(v.pos.x, v.pos.z, sp, -1);
-        if (!sp.past && Math.abs(sp.d) < c.halfWidth + 1 && (fresh || sp.u < c.mouthIn + 6 || sp.u > c.mouthOut - 6)) {
+        if (!sp.past && Math.abs(sp.d) < (fresh ? c.halfWidth + c.verge : c.halfWidth) + 1 && (fresh || sp.u < c.mouthIn + 6 || sp.u > c.mouthOut - 6)) {
           sc = this.sc = c;
           break;
         }

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, boot, capture, reachable, SCREEN_SIZES } from './helpers.js';
+import { test, expect, boot, capture, reachable, routeOutOfReach, answerDrive, SCREEN_SIZES, INDONESIA } from './helpers.js';
 import { signIdToken } from '../../api/test/helpers/google.js';
 
 // Google sign-in and cloud saves (src/account/, src/ui/account/, api/).
@@ -113,15 +113,15 @@ test('a player signs in: the top-right button shows their picture and name, and 
   test.skip(info.project.name !== 'chromium', 'sign-in flow');
   await start(page);
   await expect(page.locator('#accountBtn')).toHaveText('SIGN IN');
-  // (it sits in the top right corner, after the settings gear)
-  expect(await page.evaluate(() => document.getElementById('settingsBtn').nextElementSibling.id)).toBe('accountBtn');
+  // (it sits in the top right corner, at the end of the wallet bar)
+  expect(await page.evaluate(() => { const b = document.getElementById('accountBtn'); return [b.parentElement.className, b === b.parentElement.lastElementChild]; })).toEqual(['wallet-bar', true]);
   await addPoints(page, 2500);
   // the box: what this device holds, and the sign-in bonus
   await page.locator('#accountBtn').click();
   await expect(page.locator('#acctTitle')).toHaveText('SAVE YOUR PROGRESS');
-  await expect(page.locator('#acctBonus')).toHaveText('+500 PTS');
+  await expect(page.locator('#acctBonus')).toHaveText('+500 COINS');
   await expect(page.locator('.acct-have')).toContainText('2,500');
-  await expect(page.locator('#acctPitch')).toHaveText('Sign in once: keep them on any phone or laptop, and get 500 bonus points.');
+  await expect(page.locator('#acctPitch')).toHaveText('Sign in once: keep them on any phone or laptop, and get 500 bonus coins.');
   await capture(page, info, 'account-sign-in-box');
   await page.keyboard.press('Escape');
   const account = newAccount('Asha Rao');
@@ -129,7 +129,7 @@ test('a player signs in: the top-right button shows their picture and name, and 
   // a new account takes this device's progress as it is (no restart), and the bonus on top
   await expect(page.locator('#acctTitle')).toHaveText('YOUR ACCOUNT');
   await expect(page.locator('#acctBonus')).toBeHidden();
-  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus points added');
+  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus coins added');
   await expect(page.locator('.acct-name')).toHaveText('Asha Rao');
   await expect(page.locator('.acct-email')).toHaveText(account.email);
   await expect(page.locator('.acct-stats')).toContainText('3,000');
@@ -302,7 +302,7 @@ test('deleting the account asks twice, then removes it from the server and this 
   // first ask: what would go
   await page.locator('#acctDelete').click();
   await expect(page.locator('#acctTitle')).toHaveText('DELETE ACCOUNT?');
-  await expect(page.locator('.acct-loss')).toContainText('4,821 points'); // (with the sign-in bonus)
+  await expect(page.locator('.acct-loss')).toContainText('4,821 coins'); // (with the sign-in bonus)
   await capture(page, info, 'account-delete-confirm');
   await page.locator('#acctKeep').click();
   await expect(page.locator('#acctTitle')).toHaveText('YOUR ACCOUNT');
@@ -317,7 +317,7 @@ test('deleting the account asks twice, then removes it from the server and this 
   expect(await page.evaluate(async (t) => (await fetch('/api/save', { headers: { authorization: `Bearer ${t}` } })).status, token)).toBe(401);
   // the same Google account later starts again from nothing: a new account, with a new account's bonus
   await signIn(page, account);
-  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus points added');
+  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus coins added');
   await expect(page.locator('.acct-stats')).toContainText('500');
   await expect.poll(async () => (await accountSave(page)).data.profile.points, { timeout: 15_000 }).toBe(500);
 });
@@ -337,11 +337,11 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   await expect(page.locator('#account')).toBeVisible();
   await expect(page.locator('#upPop')).toBeHidden();
   await expect(page.locator('#acctTitle')).toHaveText('SAVE YOUR PROGRESS');
-  await expect(page.locator('#acctBonus')).toHaveText('+500 PTS');
+  await expect(page.locator('#acctBonus')).toHaveText('+500 COINS');
   const won = await points(page);
   expect(won).toBeGreaterThan(0);
-  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(won)}\\s*points?$`));
-  await expect(page.locator('#acctPitch')).toHaveText('Sign in once: keep them on any phone or laptop, and get 500 bonus points.');
+  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(won)}\\s*coins?$`));
+  await expect(page.locator('#acctPitch')).toHaveText('Sign in once: keep them on any phone or laptop, and get 500 bonus coins.');
   await expect(page.locator('#fakeGoogle')).toBeVisible();
   expect(await analytics(page)).toEqual([['signin_prompt', { prompt_count: 1, prompt_place: 'results' }]]);
   for (const [width, height] of [[1280, 720], [844, 390], [568, 320], [390, 844]]) {
@@ -359,6 +359,7 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('autorush.signInPrompt')).shown)).toBe(1);
 
   // the next race the same day: the upgrade pop-up as before
+  await routeOutOfReach(page); // (no BUY & RACE on the results in its place)
   await addPoints(page, 5000); // (an upgrade to offer)
   await finishRace(page);
   await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
@@ -381,7 +382,7 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   await page.evaluate((c) => (window.__testCredential = c), await credentialFor(account));
   await page.locator('#fakeGoogle').click();
   await expect(page.locator('#acctTitle')).toHaveText('YOUR ACCOUNT');
-  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus points added');
+  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus coins added');
   expect(await points(page)).toBe(raced + 500);
   await expect(page.locator('.acct-stats')).toContainText(fmt(raced + 500));
   await expect.poll(async () => (await accountSave(page)).data.profile.points, { timeout: 15_000 }).toBe(raced + 500);
@@ -399,30 +400,32 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#account')).toBeHidden();
   // (and the "update" card no longer announces sign-in: it has its own box; the
-  // only announcement offered now is the Android test's, to Android visitors: ui/androidTest.js)
-  expect(await page.evaluate(() => (window.__game.news?.offers ?? []).map((o) => o.news.id))).toEqual(['android-test-2026-12']);
+  // only announcements offered now are the Android test's, to Android visitors: ui/androidTest.js, and
+  // Indonesia, to computers: ui/countryNews.js)
+  expect(await page.evaluate(() => (window.__game.news?.offers ?? []).map((o) => o.news.id))).toEqual(['android-test-2026-12', ...(INDONESIA ? ['indonesia-2026-12'] : [])]);
 });
 
 test('a new player’s very first race, the one-lap starter race: the sign-in box comes after it all the same', async ({ page }, info) => {
   test.skip(!['chromium', 'phone'].includes(info.project.name), 'results flow: one desktop, one touch screen');
   await start(page, 'prompt=1', { starter: true });
-  await expect(page.locator('#setupSummary')).toHaveText('1 lap · Easy');
+  await expect(page.locator('#setupSummary')).toHaveText(/^1 lap · Easy · /);
   await page.locator('#startBtn').click();
+  await answerDrive(page); // (a touch screen: how to drive, before the lights)
   await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 20_000 });
   expect(await page.evaluate(() => [window.__game.laps, window.__game.race.starter, window.__game.race.first])).toEqual([1, true, true]);
   await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.progressAtLap(g.laps) + 1; });
   await expect(page.locator('#results')).toBeVisible();
   await expect(page.locator('#account')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#acctTitle')).toHaveText('SAVE YOUR PROGRESS');
-  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(await points(page))}\\s*points?$`));
+  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(await points(page))}\\s*coins?$`));
   await capture(page, info, 'signin-after-first-race');
-  // and after the second (three laps, Easy) the same day, the upgrade pop-up has its place back
+  // and after the second the same day, the upgrade pop-up has its place back
   await page.waitForTimeout(800); // (AUTO_GUARD_MS)
   await page.locator('#acctLater').click();
+  await routeOutOfReach(page);
   await addPoints(page, 5000);
   await page.locator('#againBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 20_000 });
-  expect(await page.evaluate(() => [window.__game.laps, window.__game.settings.difficulty])).toEqual([3, 'easy']);
   await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.progressAtLap(g.laps) + 1; });
   await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#account')).toBeHidden();
@@ -446,8 +449,8 @@ test('a player back for another visit who isn’t signed in: the sign-in box at 
   await page.waitForFunction(() => document.getElementById('account').open, null, { polling: 'raf', timeout: 15_000 });
   await expect(page.locator('#news')).toBeHidden();
   await expect(page.locator('#acctTitle')).toHaveText('SAVE YOUR PROGRESS');
-  await expect(page.locator('#acctBonus')).toHaveText('+500 PTS');
-  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(await points(page))}\\s*points?$`));
+  await expect(page.locator('#acctBonus')).toHaveText('+500 COINS');
+  await expect(page.locator('.acct-have div').first()).toHaveText(new RegExp(`^${fmt(await points(page))}\\s*coins?$`));
   expect(await analytics(page)).toEqual([['signin_prompt', { prompt_count: 1, prompt_place: 'home' }]]);
   await capture(page, info, 'signin-prompt-home');
   // closed with ×: now the update card, with its Support link
@@ -455,7 +458,7 @@ test('a player back for another visit who isn’t signed in: the sign-in box at 
   await page.locator('#acctClose').click();
   await expect(page.locator('#account')).toBeHidden();
   await expect(page.locator('#news')).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
+  await expect(page.locator('#newsTitle')).toHaveText(INDONESIA ? 'INDONESIA' : 'HDRI LIGHTING'); // (a computer's: Indonesia since 10 Dec)
   await expect(page.locator('#newsSupport')).toBeVisible();
   await capture(page, info, 'signin-prompt-home-then-card');
   // the next visit the same day: no box, the card straight away
@@ -471,7 +474,7 @@ test('a player back for another visit who isn’t signed in: the sign-in box at 
   const before = await points(page);
   await page.evaluate((c) => (window.__testCredential = c), await credentialFor(newAccount('Farah Ali')));
   await page.locator('#fakeGoogle').click();
-  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus points added');
+  await expect(page.locator('.acct-bonus-note')).toHaveText('+500 bonus coins added');
   expect(await points(page)).toBe(before + 500);
   await page.locator('#acctDone').click();
   await expect(page.locator('#news')).toBeVisible();

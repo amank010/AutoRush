@@ -1,6 +1,6 @@
 import { test, expect, boot, capture, reachable, SCREEN_SIZES } from './helpers.js';
 
-// Tracks are bought one by one with Rush points (src/track/layouts/index.js
+// Tracks are bought one by one with coins (src/track/layouts/index.js
 // TRACK_PRICES): a city's first comes with it, the next is for sale, the
 // ones after it wait. The home screen's track row picks the next race's.
 
@@ -16,37 +16,33 @@ test('tracks unlock one by one: a new player has one, buys the next, races the o
   await expect(row(page).locator('button')).toHaveCount(3);
   await expect(row(page).locator('[data-v=cyber]')).toHaveClass(/\bon\b/);
   await expect(row(page).locator('[data-v=nh48]')).toHaveClass(/track-next/);
-  await expect(row(page).locator('[data-v=nh48] .tr-price')).toHaveText('1,500');
+  await expect(row(page).locator('[data-v=nh48] .tr-price')).toHaveText('750');
   await expect(row(page).locator('[data-v=mahipalpur]')).toHaveClass(/track-locked/);
   await expect(row(page).locator('[data-v=mahipalpur] .tr-price')).toBeHidden();
   await expect(page.locator('#menuGoal')).toContainText('NH-48');
-  // Mahipalpur's box says NH-48 comes first, and takes the player there
+  // Mahipalpur's box says NH-48 is first, and takes the player there
   await row(page).locator('[data-v=mahipalpur]').click();
   await expect(page.locator('#cityUnlock')).toBeVisible();
-  await expect(page.locator('#cityUnlockNote')).toContainText('NH-48 comes first');
+  await expect(page.locator('#cityUnlockNote')).toContainText('One at a time: NH-48 first (750)');
   await page.locator('#cityUnlockBuy').click();
-  await expect(page.locator('#cityUnlockTitle')).toHaveText('UNLOCK NH-48');
+  await expect(page.locator('#cityUnlockTitle')).toHaveText('NH-48');
   await expect(page.locator('#cityUnlockBuy')).toBeDisabled(); // (no points yet)
-  await expect(page.locator('#cityUnlockNote')).toContainText('Earn 1,500 more points');
+  await expect(page.locator('#cityUnlockNote')).toContainText('750 more coins to go');
   await page.locator('#cityUnlockBack').click();
   await expect(page.locator('#cityUnlock')).toBeHidden();
   // a locked track can't be raced by tapping it and pressing START
   expect(await page.evaluate(() => window.__game.settings.track)).toBe('cyber');
-  // with the points: bought, picked, and the one after it goes on sale
+  // with the coins: tapped, START turns into BUY & RACE, and one tap buys it and races it
   await page.evaluate(() => { const g = window.__game; g.profile.add(4000); g._refreshWallet(); });
   await expect(row(page).locator('[data-v=nh48]')).toHaveClass(/track-ready/);
   await row(page).locator('[data-v=nh48]').click();
-  await page.locator('#cityUnlockBuy').click();
-  await expect(page.locator('#cityUnlock')).toBeHidden();
   await expect(row(page).locator('[data-v=nh48]')).toHaveClass(/\bon\b/);
-  await expect(row(page).locator('[data-v=mahipalpur] .tr-price')).toHaveText('2,500');
-  await expect(page.locator('#notifyTitle')).toHaveText('TRACK UNLOCKED!');
-  expect(await page.evaluate(() => window.__game.profile.points)).toBe(2500);
-  await capture(page, info, 'track-row-bought');
-  // START races the pick; the cup then offers the one not raced yet
+  await expect(page.locator('#startLabel')).toHaveText('BUY & RACE');
+  await expect(page.locator('#startSub')).toContainText('−750');
+  await capture(page, info, 'track-row-picked');
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
-  expect(await page.evaluate(() => window.__game.track.layout.id)).toBe('nh48');
+  expect(await page.evaluate(() => [window.__game.track.layout.id, window.__game.profile.points])).toEqual(['nh48', 3250]);
   await page.evaluate(() => { const g = window.__game; g.player.progress = g.track.length + 1; });
   await expect(page.locator('#results')).toBeVisible();
   await expect(page.locator('#againBtn')).toHaveText(/^NEXT RACE 2\/3/);
@@ -67,16 +63,16 @@ test('tracks unlock one by one: a new player has one, buys the next, races the o
 test('Delhi comes with Jantar Mantar only, and a player who bought it before keeps all five', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'menu and save flow');
   await bootFree(page);
-  await page.evaluate(() => { const g = window.__game; g.profile.add(5000); g._refreshWallet(); });
+  await page.evaluate(() => { const g = window.__game; g.profile.add(12000); g._refreshWallet(); });
   await page.locator('#menu [data-opt=city] [data-v=delhi]').click();
   await expect(page.locator('#cityUnlockDescription')).toContainText('Jantar Mantar comes with it');
   await page.locator('#cityUnlockBuy').click();
-  await expect(page.locator('#loading')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => window.__game.track.layout.id)).toBe('sansad');
+  // (the home switches city without building it: Jantar Mantar is what START races, built then)
+  await expect.poll(() => page.evaluate(() => [window.__game.settings.city, window.__game._homeTrack()])).toEqual(['delhi', 'sansad']);
   await expect(row(page).locator('button')).toHaveCount(5);
   await expect(row(page).locator('[data-v=sansad]')).toHaveClass(/\bon\b/);
   for (const id of ['cp', 'kartavya', 'redfort', 'cpc']) await expect(row(page).locator(`[data-v=${id}]`)).toHaveClass(/track-locked/);
-  await expect(row(page).locator('[data-v=cp] .tr-price')).toHaveText('2,000');
+  await expect(row(page).locator('[data-v=cp] .tr-price')).toHaveText('4,800');
   await capture(page, info, 'delhi-track-row');
   // a save from before tracks were sold one by one, that had bought Delhi
   await page.evaluate(() => {
@@ -94,13 +90,13 @@ test('Delhi comes with Jantar Mantar only, and a player who bought it before kee
 
 for (const touch of [false, true]) {
   test(`Delhi's five tracks fit every ${touch ? 'touch' : 'mouse'} screen`, async ({ browser }, info) => {
-    // (one line, two on a 320 px phone; Gurugram's home is in responsive.spec's "every menu fits every screen")
+    // (Gurugram's home is in responsive.spec's "every menu fits every screen")
     test.skip(info.project.name !== 'chromium', 'one engine walks every size');
     const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 720 }, hasTouch: touch, isMobile: touch });
     const page = await context.newPage();
     try {
       await bootFree(page);
-      await page.evaluate(() => { const g = window.__game; g.profile.add(7000); g.profile.unlockCity('delhi'); g.profile.unlockTrack('cp'); g._refreshWallet(); });
+      await page.evaluate(() => { const g = window.__game; g.profile.add(16800); g.profile.unlockCity('delhi'); g.profile.unlockTrack('cp'); g._refreshWallet(); });
       await page.locator('#menu [data-opt=city] [data-v=delhi]').click();
       await expect(page.locator('#loading')).toBeHidden();
       await expect(row(page).locator('button')).toHaveCount(5);
@@ -111,11 +107,12 @@ for (const touch of [false, true]) {
         await page.evaluate(() => { window.__game.clearNotes(); return new Promise(requestAnimationFrame); });
         await page.evaluate(() => new Promise(requestAnimationFrame));
         const bad = await reachable(page, '#menu');
-        // and no track button squashed: about as tall as the city switch's
-        // (as drawn: the home scales its whole dock down on short screens)
+        // and no track card squashed: all about as tall as each other, and a fair
+        // size (as drawn: the home scales its whole route down on short screens)
         const squashed = await page.evaluate(() => {
-          const city = document.querySelector('.home-city .city-tabs button').getBoundingClientRect().height;
-          return [...document.querySelectorAll('#trackTabs button')].filter((b) => b.getBoundingClientRect().height < city * 0.85).map((b) => b.dataset.v);
+          const cards = [...document.querySelectorAll('#trackTabs button')];
+          const tall = Math.max(...cards.map((b) => b.getBoundingClientRect().height));
+          return cards.filter((b) => { const h = b.getBoundingClientRect().height; return h < tall * 0.85 || h < 40; }).map((b) => b.dataset.v);
         });
         if (bad.length || squashed.length) problems.push({ size: `${width}x${height}`, bad, squashed });
         if (width === 390 || width === 844 || width === 1280) await capture(page, info, `delhi-track-row-${touch ? 'touch' : 'mouse'}-${width}x${height}`);
@@ -165,7 +162,7 @@ test('a host offers only their own tracks; Random races one of them, and a frien
     await expect(seg.locator('[data-v=cyber]')).not.toHaveClass(/track-locked/);
     await expect(seg.locator('[data-v=random]')).not.toHaveClass(/track-locked/);
     await seg.locator('[data-v=mahipalpur]').click();
-    await expect(page.locator('#cityUnlockTitle')).toHaveText('UNLOCK MAHIPALPUR');
+    await expect(page.locator('#cityUnlockTitle')).toHaveText('MAHIPALPUR');
     await page.locator('#cityUnlockBack').click();
     expect(await page.evaluate(() => window.__game.mp.room.settings.track)).toBe('random');
     await capture(page, info, 'lobby-track-locks');
@@ -204,7 +201,7 @@ test('Mumbai online: the room races Marine Drive, with no Random to pick from on
     await bootFree(page);
     await bootFree(guest);
     // the host has unlocked Mumbai; the friend hasn't
-    await page.evaluate(() => { const g = window.__game; g.profile.add(6000); g.profile.unlockCity('mumbai'); g._refreshWallet(); });
+    await page.evaluate(() => { const g = window.__game; g.profile.add(14400); g.profile.unlockCity('mumbai'); g._refreshWallet(); });
     await page.locator('#mpBtn').click();
     await page.locator('#mpName').fill('Host');
     await page.locator('#mpCreate').click();

@@ -24,5 +24,7 @@ export function goalEta(goal, balance, perRace) {
  * the day's new challenges.
  */
 export function tomorrowText(offer) {
-  return offer ? `Tomorrow: day ${offer.day} bonus +${fmt(offer.points)} · 3 new challenges` : 'Tomorrow: a new daily bonus · 3 new challenges';
+  if (!offer) return 'Tomorrow: a new gift · 3 new missions';
+  const what = offer.kind === 'auto' ? 'a free auto' : offer.kind === 'n2o' ? 'an N₂O start' : `+${fmt(offer.points)}`;
+  return `Tomorrow: day ${offer.day} gift, ${what}`;
 }

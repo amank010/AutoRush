@@ -34,7 +34,7 @@ test('loads the real WebGL city and walks through setup, garage, and racing', as
 test('the loading screen names a grand prix from every city at random, a different one each reload', async ({ page }) => {
   const all = CITIES.map((c) => c.grandPrix);
   const seen = [];
-  await page.goto('/?nodaily=1&track=cyber&quality=lite&dpr=0.5');
+  await page.goto('/?home=1&nodaily=1&track=cyber&quality=lite&dpr=0.5');
   for (let k = 0; k < 6; k++) {
     if (k) await page.reload();
     seen.push(await page.locator('#loadCity').textContent());
@@ -47,12 +47,15 @@ test('the loading screen names a grand prix from every city at random, a differe
 });
 
 test('the loading screen plays the race clip behind the logo: the tall cut on an upright screen, paused while the game is up', async ({ page }) => {
-  await page.goto('/?nodaily=1&track=cyber&quality=lite&dpr=0.5');
+  await page.goto('/?home=1&nodaily=1&track=cyber&quality=lite&dpr=0.5');
   const clip = page.locator('#loadVideo');
   const upright = await page.evaluate(() => innerHeight > innerWidth);
   const cut = upright ? 'video/intro2-tall' : 'video/intro2-wide';
   const hevc = await clip.evaluate((el) => !!el.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"'));
   await expect(clip).toHaveAttribute('src', hevc ? `${cut}.hevc.mp4` : `${cut}.mp4`);
+  // sent for from the head, ahead of the stylesheet and the game's code, then put in the loader
+  expect(await page.evaluate(() => window.__loadClip?.video === document.querySelector('#loading > video#loadVideo'))).toBe(true);
+  expect(await page.locator('#loadVideo').count()).toBe(1);
   expect(await clip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none');
   // over plain black, not the purple gradient (it turned the clip lilac)
   const backdrop = () => page.locator('#loading').evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).backgroundImage]);
@@ -124,12 +127,12 @@ test('city and auto purchases, upgrades and saved ownership work through the UI'
   await page.locator('#menu [data-v="delhi"]').click();
   await expect(page.locator('#cityUnlockBuy')).toBeDisabled();
   await page.locator('#cityUnlockBack').click();
-  await page.evaluate(() => { const g = window.__game; g.profile.add(12000); g._refreshWallet(); });
+  await page.evaluate(() => { const g = window.__game; g.profile.add(20400); g._refreshWallet(); });
   await page.locator('#menu [data-v="delhi"]').click();
   await page.locator('#cityUnlockBuy').click();
   await expect.poll(() => page.evaluate(() => window.__game.settings.city)).toBe('delhi');
   await expect(page.locator('#loading')).toBeHidden();
-  expect(await page.evaluate(() => window.__game.profile.points)).toBe(7000);
+  expect(await page.evaluate(() => window.__game.profile.points)).toBe(8400);
   await page.locator('#nextAuto').click();
   await page.locator('#nextAuto').click();
   await expect(page.locator('#unlockBtn')).toBeVisible();
@@ -162,7 +165,7 @@ test('daily bonus pays once (not before a new player’s first race) and corrupt
   await expect(page.locator('#daily')).toBeVisible();
   await page.locator('#dailyClaim').click();
   await expect(page.locator('#daily')).toBeHidden();
-  expect(await page.evaluate(() => window.__game.profile.points)).toBe(100);
+  expect(await page.evaluate(() => window.__game.profile.points)).toBe(200); // (day 1 of the gift calendar)
   await page.reload();
   await page.waitForFunction(() => window.__game?.booted);
   await checkpointRendering(page);
@@ -211,6 +214,10 @@ test('race restart, camera, nitro, rescue, finish rewards and cup continuation',
   await capture(page, info, 'results');
   if (await page.locator('#upPopLater').isVisible()) await page.locator('#upPopLater').click();
   await page.locator('#menuBtn').click();
+  // (NH-48 is in reach now: the home picks it, and START buys and races it)
+  await expect(page.locator('#startLabel')).toHaveText('BUY & RACE');
+  // tapping the track they own goes back to the cup's next race
+  await page.locator('#trackTabs [data-v="cyber"]').click();
   await expect(page.locator('#startLabel')).toContainText('2/3');
 });
 
@@ -254,11 +261,42 @@ test('touch pedals release on cancel and focus loss; orientation keeps HUD reach
   await expect.poll(() => page.evaluate(() => window.__game.chase.lookBack)).toBe(false);
   await page.setViewportSize({ width: 844, height: 390 });
   await expectInViewport(page, '#pauseBtn, #gasBtn, #brakeBtn, #steerL, #steerR, #nitroBtn, #driftBtn, #fireBtn, #rearBtn');
-  // FIRE and REAR one row over the steering, level with DRIFT and N2O over the pedals
+  // the squares (ui/touch.css, 9 Dec 2026): FIRE over the arrows level with N₂O over
+  // BRAKE, DRIFT beside BRAKE, and REAR beside FIRE, over ▶ (the user, 10 Dec: not up
+  // in the top row beside pause, where 9 Dec had it)
   // (within a few px: a button just let go eases back from its pressed size)
-  const row = await page.evaluate(() => ['#fireBtn', '#rearBtn', '#driftBtn', '#nitroBtn'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().bottom)));
-  expect(Math.max(...row) - Math.min(...row), `bottoms ${row}`).toBeLessThanOrEqual(3);
+  const at = await page.evaluate(() => Object.fromEntries(['#fireBtn', '#nitroBtn', '#driftBtn', '#brakeBtn', '#rearBtn', '#steerR'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [s, { b: Math.round(r.bottom), x: Math.round(r.left) }]; })));
+  expect(Math.abs(at['#fireBtn'].b - at['#nitroBtn'].b), JSON.stringify(at)).toBeLessThanOrEqual(3);
+  expect(Math.abs(at['#driftBtn'].b - at['#brakeBtn'].b), JSON.stringify(at)).toBeLessThanOrEqual(3);
+  expect(Math.abs(at['#rearBtn'].b - at['#fireBtn'].b), JSON.stringify(at)).toBeLessThanOrEqual(3);
+  expect(Math.abs(at['#rearBtn'].x - at['#steerR'].x), JSON.stringify(at)).toBeLessThanOrEqual(3);
   await capture(page, info, 'landscape-touch');
+});
+
+test('an upright phone keeps its tab bar in every section, the one it is on lit, and moves between them by it', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'an upright phone');
+  await boot(page);
+  await page.evaluate(() => document.getElementById('mpBtn').classList.remove('hidden')); // (Online: shown once the relay answers)
+  const bar = () => page.evaluate(() => {
+    const b = document.getElementById('tabBar');
+    const r = b.getBoundingClientRect();
+    // (each tab on top where it is: nothing over it)
+    const free = [...b.querySelectorAll('.nav-item')].every((t) => { const q = t.getBoundingClientRect(); return t.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); });
+    return { shown: b.checkVisibility(), bottom: Math.round(r.bottom), free, on: b.querySelector('.nav-item.on')?.id, state: window.__game.state };
+  });
+  const h = page.viewportSize().height;
+  expect(await bar()).toEqual({ shown: true, bottom: h, free: true, on: 'navRace', state: 'menu' });
+  for (const [tab, on, state, open] of [['navGarage', 'navGarage', 'garage', '#garage'], ['mpBtn', 'mpBtn', 'lobby', '#lobby'], ['chalChip', 'chalChip', 'menu', '#chalPop'], ['navRanks', 'navRanks', 'menu', '#ranksPop'], ['settingsBtn', 'settingsBtn', 'menu', '#settings'], ['navGarage', 'navGarage', 'garage', '#garage'], ['navRace', 'navRace', 'menu', '#menu']]) {
+    await page.locator(`#${tab}`).click();
+    await expect.poll(bar).toEqual({ shown: true, bottom: h, free: true, on, state });
+    await expect(page.locator(open)).toBeVisible();
+    // (what's open ends above the bar)
+    if (open !== '#menu') expect(await page.evaluate((sel) => Math.round(document.querySelector(sel).getBoundingClientRect().bottom), open)).toBeLessThanOrEqual(await page.evaluate(() => Math.round(document.getElementById('tabBar').getBoundingClientRect().top)));
+  }
+  // a race: no bar
+  await page.locator('#startBtn').click();
+  await page.waitForFunction(() => ['countdown', 'race'].includes(window.__game.state));
+  expect((await bar()).shown).toBe(false);
 });
 
 test('the REAR button is a touch screen\'s: a keyboard has B', async ({ page }, info) => {

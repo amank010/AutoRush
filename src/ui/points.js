@@ -57,6 +57,24 @@ export class PointsHUD {
     this.main.classList.add('bump');
   }
 
+  /** Nitro earned by driving that pays no coins (a near miss: race/NitroEarn.js): "+10% NEAR MISS", in green. */
+  nitro(label, amount) {
+    const chip = document.createElement('div');
+    chip.className = 'pts-chip nitro-gain';
+    const b = document.createElement('b');
+    b.textContent = `+${Math.round(amount * 100)}%`;
+    const span = document.createElement('span');
+    span.textContent = label;
+    chip.append(b, span);
+    chip.addEventListener('animationend', () => {
+      chip.remove();
+      this.onChange?.();
+    }, { once: true });
+    this.feed.prepend(chip);
+    while (this.feed.children.length > (compact.matches ? 2 : 3)) this.feed.lastElementChild.remove();
+    this.onChange?.();
+  }
+
   update(dt, frac) {
     if (this.shown < this.target) {
       this.shown = Math.min(this.target, this.shown + Math.max(40 * dt, (this.target - this.shown) * Math.min(1, dt * 6)));

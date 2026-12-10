@@ -1,8 +1,15 @@
 import { VOL_STEPS } from '../core/audio.js';
 import { fitPanel } from './fit.js';
+import { TALK_LANGS, LANG_NAMES } from '../progress/talkLang.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['keys', 'pad', 'touch'];
+// Settings → Touch: one line on each way to drive
+const DRIVE_NOTE = {
+  arrows: '◀ ▶ steer. GAS and BRAKE on the right.',
+  auto: 'It speeds up by itself. DRIFT with no steering brakes.',
+  tilt: 'Lean the phone to steer; it speeds up by itself. Hold it your way, then Calibrate.',
+};
 // phones (either way up): one page at a time, the sound and the camera the first of them (styles.css has the same query)
 const PAGED = '(max-width: 760px), (max-height: 520px)';
 
@@ -19,8 +26,16 @@ export class SettingsUI {
    * setting changed (to be saved). env(): the sky reflections' state
    * ({ on, device: core/deviceTier.js's verdict, here: whether this city has them yet, phone }).
    * detail(): a phone's or a tablet's High detail ({ on, available: only there }); onDetail(on).
+   * touch(): Settings → Touch ({ drive, alpha, size, lefty, sens, tilt: the sensor's state });
+   * onTouch(patch): one of them changed; askTilt(): a tap on Tilt (iPhones: permission first);
+   * onCalibrate(): the way the phone is held now is level.
    */
-  constructor({ audio, pads, haptics, camera, onVolume, onRumble, onCamera, env, onEnv, fps, onFps, blur, onBlur, detail, onDetail }) {
+  constructor({ audio, pads, haptics, camera, onVolume, onRumble, onCamera, env, onEnv, fps, onFps, blur, onBlur, detail, onDetail, touch, onTouch, askTilt, onCalibrate, reminders, talk, onTalk, host, onHost }) {
+    this.host = host; // () => 'rani' | 'ustaad'; onHost(v): Settings → Guide
+    this.onHost = onHost;
+    this.talk = talk; // () => { setting: 'auto' | a language, lang: what that comes to }; onTalk(setting)
+    this.onTalk = onTalk;
+    this.reminders = reminders; // (app/reminders.js: the Android app's, or none)
     this.audio = audio;
     this.pads = pads;
     this.haptics = haptics;
@@ -36,6 +51,8 @@ export class SettingsUI {
     this.onBlur = onBlur;
     this.detail = detail;
     this.onDetail = onDetail;
+    this.touch = touch;
+    this.onTouch = onTouch;
     this.root = $('settings');
     this.returnFocus = null;
     this.tab = 'keys'; // the controls shown: a page of their own on phones, else beside the sound and the camera
@@ -77,6 +94,36 @@ export class SettingsUI {
       this.onCamera?.(+b.dataset.v);
       this.refresh();
     });
+    if (this.reminders?.available) {
+      $('remindOpt')?.classList.remove('hidden');
+      $('remindNote')?.classList.remove('hidden');
+      $('remindSeg')?.addEventListener('click', async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        this.audio.click();
+        await this.reminders.set(b.dataset.v === '1');
+        this.refresh();
+      });
+    }
+    // Guide: Rani (and Ustaad on his own lines), or Ustaad in every place
+    $('hostSeg')?.querySelectorAll('button').forEach((b) =>
+      b.addEventListener('click', () => {
+        if (!this.host) return;
+        this.audio.click();
+        this.onHost?.(b.dataset.v);
+        this.refresh();
+      }),
+    );
+    // Language: ‹ › step through Auto and the languages (progress/talkLang.js)
+    $('talkSeg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || !this.talk) return;
+      this.audio.click();
+      const all = ['auto', ...TALK_LANGS];
+      const at = Math.max(0, all.indexOf(this.talk().setting));
+      this.onTalk?.(all[(at + +b.dataset.d + all.length) % all.length]);
+      this.refresh();
+    });
     $('fpsSeg')?.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -104,6 +151,29 @@ export class SettingsUI {
       this.audio.click();
       this.onDetail?.(b.dataset.v === '1');
       this.refresh();
+    });
+    // Settings → Touch: each row a seg of choices
+    const touchSeg = (id, key, read) => $(id)?.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.audio.click();
+      const v = read(b.dataset.v);
+      if (key === 'drive' && v === 'tilt') askTilt?.().then(() => this.refresh());
+      this.onTouch?.({ [key]: v });
+      this.refresh();
+    });
+    touchSeg('driveSeg', 'drive', (v) => v);
+    touchSeg('tiltSeg', 'tiltSens', Number);
+    touchSeg('tsizeSeg', 'touchSize', (v) => v);
+    touchSeg('talphaSeg', 'touchAlpha', Number);
+    touchSeg('leftySeg', 'lefty', (v) => v === '1');
+    $('tiltCal')?.addEventListener('click', (e) => {
+      this.audio.click();
+      onCalibrate?.();
+      const b = e.currentTarget;
+      b.textContent = 'Level ✓';
+      clearTimeout(this._calT);
+      this._calT = setTimeout(() => { b.textContent = 'Calibrate'; }, 1400);
     });
     $('setDone').addEventListener('click', () => this.close());
     // clicking the dimmed backdrop closes it too
@@ -203,6 +273,19 @@ export class SettingsUI {
       b.classList.toggle('on', on);
       b.setAttribute('aria-checked', String(on));
     });
+    $('remindSeg')?.querySelectorAll('button').forEach((b) => {
+      const on = (b.dataset.v === '1') === !!this.reminders?.on;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    const host = this.host?.() || 'rani';
+    $('hostSeg')?.querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.v === host;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    const talk = this.talk?.();
+    if (talk && $('talkName')) $('talkName').textContent = talk.setting === 'auto' ? `Auto · ${LANG_NAMES[talk.lang]}` : LANG_NAMES[talk.setting];
     const fps = this.fps?.();
     $('fpsSeg')?.querySelectorAll('button').forEach((b) => {
       const on = (b.dataset.v === '1') === !!fps;
@@ -228,8 +311,27 @@ export class SettingsUI {
       // (phones and tablets: off to start with, whatever the chip, so nothing extra loads unless it's asked
       // for; one short line, with High detail's row under it the panel has no room for more)
       $('envNote').textContent = env.phone
-        ? 'Real-sky light and reflections, a small download. Off to start with on phones and tablets.'
-        : `The sky lights the whole city: its colours in the shade, the sun’s glare and the street lamps on the road, the sky in paint and glass.${env.here || !env.on ? '' : ' (Not in this city yet.)'} ${known}`;
+        ? 'Real-sky light and reflections; a small download.'
+        : `Real-sky light and reflections.${env.here || !env.on ? '' : ' Not in this city yet.'} ${known}`;
+    }
+    const t = this.touch?.();
+    if (t) {
+      const mark = (id, v) => $(id)?.querySelectorAll('button').forEach((b) => {
+        const on = b.dataset.v === String(v);
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', String(on));
+      });
+      const tilt = t.tilt !== 'no';
+      $('driveSeg')?.querySelector('[data-v="tilt"]')?.classList.toggle('hidden', !tilt);
+      const drive = t.drive === 'tilt' && !tilt ? 'auto' : t.drive;
+      mark('driveSeg', drive);
+      mark('tiltSeg', t.sens);
+      mark('tsizeSeg', t.size);
+      mark('talphaSeg', t.alpha);
+      mark('leftySeg', t.lefty ? 1 : 0);
+      this.root.querySelector('.tilt-opt')?.classList.toggle('hidden', drive !== 'tilt');
+      const note = $('driveNote');
+      if (note) note.textContent = DRIVE_NOTE[drive] || '';
     }
     const detail = this.detail?.();
     for (const el of this.root.querySelectorAll('.detail-opt, #detailNote')) el.classList.toggle('hidden', !detail?.available);

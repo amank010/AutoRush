@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PHYS, DRAFT } from './Vehicle.js';
 import { REPAIR } from '../weapons/arsenal.js';
 import { Lanes, LanePlan, CROSS_SPEED } from './lanes.js';
+import { LESSON } from '../race/Lessons.js';
 
 /**
  * Per-track data shared by all AI drivers: an ideal racing line (lateral
@@ -184,6 +185,13 @@ const AIM_NEAR = 9; // m: hunting the player, it lines up on its line from this 
 const AIM_FAR = 55; // … out to this (its guns reach 45 m, a rifle 70)
 const CATCH_UP = 50; // m: after the player and further back than this, a can is worth as much as a weapon to it
 const LINE_REACH = 90; // m ahead a can on its line is always one it goes for (_onLine)
+const FINISH_GAP = 1.6; // m of road it leaves between itself and the player's auto over the line
+// Someone alongside (_sideRoom): within `len` m of it down the road, it keeps `gap` m of road between
+// their sides, starting `look` m before it would get that close. It only ever went round those ahead,
+// so one running level, easing back onto its lane, drove into their side and rubbed along it, each
+// rub knocking the other's nose round (Vehicle.knock): the player's auto weaving by itself at the
+// start, the pack all level (the user, 2026-12-10: "like drifting automatically, sometimes only")
+const SIDE_ROOM = { len: 4.5, gap: 0.6, look: 1.2 };
 const LINE_ACROSS = 2.6; // m off its line that counts as on it
 const SIDE_KEEP = 250; // m ahead a can on its side of a two-way road keeps it on that side
 const PASS_FROM = 16; // m: the player this close behind and closing on it is coming to pass (RIVAL guard)
@@ -265,6 +273,7 @@ const tmp = new THREE.Vector3();
 
 export class AIDriver {
   constructor(vehicle, track, data, rnd, difficulty = 'normal') {
+    this.lesson = null; // playing along with a lesson (race/Lessons.js): { kind, d }
     this.v = vehicle;
     this.track = track;
     this.data = data;
@@ -424,9 +433,11 @@ export class AIDriver {
   applyPersona(P) {
     const base = RIVAL[P.skill] || this.cfg;
     const over = P.rival || {};
-    // (no hunting the player down, nor guarding against it: a bot races everyone in the room alike,
-    // and the player here is just the one whose browser drives it)
-    this.cfg = { ...base, hunt: null, guard: null, ...over, seek: { ...base.seek, ...over.seek }, flee: { ...base.flee, ...over.flee } };
+    // (it hunts the player down and guards against it as a single-player rival does: the user's
+    // ask of 10 Dec 2026, the new rivals online too. Its player is the person whose browser
+    // drives it, and the server shares the bots out between the people racing (rooms.py
+    // _own_bots), so each has their own after them; a persona may say otherwise: a noob doesn't)
+    this.cfg = { ...base, ...over, seek: { ...base.seek, ...over.seek }, flee: { ...base.flee, ...over.flee } };
     const pick = (r) => r[0] + this.rnd() * (r[1] - r[0]);
     if (P.aggression) this.aggression = pick(P.aggression);
     if (P.drift) this.driftSkill = pick(P.drift);
@@ -581,7 +592,7 @@ export class AIDriver {
    * Hurt (below REPAIR.seek of its health, the autopilot REPAIR.pilot), it goes for a
    * repair kit coming up on its side of the road, nearer than its seek reach and
    * within reach across, nobody else's. True while it has one in mind (then it goes
-   * for nothing else). repairs: RepairPickups, or null (online, none).
+   * for nothing else). repairs: RepairPickups, or null.
    */
   _seekRepair(s, repairs) {
     const v = this.v;
@@ -626,7 +637,7 @@ export class AIDriver {
     if (this.slip && (this.slip.t -= dt) <= 0) this.slip = null;
     const tr = this.track;
     const home = tr.progressAtLap(this.laps) - this.v.progress < HOME;
-    if (!this.mind || this.calm || this.vsPlayer <= 0 || this.playerBack < S.from || home || speed < 15 || this.slip || this.attack) return;
+    if (!this.mind || this.calm || this.lesson || this.vsPlayer <= 0 || this.playerBack < S.from || home || speed < 15 || this.slip || this.attack) return;
     const rnd = this.rnd;
     if (rnd() < S.rate * dt) {
       // (a corner coming up: it brakes too late and runs wide; otherwise a lock-up or a wobble)
@@ -1016,6 +1027,72 @@ export class AIDriver {
     c.steer = THREE.MathUtils.clamp((spot.d - v.proj.d) * 0.22 + yaw * 0.9, -0.5, 0.5);
   }
 
+  /**
+   * Where it goes across the road (`d`), kept off the side of anyone level with it (SIDE_ROOM):
+   * on its own side of each, `gap` m of road between them. `leaning`: the one it means to touch.
+   */
+  _sideRoom(s, d, vehicles, leaning) {
+    const v = this.v;
+    const tr = this.track;
+    for (const o of vehicles) {
+      if (o === v || o === leaning || o.absent || o.crash || !o.proj || Math.abs(o.pos.y - v.pos.y) > 2) continue;
+      if (Math.abs(tr.deltaS(s, o.proj.s)) > SIDE_ROOM.len) continue;
+      const lat = o.proj.d - v.proj.d;
+      const room = v.halfW + o.halfW + SIDE_ROOM.gap;
+      if (Math.abs(lat) > room + SIDE_ROOM.look) continue;
+      d = lat > 0 ? Math.min(d, o.proj.d - room) : Math.max(d, o.proj.d + room);
+    }
+    return d;
+  }
+
+  /**
+   * Playing along with a lesson (race/Lessons.js, this.lesson): { d, cap, nitro }:
+   * where across the road (null: wherever it was going), its top speed, and
+   * whether it's on its nitro.
+   *  - ram: a few lengths and more in front of the player, slowed to a bit over
+   *    half its speed and holding its lane (edging toward the player's), never
+   *    out of the way: there to be rammed;
+   *  - shoot: LESSON.shoot.ahead m in front, at the player's pace, drifting onto
+   *    its line, steady: in its sights;
+   *  - tail: up behind the player on its line, as far back as a mine needs to
+   *    arm before it gets there (a grenade's: close).
+   * One that's on the wrong side of the player for it gets there first: past it
+   * on the other side of the road on its nitro (and back past again if the
+   * player gets by it), or off the gas and aside to let it by. Before its talk
+   * (lesson.stage) a ram or shoot rival is held LESSON[kind].hold m in front, on
+   * the player's line, for the talk to point at.
+   */
+  _lessonPlan(dt, s, player) {
+    const L = this.lesson;
+    const v = this.v;
+    const ps = Math.max(0, player.speed);
+    const gap = v.progress - player.progress; // (+: in front of the player)
+    const aside = () => player.proj.d + (player.proj.d > v.proj.d ? -1 : 1) * 3.4;
+    if (L.kind === 'tail') {
+      const want = player.arms?.weapon === 'mine' ? 4 + 0.75 * ps : 11;
+      const back = -gap;
+      if (back < 3) return { d: aside(), cap: Math.max(6, ps * 0.7), nitro: false };
+      // (on its nitro till it's near: getting into place for its talk, till ~24 m back, the player
+      // flat out; and off it early by how fast it's closing, so it settles in rather than rams it)
+      const far = back > (L.stage ? 24 : want + 40) + Math.max(0, (v.speed ?? ps) - ps) * 0.9;
+      // (closing in: no faster than the player and a little, so it settles there rather than rams it)
+      return { d: back < want + 30 ? player.proj.d : null, cap: far ? Infinity : Math.max(4, ps + (back - want) * 0.8), nitro: far };
+    }
+    // (the player past it, a near miss: back past the player on its nitro, and in front again)
+    if (gap < -2) return { d: Math.abs(player.proj.d - v.proj.d) < 3 ? aside() : null, cap: Infinity, nitro: true };
+    // (ram: onto the player's line, quicker as it comes up behind, so it connects)
+    const ram = L.kind === 'ram' && !L.stage;
+    L.d += (player.proj.d - L.d) * Math.min(1, dt * (!ram ? 0.5 : gap < 40 ? 0.9 : 0.2));
+    if (ram) return { d: L.d, cap: THREE.MathUtils.clamp(ps * 0.55, 12, 26), nitro: false };
+    // (held a few lengths in front, getting into place for its talk or to be shot at: further
+    // in front than that, slower, for the player to close; nearer, a little quicker)
+    const hold = L.stage ? LESSON[L.kind].hold : LESSON.shoot.ahead;
+    // (getting into place, well short of it, the player on its tail: away on its nitro, or the
+    // talk waits on it the whole STAGE_WAIT, a rival unable to pull away from a player flat out)
+    if (L.stage && gap < hold - 8) return { d: L.d, cap: Infinity, nitro: true };
+    return { d: L.d, cap: Math.max(8, ps - (gap - hold) * 0.5), nitro: false };
+  }
+
   update(dt, vehicles, player, onHorn, pickups = null, weapons = null, repairs = null) {
     const v = this.v;
     const tr = this.track;
@@ -1082,8 +1159,9 @@ export class AIDriver {
     v.denyCans = this.mind && this.vsPlayer > 0; // (in front: every can on its line, full tank or not, Pickups)
     this._slips(dt, s, speed, vehicles); // (the player well back: a mistake now and then, SLIPS)
     // (hurt, a repair kit first: _seekRepair; while it's after one, nothing else)
-    if (!this._seekRepair(s, repairs)) this._seekPickup(dt, s, pickups, weapons);
-    const goal = this.goal;
+    // (playing along with a lesson, race/Lessons.js: nothing on its mind but that)
+    if (!this.lesson && !this._seekRepair(s, repairs)) this._seekPickup(dt, s, pickups, weapons);
+    const goal = this.lesson ? null : this.goal;
     if (goal) plan.wantFar = data.lanes.isFar(tr.indexAt(goal.s), goal.d);
     // (over a median it follows its line closely: nothing cut across the way it checked)
     let look = plan.cross ? Math.max(8, speed * 0.33) : 7 + speed * 0.42;
@@ -1112,7 +1190,7 @@ export class AIDriver {
     const toBlock = block ? tr.deltaS(s, block.s) : Infinity;
     // (over on the other carriageway it just drives past)
     const threading = toBlock > -4 && toBlock < 70 && !plan.onFar;
-    const mind = this.mind && !this.calm;
+    const mind = this.mind && !this.calm && !this.lesson;
     const foe = mind ? this._foe() : null;
     const leaning = mind ? this.attack?.who || (this.nudgeT > 0 ? this.nudgeWho : null) || (this.ramT > 0 ? this.ramWho : null) : null; // (it means to touch them)
     for (const o of vehicles) {
@@ -1219,6 +1297,36 @@ export class AIDriver {
       this.dodge -= dt;
       if (!plan.cross) dTarget -= Math.sign(dTarget - c0 || 1) * 3;
     }
+    // the player over the line, sliding to a stop (FinishCine) or stopped: seen from well
+    // back and gone round wide, whatever else it meant to do (the user, 9 Dec 2026: "at end,
+    // all autos should dodge him and move away", rather than plough into it and stay there)
+    const done = player && player !== v && player.finished && !player.absent && player.proj ? player : null;
+    if (done && !plan.cross && Math.abs(done.pos.y - v.pos.y) < 2.5) {
+      const gap = tr.deltaS(s, done.proj.s);
+      if (gap > -3 && gap < Math.max(40, speed * 1.8)) {
+        const room = v.halfW + done.halfW + FINISH_GAP;
+        // (sliding over to the kerb it stops by: the whole way it goes is kept clear of, so
+        // round the other side of the road from that kerb, whatever side it's on now)
+        const to = done.scripted && Number.isFinite(done.finishStopD) ? done.finishStopD : done.proj.d;
+        const lo = Math.min(done.proj.d, to);
+        const hi = Math.max(done.proj.d, to);
+        if (dTarget > lo - room && dTarget < hi + room) {
+          const oc = to - c0;
+          const goLeft = oc > 0.3 ? true : oc < -0.3 ? false : dTarget <= done.proj.d;
+          dTarget = goLeft ? lo - room : hi + room;
+        }
+        // (on a line into it now, and closing: off the throttle till it's round)
+        if (gap > 0 && gap < 22 && Math.abs(v.proj.d - done.proj.d) < room - 0.4) followSpeed = Math.min(followSpeed, Math.max(0, done.speed) + 5 + gap * 0.8);
+        // (no way by, the road too narrow: slow right down rather than hit it)
+        const by = Math.abs(THREE.MathUtils.clamp(dTarget, c0 - chw + 1.3, c0 + chw - 1.3) - done.proj.d);
+        if (by < v.halfW + done.halfW + 0.3 && gap < 25) followSpeed = Math.min(followSpeed, 2 + Math.max(0, gap - 4) * 0.8);
+      }
+    }
+    // never into the side of someone alongside (bar the one it means to bump: racecraft's)
+    if (!plan.cross && !threading) dTarget = this._sideRoom(s, dTarget, vehicles, leaning);
+    // playing along with a lesson: where it goes across the road for it, how fast, its nitro
+    const les = this.lesson && player?.proj ? this._lessonPlan(dt, s, player) : null;
+    if (les && les.d != null && !plan.cross && !threading) dTarget = les.d;
     // on its carriageway (midway across a median: wherever the planned way goes),
     // and clear of the barriers easing it back where the far side ends
     if (!plan.cross) dTarget = THREE.MathUtils.clamp(dTarget, c0 - chw + 1.3, c0 + chw - 1.3);
@@ -1272,9 +1380,9 @@ export class AIDriver {
     // (a mistake: into the corner too fast, braking late, SLIPS)
     if (this.slip?.kind === 'wide') target *= 1.2;
     // (what the road would let it do here, the next corner's braking and all, and nobody in the way)
-    const roadSpeed = Math.min(target, followSpeed);
+    const roadSpeed = Math.min(target, followSpeed, les ? les.cap : Infinity);
     // (on nitro, as fast as nitro takes anyone: the player's own)
-    target = Math.min(target, followSpeed, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? PHYS.nitroTop / PHYS.topSpeed : 1) * (1 + DRAFT.top * (v.draft || 0)));
+    target = Math.min(target, followSpeed, les ? les.cap : Infinity, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? PHYS.nitroTop / PHYS.topSpeed : 1) * (1 + DRAFT.top * (v.draft || 0)));
     c.throttle = speed < target - 0.3 ? 1 : 0;
     // (brakes for a corner or someone in the way, never just for going faster than it could
     // itself: off the nitro, the extra speed bleeds away on its own, as anyone's does)
@@ -1335,6 +1443,12 @@ export class AIDriver {
         const keen = (craft?.keen ? 2.5 : 1) * (happy ? 3 : 1);
         if (straight && this.rnd() < dt * (0.4 + this.aggression) * keen) this.nitroTimer = 1.2 + this.rnd() * 1.8;
       }
+    }
+
+    // (a lesson's: on only to catch up, the tank topped up for it; else off)
+    if (les) {
+      c.nitro = this.burning = !!les.nitro && speed > 8 && !plan.cross && !c.brake;
+      if (c.nitro && v.nitro < 0.25) v.nitro = 0.6;
     }
 
     // ---- a mistake (SLIPS): the wheels locked, or a lift and a wobble

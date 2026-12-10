@@ -78,6 +78,8 @@ const NEWS_SUPPORT = /\s*<div class="news-foot">[\s\S]*?<\/div>/g;
 const AD_SLOT = /\s*<aside class="ad-slot[\s\S]*?<\/aside>/g;
 const PAGE_JS = /\s*<script src="page\.js"><\/script>/g;
 const LOAD_VIDEO = /\s*<video id="loadVideo"[^>]*><\/video>/g;
+// (and the head's block that sends for it: index.html, load-clip)
+const LOAD_CLIP = /\s*<!-- load-clip:start -->[\s\S]*?<!-- load-clip:end -->/g;
 const GOOGLE_TAG = /\s*<!-- google-tag:start[\s\S]*?google-tag:end -->/g;
 const GA_ID = 'G-RT7XD3ME29';
 
@@ -116,7 +118,7 @@ function strip(file, extra = []) {
   writeFileSync(path, html);
 }
 
-strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS, NEWS_SUPPORT, LOAD_VIDEO]);
+strip('index.html', itch ? [AD_SLOT] : [AD_SLOT, MENU_SITE_LINKS, NEWS_SUPPORT, LOAD_VIDEO, LOAD_CLIP]);
 strip('privacy.html', [AD_BLOCK, SITE_NAV, PAGE_JS]);
 
 // Belt and braces: nothing in the shipped build may mention an ad network,
@@ -134,7 +136,7 @@ if (/accounts\.google\.com|\/api\/auth\/google|acct-chip/.test(shipped)) {
 if (!readFileSync(join(out, 'index.html'), 'utf8').includes(`gtag('config', '${GA_ID}')`)) {
   throw new Error('Google Analytics missing from the portal build');
 }
-if (!itch && (existsSync(join(out, 'video')) || readFileSync(join(out, 'index.html'), 'utf8').includes('id="loadVideo"'))) {
+if (!itch && (existsSync(join(out, 'video')) || /id="loadVideo"|__loadClip/.test(readFileSync(join(out, 'index.html'), 'utf8')))) {
   throw new Error('the loading clip left in the CrazyGames build');
 }
 if (readFileSync(join(out, 'index.html'), 'utf8').includes('id="siteLinks"') !== itch) {

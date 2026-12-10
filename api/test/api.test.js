@@ -36,6 +36,18 @@ test('GET /api/config says whether sign-in is on, with the Google client id', as
   }
 });
 
+test('GET /api/where says the country and state Cloudflare puts the player in, to any page, keeping nothing', async () => {
+  const api = await startApi({ env: { DB: undefined } });
+  const tn = await api.call('GET', '/api/where', { headers: { 'cf-ipcountry': 'in', 'cf-region-code': 'TN', origin: 'https://www.crazygames.com' } });
+  assert.equal(tn.status, 200);
+  assert.deepEqual(tn.body, { country: 'IN', region: 'TN' });
+  assert.equal(tn.headers.get('access-control-allow-origin'), '*');
+  assert.match(tn.headers.get('cache-control'), /private/);
+  // (nothing known, or nonsense: nulls)
+  const none = await api.call('GET', '/api/where', { headers: { 'cf-region-code': '<script>' } });
+  assert.deepEqual(none.body, { country: null, region: null });
+});
+
 test('until it is set up, every account address answers 503 not_configured', async () => {
   const api = await startApi({ env: { SESSION_SECRET: '' } });
   for (const [method, path] of [['POST', '/api/auth/google'], ['GET', '/api/save'], ['PUT', '/api/save'], ['DELETE', '/api/account']]) {

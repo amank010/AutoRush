@@ -6,6 +6,26 @@ const quadVert = /* glsl */ `
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
+// (one texel a cell of the screen: open where none of its depth taps is nearer than `far`)
+const skyMaskFrag = /* glsl */ `
+  uniform sampler2D tDepth;
+  uniform float cameraNear;
+  uniform float cameraFar;
+  uniform float far;
+  uniform vec2 cell;
+  varying vec2 vUv;
+  float dist(vec2 uv) {
+    float d = texture2D(tDepth, uv).x;
+    return (cameraFar * cameraNear) / (cameraFar - d * (cameraFar - cameraNear));
+  }
+  void main() {
+    float near = 1e9;
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+      near = min(near, dist(vUv + cell * (vec2(float(i), float(j)) / 3.0 - 1.0 / 3.0)));
+    gl_FragColor = vec4(near > far ? 1.0 : 0.0, 0.0, 0.0, 1.0);
+  }
+`;
+
 const downFrag = /* glsl */ `
   uniform sampler2D src;
   uniform vec2 texel;
@@ -547,7 +567,8 @@ const compositeFrag = /* glsl */ `
     #ifdef USE_SHAFTS
       if (shaftAmount > 0.001) col += shaftColor * texture2D(tShaft, uv).r * shaftAmount;
     #endif
-    col *= 1.0 + lightning * 1.6;
+    // (a lightning flash: the world's own lights carry it now, World._flashLight; this is the lens's pop)
+    col *= 1.0 + lightning * 0.3;
     col *= exposure;
     col = aces(col);
     col = toSRGB(col);
@@ -1082,6 +1103,41 @@ export class PostFX {
     const done = r.compileAsync(scene, camera); // compiles synchronously, then waits for the driver
     r.setRenderTarget(prev);
     return done;
+  }
+
+  /**
+   * Where the frame just drawn shows open sky, nothing nearer than `far` m: a coarse mask (row 0 at
+   * the bottom, red 255 = open), read back without stalling the frame. Lightning aims its bolts
+   * into the gaps. Null when there's no depth to read (post off).
+   */
+  skyMask(camera, far = 1000, w = 64, h = 36) {
+    const r = this.renderer;
+    if (!this.enabled || !r.readRenderTargetPixelsAsync) return null;
+    if (this.rtMask?.width !== w || this.rtMask?.height !== h) {
+      this.rtMask?.dispose();
+      this.rtMask = new THREE.WebGLRenderTarget(w, h, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+      this.maskMat ??= new THREE.ShaderMaterial({
+        uniforms: { tDepth: { value: this.rtScene.depthTexture }, cameraNear: { value: 0.3 }, cameraFar: { value: 2000 }, far: { value: far }, cell: { value: new THREE.Vector2() } },
+        vertexShader: quadVert,
+        fragmentShader: skyMaskFrag,
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
+    const u = this.maskMat.uniforms;
+    u.cameraNear.value = camera.near;
+    u.cameraFar.value = camera.far;
+    u.far.value = far;
+    u.cell.value.set(1 / w, 1 / h);
+    const prev = r.getRenderTarget();
+    const mat = this.quad.material;
+    this.quad.material = this.maskMat;
+    r.setRenderTarget(this.rtMask);
+    this.quad.render(r);
+    r.setRenderTarget(prev);
+    this.quad.material = mat;
+    const buf = new Uint8Array(w * h * 4);
+    return r.readRenderTargetPixelsAsync(this.rtMask, 0, 0, w, h, buf).then(() => ({ mask: buf, w, h }));
   }
 
   render(scene, camera, dt) {

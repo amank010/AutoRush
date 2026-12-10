@@ -59,9 +59,9 @@ export const SQUAD = {
 };
 
 export const POLICE = {
-  easy: { units: 2, heat: 2, speed: 1.12, catchUp: 0.12, corner: 0.88, ram: 0.45, sight: 42, blockFloor: 20, escape: 3.5, alert: 4, heatUp: 45, roadblock: 0, gap: 4, heatMul: 0.7, fine: 150, bustNear: 5.5, order: ['bike', 'jeep'], tuned: 0 },
-  normal: { units: 4, heat: 4, speed: 1.22, catchUp: 0.15, corner: 0.93, ram: 0.75, sight: 48, blockFloor: 15, escape: 4.5, alert: 5, heatUp: 30, roadblock: 3, gap: 3.4, heatMul: 1, fine: 250, bustNear: 6, order: ['jeep', 'bike', 'jeep', 'bike'], tuned: 3 },
-  hard: { units: 5, heat: 5, speed: 1.32, catchUp: 0.18, corner: 0.98, ram: 1, sight: 55, blockFloor: 11, escape: 5.5, alert: 6, heatUp: 20, roadblock: 2, gap: 2.8, heatMul: 1.3, fine: 400, bustNear: 6.5, order: ['jeep', 'bike', 'jeep', 'jeep', 'bike'], tuned: 6 },
+  easy: { units: 2, heat: 2, speed: 1.12, catchUp: 0.12, corner: 0.88, ram: 0.45, sight: 42, blockFloor: 20, escape: 3.5, alert: 4, heatUp: 45, roadblock: 0, gap: 4, heatMul: 0.7, fine: 300, bustNear: 5.5, order: ['bike', 'jeep'], tuned: 0 },
+  normal: { units: 4, heat: 4, speed: 1.22, catchUp: 0.15, corner: 0.93, ram: 0.75, sight: 48, blockFloor: 15, escape: 4.5, alert: 5, heatUp: 30, roadblock: 3, gap: 3.4, heatMul: 1, fine: 500, bustNear: 6, order: ['jeep', 'bike', 'jeep', 'bike'], tuned: 3 },
+  hard: { units: 5, heat: 5, speed: 1.32, catchUp: 0.18, corner: 0.98, ram: 1, sight: 55, blockFloor: 11, escape: 5.5, alert: 6, heatUp: 20, roadblock: 2, gap: 2.8, heatMul: 1.3, fine: 800, bustNear: 6.5, order: ['jeep', 'bike', 'jeep', 'jeep', 'bike'], tuned: 6 },
 };
 /**
  * What the units dare at each heat level (index 0: no chase). lead: how far

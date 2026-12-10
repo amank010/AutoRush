@@ -81,6 +81,22 @@
   }
 }
 
+/* the home's wallet row (the new home): same height as the coin chips. These
+   outrank the rules above, phones included, as they did in home.css. */
+#menu.home > .wallet-bar .acct-chip { padding: 4px 12px 0 2px; }
+#menu.home > .wallet-bar .acct-chip .acct-label { font-size: var(--fs-lg); }
+/* The face 2px inside the border all round, centred: the row's 4px-over-0
+   padding is for the Teko words, so the face takes those 4px back (a centred
+   item's negative top margin lifts it by half of that, and the 4px of padding
+   above it put it 2px low). (The user, 10 Dec: the picture sat off centre.) */
+#menu.home > .wallet-bar .acct-chip .acct-face { width: 36px; height: 36px; margin-top: -4px; }
+/* upright phones: the face alone, so the chip is a circle as tall as the
+   others, the face in its middle */
+@media (max-width: 480px) {
+  #menu.home > .wallet-bar .acct-chip { width: 44px; padding: 0; justify-content: center; }
+  #menu.home > .wallet-bar .acct-chip .acct-face { margin-top: 0; }
+}
+
 /* ---- the dialog */
 .acct-panel {
   width: min(460px, 100%);
@@ -212,8 +228,8 @@
   gap: 8px;
   padding: 8px 12px 6px;
   border-radius: 12px;
-  background: rgba(57, 224, 124, 0.12);
-  border: 2px solid rgba(57, 224, 124, 0.55);
+  background: rgba(255, 138, 61, 0.12);
+  border: 2px solid rgba(255, 138, 61, 0.55);
   font: 500 17px/1.15 var(--hud);
 }
 .acct-sync::before {

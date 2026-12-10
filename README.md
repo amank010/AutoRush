@@ -635,11 +635,12 @@ the pop-up after a race when something is affordable): five levels each of Speed
 (engine), Accel (exhaust) and Grip (tyres) on the DRIVING tab, and Guns (damage, up to
 +60%) and Armour (hits take less, up to 75% more to wreck) on the WEAPONS tab. Every auto has its own upgrade
 prices and price growth per level, and premium autos go further when fully
-tuned. CPU rivals always race the stock autos. Locked autos cost 2,500 (Pink Rani)
-up to 15,000 (Raja Red).
+tuned. CPU rivals always race the stock autos. Locked autos cost 6,000 (Pink Rani)
+up to 36,000 (Raja Red).
 
-**City unlocks.** Gurugram is free from the start. Delhi costs **5,000 Rush
-points**, paid once from the same wallet as autos and upgrades. Selecting a
+**City unlocks.** Gurugram is free from the start. Delhi costs **12,000
+coins** (Mumbai 14,400, Bengaluru 48,000, Manali 84,000; the first city of
+each country is free), paid once from the same wallet as autos and upgrades. Selecting a
 locked city opens a price/balance dialog; browsing never spends points. City
 ownership is saved with an explicit paid-purchase receipt in the profile. Old
 race records, previously selected cities, and accumulated earnings never grant
@@ -648,14 +649,14 @@ removed while the player keeps their points, autos, upgrades and race records. A
 city cannot be selected through `?city=` / `?track=` or started in single player.
 In multiplayer, the host must own the selected city; friends can join that room
 without purchasing it, and their own permanent ownership stays unchanged.
-Future entries in `CITIES` are locked by default at 5,000 points; set a positive
+Future entries in `CITIES` are locked by default at 12,000 coins; set a positive
 `unlockPrice` in `src/track/layouts/index.js` to configure a different price.
 Only Gurugram is free. Run the profile/economy regressions with `npm test`.
 
 **Track unlocks.** Each city's first track comes with it (Cyber City for
 everyone, Jantar Mantar with Delhi); the rest are bought with Rush points one by
-one, in the city's `TRACKS` order: NH-48 1,500, Mahipalpur 2,500; New Delhi
-Station 2,000, India Gate 2,500, Red Fort 3,000, Connaught Place 3,500
+one, in the city's `TRACKS` order: NH-48 750, Mahipalpur 1,500 (the new player's
+route); New Delhi Station 4,800, India Gate 6,000, Red Fort 7,200, Connaught Place 8,400
 (`TRACK_PRICES` in `src/track/layouts/index.js`). Only the next one in line is for
 sale; tapping a later one opens its box, which names the track to buy first and
 leads to it. Purchases are receipts in the profile (`trackPurchases`, save `v: 4`).

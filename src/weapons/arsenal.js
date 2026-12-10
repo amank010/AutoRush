@@ -140,12 +140,14 @@ export const RIVAL_GUNS = {
   hard: { react: [0.15, 0.3], burst: [0.6, 1], rest: [3, 4.5], shooters: 2, acc: 1, special: [0.05, 0.12], gap: [4, 6], calm: 0 },
 };
 /**
- * Play Online's bots (net/personas.js), which pass for people: their rounds on a
- * person hit as hard as they did before the single-player guns were made even on
- * 6 Dec (damage: x every round's, blast: x a rocket's or a grenade's, the old
- * Normal rival's against the new damage table): online racing is left as it was.
+ * Play Online's bots (net/personas.js), which pass for people: x every round's
+ * damage (and x a rocket's or a grenade's blast). Since 10 Dec 2026 a person's
+ * and a single-player rival's, 1 (the user's ask: the new rivals online too, the
+ * guns made even both ways as on 6 Dec); before, 0.088 and 0.34, the old Normal
+ * rival's against the new damage table. Their picked-up weapons take turns as
+ * the rivals' do (Combat._turn).
  */
-export const BOT_GUNS = { damage: 0.088, blast: 0.34 };
+export const BOT_GUNS = { damage: 1, blast: 1 };
 
 /**
  * The police's guns: they open fire as soon as a chase is on, from further off

@@ -14,6 +14,8 @@ test('the results say how many more races like this one the next unlock is', () 
 });
 
 test("tomorrow's line: the bonus's amount once today's is claimed", () => {
-  assert.equal(tomorrowText({ day: 2, points: 150 }), 'Tomorrow: day 2 bonus +150 · 3 new challenges');
-  assert.equal(tomorrowText(null), 'Tomorrow: a new daily bonus · 3 new challenges');
+  assert.equal(tomorrowText({ day: 2, kind: 'coins', points: 500 }), 'Tomorrow: day 2 gift, +500');
+  assert.equal(tomorrowText({ day: 5, kind: 'n2o', points: 0 }), 'Tomorrow: day 5 gift, an N₂O start');
+  assert.equal(tomorrowText({ day: 7, kind: 'auto', points: 0, auto: 'tiger' }), 'Tomorrow: day 7 gift, a free auto');
+  assert.equal(tomorrowText(null), 'Tomorrow: a new gift · 3 new missions');
 });

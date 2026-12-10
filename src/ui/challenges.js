@@ -8,15 +8,17 @@ const TIER = ['easy', 'medium', 'hard'];
  * fresh: indexes completed by the race just finished (they flash).
  * The texts come from the challenge pool, never from a player.
  */
-export function chalRows(rows, { fresh = [], bars = true } = {}) {
+export function chalRows(rows, { fresh = [], bars = true, go = false } = {}) {
   return rows
     .map(
       (c, i) =>
-        `<li class="chal-row ${TIER[c.tier]}${c.done ? ' done' : ''}${fresh.includes(i) ? ' fresh' : ''}" style="--p:${(c.progress / c.goal).toFixed(3)};--i:${i}">` +
+        `<li class="chal-row ${TIER[c.tier]}${c.done ? ' done' : ''}${fresh.includes(i) ? ' fresh' : ''}${go ? ' has-go' : ''}" style="--p:${(c.progress / c.goal).toFixed(3)};--i:${i}">` +
         `<span class="chal-ic"><svg><use href="#i-${c.done ? 'check' : 'target'}"/></svg></span>` +
         `<span class="chal-text">${c.text}</span>` +
         (bars ? `<span class="chal-prog">${c.progress}/${c.goal}</span>` : '') +
         `<span class="chal-pts"><svg class="coin"><use href="#i-coin"/></svg>${fmtPts(c.reward)}</span>` +
+        // (missions: GO starts a race, where any of them can be done)
+        (go ? (c.done ? '<span class="chal-go done">DONE</span>' : `<button class="chal-go" data-go="${i}">GO</button>`) : '') +
         (bars ? '<span class="chal-bar"><i></i></span>' : '') +
         '</li>'
     )
@@ -34,14 +36,20 @@ export function chalDots(rows) {
  * its own, so the results screen can count it up.
  */
 export class GoalBar {
-  /** eta: a line under the bar for how far off the goal is (the results: goalEta). */
-  constructor(el, { eta = false } = {}) {
+  /**
+   * eta: a line under the bar for how far off the goal is (the results: goalEta).
+   * onGo(goal): a button to it once it's ready (the home's: UPGRADE NOW, UNLOCK, BUY).
+   */
+  constructor(el, { eta = false, onGo = null } = {}) {
     this.el = el;
     el.innerHTML =
       '<div class="goal-top"><span class="goal-kicker"></span><span class="goal-name"></span>' +
       '<span class="goal-num"><svg class="coin"><use href="#i-coin"/></svg><b></b><small></small></span></div>' +
       '<div class="goal-bar"><i></i></div>' +
-      (eta ? '<div class="goal-eta" hidden></div>' : '');
+      (eta ? '<div class="goal-eta" hidden></div>' : '') +
+      (onGo ? '<button type="button" class="goal-go"></button>' : '');
+    this.go = el.querySelector('.goal-go');
+    this.go?.addEventListener('click', () => this.goal && onGo(this.goal));
     this.kicker = el.querySelector('.goal-kicker');
     this.name = el.querySelector('.goal-name');
     this.bal = el.querySelector('.goal-num b');
@@ -81,5 +89,6 @@ export class GoalBar {
     const unlock = g.kind === 'auto' || g.kind === 'city' || g.kind === 'track';
     const next = { city: 'NEXT CITY', track: 'NEXT TRACK', auto: 'NEXT AUTO' }[g.kind] || 'NEXT UPGRADE';
     this.kicker.textContent = ready ? (unlock ? 'READY TO UNLOCK' : 'UPGRADE READY') : next;
+    if (this.go) this.go.textContent = { upgrade: 'UPGRADE NOW', track: 'BUY NOW' }[g.kind] || 'UNLOCK NOW';
   }
 }

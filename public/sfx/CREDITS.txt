@@ -58,3 +58,11 @@ glass.wav (window glass, crisp: a pane cracking, a piece breaking out, a whole w
   above 6 kHz, trimmed with a short fade, each shatter layered with falling glass after it,
   levelled per set with a soft limiter and packed into one file (src/core/audio.js GLASS
   lists where each one starts).
+
+rain-loop.m4a, thunder.m4a (the rain, and the thunder after a lightning strike)
+  Cut from "RainSFX.mp3", a rain-and-thunder recording supplied by the developer (2026-12-10).
+  Source and licence: TO CONFIRM before release.
+  rain-loop.m4a: three thunder-free stretches (58.3–69.3, 92.5–104.5 and 181.0–192.9 s) joined
+  into a 32.5 s stereo loop at 128 kbps; the game crossfades its seam (src/core/audio.js wrapLoop).
+  thunder.m4a: five rolls of thunder, mono at 96 kbps, the rain under them turned down above
+  1.2 kHz (src/core/audio.js THUNDER lists where each one starts).

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Track } from './Track.js';
 import { MAHIPALPUR } from './layouts/mahipalpur.js';
-import { Vehicle } from '../vehicles/Vehicle.js';
+import { Vehicle, PHYS } from '../vehicles/Vehicle.js';
+import { GALI } from './Shortcut.js';
 import { buildRoad } from './roadMesh.js';
 
 function player(track) {
@@ -102,4 +103,47 @@ test('visible checker strip is placed at the same finish crossing', () => {
   }
   roadMesh.traverse((mesh) => mesh.geometry?.dispose());
   material.dispose();
+});
+
+test('the gali\'s verge opens up past its ends, never in a step, and is lower than a footpath', () => {
+  const track = new Track(MAHIPALPUR);
+  const sc = track.shortcuts[0];
+  const hw = sc.halfWidth;
+  const mid = Math.round(sc.N / 2);
+  assert.equal(sc.wallAt(mid, 1), hw, 'only the asphalt until the world fits the verge');
+  sc.fitVerge(() => hw + 10); // (clear of the race road all along)
+  for (const side of [-1, 1]) {
+    assert.ok(Math.abs(sc.wallAt(mid, side) - (hw + GALI.front)) < 1e-4, 'out to the house fronts in the middle');
+    assert.ok(Math.abs(sc.wallAt(Math.floor(sc.uIn / sc.ds), side) - hw) < 1e-4, 'only the asphalt where it crosses the race road\'s kerb');
+    assert.ok(Math.abs(sc.wallAt(Math.ceil(sc.uOut / sc.ds), side) - hw) < 1e-4);
+    for (let k = 1; k < sc.N; k++) assert.ok(Math.abs(sc.wallAt(k, side) - sc.wallAt(k - 1, side)) <= 0.5 * sc.ds + 1e-4, `a step in the verge at ${k}`);
+  }
+  // cut back where the race road's kerb is near
+  sc.fitVerge((k) => (k === mid ? hw + 0.5 : hw + 10));
+  assert.ok(Math.abs(sc.wallAt(mid, 1) - (hw + 0.5)) < 1e-4);
+  assert.equal(sc.groundAt(0), 0);
+  assert.equal(sc.groundAt(-(hw + 0.2)), GALI.drainY);
+  assert.equal(sc.groundAt(hw + 1.2), GALI.paveY);
+  assert.ok(GALI.paveY < 0.22, 'lower than the race road\'s footpath');
+});
+
+test('in the gali an auto rides up onto the paving as far as the house fronts, no further', () => {
+  const track = new Track(MAHIPALPUR);
+  const sc = track.shortcuts[0];
+  const hw = sc.halfWidth;
+  sc.fitVerge(() => hw + sc.verge);
+  const v = player(track);
+  const mid = Math.round(sc.N / 2);
+  for (let i = 0; i <= mid; i++) visit(v, sc.x[i], 0, sc.z[i]);
+  assert.equal(v.sc, sc, 'on the lane');
+  for (const side of [-1, 1]) {
+    const out = side * (hw + 5);
+    visit(v, sc.x[mid] - sc.tz[mid] * out, 0, sc.z[mid] + sc.tx[mid] * out);
+    const p = sc.project(v.pos.x, v.pos.z, {}, mid);
+    assert.equal(v.sc, sc, 'still on the lane');
+    assert.ok(Math.abs(p.d - side * (hw + GALI.front - PHYS.halfWidth)) < 0.05, `stopped at the house fronts, not ${p.d.toFixed(2)}`);
+    assert.equal(v.pos.y, GALI.paveY, 'up on the paving');
+    visit(v, sc.x[mid], 0, sc.z[mid]);
+    assert.equal(v.pos.y, 0, 'back down on the asphalt');
+  }
 });

@@ -1,6 +1,6 @@
 import { capture, recordGeometry, stopRecording } from '../core/GeoBuilder.js';
 import { openWall, surfaceAt } from './corridor.js';
-import { knock } from '../vehicles/Vehicle.js';
+import { knock, hitShare } from '../vehicles/Vehicle.js';
 
 /**
  * Everything an auto can run into beside the road: the city's builders
@@ -162,6 +162,12 @@ export class Solids {
         return y1 > g + 0.3 && y0 < g + BODY_Y1 + 0.3;
       });
       if (hit) return true;
+      // or on a shortcut's lane, out over its verge to the house fronts or the railings
+      for (const sc of tr.shortcuts || []) {
+        if (!sc.covers(x, z, 1.2)) continue;
+        const g = sc.groundAt(sc._pr.d);
+        if (y1 > g + 0.3 && y0 < g + BODY_Y1 + 0.3) return true;
+      }
     }
     return false;
   }
@@ -289,6 +295,7 @@ export class Solids {
         cx += nx * _c.pen;
         cz += nz * _c.pen;
         if (vn < 0) {
+          const hit = hitShare(-vn, Math.hypot(v.vx, v.vz));
           const j = -vn * (1 + M.bounce);
           v.vx += nx * j;
           v.vz += nz * j;
@@ -301,8 +308,8 @@ export class Solids {
           v.vz -= tz * rub;
           // struck where it met it (the front or back circle, on the side facing it): off its
           // middle it slews round, a hard one breaks its tyres loose so it slides (Vehicle.knock:
-          // the user's call, 2026-12-06, it only ever bounced straight back)
-          knock(v, fx * off * ca - nx * R, fz * off * ca - nz * R, nx, nz, j);
+          // the user's call, 2026-12-06, it only ever bounced straight back); a brush only rubs
+          knock(v, fx * off * ca - nx * R, fz * off * ca - nz * R, nx, nz, j, hit);
           if (-vn > v.solidImpact) {
             v.solidImpact = -vn;
             v.solidMat = col.mat;
@@ -320,6 +327,42 @@ export class Solids {
         v.solidMatNow = col.mat;
       }
     }
+  }
+
+  /**
+   * How near vehicle `v` is to anything solid (race/NitroEarn.js: a near miss
+   * with a pole, a pillar, a barrier): 0 nothing within `margin` m of its body,
+   * 1 within it, 2 touching.
+   */
+  near(v, margin) {
+    const R = v.radius;
+    const off = v.circleOffset;
+    const fx = Math.sin(v.heading);
+    const fz = Math.cos(v.heading);
+    const yLo = v.pos.y + BODY_Y0;
+    const yHi = v.pos.y + BODY_Y1;
+    let out = 0;
+    for (const ca of CIRCLES) {
+      const cx = v.pos.x + fx * off * ca;
+      const cz = v.pos.z + fz * off * ca;
+      const ci = Math.floor(cx / CELL);
+      const cj = Math.floor(cz / CELL);
+      for (let i = ci - 1; i <= ci + 1; i++) {
+        for (let j = cj - 1; j <= cj + 1; j++) {
+          const list = this.cells.get(KEY(i, j));
+          if (!list) continue;
+          for (let k = 0; k < list.length; k++) {
+            const col = this.colliders[list[k]];
+            if (col.y1 < yLo || col.y0 > yHi) continue;
+            if (col.br >= 0 && this.breakables[col.br].broken) continue;
+            if (!contact(col, cx, cz, R + margin)) continue;
+            if (_c.pen > margin) return 2;
+            out = 1;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /** Would a body of radius r (m) fit at (x, z), standing on ground at height y? For a driver looking ahead. */

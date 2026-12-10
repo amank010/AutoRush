@@ -1,4 +1,4 @@
-import { mergeStars } from '../progress/stars.js';
+import { mergeStars, savedStars, savedPlaces, STARS_V, DIFFS } from '../progress/stars.js';
 /**
  * What a cloud save holds, how it is made from the game's saves on this
  * device (core/storage.js) and written back to them, and how two copies that
@@ -125,7 +125,9 @@ export function mergeProfiles(base, mine, theirs) {
   out.cities = union(theirs.cities, mine.cities);
   out.cityPurchases = { ...objectOr(mine.cityPurchases), ...objectOr(theirs.cityPurchases) };
   out.trackPurchases = { ...objectOr(mine.trackPurchases), ...objectOr(theirs.trackPurchases) };
-  out.stars = mergeStars(mine.stars, theirs.stars); // (a star earned on either device stays)
+  out.stars = mergeStars(savedStars(mine), savedStars(theirs)); // (a star earned on either device stays)
+  out.starsV = STARS_V;
+  out.places = mergeBest(savedPlaces(mine.places), savedPlaces(theirs.places)); // (the better place on either device)
   out.levels = mergeLevels(theirs.levels, mine.levels);
   out.bestStreak = Math.max(num(mine.bestStreak), num(theirs.bestStreak));
   out.winStreak = gained('races') > 0 ? num(mine.winStreak) : num(theirs.winStreak);
@@ -135,6 +137,14 @@ export function mergeProfiles(base, mine, theirs) {
   } else if (isDay(mine.dailyDay) && mine.dailyDay === theirs.dailyDay) {
     out.dailyStreak = Math.max(num(mine.dailyStreak), num(theirs.dailyStreak));
   }
+  // the gift calendar: the furthest either device got; a full-tank start waiting on either
+  if (mine.giftN != null || theirs.giftN != null) out.giftN = Math.max(num(mine.giftN), num(theirs.giftN));
+  if (mine.n2oStarts != null || theirs.n2oStarts != null) out.n2oStarts = Math.max(num(mine.n2oStarts), num(theirs.n2oStarts));
+  // the leaderboards' made-up name: the account's (the device that signed in first keeps it)
+  if (theirs.nick || mine.nick) out.nick = theirs.nick || mine.nick;
+  // the free box: the later opening (no second box from the other device); book steps paid on either
+  if (mine.boxAt != null || theirs.boxAt != null) out.boxAt = Math.max(num(mine.boxAt), num(theirs.boxAt));
+  if (mine.bookPaid != null || theirs.bookPaid != null) out.bookPaid = num(mine.bookPaid) | num(theirs.bookPaid);
   return out;
 }
 
@@ -153,6 +163,21 @@ export function mergeChallenges(mine, theirs) {
     swept: !!(theirs.swept || mine.swept),
     seen: isDay(mine.seen) && (!isDay(theirs.seen) || mine.seen > theirs.seen) ? mine.seen : theirs.seen ?? null,
   };
+}
+
+/** Best places by track and difficulty from two saves (savedPlaces): the better (lower) of each. */
+function mergeBest(a, b) {
+  const out = {};
+  for (const src of [a, b]) {
+    for (const [id, best] of Object.entries(src)) {
+      for (const d of DIFFS) {
+        const n = best[d];
+        if (!Number.isInteger(n) || n < 1) continue;
+        (out[id] ||= {})[d] = Math.min(out[id][d] || Infinity, n);
+      }
+    }
+  }
+  return out;
 }
 
 function mergeLevels(theirs, mine) {

@@ -1,0 +1,648 @@
+/* ======================================================= the home (2026-12-09)
+   "V1 route panel" (the user's pick): the logo and a side menu on the left,
+   the route beside them (country tabs, the country's cities as stops, the
+   city's tracks as cards joined by a dashed road, the next goal), START under
+   it, the auto in the 3D scene on the right. On an upright phone the menu is
+   a tab bar along the bottom and the auto stands above the panel.
+
+   Everything inside .home-stage is in design pixels: ui/home.js picks one of
+   three layouts (#menu[data-home-layout] = wide | short | tall) and scales the
+   stage to the window (--hs), so the type scale holds on every screen. */
+#menu.home {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: linear-gradient(90deg, rgba(18, 10, 36, 0.92) 0, rgba(18, 10, 36, 0.78) 34%, rgba(18, 10, 36, 0.12) 64%, transparent 78%);
+  --hs: 1;
+}
+#menu.home[data-home-layout='tall'] {
+  background: linear-gradient(180deg, rgba(18, 10, 36, 0.55) 0, transparent 22%, transparent 42%, rgba(18, 10, 36, 0.9) 62%, #120b24 100%);
+}
+#menu.home .home-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: scale(var(--hs));
+  transform-origin: 0 0;
+  font-family: var(--f-text);
+  color: var(--cream);
+}
+#menu.home[data-home-layout='wide'] .home-stage { width: 960px; height: 800px; }
+#menu.home[data-home-layout='short'] .home-stage { width: 830px; height: 508px; }
+#menu.home[data-home-layout='tall'] .home-stage { width: 460px; height: 516px; }
+
+/* ---- logo ---- */
+#menu.home .home-top {
+  position: absolute;
+  left: 4px;
+  top: 0;
+  display: block;
+  transform-origin: 0 0;
+}
+#menu.home .home-top .logo { margin: 0; transform: rotate(-4deg); transform-origin: 50% 50%; line-height: 0.82; text-align: center; width: max-content; }
+#menu.home .logo.small .logo-top { display: block; font-size: 36px; -webkit-text-stroke: 3px var(--ink); text-shadow: 4px 4px 0 var(--ink); }
+#menu.home .logo.small .logo-main { display: block; font-size: 80px; -webkit-text-stroke-width: 4px; }
+#menu.home .logo.small .logo-sub { display: inline-block; font: 400 15px/1 var(--f-display); letter-spacing: 0.16em; margin-top: 6px; padding: 5px 10px 3px; border-radius: 8px; box-shadow: 0 3px 0 var(--pink); border: 2.5px solid var(--ink); }
+#menu.home[data-home-layout='wide'] .home-top { left: 10px; top: 16px; }
+#menu.home[data-home-layout='short'] .home-top { left: 4px; top: 8px; scale: 0.62; }
+#menu.home[data-home-layout='tall'] .home-top { left: 12px; top: calc(8px - var(--tall-logo-gap, 0px)); scale: 0.62; }
+
+/* ---- the side menu ---- */
+#menu.home .home-nav {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#menu.home[data-home-layout='wide'] .home-nav { left: 0; top: 182px; width: 200px; }
+#menu.home[data-home-layout='short'] .home-nav { left: 0; top: 112px; width: 156px; gap: 6px; }
+:is(#menu.home, #tabBar) .nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 48px;
+  padding: 0 12px;
+  border-radius: 13px;
+  background: rgba(22, 13, 44, 0.86);
+  border: 2px solid rgba(255, 244, 232, 0.14);
+  color: #efe6ff;
+  font: 600 var(--fs-lg) / 1 var(--f-text);
+  cursor: pointer;
+  text-align: left;
+}
+:is(#menu.home, #tabBar) .nav-item.hidden { display: none; }
+:is(#menu.home, #tabBar) .nav-item svg { width: 22px; height: 22px; flex: none; color: #d9cdf5; }
+:is(#menu.home, #tabBar) .nav-item:hover { border-color: rgba(255, 244, 232, 0.4); }
+:is(#menu.home, #tabBar) .nav-item.on {
+  background: var(--grad);
+  border-color: rgba(255, 244, 232, 0.9);
+  color: #fff;
+  box-shadow: 0 0 20px rgba(255, 79, 139, 0.45);
+}
+:is(#menu.home, #tabBar) .nav-item.on svg { color: #fff; }
+:is(#menu.home, #tabBar) .nav-item em {
+  margin-left: auto;
+  padding: 4px 6px 1px;
+  border-radius: 7px;
+  background: var(--green);
+  color: var(--ink);
+  font: 600 var(--fs-md) / 1 var(--f-hud);
+  font-style: normal;
+}
+:is(#menu.home, #tabBar) .nav-item em.new { background: var(--yellow); }
+:is(#menu.home, #tabBar) .nav-item em.hidden { display: none; }
+:is(#menu.home, #tabBar) .nav-item .dot,
+:is(#menu.home, #tabBar) .nav-item .mp-dot {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--dot, var(--green));
+  display: none;
+}
+:is(#menu.home, #tabBar) .nav-item.has-dot .dot { display: block; }
+:is(#menu.home, #tabBar) #mpBtn .mp-dot { display: block; position: static; margin-left: auto; border: 0; width: 10px; height: 10px; box-shadow: 0 0 8px var(--live); }
+#menu.home[data-home-layout='short'] .nav-item { height: 42px; gap: 8px; padding: 0 9px; font-size: var(--fs-md); }
+#menu.home[data-home-layout='short'] .nav-item svg { width: 19px; height: 19px; }
+/* upright phones: a tab bar along the bottom */
+#menu.home[data-home-layout='tall'] .home-nav {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 80px;
+  flex-direction: row;
+  gap: 0;
+  padding: 6px 4px 10px;
+  background: rgba(14, 8, 30, 0.97);
+  border-top: 1.5px solid rgba(255, 244, 232, 0.14);
+}
+:is(#menu.home[data-home-layout='tall'], #tabBar) .nav-item {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  height: 62px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  color: #b9add6;
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+:is(#menu.home[data-home-layout='tall'], #tabBar) .nav-item svg { width: 24px; height: 24px; }
+:is(#menu.home[data-home-layout='tall'], #tabBar) .nav-item.on { color: #fff; background: none; }
+:is(#menu.home[data-home-layout='tall'], #tabBar) .nav-item.on svg { color: var(--orange); }
+:is(#menu.home[data-home-layout='tall'], #tabBar) .nav-item em { position: absolute; top: 0; right: 10%; margin: 0; font-size: var(--fs-xs); padding: 2px 4px 0; }
+:is(#menu.home[data-home-layout='tall'], #tabBar) #mpBtn .mp-dot { position: absolute; top: 4px; right: 26%; }
+
+/* ---- an upright phone's tab bar, kept along the bottom in every section (ui/tabBar.js:
+   the user, 10 Dec 2026). #homeNav moves in here, drawn at the stage's scale. ---- */
+.tab-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 11; /* (over the garage, Online and the pop-ups, .screen 10; under Rani and the tour) */
+  height: calc(80px * var(--tabs-s, 1) + env(safe-area-inset-bottom));
+  background: rgba(14, 8, 30, 0.97);
+  border-top: 1.5px solid rgba(255, 244, 232, 0.14);
+}
+.tab-bar.hidden { display: none; }
+.tab-bar.under { z-index: 9; } /* (a gift, a dialog, the news: under its backdrop, as the home's menu was) */
+.tab-bar .home-nav {
+  position: absolute;
+  left: 50%;
+  bottom: env(safe-area-inset-bottom);
+  width: 460px;
+  height: 80px;
+  display: flex;
+  flex-direction: row;
+  gap: 0;
+  padding: 6px 4px 10px;
+  translate: -50% 0;
+  scale: var(--tabs-s, 1);
+  transform-origin: 50% 100%;
+}
+/* the sections it stays on end above it */
+body.tabs :is(#garage, #lobby, #chalPop, #ranksPop, #settings) {
+  bottom: calc(80px * var(--tabs-s, 1) + env(safe-area-inset-bottom));
+}
+
+/* ---- the route ---- */
+#menu.home .home-main {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+}
+#menu.home[data-home-layout='wide'] .home-main { left: 226px; top: 92px; width: 724px; bottom: auto; }
+/* (a computer: the track cards a set height, START close under them, the links under START:
+   the user, 9 Dec 2026, "the track images are too large vertically") */
+#menu.home[data-home-layout='wide'] .route-sheet { flex: none; }
+#menu.home[data-home-layout='wide'] .track-cards { flex: none; height: 300px; }
+#menu.home[data-home-layout='short'] .home-main { left: 170px; top: 6px; width: 624px; bottom: 6px; }
+#menu.home[data-home-layout='tall'] .home-main { left: 12px; right: 12px; top: 0; bottom: 92px; }
+
+.country-tabs {
+  position: relative;
+  pointer-events: none; /* (the strip is empty past the last tab: only the tabs take a tap) */
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 46px;
+  flex: none;
+  padding: 0 16px;
+  margin-bottom: -2px;
+  overflow: hidden;
+}
+.ctab {
+  position: relative;
+  z-index: 0; /* (behind the panel: its top edge runs across the tabs not picked) */
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 4px 14px 0 9px;
+  border-radius: 13px 13px 0 0;
+  background: rgba(26, 16, 50, 0.92);
+  border: 2px solid rgba(255, 244, 232, 0.12);
+  border-bottom: 0;
+  color: #b9add6;
+  font: 600 var(--fs-xl) / 1 var(--f-hud);
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ctab.on {
+  z-index: 2; /* (in front: the picked tab and the panel one piece, like a folder's) */
+  height: 46px;
+  border-color: transparent;
+  background: linear-gradient(#150d2a, #150d2a) padding-box, var(--grad) border-box;
+  color: #fff;
+}
+.ctab.soon { background: rgba(18, 11, 36, 0.6); border-style: dashed; color: #b9add6; cursor: default; font-size: var(--fs-lg); }
+.ctab .flag { margin-top: -4px; }
+.ctab .home-tag { margin-top: -3px; padding: 3px 5px 0; border-radius: 5px; background: var(--grad); color: #fff; font: 600 var(--fs-xs) / 1 var(--f-hud); }
+.ctab svg { width: 18px; height: 18px; margin-top: -3px; }
+
+.route-sheet {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 17px;
+  border: 2px solid transparent;
+  background: linear-gradient(#150d2a, #150d2a) padding-box, var(--grad) border-box;
+}
+#menu.home[data-home-layout='short'] .route-sheet { gap: 9px; padding: 11px 13px; }
+#menu.home[data-home-layout='tall'] .route-sheet { gap: 10px; padding: 12px; }
+
+/* the cities: stops on the road */
+#menu.home .city-stops {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+}
+#menu.home .city-stops::-webkit-scrollbar { display: none; }
+#menu.home .city-stops .stop {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 3px 11px 0 4px;
+  border-radius: 20px;
+  background: rgba(255, 244, 232, 0.06);
+  border: 2px solid rgba(255, 244, 232, 0.14);
+  color: #e6dcff;
+  font: 600 var(--fs-lg) / 1 var(--f-hud);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  position: relative;
+}
+#menu.home .city-stops .stop + .stop { margin-left: 22px; }
+/* (the keyboard's ring, inside the rows that scroll sideways: drawn round the inside of the
+   edge, as these rows cut off anything past their top and bottom; outside it showed as two
+   yellow ends, the user's screenshot of 10 Dec) */
+#menu.home .city-stops .stop:focus-visible,
+#menu.home .track-cards .tcard:focus-visible { outline-offset: -3px; }
+#menu.home .city-stops .stop + .stop::before {
+  content: '';
+  position: absolute;
+  left: -21px;
+  top: 50%;
+  width: 16px;
+  margin-top: -2px;
+  border-top: 3px dotted rgba(255, 244, 232, 0.35);
+}
+#menu.home .city-stops .stop .th { width: 30px; height: 30px; border-radius: 50%; background: center / cover no-repeat; margin-top: -3px; flex: none; box-shadow: 0 0 0 2px var(--ink); }
+#menu.home .city-stops .stop.on {
+  background: linear-gradient(#2a1745, #2a1745) padding-box, var(--grad) border-box;
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 0 14px rgba(255, 79, 139, 0.35);
+}
+#menu.home .city-stops .stop small { display: inline-flex; align-items: center; height: 18px; padding: 2px 5px 0; border-radius: 5px; font: 600 var(--fs-sm) / 1 var(--f-hud); background: rgba(255, 244, 232, 0.16); color: var(--cream); }
+#menu.home .city-stops .stop small[hidden] { display: none; }
+#menu.home .city-stops .stop small.free { background: var(--grad); color: #fff; }
+#menu.home .city-stops .stop.city-ready small { background: var(--orange); color: var(--ink); }
+#menu.home .city-stops .stop small svg { width: 11px; height: 11px; margin: -2px 2px 0 0; }
+#menu.home .city-stops .stop.away { display: none; }
+#menu.home[data-home-layout='tall'] .city-stops .stop { font-size: var(--fs-md); gap: 5px; padding: 3px 8px 0 3px; height: 36px; }
+#menu.home[data-home-layout='tall'] .city-stops .stop .th { width: 26px; height: 26px; }
+
+/* the tracks: cards on a dashed road */
+#menu.home .track-cards {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 18px;
+  padding: 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  border: 0;
+  background: none;
+}
+#menu.home .track-cards::-webkit-scrollbar { display: none; }
+#menu.home .track-cards::before {
+  content: '';
+  position: absolute;
+  left: 30px;
+  width: var(--road, calc(100% - 60px));
+  top: 38%;
+  border-top: 5px dashed rgba(255, 138, 61, 0.35);
+  pointer-events: none;
+}
+#menu.home[data-home-layout='short'] .track-cards { gap: 14px; }
+#menu.home[data-home-layout='tall'] .track-cards { gap: 10px; }
+.tcard {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 214px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #24163f;
+  border: 2px solid rgba(255, 244, 232, 0.14);
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: center;
+}
+#menu.home[data-home-layout='short'] .tcard { flex-basis: 186px; }
+#menu.home[data-home-layout='tall'] .tcard { flex-basis: 132px; }
+.tcard .tc-ph { position: relative; flex: 1; min-height: 0; background: #1b1233 center / cover no-repeat; }
+.tcard.track-locked:not(.track-next) .tc-ph { filter: grayscale(0.85) brightness(0.5); }
+.tcard.track-next .tc-ph { filter: saturate(0.85) brightness(0.85); }
+/* (an outline only on the card picked: the user, 9 Dec 2026, of the green ones round the tracks
+   already won and the yellow round the next to buy; the badges say those) */
+.tcard.on {
+  border-color: transparent;
+  background: linear-gradient(#24163f, #24163f) padding-box, var(--grad) border-box;
+  box-shadow: 0 0 20px rgba(255, 79, 139, 0.45);
+}
+.tcard .tc-chip { position: absolute; left: 8px; top: 8px; }
+.tcard .tc-badge { position: absolute; right: 8px; bottom: 8px; font-size: var(--fs-md); padding: 4px 8px 1px; }
+.tcard .tc-badge .coin { width: 14px; height: 14px; margin: -3px 1px 0 0; }
+.tcard .tc-tt { display: flex; flex-direction: column; gap: 4px; padding: 9px 11px 10px; }
+.tcard .tr-name { font: 600 var(--fs-xl) / 1 var(--f-hud); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcard .tc-blurb { font: 500 var(--fs-sm) / 1.15 var(--f-text); color: #c9bde6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tcard .tr-lock, .tcard .tr-price.hidden { display: none; }
+#menu.home[data-home-layout='tall'] .tcard .tc-tt { padding: 7px 8px 8px; gap: 3px; }
+#menu.home[data-home-layout='tall'] .tcard .tr-name { font-size: var(--fs-lg); }
+#menu.home[data-home-layout='tall'] .tcard .tc-blurb { font-size: var(--fs-xs); }
+#menu.home[data-home-layout='tall'] .tcard .tc-chip { left: 5px; top: 5px; font-size: var(--fs-xs); }
+#menu.home[data-home-layout='tall'] .tcard .tc-badge { right: 5px; bottom: 5px; font-size: var(--fs-sm); padding: 3px 6px 0; }
+#menu.home[data-home-layout='tall'] .tcard .ui-stars i { width: 13px; height: 13px; }
+
+/* the next goal */
+#menu.home #menuGoal {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(255, 244, 232, 0.06);
+  border: 1.5px solid rgba(255, 244, 232, 0.14);
+}
+#menu.home #menuGoal.none { display: none; }
+#menu.home #menuGoal .goal-top { display: contents; }
+#menu.home #menuGoal .goal-kicker { order: 0; font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.1em; color: #c9bde6; white-space: nowrap; }
+#menu.home #menuGoal .goal-name { order: 1; font: 600 var(--fs-lg) / 1 var(--f-hud); white-space: nowrap; }
+#menu.home #menuGoal .goal-bar { order: 2; flex: 1; height: 10px; border-radius: 6px; background: rgba(255, 244, 232, 0.12); overflow: hidden; margin: 0; }
+#menu.home #menuGoal .goal-bar i { display: block; height: 100%; background: var(--grad); }
+#menu.home #menuGoal .goal-go { order: 4; flex: none; display: none; align-items: center; gap: 6px; height: 34px; padding: 3px 14px 0; border-radius: 9px; border: 0; background: var(--grad); color: #fff; font: 600 var(--fs-md) / 1 var(--f-hud); letter-spacing: 0.08em; box-shadow: 0 2px 0 var(--ink); cursor: pointer; white-space: nowrap; }
+#menu.home #menuGoal.ready .goal-go { display: inline-flex; }
+#menu.home #menuGoal .goal-go:hover { filter: brightness(1.08); }
+#menu.home #menuGoal .goal-num { order: 3; display: inline-flex; align-items: center; gap: 4px; font: 600 var(--fs-lg) / 1 var(--f-hud); white-space: nowrap; }
+#menu.home #menuGoal .goal-num svg { width: 16px; height: 16px; margin-top: -3px; }
+#menu.home #menuGoal .goal-num small { font-size: inherit; opacity: 0.7; }
+#menu.home[data-home-layout='tall'] #menuGoal .goal-kicker { display: none; }
+#menu.home[data-home-layout='tall'] #menuGoal { padding: 7px 10px; gap: 9px; }
+#menu.home[data-home-layout='tall'] #menuGoal .goal-name, #menu.home[data-home-layout='tall'] #menuGoal .goal-num { font-size: var(--fs-md); }
+
+/* ---- START ---- */
+#menu.home .start-bar { flex: none; display: flex; gap: 10px; height: 84px; margin-top: 14px; }
+#menu.home[data-home-layout='short'] .start-bar { height: 74px; margin-top: 8px; }
+#menu.home[data-home-layout='tall'] .start-bar { height: 76px; margin-top: 10px; }
+#menu.home .start-bar .go {
+  position: relative;
+  flex: 1.5;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  margin: 0;
+  padding: 6px 22px 0;
+  border-radius: 16px;
+  border: 3px solid var(--cream);
+  background: var(--grad);
+  box-shadow: 0 5px 0 var(--ink), 0 0 24px rgba(255, 79, 139, 0.45);
+  color: #fff;
+  text-shadow: none;
+  text-align: left;
+  width: auto;
+  min-height: 0;
+}
+#menu.home .start-bar .go.hidden { display: none; }
+#menu.home .start-bar .go > span { font: 400 var(--fs-3xl) / 0.92 var(--f-display); letter-spacing: 0.04em; text-shadow: 0 3px 0 rgba(27, 18, 51, 0.55); white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; }
+#menu.home .start-bar .go > span .coin { width: 30px; height: 30px; }
+#menu.home .start-bar .go small { font: 600 var(--fs-lg) / 1.05 var(--f-hud); letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#menu.home .start-bar .go small:empty { display: none; }
+#menu.home .start-bar .go.buy, #menu.home .start-bar .go.unlock { background: var(--grad); color: #fff; }
+#menu.home .start-bar .go.buy > span, #menu.home .start-bar .go.unlock > span { text-shadow: none; }
+#menu.home .start-bar .go.cant { filter: saturate(0.4) brightness(0.8); }
+#menu.home .start-bar .go:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink); }
+#menu.home .setup-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 0;
+  border-radius: 14px;
+  background: rgba(22, 13, 44, 0.92);
+  border: 2px solid rgba(255, 244, 232, 0.2);
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+}
+#menu.home .setup-btn:hover { border-color: rgba(255, 244, 232, 0.45); }
+#menu.home .setup-btn .sb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+#menu.home .setup-btn small { font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.1em; color: #c9bde6; }
+#menu.home .setup-btn b { font: 600 var(--fs-lg) / 1.05 var(--f-hud); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#menu.home .setup-btn svg { flex: none; width: 26px; height: 26px; margin-top: -4px; color: #d9cdf5; }
+#menu.home[data-home-layout='tall'] .setup-btn { flex: 0 0 76px; justify-content: center; padding: 0; }
+#menu.home[data-home-layout='tall'] .setup-btn .sb-text { display: none; }
+#menu.home[data-home-layout='tall'] .setup-btn svg { width: 30px; height: 30px; margin: 0; }
+#menu.home[data-home-layout='tall'] .start-bar .go { padding: 5px 16px 0; }
+#menu.home[data-home-layout='tall'] .start-bar .go > span { font-size: 38px; }
+#menu.home[data-home-layout='tall'] .start-bar .go small { font-size: var(--fs-md); }
+/* the next stop is ready: START pulses */
+#menu.home .start-bar .go.ring::after { content: ''; position: absolute; inset: -8px; border-radius: 22px; border: 4px solid var(--orange); animation: goRing 1.4s ease-in-out infinite; pointer-events: none; }
+@keyframes goRing { 50% { inset: -14px; opacity: 0.3; } }
+
+/* ---- site links (the computer's home only) ---- */
+#menu.home .site-links { display: flex; flex: none; justify-content: center; flex-wrap: wrap; gap: 4px 20px; margin: 14px 0 0; font: 500 var(--fs-sm) / 1.3 var(--f-text); }
+#menu.home .site-links a { color: #b9add6; text-decoration: none; }
+#menu.home .site-links a:hover { color: var(--cream); text-decoration: underline; }
+/* (a touch screen: the rows far enough apart that one row's tap areas don't reach over the links above, styles.css) */
+body.touch #menu.home .site-links { row-gap: 12px; }
+#menu.home:not([data-home-layout='wide']) .site-links { display: none; }
+
+/* ---- wallet (top right) ---- */
+#menu.home > .wallet-bar {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: auto; /* (an old rule for narrow windows set one: the bar stretched down the screen) */
+  left: auto;
+  z-index: 3; /* (over the route's empty strip beside the country tabs, which runs under it on a phone on its side) */
+  display: flex;
+  gap: 8px;
+  transform: scale(var(--ws, 1));
+  transform-origin: 100% 0;
+}
+#menu.home > .wallet-bar .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 44px;
+  padding: 4px 14px 0;
+  border-radius: 24px;
+  background: rgba(22, 13, 44, 0.9);
+  border: 2px solid rgba(255, 244, 232, 0.8);
+  box-shadow: 0 3px 0 var(--ink);
+  font: 600 var(--fs-2xl) / 1 var(--f-hud);
+  font-size: 27px;
+}
+#menu.home > .wallet-bar .chip svg { width: 22px; height: 22px; margin-top: -3px; }
+#menu.home > .wallet-bar .chip.daily svg { color: var(--orange); }
+#menu.home > .wallet-bar .chip.hidden { display: none; }
+/* (the sign-in chip's own sizes are in ui/account/account.css: the portal builds leave that out) */
+
+/* ---- the auto on show ---- */
+#menu.home > .auto-plate {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(18, 11, 36, 0.78);
+  border: 2px solid rgba(255, 244, 232, 0.18);
+  transform: scale(var(--ps, var(--hs)));
+  transform-origin: 50% 100%;
+  box-shadow: none;
+  width: max-content;
+}
+/* (a narrow free side: two rows, the book and the garage under the name; ui/home.js sets the width) */
+#menu.home > .auto-plate.stack { flex-wrap: wrap; justify-content: center; row-gap: 6px; }
+#menu.home.tight-tabs .ctab.soon { font-size: 0; gap: 0; padding: 4px 10px 0; }
+#menu.home > .auto-plate .arrow {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 11px;
+  border: 2px solid rgba(255, 244, 232, 0.5);
+  background: rgba(255, 244, 232, 0.08);
+  box-shadow: none;
+  display: grid;
+  place-items: center;
+  color: var(--cream);
+}
+#menu.home > .auto-plate .arrow svg { width: 20px; height: 20px; }
+#menu.home > .auto-plate .arrow:hover { background: rgba(255, 244, 232, 0.18); }
+#menu.home > .auto-plate .ap-mid { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 150px; padding-top: 3px; }
+#menu.home[data-home-layout='short'] > .auto-plate .ap-mid { min-width: 118px; }
+#menu.home[data-home-layout='short'] > .auto-plate #upgradeBtn span { display: none; }
+#menu.home[data-home-layout='short'] > .auto-plate #upgradeBtn { width: 40px; padding: 0; justify-content: center; }
+#menu.home > .auto-plate .auto-name { font: 600 var(--fs-xl) / 1 var(--f-hud); letter-spacing: 0.04em; white-space: nowrap; text-transform: uppercase; }
+#menu.home > .auto-plate .ap-sub { display: flex; align-items: center; gap: 6px; font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.08em; color: #c9bde6; }
+#menu.home > .auto-plate .tier { font: 600 var(--fs-xs) / 1 var(--f-hud); letter-spacing: 0.1em; padding: 3px 5px 0; border-width: 1.5px; border-radius: 5px; }
+#menu.home > .auto-plate .lock-note { display: none; align-items: center; gap: 4px; color: var(--yellow); }
+#menu.home > .auto-plate.locked .lock-note { display: inline-flex; }
+#menu.home > .auto-plate.locked .auto-count { display: none; }
+#menu.home > .auto-plate .lock-note svg { width: 12px; height: 12px; margin-top: -3px; }
+#menu.home > .auto-plate #upgradeBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 3px 12px 0;
+  border-radius: 11px;
+  border: 2px solid var(--cream);
+  background: var(--grad);
+  box-shadow: none;
+  font: 600 var(--fs-lg) / 1 var(--f-hud);
+  letter-spacing: 0.06em;
+  text-shadow: none;
+}
+#menu.home > .auto-plate.locked #upgradeBtn { display: none; }
+#menu.home > .auto-plate #upgradeBtn svg { width: 16px; height: 16px; margin-top: -3px; }
+#menu.home > .auto-plate #upgradeBtn .dot { position: absolute; top: -5px; right: -5px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--ink); background: var(--dot, var(--green)); display: none; }
+#menu.home > .auto-plate #upgradeBtn.has-dot .dot { display: block; }
+#menu.home[data-home-layout='tall'] > .auto-plate #upgradeBtn span { display: none; }
+#menu.home[data-home-layout='tall'] > .auto-plate #upgradeBtn { width: 40px; padding: 0; justify-content: center; }
+
+/* a computer: the plate is a card, the auto's stats in small bars under its name (the user,
+   9 Dec 2026: "there is more space below the auto, we can have more stats of auto there") */
+#menu.home > .auto-plate .ap-stats { display: none; }
+#menu.home[data-home-layout='wide'] > .auto-plate {
+  display: grid;
+  grid-template-columns: 40px 1fr 1fr 40px;
+  grid-template-areas: 'prev mid mid next' 'stats stats stats stats' 'book up up up';
+  align-items: center;
+  gap: 10px 8px;
+  width: 330px;
+  padding: 10px 12px 12px;
+}
+#menu.home[data-home-layout='wide'] > .auto-plate #prevAuto { grid-area: prev; }
+#menu.home[data-home-layout='wide'] > .auto-plate #nextAuto { grid-area: next; }
+#menu.home[data-home-layout='wide'] > .auto-plate .ap-mid { grid-area: mid; min-width: 0; }
+#menu.home[data-home-layout='wide'] > .auto-plate #bookBtn { grid-area: book; justify-content: center; }
+#menu.home[data-home-layout='wide'] > .auto-plate #upgradeBtn { grid-area: up; justify-content: center; }
+#menu.home[data-home-layout='wide'] > .auto-plate .ap-stats {
+  grid-area: stats;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px 18px;
+  padding-top: 10px;
+  border-top: 1.5px solid var(--line);
+}
+#menu.home[data-home-layout='wide'] > .auto-plate.locked #upgradeBtn { display: none; }
+#menu.home[data-home-layout='wide'] > .auto-plate.locked #bookBtn { grid-column: 1 / -1; }
+#menu.home > .auto-plate .ap-stats .st { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#menu.home > .auto-plate .ap-stats .st span { font: 600 var(--fs-xs) / 1 var(--f-hud); letter-spacing: 0.12em; color: #c9bde6; }
+#menu.home > .auto-plate .ap-stats .stat-bar { height: 6px; border-radius: 4px; }
+/* (the collection: a quiet pill; upgrading: the one green button, as in the user's references) */
+#menu.home > .auto-plate #bookBtn { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 3px 12px 0; border-radius: 11px; border: 2px solid rgba(255, 244, 232, 0.5); background: rgba(255, 244, 232, 0.08); box-shadow: none; color: var(--cream); font: 600 var(--fs-lg) / 1 var(--f-hud); }
+#menu.home > .auto-plate #bookBtn svg { width: 16px; height: 16px; margin-top: -3px; }
+#menu.home > .auto-plate #upgradeBtn { background: var(--grad); border-color: transparent; color: #fff; }
+
+/* the sound prompt over the scene: top middle of the free side */
+body:has(#menu.home:not(.hidden)) #soundHint.sound-hint {
+  left: var(--home-hint-x, 50%);
+  top: var(--home-hint-y, 12px);
+  transform: none;
+  font: 600 var(--fs-lg) / 1.1 var(--f-hud);
+  letter-spacing: 0.05em;
+  width: max-content;
+  max-width: min(340px, 80vw);
+}
+
+/* (the daily challenges live in the Daily screen now) */
+#menu.home .chal-card { display: none; }
+/* the old row's price tag: kept for screen readers and the tests, not shown */
+.tcard .tr-price { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* upright phones: "more soon" is just the globe */
+#menu.home[data-home-layout='tall'] .ctab.soon { font-size: 0; gap: 0; padding: 4px 10px 0; }
+#menu.home[data-home-layout='tall'] .ctab { font-size: var(--fs-lg); padding: 4px 11px 0 8px; }
+#menu.home[data-home-layout='tall'] .country-tabs { padding: 0 10px; gap: 5px; }
+/* (the scene behind takes the touches the home leaves: only its pieces catch them) */
+#menu.home .home-stage { pointer-events: none; }
+#menu.home .home-stage > *, #menu.home > .auto-plate, #menu.home > .wallet-bar { pointer-events: auto; }
+
+/* the update card's GO TO INDONESIA (Game._goIndonesia): START glows a moment, the next tap */
+#startBtn.nudge {
+  animation: startNudge 0.8s ease-in-out 3;
+}
+@keyframes startNudge {
+  50% {
+    filter: brightness(1.15) drop-shadow(0 0 14px rgba(255, 210, 63, 0.95));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #startBtn.nudge {
+    animation: none;
+  }
+}

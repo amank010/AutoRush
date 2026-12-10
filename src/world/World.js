@@ -6,6 +6,7 @@ import { Sky } from './sky.js';
 import { PRESETS, RAIN, SNOW } from './palette.js';
 import { Rain } from '../fx/Rain.js';
 import { Snow } from '../fx/Snow.js';
+import { Lightning } from '../fx/Lightning.js';
 import { RainCover } from '../fx/RainCover.js';
 import { registerMetal, METAL_SPLIT } from '../core/GeoBuilder.js';
 import { SignAtlas, registerSigns } from './signs.js';
@@ -79,8 +80,8 @@ export class World {
     this.animated = []; // track objects with update(dt, t, camera)
     this.time = 0;
     this.raining = false;
-    this.lightning = 0; // 0..1 flash level, read by the game for PostFX
-    this.onThunder = null; // (delaySeconds, strength) => void
+    this.lightning = 0; // the lightning's flash (0..~1.3), read by the game for PostFX
+    this.onThunder = null; // (delaySeconds, strength, { slow, pan, far }) => void
     this.lightningTimer = 6;
     this.content = null;
   }
@@ -536,6 +537,17 @@ export class World {
     this.cover = new RainCover();
     this.rainFx = new Rain(scene, { cover: this.cover.uniforms });
     this.snowFx = new Snow(scene, { cover: this.cover.uniforms });
+    // lightning in the rain (fx/Lightning.js): its thunder at the return stroke, the further off the later
+    this.bolts = new Lightning(scene);
+    this.bolts.onStroke = (s, pan) => {
+      const delay = s.cine ? 0.03 : s.kind === 'sheet' ? 1.2 + Math.random() * 1.6 : 0.5 + Math.random() * 1.4;
+      this.onThunder?.(delay, Math.min(1, s.strength * (s.kind === 'sheet' ? 0.8 : 1)), { slow: s.cine, pan, far: s.kind === 'sheet' });
+    };
+  }
+
+  /** Run the renderer's shader warm-up with the lightning drawn too (its first strike mustn't stall). */
+  precompile(compile) {
+    return this.bolts.precompile(compile);
   }
 
   _buildGround() {
@@ -623,6 +635,9 @@ export class World {
       WORLD_FX.uSnow.value = this.snowing ? 1 : 0;
     }
     this.lightningTimer = 4 + Math.random() * 6;
+    this._aim = null;
+    this.boltMisses = 0;
+    if (!on || this.snowing) this.bolts.stop();
     this.applyPreset(this.presetName || 'sunset');
   }
 
@@ -650,6 +665,7 @@ export class World {
     this.hemi.color.set(p.hemiSky).lerp(TUNNEL_LAMPS, k);
     this.hemi.groundColor.set(p.hemiGround).lerp(TUNNEL_FLOOR, k);
     this.sun.intensity = p.sunIntensity * (1 - 0.96 * k);
+    this._unlit = null; // (the lightning's flash goes on from these: _flashLight)
   }
 
   applyPreset(name) {
@@ -667,6 +683,8 @@ export class World {
     if (p.ambientK || p.sunK) p = { ...p, hemiIntensity: p.hemiIntensity * (p.ambientK ?? 1), sunIntensity: p.sunIntensity * (p.sunK ?? 1) };
     this.rainFx.setNight(name === 'night');
     this.snowFx.setNight(name === 'night');
+    this.bolts.setLook(name);
+    this._unlit = null; // (the lightning's flash goes on from the new sky's lights: _flashLight)
     this.preset = p;
     this.presetName = name;
     this.sky.applyPreset(p);
@@ -809,7 +827,8 @@ export class World {
     }
   }
 
-  update(dt, camera, focus) {
+  /** dt: the game's seconds (slowed in a slow-motion shot); realDt: the wall's. */
+  update(dt, camera, focus, realDt = dt) {
     this.time += dt;
     this.sky.update(dt, camera);
     this._envLamps(camera);
@@ -843,20 +862,103 @@ export class World {
     if (this.rainFx.amount > 0.01 || this.snowFx.amount > 0.01) this.cover.update(this.renderer, camera, this.content);
     this.rainFx.update(dt, camera, focus);
     this.snowFx.update(dt, camera);
-    this.lightning = Math.max(0, this.lightning - dt * 3.2);
+    // lightning, in the rain (not the snow): now and then somewhere over the city (a crash's
+    // slow-motion shot calls its own down: Crashes, WreckCine; none other meanwhile)
+    const lt = this.bolts;
     if (this.raining && !this.snowing) {
-      this.lightningTimer -= dt;
-      if (this.lightningTimer <= 0) {
-        this.lightningTimer = 9 + Math.random() * 16;
-        const strength = 0.5 + Math.random() * 0.5;
-        this.lightning = strength;
-        // a second flicker a moment later
-        setTimeout(() => (this.lightning = Math.max(this.lightning, strength * 0.7)), 140 + Math.random() * 120);
-        this.onThunder?.(0.6 + Math.random() * 1.8, strength);
+      if (this._aim) {
+        // (waiting a frame or two on the sky mask: given up after a second, a paused or hidden page)
+        if ((this._aim.t -= realDt) <= 0) this._aim = null;
+      } else {
+        this.lightningTimer -= dt;
+        if (this.lightningTimer <= 0) {
+          this.lightningTimer = 8 + Math.random() * 14;
+          this._randomBolt(camera);
+        }
       }
     }
+    lt.update(dt, realDt, camera);
+    this.lightning = lt.flash;
+    this._flashLight(lt.flash);
+  }
+
+  /**
+   * A random strike, aimed through the gaps in the skyline the camera has just seen (skyProbe, the
+   * Game's: a promise of PostFX.skyMask's mask, or null without one). Nowhere open (a canyon of
+   * towers, a tunnel): tried again a second or three on, struck anyway after three misses.
+   */
+  _randomBolt(camera) {
+    const lt = this.bolts;
+    const probe = this.skyProbe?.(camera);
+    if (!probe) {
+      lt.random(camera);
+      return;
+    }
+    const aim = (this._aim = { t: 1 });
+    const done = (sky) => {
+      if (this._aim !== aim) return;
+      this._aim = null;
+      if (!this.raining || this.snowing || lt.held) return;
+      if (lt.random(camera, sky, this.boltMisses >= 3)) this.boltMisses = 0;
+      else {
+        this.boltMisses++;
+        this.lightningTimer = 1.2 + Math.random() * 1.8;
+      }
+    };
+    probe.then(done, () => done(null));
+  }
+
+  /**
+   * The lightning's light on everything (f 0..~1.3): the sky's lights (the hemisphere's, which
+   * every material's ambient is, the sky lighting's too, and the sun's) with the flash's added
+   * on, the air (the fog: far streets lit with the clouds), what the wet roads mirror, the sky
+   * round the bolt, every raindrop. Put back as they were once it's over (a change of sky or a
+   * tunnel's light meanwhile drops the copy: _unlit).
+   */
+  _flashLight(f) {
+    const L = this.bolts.light;
+    let u = this._unlit;
+    if (f < 0.002) {
+      this.sky.setFlash(0, this.bolts.flashDir, this.bolts.cloud, this.bolts.storm);
+      this.rainFx.setFlash(0);
+      if (!u) return;
+      this.hemi.intensity = u.hi;
+      this.hemi.color.copy(u.hc);
+      this.hemi.groundColor.copy(u.hg);
+      this.sun.intensity = u.si;
+      this.sun.color.copy(u.sc);
+      this.scene.fog.color.copy(u.fog);
+      WORLD_FX.uSkyRefl.value.copy(u.refl);
+      this._unlit = null;
+      return;
+    }
+    const h = this.hemi, s = this.sun;
+    if (!u) {
+      u = this._unlit = { hi: h.intensity, hc: h.color.clone(), hg: h.groundColor.clone(), si: s.intensity, sc: s.color.clone(), fog: this.scene.fog.color.clone(), refl: WORLD_FX.uSkyRefl.value.clone() };
+      // (the darker the street, the more a flash shows: a night street lit near to day for a moment,
+      // a grey morning's only brightened, never washed out)
+      const sky = u.hc.r * 0.2126 + u.hc.g * 0.7152 + u.hc.b * 0.0722;
+      u.k = THREE.MathUtils.clamp(0.3 / (sky * u.hi + 0.05), 0.3, 1);
+    }
+    // (the sky round the bolt and the rain in front of it lit nearly as much by day: that's where it is)
+    this.sky.setFlash(f * (0.4 + 0.6 * u.k), this.bolts.flashDir, this.bolts.cloud, this.bolts.storm);
+    this.rainFx.setFlash(f * (0.5 + 0.5 * u.k));
+    f *= u.k;
+    h.intensity = 1;
+    lit(h.color.copy(u.hc).multiplyScalar(u.hi), L, FLASH.sky * f);
+    lit(h.groundColor.copy(u.hg).multiplyScalar(u.hi), L, FLASH.ground * f);
+    s.intensity = 1;
+    lit(s.color.copy(u.sc).multiplyScalar(u.si), L, FLASH.sun * f);
+    lit(this.scene.fog.color.copy(u.fog), L, FLASH.air * f);
+    lit(WORLD_FX.uSkyRefl.value.copy(u.refl), L, FLASH.wet * f);
+    this.lightning *= u.k; // (the lens's pop too: PostFX)
   }
 }
+
+/** How much of the lightning's light each part of the world gets at a full flash (World._flashLight). */
+const FLASH = { sky: 1.5, ground: 0.4, sun: 1.1, air: 0.16, wet: 0.9 };
+/** c + L × k (colours, linear). */
+const lit = (c, L, k) => c.setRGB(c.r + L.r * k, c.g + L.g * k, c.b + L.b * k, THREE.LinearSRGBColorSpace);
 
 const _cp = new THREE.Vector3();
 const _cf = new THREE.Vector3();

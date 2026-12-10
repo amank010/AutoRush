@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Profile, STATS, MAX_LEVEL, DAILY } from './Profile.js';
+import { Profile, STATS, MAX_LEVEL, GIFTS, AUTO_GIFT_COINS, BOX_EVERY, BOX_COINS, BOOK } from './Profile.js';
+import { mergeProfiles } from '../account/saveData.js';
 import { LIVERIES } from '../vehicles/liveries.js';
 import { Challenges, challengesFor, msToReset } from './Challenges.js';
 import { RaceRewards } from './RaceRewards.js';
@@ -64,14 +65,38 @@ test('malformed saved collections and upgrade levels recover without breaking dr
   }
 });
 
-test('daily bonuses cannot be claimed twice, grow through day seven, and reset after a gap', () => {
+test('the gift calendar: once a day, round seven days, a missed day waits; an N₂O start and an auto', () => {
   const { profile: p, store } = memory();
-  for (let i = 0; i < 9; i++) {
-    const day = 21000 + i;
-    assert.equal(p.claimDaily(day).points, DAILY[Math.min(i, DAILY.length - 1)]);
-    assert.equal(new Profile(store).claimDaily(day), null);
+  const got = [];
+  for (let i = 0; i < 7; i++) {
+    const day = 21000 + i * 2; // (every other day: a missed day never drops it back)
+    const g = p.claimDaily(day);
+    got.push(g.kind === 'coins' ? g.points : g.kind);
+    assert.equal(new Profile(store).claimDaily(day), null, 'not twice in a day');
   }
-  assert.deepEqual(p.dailyOffer(21010), { day: 1, points: 100 });
+  assert.deepEqual(got, [200, 500, 600, 800, 'n2o', 1200, 'auto']);
+  assert.equal(p.n2oStarts, 1);
+  assert.equal(p.takeN2oStart(), true);
+  assert.equal(p.takeN2oStart(), false);
+  // day 7 gave the cheapest auto not owned; round again to day 1
+  const pr = new Profile(store);
+  assert.ok([...pr.owned].length >= 2, 'the gift auto is owned');
+  assert.deepEqual(pr.dailyOffer(21020), { day: 1, kind: 'coins', points: 200 });
+  assert.equal(pr.giftDay(21020), 1);
+  pr.claimDaily(21020);
+  assert.equal(pr.giftDay(21020), 1, 'today: the one just claimed');
+  assert.equal(pr.giftDay(21021), 2);
+  // every auto owned: coins instead
+  for (const id of ['pink', 'electric', 'raja', 'neon', 'tiger', 'oranye']) pr.owned.add(id);
+  const g7 = pr.giftOn(7);
+  if (g7.kind === 'coins') assert.equal(g7.points, AUTO_GIFT_COINS);
+  assert.equal(GIFTS.length, 7);
+});
+
+test('an old save carries on from its daily streak', () => {
+  const { store } = memory();
+  store('profile', { v: 4, points: 0, dailyDay: 20000, dailyStreak: 10 });
+  assert.equal(new Profile(store).giftN, 3);
 });
 
 test('win streaks pay every third win and a loss resets the run', () => {
@@ -168,7 +193,7 @@ test('race payouts apply laps and difficulty while challenge payouts remain unsc
   r.takedown();
   const sum = r.finish(1, { streakBonus: true, streak: 3 }, { challenges: { total: 200, done: [{}] }, cup: { position: 1, points: 750 } });
   assert.equal(sum.total, sum.lines.reduce((s, l) => s + l.points, 0));
-  assert.equal(sum.lines.find(l => l.kind === 'place').points, 375);
+  assert.equal(sum.lines.find(l => l.kind === 'place').points, 900); // (1 lap, 1st: 600, x1.5 on Hard)
   assert.equal(sum.lines.find(l => l.kind === 'challenge').points, 200);
   assert.equal(r.stats(1).takedown, 1);
   // a canister counts for the daily challenge, but pays nothing (the user's call)
@@ -180,8 +205,8 @@ test("a new player's starter races pay in full on Easy, and finishing the very f
   // Easy is x0.8 as ever, but not in a starter race (progress/starter.js)
   const easy = rewards({ laps: 1, difficulty: 'easy' }).r.finish(1);
   const starter = rewards({ laps: 1, difficulty: 'easy', starter: true }).r.finish(1);
-  assert.equal(easy.lines.find(l => l.kind === 'place').points, 200);
-  assert.equal(starter.lines.find(l => l.kind === 'place').points, 250);
+  assert.equal(easy.lines.find(l => l.kind === 'place').points, 480);
+  assert.equal(starter.lines.find(l => l.kind === 'place').points, 600);
   assert.equal(starter.starter, true);
   assert.equal(easy.starter, false);
   // the first race: its bonus, itemised on the results
@@ -195,14 +220,65 @@ test("a new player's starter races pay in full on Easy, and finishing the very f
   assert.equal(caught.starter, true);
 });
 
-test("tomorrow's daily bonus is known once today's is claimed", () => {
+test("tomorrow's gift is known once today's is claimed", () => {
   const { profile: p } = memory();
-  assert.equal(p.tomorrowOffer(21000), null); // (today's not claimed: tomorrow's depends on it)
+  assert.equal(p.tomorrowOffer(21000), null); // (today's not claimed yet)
   p.claimDaily(21000);
-  assert.deepEqual(p.tomorrowOffer(21000), { day: 2, points: DAILY[1] });
+  assert.deepEqual(p.tomorrowOffer(21000), { day: 2, kind: 'coins', points: 500 });
   p.claimDaily(21001);
-  assert.deepEqual(p.tomorrowOffer(21001), { day: 3, points: DAILY[2] });
+  assert.deepEqual(p.tomorrowOffer(21001), { day: 3, kind: 'coins', points: 600 });
   assert.equal(p.tomorrowOffer(21002), null); // (a new day, not yet claimed)
-  for (let d = 21002; d < 21012; d++) p.claimDaily(d);
-  assert.deepEqual(p.tomorrowOffer(21011), { day: 13, points: DAILY.at(-1) }); // (the top of the ladder from day 7 on)
+});
+
+test('the free box opens once every four hours, pays coins or an N₂O start, and survives reload', () => {
+  const { profile: p, store } = memory();
+  const t0 = 1_800_000_000_000;
+  assert.equal(p.boxLeft(t0), 0); // the first one waits from the start
+  const first = p.openBox(t0, () => 0.5);
+  assert.equal(first.kind, 'coins');
+  assert.ok(BOX_COINS.includes(first.points));
+  assert.equal(p.points, first.points);
+  assert.equal(p.openBox(t0 + 1000), null);
+  assert.equal(p.boxLeft(t0 + 3600_000), BOX_EVERY - 3600_000);
+  assert.equal(new Profile(store).boxLeft(t0 + BOX_EVERY - 1), 1);
+  const n2o = p.openBox(t0 + BOX_EVERY, () => 0);
+  assert.deepEqual(n2o, { kind: 'n2o', points: 0 });
+  assert.equal(p.n2oStarts, 1);
+  // the clock put back: the wait starts again rather than freezing
+  assert.equal(p.boxLeft(t0), BOX_EVERY);
+  assert.equal(p.openBox(t0 + BOX_EVERY - 1), null);
+  // every coin amount can come out
+  const seen = new Set();
+  for (let i = 0; i < 60; i++) {
+    const draws = [0.9, (i % 10) / 10 + 0.01]; // (not an N₂O start, then the amount)
+    seen.add(p.openBox(t0 + BOX_EVERY * (2 + i), () => draws.shift()).points);
+  }
+  for (const c of BOX_COINS) assert.ok(seen.has(c), `box can pay ${c}`);
+});
+
+test('the collection book pays each step once, as autos are owned', () => {
+  const { profile: p, store } = memory();
+  const { owned, total } = p.autoCount();
+  assert.equal(owned, 3); // the free autos
+  const steps = p.bookSteps();
+  assert.equal(steps.length, BOOK.length);
+  assert.equal(steps.at(-1).autos, total);
+  assert.equal(p.bookReady(), 1);
+  assert.equal(p.claimBook(0).coins, BOOK[0].coins);
+  assert.equal(p.points, BOOK[0].coins);
+  assert.equal(p.claimBook(0), null);
+  assert.equal(p.claimBook(1), null); // 5 autos not owned yet
+  p.add(1_000_000);
+  for (const lv of LIVERIES) p.unlock(lv.id);
+  assert.equal(p.bookReady(), BOOK.length - 1);
+  const before = p.points;
+  for (let i = 1; i < BOOK.length; i++) assert.ok(p.claimBook(i));
+  assert.equal(p.points, before + BOOK.slice(1).reduce((n, b) => n + b.coins, 0));
+  assert.equal(new Profile(store).bookReady(), 0);
+});
+
+test('two devices: the free box is not opened twice and book steps paid on either stay paid', () => {
+  const out = mergeProfiles(null, { boxAt: 500, bookPaid: 1, points: 0 }, { boxAt: 900, bookPaid: 4, points: 0 });
+  assert.equal(out.boxAt, 900);
+  assert.equal(out.bookPaid, 5);
 });

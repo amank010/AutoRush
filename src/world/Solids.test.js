@@ -196,3 +196,96 @@ test('what stands beside the road can be named, for the sound of a scrape along 
   assert.equal(solids.matNear(x + 1, z, 1.4), 'barricade');
   assert.equal(solids.matNear(x + 30, z, 1.4), null);
 });
+
+test('on a shortcut\'s verge what stands there is solid (the auto can reach it), far off it is not', () => {
+  const tr = new Track(TRACKS.find((l) => l.id === 'mahipalpur'));
+  for (const k of ['elevated', 'sunk', 'divided', 'mouth']) tr[k] = new Uint8Array(tr.N);
+  buildCorridor(tr);
+  const solids = new Solids(tr);
+  const sc = tr.shortcuts[0];
+  const mid = Math.round(sc.N / 2);
+  const P = (d) => [sc.x[mid] - sc.tz[mid] * d, sc.z[mid] + sc.tx[mid] * d];
+  const [px, pz] = P(sc.halfWidth + 0.85); // (a gali's electric pole)
+  assert.ok(solids.offer(px, pz, 0.12, 0.12, 0, 0, 8, true, 'pole'), 'a pole on the paving');
+  const [fx, fz] = P(sc.halfWidth + 30);
+  assert.equal(solids.offer(fx, fz, 0.12, 0.12, 0, 0, 8, true, 'pole'), null, 'nothing out behind the houses');
+  assert.equal(solids.offer(px, pz, 0.12, 0.12, 0, 5, 8, false, 'concrete'), null, 'nor over an auto\'s roof');
+  assert.equal(tr.laneGround(px, pz) > 0.1, true, 'the paving under it');
+  assert.equal(tr.laneGround(fx, fz), null);
+});
+
+/** An auto on `tr` near its left edge, `deg` degrees into it at `speed` m/s, foot down, wheel straight. */
+function into(tr, deg, speed, s = 600) {
+  const v = auto(tr, s, -(tr.halfWidth - 1.6), 0);
+  const fr = tr.frameAt(s);
+  const a = (deg * Math.PI) / 180;
+  const dx = fr.tx * Math.cos(a) - fr.rx * Math.sin(a);
+  const dz = fr.tz * Math.cos(a) - fr.rz * Math.sin(a);
+  v.heading = Math.atan2(dx, dz);
+  v.vx = dx * speed;
+  v.vz = dz * speed;
+  v.speed = speed;
+  v.controls.throttle = 1;
+  return v;
+}
+
+test('a brush with a wall or a post on a turn slides along it, the steering still answers; a hard square hit still slews (a player\'s email, 10 Dec)', async () => {
+  const { hitShare } = await import('../vehicles/Vehicle.js');
+  // the gate: small or glancing gets none of the knock, hard and square all of it
+  assert.equal(hitShare(4, 25), 0, 'a scrape');
+  assert.equal(hitShare(25 * Math.sin(0.26), 25), 0, 'flat out, 15° into it');
+  assert.equal(hitShare(15, 18), 1, 'hard, near square');
+  assert.ok(hitShare(9, 15) > 0 && hitShare(9, 15) < hitShare(11, 15), 'in between, more for harder');
+
+  // 90 km/h, turned in late: 15° into the wall
+  const { tr } = world();
+  for (const deg of [10, 15]) {
+    const v = into(tr, deg, 25);
+    let touched = 0;
+    let kick = 0;
+    for (let i = 0; i < 60; i++) {
+      v.step(1 / 120);
+      touched = Math.max(touched, v.wallImpact);
+      kick = Math.max(kick, Math.abs(v.yawKick));
+    }
+    assert.ok(touched > 1, `${deg}°: it met the wall (${touched.toFixed(1)} m/s into it)`);
+    assert.equal(kick, 0, `${deg}°: no spin off a brush`);
+    assert.equal(v.upset, 0, `${deg}°: grip all there`);
+    const fr = tr.frameAt(v.proj.s);
+    const off = Math.abs(Math.atan2(Math.sin(v.heading - fr.heading), Math.cos(v.heading - fr.heading)));
+    assert.ok(off < 0.2, `${deg}°: turned along it, not off it (${((off * 180) / Math.PI).toFixed(1)}° off)`);
+    assert.ok(v.speedAbs > 18, `${deg}°: and still going (${v.speedAbs.toFixed(1)} m/s)`);
+    // steer away: it turns away at once
+    const d0 = v.proj.d;
+    v.controls.steer = d0 < 0 ? 1 : -1;
+    for (let i = 0; i < 48; i++) v.step(1 / 120);
+    v.controls.steer = 0;
+    for (let i = 0; i < 24; i++) v.step(1 / 120);
+    assert.ok(Math.abs(v.proj.d) < Math.abs(d0) - 0.5, `${deg}°: steered off the wall (${d0.toFixed(2)} → ${v.proj.d.toFixed(2)} m)`);
+  }
+
+  // square into it at 70 km/h: still a crash that slews it round (the user, 6 Dec)
+  const hard = into(tr, 50, 20);
+  let kick = 0;
+  for (let i = 0; i < 60; i++) {
+    hard.step(1 / 120);
+    kick = Math.max(kick, Math.abs(hard.yawKick));
+  }
+  assert.ok(kick > 1.5, `a hard hit slews it (${kick.toFixed(2)} rad/s)`);
+
+  // a solid face alongside the road (a long wall's box), brushed at 12°: rubs along it, no spin
+  const w = world();
+  const [x, z, h] = at(w.tr, 640, -(w.tr.halfWidth - 1.0));
+  w.solids.box(x, z, 0.2, 30, h, 0, 2, 'concrete');
+  const b = into(w.tr, 12, 25, 610);
+  let met = 0;
+  let bk = 0;
+  for (let i = 0; i < 180; i++) {
+    b.step(1 / 120);
+    w.solids.collide(b);
+    met = Math.max(met, b.solidImpact);
+    bk = Math.max(bk, Math.abs(b.yawKick));
+  }
+  assert.ok(met > 2, `it met the wall's face (${met.toFixed(1)} m/s)`);
+  assert.equal(bk, 0, 'and slid along it');
+});

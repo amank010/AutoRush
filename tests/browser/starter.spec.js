@@ -1,10 +1,11 @@
-import { test, expect, boot, capture } from './helpers.js';
+import { test, expect, boot, capture, answerDrive } from './helpers.js';
 
 /**
- * A new player's starter races (progress/starter.js): the first race one lap
- * on Easy with the controls card over a longer countdown, the rivals holding
- * their fire, a first-race bonus; the second three laps on Easy; Normal from
- * the third, with its banner. And what the player picks themselves stays.
+ * A new player's starter route (progress/starter.js): the first race one lap
+ * of Cyber City on Easy with the controls card over a longer countdown, the
+ * rivals holding their fire, a first-race bonus; then BUY & RACE NH-48, three
+ * laps on Easy; Normal once Mahipalpur is bought, with its banner. And what
+ * the player picks themselves stays.
  */
 
 const g = (page, fn, arg) => page.evaluate(fn, arg);
@@ -31,7 +32,7 @@ async function toMenu(page) {
 test("a new player's first races: one lap on Easy with the controls, rivals holding fire, then Normal by itself", async ({ page }, info) => {
   test.skip(!['chromium', 'phone'].includes(info.project.name), 'one desktop, one touch screen');
   await boot(page, '', { starter: true });
-  await expect(page.locator('#setupSummary')).toHaveText('1 lap · Easy');
+  await expect(page.locator('#setupSummary')).toHaveText(/^1 lap · Easy · /);
   expect((await events(page, 'game_ready'))[0]).toMatchObject({ new_player: 1 });
 
   // race 1: the card over a longer countdown, for whatever the player holds
@@ -39,8 +40,10 @@ test("a new player's first races: one lap on Easy with the controls, rivals hold
   await page.waitForFunction(() => window.__game.state === 'countdown');
   await expect(page.locator('#coach')).toBeVisible();
   const touch = info.project.name === 'phone';
+  // (a touch screen is asked first how it wants to drive: arrows)
+  if (touch) await answerDrive(page);
   await expect(page.locator('#coach')).toContainText(touch ? 'Steer' : 'SPACE');
-  await expect(page.locator('#coach')).toContainText('Finish to bank your points');
+  await expect(page.locator('#coach')).toContainText('Finish to bank your coins');
   expect(await g(page, () => document.body.classList.contains('coach-steer'))).toBe(touch);
   const race = await g(page, () => ({ laps: window.__game.laps, diff: window.__game.settings.difficulty, starter: window.__game.race.starter, first: window.__game.race.first, countdown: window.__game.race.countdown }));
   expect(race).toMatchObject({ laps: 1, diff: 'easy', starter: true, first: true });
@@ -71,31 +74,36 @@ test("a new player's first races: one lap on Easy with the controls, rivals hold
 
   await finish(page);
   await page.waitForFunction(() => window.__game.state === 'results');
-  await expect(page.locator('#rwMult')).toHaveText('Starter race · full points');
+  await expect(page.locator('#rwMult')).toHaveText('Starter race · full coins');
   await expect(page.locator('#rwList')).toContainText('First race bonus');
   await expect(page.locator('#rwTomorrowText')).toContainText('Tomorrow:');
-  await expect(page.locator('#rwGoal .goal-eta')).toBeVisible({ timeout: 5_000 });
+  // the route's next stop, NH-48, in reach after one race: BUY & RACE
+  await expect(page.locator('#resRoute')).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator('#rrName')).toHaveText('NH-48');
+  await expect(page.locator('#rrBuy')).toBeVisible();
   await capture(page, info, 'results');
   expect(await events(page, 'first_race_finish')).toHaveLength(1);
 
-  // race 2: three laps, still Easy
-  await toMenu(page);
-  await expect(page.locator('#setupSummary')).toHaveText('3 laps · Easy');
-  await page.locator('#startBtn').click();
+  // race 2: bought and raced in one tap, three laps, still Easy
+  await page.waitForTimeout(800); // (a tap in the results' first moment is ignored)
+  if (await page.locator('#acctLater').isVisible()) await page.locator('#acctLater').click();
+  await page.locator('#rrBuy').click();
   await page.waitForFunction(() => window.__game.state === 'countdown');
   await expect(page.locator('#coach')).toBeHidden();
-  expect(await g(page, () => [window.__game.race.starter, window.__game.race.first, window.__game.race.countdown < 4])).toEqual([true, false, true]);
+  expect(await g(page, () => [window.__game.track.layout.id, window.__game.laps, window.__game.settings.difficulty, window.__game.race.starter, window.__game.race.first, window.__game.race.countdown < 4])).toEqual(['nh48', 3, 'easy', true, false, true]);
   await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 15_000 });
   await finish(page);
   await page.waitForFunction(() => window.__game.state === 'results');
   await expect(page.locator('#rwList')).not.toContainText('First race bonus');
 
-  // race 3: Normal, by itself, and the banner says so
+  // Mahipalpur bought: the route's done, Normal by itself, and the banner says so
   await toMenu(page);
-  await expect(page.locator('#setupSummary')).toHaveText('3 laps · Normal');
+  await g(page, () => { const game = window.__game; game.profile.add(1500); game._refreshWallet(); });
+  await page.locator('#trackTabs [data-v=mahipalpur]').click();
+  await expect(page.locator('#startLabel')).toHaveText('BUY & RACE');
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'countdown');
-  expect(await g(page, () => window.__game.race.starter)).toBe(false);
+  expect(await g(page, () => [window.__game.track.layout.id, window.__game.laps, window.__game.settings.difficulty, window.__game.race.starter])).toEqual(['mahipalpur', 3, 'normal', false]);
   await expect.poll(() => g(page, () => [document.getElementById('notifyTitle').textContent, ...window.__game.notes.map((n) => n.title)]), { timeout: 10_000 }).toContain('FULL ACTION!');
 });
 
@@ -106,7 +114,7 @@ test('what a new player picks in the race setup is theirs: the starter races lea
   await page.locator('[data-opt="difficulty"] [data-v="hard"]').click();
   await page.locator('[data-opt="laps"] [data-v="5"]').click();
   await page.locator('#setupDone').click();
-  await expect(page.locator('#setupSummary')).toHaveText('5 laps · Hard');
+  await expect(page.locator('#setupSummary')).toHaveText(/^5 laps · Hard · /);
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'countdown');
   // still their first race (the controls card), but no starter race: Hard, as picked
@@ -115,7 +123,7 @@ test('what a new player picks in the race setup is theirs: the starter races lea
   // and it survives a reload
   await page.reload();
   await page.waitForFunction(() => window.__game?.booted);
-  await expect(page.locator('#setupSummary')).toHaveText('5 laps · Hard');
+  await expect(page.locator('#setupSummary')).toHaveText(/^5 laps · Hard · /);
 });
 
 test('a quit race says why, and how far it got (where newcomers give up)', async ({ page }) => {

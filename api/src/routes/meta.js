@@ -19,3 +19,22 @@ export function config(request, { config }) {
     { headers: { 'cache-control': 'public, max-age=300' } }
   );
 }
+
+/**
+ * GET /api/where: the country, and the state or province (an Indian state's code:
+ * TN, KA…), Cloudflare places the player in, so Rani and Ustaad can talk in the
+ * language of the place (src/progress/talkLang.js). Nothing is kept or logged.
+ * Any page may ask (the portals' copies of the game too).
+ */
+export function where(request) {
+  const cf = request.cf || {};
+  const code = (v, n) => {
+    const s = String(v || '').toUpperCase();
+    return /^[A-Z0-9]+$/.test(s) && s.length <= n ? s : null;
+  };
+  return json(
+    { country: code(cf.country || request.headers.get('cf-ipcountry'), 2), region: code(cf.regionCode || request.headers.get('cf-region-code'), 3) },
+    // (this player's own: a browser may keep it an hour, nothing in between may)
+    { headers: { 'cache-control': 'private, max-age=3600' } }
+  );
+}

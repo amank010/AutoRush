@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AudioEngine, IMPACTS, METAL_HITS, GLASS, MAX_IMPACTS } from './audio.js';
+import { AudioEngine, IMPACTS, METAL_HITS, GLASS, MAX_IMPACTS, THUNDER, wrapLoop } from './audio.js';
 
 test('restoring saved volume preserves mute; an explicit volume change unmutes', () => {
   const saved = new Map([['autorush.muted', '1']]);
@@ -228,4 +228,47 @@ test('the new sounds go off without a hitch: backfires, nitro’s hiss and hit, 
   far.backfire(1, 0.01);
   far.nitroKick(0.01);
   assert.equal(none.length, 0);
+});
+
+test('the recorded rain loops without a seam, whatever silence the decoder left at its ends', () => {
+  const rate = 1000;
+  const n = 6000;
+  const chans = [new Float32Array(n), new Float32Array(n)];
+  // (40 samples of codec priming at the start, 30 of padding at the end, noise between)
+  for (const d of chans) for (let i = 40; i < n - 30; i++) d[i] = Math.sin(i * 0.37) * 0.5 + Math.sin(i * 0.011) * 0.3;
+  const orig = chans.map((d) => d.slice());
+  const { from, to } = wrapLoop({ numberOfChannels: 2, length: n, sampleRate: rate, getChannelData: (c) => chans[c] }, 1.5);
+  assert.equal(from, 40);
+  assert.equal(to, n - 30 - 1500);
+  for (let c = 0; c < 2; c++) {
+    const d = chans[c];
+    // wrapping from to-1 back to from carries straight on from the original tail...
+    assert.ok(Math.abs(d[from] - orig[c][to]) < 0.01);
+    // ...and by the crossfade's end it's the start as it was
+    assert.ok(Math.abs(d[from + 1499] - orig[c][from + 1499]) < 0.02);
+    assert.equal(d[to - 1], orig[c][to - 1]);
+  }
+});
+
+test('thunder: a recorded roll, a different one each time; a slow-motion shot’s a sharp one, slowed, on its own bus, a boom under it', () => {
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const { audio, plays, tones } = fullAudio();
+  Object.assign(audio, { ambient: audio.sfx, brownBuf: { duration: 2 }, loopFrom: 0.05 });
+  audio.thunder(0.5, 1);
+  assert.ok(plays.length === 2 && tones.length === 0, 'no recording yet: the synthesised crack and rumble');
+  tones.length = 0;
+  plays.length = 0;
+  audio.samples.thunder = {};
+  const takes = [];
+  for (let i = 0; i < 8; i++) {
+    audio.thunder(0.5, 0.8, { pan: 0.4 });
+    takes.push(THUNDER.findIndex(([s]) => s === plays.at(-1)[0]));
+  }
+  assert.ok(takes.every((k) => k >= 0), 'a roll from the sprite');
+  assert.ok(takes.every((k, i) => !i || k !== takes[i - 1]), 'never the same twice running');
+  assert.equal(tones.length, 0);
+  audio.thunder(0.03, 1, { slow: true });
+  const k = THUNDER.findIndex(([s]) => s === plays.at(-1)[0]);
+  assert.ok(k === 1 || k === 4, 'a sharp one');
+  assert.ok(tones.length === 1 && tones[0].frequency.value === 62, 'the boom');
 });

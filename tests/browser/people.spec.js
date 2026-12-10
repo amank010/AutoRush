@@ -411,8 +411,8 @@ test.describe('people', () => {
         const out = [];
         for (const [x, z] of g.world.people) {
           tr.project(x, z, -1, pj);
-          // (a road passing overhead isn't in the way: only one at their own level)
-          if (Math.abs(pj.d) < tr.halfWidth + 0.3 && tr.y[pj.index] < 1) out.push(['road', Math.round(x), Math.round(z), +pj.d.toFixed(1)]);
+          // (a road passing overhead isn't in the way: only one at their own level; its own width there)
+          if (Math.abs(pj.d) < tr.hwAt(pj.index) + 0.3 && tr.y[pj.index] < 1) out.push(['road', Math.round(x), Math.round(z), +pj.d.toFixed(1)]);
           // nor in a shortcut's lane, where the player can drive
           for (const sc of tr.shortcuts || []) {
             let hit = false;
@@ -427,7 +427,8 @@ test.describe('people', () => {
           // (a sprint's road beyond its barricades is closed: they stand across it, as they should)
           if (tr.isClosed?.(pj.s)) continue;
           const ground = tr.y[pj.index];
-          if (Math.abs(pj.d) < tr.halfWidth - 0.4 && c.y0 < ground + 1.9 && c.y1 > ground + 0.3 && !(c.br >= 0)) out.push(['solid', c.mat, Math.round(c.x), Math.round(c.z), +pj.d.toFixed(1), +pj.s.toFixed(0)]);
+          // (the road's own width there: a city's streets aren't all the standard width, track.hwAt)
+          if (Math.abs(pj.d) < tr.hwAt(pj.index) - 0.4 && c.y0 < ground + 1.9 && c.y1 > ground + 0.3 && !(c.br >= 0)) out.push(['solid', c.mat, Math.round(c.x), Math.round(c.z), +pj.d.toFixed(1), +pj.s.toFixed(0)]);
         }
         return out;
       });

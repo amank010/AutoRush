@@ -9,7 +9,7 @@ import { REDFORT } from './redfort.js';
 import { MARINE } from './marine.js';
 import { INDIRANAGAR } from './indiranagar.js';
 import { ATAL } from './atal.js';
-import { CITIES } from '../cities.js';
+import { CITIES, isFreeCity } from '../cities.js';
 
 // Indonesia's track (Bandung) may be missing from a checkout (kept out of the deployed code for now,
 // 2026-12-04): the build picks it up by glob if it's there (nothing if not; the city then hides
@@ -30,9 +30,10 @@ export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFO
 
 /** The cities, in menu order (in their own file: the build reads it for the loading screen). */
 export { CITIES };
+export { COUNTRIES, SOON_COUNTRIES, countryOf, countryCities, isFreeCity } from '../cities.js';
 
-/** Only the starter city is free. Future cities default to a paid unlock. */
-export const cityUnlockPrice = (city) => city.id === 'gurugram' ? 0 : Number.isSafeInteger(city.unlockPrice) && city.unlockPrice > 0 ? city.unlockPrice : 5000;
+/** The first city of each country is free (isFreeCity). Any other defaults to a paid unlock. */
+export const cityUnlockPrice = (city) => isFreeCity(city.id) ? 0 : Number.isSafeInteger(city.unlockPrice) && city.unlockPrice > 0 ? city.unlockPrice : 12000;
 
 export const trackIndex = (id) => Math.max(0, TRACKS.findIndex((t) => t.id === id));
 export const cityOf = (id) => CITIES.find((c) => c.id === id) || CITIES[0];
@@ -42,10 +43,13 @@ export const cityTracks = (city) => TRACKS.flatMap((t, i) => (t.city === city ? 
 /**
  * Tracks are bought with Rush points, one by one in their city's TRACKS
  * order: the first comes free with the city, and each next one can be bought
- * once the one before it is owned. Rush points per track (a 3-lap Normal race
- * pays about 500-1,000).
+ * once the one before it is owned. Coins per track (a 3-lap Normal race pays
+ * about 1,000-2,000 since 2026-12-09). NH-48 and Mahipalpur are the new
+ * player's route (Cyber City → NH-48 → Mahipalpur, progress/starter.js), priced
+ * so race 1 buys NH-48 and a race or two more buys Mahipalpur. The rest went up
+ * 20% on 2026-12-10 (with every city, auto and upgrade); the route's two did not.
  */
-export const TRACK_PRICES = { cyber: 0, nh48: 1500, mahipalpur: 2500, sansad: 0, cp: 2000, kartavya: 2500, redfort: 3000, cpc: 3500, marine: 0, indiranagar: 0, atal: 0, asiaafrika: 0 };
+export const TRACK_PRICES = { cyber: 0, nh48: 750, mahipalpur: 1500, sansad: 0, cp: 4800, kartavya: 6000, redfort: 7200, cpc: 8400, marine: 0, indiranagar: 0, atal: 0, asiaafrika: 0 };
 /** A city's track ids in the order they are bought. */
 export const cityLadder = (city) => TRACKS.filter((t) => t.city === city).map((t) => t.id);
 /** Points for a track (null: no such track). A city's first is free; a new track missing from the table defaults to a paid one. */
@@ -54,5 +58,5 @@ export const trackPrice = (id) => {
   if (!track) return null;
   if (cityLadder(track.city)[0] === id) return 0;
   const price = TRACK_PRICES[id];
-  return Number.isSafeInteger(price) && price > 0 ? price : 2500;
+  return Number.isSafeInteger(price) && price > 0 ? price : 6000;
 };

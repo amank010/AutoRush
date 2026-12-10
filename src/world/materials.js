@@ -130,6 +130,9 @@ WORLD_FX.uCityAO.value.needsUpdate = true;
  *  - envFresnel(ndv, f0): how much a surface reflects at that angle.
  * (Under their own names: a world shader may declare uSkyTex itself.)
  */
+/** The sky's irradiance map (world/sky.js paints it, envEq reads it): its size. */
+export const IRR_W = 32, IRR_H = 16;
+
 export const ENV_PARS = /* glsl */ `
   uniform sampler2D uEnvSky;
   uniform sampler2D uEnvIrr;
@@ -138,7 +141,11 @@ export const ENV_PARS = /* glsl */ `
   uniform float uEnv, uEnvHdriOn, uEnvHdriK, uEnvHdriRot;
   uniform vec3 uEnvSun;
   uniform float uEnvDay;
-  vec2 envEq(vec3 n) { return vec2(atan(n.x, n.z) / 6.2831853 + 0.5, clamp(n.y * 0.5 + 0.5, 0.0, 1.0)); }
+  // (the irradiance map's top and bottom rows lie exactly on straight up and straight down, the
+  // same all the way round: a flat surface's 'which way round' is only rounding (atan of two
+  // near-zeros), and with the rows half a texel off the poles it picked the sunny or the shady
+  // side as the camera moved, the median's grass flashing light and dark: the user, 2026-12-10)
+  vec2 envEq(vec3 n) { return vec2(atan(n.x, n.z) / 6.2831853 + 0.5, (clamp(n.y * 0.5 + 0.5, 0.0, 1.0) * ${IRR_H - 1}.0 + 0.5) / ${IRR_H}.0); }
   // a real street's panorama (equirectangular), turned so its sun is ours, exposed to our sky
   vec3 envHdri(vec3 r) {
     vec2 uv = vec2(atan(r.x, r.z) / 6.2831853 + 0.5 + uEnvHdriRot, 0.5 + asin(clamp(r.y, -1.0, 1.0)) / 3.14159265);

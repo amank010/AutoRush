@@ -2,10 +2,11 @@
  * The results on a screen too short for all of them (ui/fit.js), level by
  * level: the podium and you instead of all eight, then the smaller rewards
  * gathered into one line ("Other bonuses ×6"), then the day's challenges as
- * three pips. The total and the buttons are always whole.
+ * three pips, the star goals as one line each and the next unlock's card
+ * gone unless it can be bought now. The total and the buttons are always whole.
  */
 const fmt = (n) => Math.round(n).toLocaleString('en-IN'); // (as points.js fmtPts, which needs a page)
-const FOLD = [0, 0, 9, 7, 5, 5]; // the most reward lines shown, by level (0: all)
+const FOLD = [6, 6, 5, 5, 4, 4]; // the most reward lines shown, by level (2026-12-09: six at most, whatever the room)
 export const RESULT_LEVELS = FOLD.length - 1;
 
 /**
@@ -37,7 +38,7 @@ export function resultsLevel(panel, level) {
     if (!hidden.length) return;
     more = document.createElement('li');
     more.className = 'more';
-    more.innerHTML = '<span>Other bonuses<small></small></span><b></b>';
+    more.innerHTML = '<span>Driving skills<small></small></span><b></b>';
     list.append(more);
   }
   if (hidden.length) more.style.setProperty('--i', items.length - hidden.length); // (in turn after the rows shown)

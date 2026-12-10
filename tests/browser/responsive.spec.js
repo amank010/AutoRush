@@ -1,4 +1,4 @@
-import { test, expect, boot, capture, reachable, scrollers, hudClashes, SCREEN_SIZES, WINDOW_SIZES, PORTAL_SIZES } from './helpers.js';
+import { test, expect, boot, capture, reachable, scrollers, hudClashes, routeOutOfReach, SCREEN_SIZES, WINDOW_SIZES, PORTAL_SIZES } from './helpers.js';
 
 const SIZES = [...SCREEN_SIZES, ...WINDOW_SIZES];
 
@@ -178,6 +178,7 @@ for (const touch of [false, true]) {
       await boot(page);
       await everySize(page, info, `${kind}-portal-menu`, '#menu', PORTAL_SIZES);
       await page.setViewportSize({ width: 1280, height: 720 });
+      await routeOutOfReach(page); // (the upgrade pop-up after it, not BUY & RACE)
       await page.locator('#setupBtn').click();
       await page.locator('[data-opt="laps"] [data-v="1"]').click();
       await page.locator('#setupDone').click();
@@ -196,6 +197,7 @@ for (const touch of [false, true]) {
 
     test(`${kind}: the results fit every screen, finished or busted`, async ({ page }, info) => {
       await boot(page);
+      await routeOutOfReach(page); // (the upgrade pop-up after it, not BUY & RACE)
       await page.locator('#setupBtn').click();
       await page.locator('[data-opt="laps"] [data-v="1"]').click();
       await page.locator('#setupDone').click();
@@ -272,9 +274,10 @@ test('touch: the small controls have a thumb-sized tap area, and a tap just outs
   expect(await short('#settings'), 'settings').toEqual([]);
 });
 
-test('the results fit with every kind of reward in them: the smaller ones in one line on a phone, the total the same', async ({ page }, info) => {
+test('the results fit with every kind of reward in them: the smaller ones in one line, the total the same', async ({ page }, info) => {
   test.skip(info.project.name !== 'chromium', 'one engine walks every size');
   await boot(page);
+  await routeOutOfReach(page); // (the upgrade pop-up after it, not BUY & RACE)
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
   await page.evaluate(() => {
@@ -294,16 +297,17 @@ test('the results fit with every kind of reward in them: the smaller ones in one
   });
   await page.setViewportSize({ width: 1728, height: 876 });
   await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(1728);
+  // (six lines at most, whatever the room: the smaller ones gathered into "Driving skills", ui/resultsFit.js)
   const desk = await read();
-  expect(desk.rows).toBeGreaterThanOrEqual(11);
-  expect(desk.other).toBe(null);
+  expect(desk.rows).toBe(6);
+  expect(desk.other).toMatch(/^Driving skills×\d+\+[\d,]+$/);
   expect(desk.sum).toBe(desk.total);
   await everySize(page, info, 'full-results', '#results', [...SIZES, ...PORTAL_SIZES]);
   for (const [width, height] of [[390, 664], [844, 390], [320, 568]]) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => page.evaluate(() => window.__game.width)).toBe(width); // (the page has had its resize)
     const phone = await read();
-    expect(phone.other, `${width}x${height}`).toMatch(/^Other bonuses×\d+\+[\d,]+$/);
+    expect(phone.other, `${width}x${height}`).toMatch(/^Driving skills×\d+\+[\d,]+$/);
     expect(phone.sum, `${width}x${height}: the lines still add up`).toBe(phone.total);
   }
 });

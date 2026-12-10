@@ -207,6 +207,7 @@ export class FinishCine {
     this.v = p;
     p.scripted = true;
     p.fixed = true;
+    p.finishStopD = pl.dStop; // (where across the road it ends up: the rivals go round the other side, AIDriver)
     p.nitroActive = false;
     p.controls.nitro = false;
     p.controls.throttle = 0;

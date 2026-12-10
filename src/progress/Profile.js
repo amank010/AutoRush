@@ -1,6 +1,7 @@
 import { LIVERIES, liveryOffered } from '../vehicles/liveries.js';
-import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice } from '../track/layouts/index.js';
-import { mergeStars, starCount } from './stars.js';
+import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice, isFreeCity } from '../track/layouts/index.js';
+import { starCount, savedStars, savedPlaces, diffBits, toDiffBits, STARS_V, DIFFS } from './stars.js';
+import { isNick } from './nick.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -21,8 +22,26 @@ export const COMBAT_MAX = { gun: 1.6, armour: 1.75 };
 /** Everything an auto can be upgraded in (the garage's two tabs). */
 export const UPGRADES = [...STATS, ...COMBAT];
 export const MAX_LEVEL = 5;
-/** Daily login bonus, by day of the streak (day 7 and beyond pay the jackpot). */
-export const DAILY = [100, 150, 200, 300, 400, 500, 1000];
+/**
+ * The 7-day gift calendar (the user's pick, 9 Dec 2026), one gift a calendar
+ * day, round and round: a missed day waits, it never drops back to day 1.
+ * n2o: the next race starts with a full tank; auto: the cheapest auto not yet
+ * owned (every one owned: AUTO_GIFT_COINS instead).
+ */
+export const GIFTS = [{ coins: 200 }, { coins: 500 }, { coins: 600 }, { coins: 800 }, { n2o: 1 }, { coins: 1200 }, { auto: true }];
+export const AUTO_GIFT_COINS = 3000;
+/**
+ * The free box (the user's pick, 9 Dec 2026): one every BOX_EVERY ms, opened on
+ * the home; coins (one of BOX_COINS) or, one time in BOX_N2O_ONE_IN, an N₂O start.
+ */
+export const BOX_EVERY = 4 * 3600 * 1000;
+export const BOX_COINS = [200, 250, 300, 350, 400, 500];
+export const BOX_N2O_ONE_IN = 6;
+/**
+ * The auto collection book: coins for owning this many autos (all: every auto
+ * this build offers), each paid once, claimed in the book.
+ */
+export const BOOK = [{ autos: 3, coins: 500 }, { autos: 5, coins: 2000 }, { autos: 7, coins: 5000 }, { autos: 'all', coins: 12000 }];
 /** Consecutive race wins that pay the streak bonus. */
 export const STREAK_WINS = 3;
 
@@ -80,8 +99,15 @@ export class Profile {
     )]));
     this.winStreak = counter(d.winStreak);
     this.bestStreak = counter(d.bestStreak);
-    this.dailyDay = Number.isSafeInteger(d.dailyDay) ? d.dailyDay : null;
+    this.dailyDay = Number.isSafeInteger(d.dailyDay) ? d.dailyDay : null; // the day the last gift was claimed
     this.dailyStreak = counter(d.dailyStreak);
+    // gifts claimed in all (the calendar's day: giftN % 7 + 1; a save from the old daily bonus
+    // carries on from its streak) and full-tank starts waiting to be used
+    this.giftN = d.giftN != null ? counter(d.giftN) : this.dailyStreak % GIFTS.length;
+    this.n2oStarts = counter(d.n2oStarts);
+    this.nick = isNick(d.nick) ? d.nick : null; // the made-up name on the leaderboards (progress/nick.js)
+    this.boxAt = counter(d.boxAt); // ms: when the last free box was opened (0: never)
+    this.bookPaid = counter(d.bookPaid) & ((1 << BOOK.length) - 1); // bits: BOOK step i as 1 << i
     this.races = counter(d.races);
     this.wins = counter(d.wins);
     this.cups = counter(d.cups); // cups finished (any city)
@@ -91,7 +117,7 @@ export class Profile {
     this.cityPurchases = Object.fromEntries(Object.entries(receiptsIn(d.cityPurchases)).filter(([, receipt]) =>
       receipt && Number.isSafeInteger(receipt.price) && receipt.price > 0 && Number.isSafeInteger(receipt.at) && receipt.at > 0
     ));
-    this.cities = new Set(['gurugram', ...Object.keys(this.cityPurchases)]);
+    this.cities = new Set([...CITIES.filter((c) => isFreeCity(c.id)).map((c) => c.id), ...Object.keys(this.cityPurchases)]);
     // Tracks: a city's first comes with it, the others are bought one by one
     // (price 0: kept from a city bought before tracks were sold one by one)
     this.trackPurchases = Object.fromEntries(Object.entries(receiptsIn(d.trackPurchases)).filter(([id, receipt]) =>
@@ -106,7 +132,9 @@ export class Profile {
       }
     }
     // three-star goals met, by track (progress/stars.js): bits, goal i as 1 << i
-    this.stars = Object.fromEntries(Object.entries(mergeStars(d.stars, null)).filter(([id]) => trackById.has(id)));
+    this.stars = Object.fromEntries(Object.entries(savedStars(d)).filter(([id]) => trackById.has(id)));
+    // the best place finished on each track (single player): the ✓ 1ST on its home card
+    this.places = Object.fromEntries(Object.entries(savedPlaces(d.places)).filter(([id]) => trackById.has(id)));
     // (someone who raced before this: told once why tracks they raced are locked now)
     this.olderSave = old && this.races > 0;
     if (old || !d.cityPurchases || !d.trackPurchases) this.save();
@@ -122,11 +150,18 @@ export class Profile {
       cityPurchases: structuredClone(this.cityPurchases),
       trackPurchases: structuredClone(this.trackPurchases),
       stars: { ...this.stars },
+      starsV: STARS_V,
+      places: Object.fromEntries(Object.entries(this.places).map(([id, p]) => [id, { ...p }])),
       levels: this.levels,
       winStreak: this.winStreak,
       bestStreak: this.bestStreak,
       dailyDay: this.dailyDay,
       dailyStreak: this.dailyStreak,
+      giftN: this.giftN,
+      n2oStarts: this.n2oStarts,
+      nick: this.nick,
+      boxAt: this.boxAt,
+      bookPaid: this.bookPaid,
       races: this.races,
       wins: this.wins,
       cups: this.cups,
@@ -134,21 +169,35 @@ export class Profile {
     });
   }
 
-  /** The three-star goals met on a track: bits (goal i as 1 << i). */
-  starBits(trackId) {
-    return this.stars[trackId] || 0;
+  /** The three-star goals met on a track on one difficulty: bits (goal i as 1 << i). */
+  starBits(trackId, difficulty = 'normal') {
+    return diffBits(this.stars[trackId] || 0, difficulty);
   }
 
-  /** Stars earned across every track. */
+  /** The best place finished on a track on one difficulty (null: never finished there on it). */
+  bestPlace(trackId, difficulty = 'normal') {
+    return this.places[trackId]?.[difficulty] || null;
+  }
+
+  /** A single-player race finished in `place` on `trackId` on `difficulty`: kept if it's the best there. */
+  recordPlace(trackId, place, difficulty = 'normal') {
+    if (!trackById.has(trackId) || !Number.isInteger(place) || place < 1 || !DIFFS.includes(difficulty)) return;
+    const best = (this.places[trackId] ||= {});
+    if (best[difficulty] && best[difficulty] <= place) return;
+    best[difficulty] = place;
+    this.save();
+  }
+
+  /** Stars earned across every track and difficulty. */
   starTotal() {
     return Object.values(this.stars).reduce((n, b) => n + starCount(b), 0);
   }
 
-  /** A race met goals `bits` on `trackId`: kept with any met before. Returns how many are new. */
-  addStars(trackId, bits) {
+  /** A race on `difficulty` met goals `bits` (goal i as 1 << i) on `trackId`: kept with any met before. Returns how many are new. */
+  addStars(trackId, bits, difficulty = 'normal') {
     if (!trackById.has(trackId)) return 0;
-    const was = this.starBits(trackId);
-    const now = was | (bits & 7);
+    const was = this.stars[trackId] || 0;
+    const now = was | toDiffBits(bits, difficulty);
     if (now === was) return 0;
     this.stars[trackId] = now;
     this.save();
@@ -189,7 +238,7 @@ export class Profile {
   }
 
   ownsCity(id) {
-    return CITIES.some((city) => city.id === id) && (id === 'gurugram' || Object.hasOwn(this.cityPurchases, id));
+    return CITIES.some((city) => city.id === id) && (isFreeCity(id) || Object.hasOwn(this.cityPurchases, id));
   }
 
   cityCost(id) {
@@ -330,30 +379,109 @@ export class Profile {
   }
 
   // -------------------------------------------------------------- streaks
-  /** Today's daily bonus if it has not been claimed yet: { day, points }. */
-  dailyOffer(today = dayNumber()) {
-    if (this.dailyDay === today) return null;
-    const day = this.dailyDay === today - 1 ? this.dailyStreak + 1 : 1;
-    return { day, points: DAILY[Math.min(day, DAILY.length) - 1] };
+  /**
+   * The calendar's gift on day `day` (1..7) as it stands now: { day, kind:
+   * 'coins' | 'n2o' | 'auto', points, auto (a livery id) }.
+   */
+  giftOn(day) {
+    const g = GIFTS[(day - 1) % GIFTS.length];
+    if (g.n2o) return { day, kind: 'n2o', points: 0 };
+    if (g.auto) {
+      const lv = LIVERIES.filter((l) => l.price && !this.owned.has(l.id) && liveryOffered(l)).sort((a, b) => a.price - b.price)[0];
+      return lv ? { day, kind: 'auto', points: 0, auto: lv.id } : { day, kind: 'coins', points: AUTO_GIFT_COINS };
+    }
+    return { day, kind: 'coins', points: g.coins };
   }
 
-  /**
-   * The daily bonus tomorrow brings, { day, points }, once today's has been
-   * claimed (till then tomorrow's depends on whether today's is: null).
-   */
+  /** Today's gift if it has not been claimed yet (giftOn), else null. */
+  dailyOffer(today = dayNumber()) {
+    if (this.dailyDay === today) return null;
+    return this.giftOn((this.giftN % GIFTS.length) + 1);
+  }
+
+  /** The gift tomorrow brings, once today's has been claimed (till then: null). */
   tomorrowOffer(today = dayNumber()) {
     if (this.dailyDay !== today) return null;
-    const day = this.dailyStreak + 1;
-    return { day, points: DAILY[Math.min(day, DAILY.length) - 1] };
+    return this.giftOn((this.giftN % GIFTS.length) + 1);
+  }
+
+  /** The calendar's day today (1..7): today's gift's, or the one just claimed. */
+  giftDay(today = dayNumber()) {
+    const n = this.dailyDay === today ? this.giftN - 1 : this.giftN;
+    return (((n % GIFTS.length) + GIFTS.length) % GIFTS.length) + 1;
   }
 
   claimDaily(today = dayNumber()) {
     const offer = this.dailyOffer(today);
     if (!offer) return null;
     this.dailyDay = today;
-    this.dailyStreak = offer.day;
-    this.add(offer.points); // saves
+    this.giftN++;
+    this.dailyStreak = this.giftN; // (older builds read it)
+    if (offer.kind === 'n2o') this.n2oStarts++;
+    if (offer.kind === 'auto') this.owned.add(offer.auto);
+    if (offer.points) this.add(offer.points); // saves
+    else this.save();
     return offer;
+  }
+
+  /** A race starting: a full tank from the gift calendar, if one is waiting (used up). */
+  takeN2oStart() {
+    if (!this.n2oStarts) return false;
+    this.n2oStarts--;
+    this.save();
+    return true;
+  }
+
+  // ------------------------------------------------------------ free box
+  /** ms till the next free box (0: one is waiting). */
+  boxLeft(now = Date.now()) {
+    if (this.boxAt > now) this.boxAt = now; // (the clock put back: start the wait again)
+    return Math.min(BOX_EVERY, Math.max(0, this.boxAt + BOX_EVERY - now));
+  }
+
+  /** Open the waiting free box: { kind: 'coins', points } or { kind: 'n2o', points: 0 }; null if none waits. */
+  openBox(now = Date.now(), rnd = Math.random) {
+    if (this.boxLeft(now) > 0) return null;
+    this.boxAt = now;
+    if (Math.floor(rnd() * BOX_N2O_ONE_IN) === 0) {
+      this.n2oStarts++;
+      this.save();
+      return { kind: 'n2o', points: 0 };
+    }
+    const points = BOX_COINS[Math.min(BOX_COINS.length - 1, Math.floor(rnd() * BOX_COINS.length))];
+    this.add(points); // saves
+    return { kind: 'coins', points };
+  }
+
+  // ----------------------------------------------------- collection book
+  /** Autos owned that this build offers, and how many it offers. */
+  autoCount() {
+    const offered = LIVERIES.filter(liveryOffered);
+    return { owned: offered.filter((lv) => this.owned.has(lv.id)).length, total: offered.length };
+  }
+
+  /** The book's steps as they stand: { autos (a number), coins, paid, ready }. */
+  bookSteps() {
+    const { owned, total } = this.autoCount();
+    return BOOK.map((b, i) => {
+      const autos = b.autos === 'all' ? total : Math.min(b.autos, total);
+      const paid = !!(this.bookPaid & (1 << i));
+      return { i, autos, all: b.autos === 'all', coins: b.coins, paid, ready: !paid && owned >= autos };
+    });
+  }
+
+  /** Steps reached and not yet claimed. */
+  bookReady() {
+    return this.bookSteps().filter((s) => s.ready).length;
+  }
+
+  /** Claim the book's step i: its coins, or null if it isn't reached or was paid. */
+  claimBook(i) {
+    const step = this.bookSteps()[i];
+    if (!step?.ready) return null;
+    this.bookPaid |= 1 << i;
+    this.add(step.coins); // saves
+    return step;
   }
 
   /** Count a finished cup (position: the final standing). */

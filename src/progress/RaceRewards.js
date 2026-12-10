@@ -18,15 +18,33 @@ export const REWARD = {
   copDown: 250, // a police unit shot out of the chase
   firstRace: 300, // a new player's very first race, finished (progress/starter.js): the first unlock in sight
 };
-/** Finishing bonus by position, for a 3-lap race. */
-export const PLACE = [500, 300, 200, 120, 80, 60, 40, 20];
+/**
+ * Coins for the finishing place, by laps (2026-12-09: every place pays, each a
+ * little less than the one above). 2 and 4 laps are halfway between; past 5
+ * laps it keeps growing at the 3-to-5 rate.
+ */
+export const PLACE_PAY = {
+  1: [600, 500, 450, 300, 250, 200, 150, 100],
+  3: [900, 700, 600, 450, 350, 300, 250, 200],
+  5: [1300, 1000, 850, 650, 500, 420, 350, 280],
+};
+/** The 3-lap table (what a race pays by default). */
+export const PLACE = PLACE_PAY[3];
+/** Coins for finishing `position` (1-based) in a race of `laps` laps, before the difficulty multiplier. */
+export function placePay(position, laps = 3) {
+  const i = Math.min(Math.max(1, Math.floor(position) || 1), PLACE.length) - 1;
+  const n = Math.max(1, Math.floor(laps) || 1);
+  if (PLACE_PAY[n]) return PLACE_PAY[n][i];
+  const [a, b] = n < 3 ? [1, 3] : [3, 5];
+  return Math.round(PLACE_PAY[a][i] + ((PLACE_PAY[b][i] - PLACE_PAY[a][i]) * (n - a)) / (b - a));
+}
 export const DIFFICULTY_MULT = { easy: 0.8, normal: 1, hard: 1.5 };
 const COMBO_WINDOW = 3.5; // seconds
 const THROTTLE_KM = 1000; // metres
 const LIFT_GRACE = 0.3; // seconds off the throttle before the run is broken
 const PASS_RANGE = 40; // metres: only a real pass counts (not a rival being rescued far behind)
 const COMBO_WORDS = ['OVERTAKE', 'DOUBLE OVERTAKE', 'TRIPLE OVERTAKE'];
-const DRIFT_ANGLE = 0.14; // rad (~8°): sideways enough to count as a drift
+export const DRIFT_ANGLE = 0.14; // rad (~8°): sideways enough to count as a drift
 const DRIFT_GRACE = 0.45; // s straight: a flick from one way to the other is still one drift
 const DRIFT_MIN = 20; // m: a shorter slide pays nothing
 export const MEGA_DRIFT = 100; // m: pays half as much again
@@ -49,7 +67,7 @@ export class RaceRewards {
     this.onStat = onStat; // anything a daily challenge counts went up
     this.total = 0;
     this.tally = new Map(); // kind -> { count, points }
-    this.counts = { takedown: 0, triple: 0, escape: 0 }; // counted for the challenges (escapes pay too)
+    this.counts = { takedown: 0, triple: 0, escape: 0, autos: 0 }; // counted for the challenges (escapes pay too); autos: rivals wrecked (the star)
     this.throttleDist = 0;
     this.offThrottle = 0;
     this.combo = 0;
@@ -192,12 +210,14 @@ export class RaceRewards {
   /** The player flipped a rival. */
   takedown() {
     this.counts.takedown++;
+    this.counts.autos++;
     this.onStat?.();
   }
 
   /** The player's guns wrecked a rival (a police unit: `cop`). It counts as a takedown for the challenges. */
   wrecked(o, cop = false) {
     this.counts.takedown++;
+    if (!cop) this.counts.autos++;
     if (cop) this._award('copDown', REWARD.copDown, 'POLICE UNIT DOWN');
     else this._award('wreck', REWARD.wreck, 'WRECKED!');
   }
@@ -224,10 +244,11 @@ export class RaceRewards {
       perfectStart: n('perfectStart'),
       wreck: n('wreck'),
       takedown: this.counts.takedown,
+      autos: this.counts.autos,
       triple: this.counts.triple,
       driftM: Math.floor(this.driftTotal),
     };
-    if (position) Object.assign(s, { finish: 1, podium: +(position <= 3), win: +(position === 1), clean: +!this.scratched });
+    if (position) Object.assign(s, { finish: 1, place: position, podium: +(position <= 3), win: +(position === 1), clean: +!this.scratched });
     return s;
   }
 
@@ -236,12 +257,14 @@ export class RaceRewards {
    * screen. streak: result of Profile.recordRace(); challenges: what the
    * daily challenges paid for this race (Challenges.record), which is not
    * scaled by the difficulty; cup: { position, points } when this race ended
-   * a cup; first: a new player's very first race (REWARD.firstRace).
+   * a cup; first: a new player's very first race (REWARD.firstRace); week:
+   * raced on the track of the week (progress/comeback.js), the place pays twice.
    */
-  finish(position, streak, { challenges, cup, first = false, stars = null } = {}) {
-    const lapScale = 0.25 + this.laps * 0.25; // 1 lap 0.5x, 3 laps 1x, 5 laps 1.5x
-    const place = Math.round(PLACE[Math.min(position, PLACE.length) - 1] * lapScale);
+  finish(position, streak, { challenges, cup, first = false, stars = null, week = false } = {}) {
+    const lapScale = 0.25 + this.laps * 0.25; // 1 lap 0.5x, 3 laps 1x, 5 laps 1.5x (the no-scratch bonus)
+    const place = placePay(position, this.laps);
     this._award('place', place, `${position}${ordinal(position).toUpperCase()} PLACE`);
+    if (week) this._award('week', place, 'TRACK OF THE WEEK ×2'); // (the place's coins once more)
     if (!this.scratched) this._award('noScratch', Math.round(REWARD.noScratch * lapScale), 'NO SCRATCH');
     if (first) this._award('firstRace', REWARD.firstRace, 'FIRST RACE BONUS');
     if (streak?.streakBonus) this._award('streak', REWARD.streak, 'WIN STREAK');
@@ -259,11 +282,12 @@ export class RaceRewards {
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
     add('place', `${position}${ordinal(position)} place finish`);
+    add('week', 'Track of the week ×2');
     add('firstRace', 'First race bonus');
     if (cup) add('cup', `Cup bonus · ${cup.position}${ordinal(cup.position)} overall`);
     add('streak', `${streak?.streak ?? 0} wins in a row`);
     add('challenge', challenges?.sweep ? 'Daily challenges + sweep' : 'Daily challenges');
-    add('stars', `New star${stars?.fresh > 1 ? 's' : ''} ${'★'.repeat(stars?.have || 0)}${'☆'.repeat(3 - (stars?.have || 0))}`);
+    add('stars', `New star${stars?.fresh > 1 ? 's' : ''}`);
     add('overtake', 'Overtakes');
     add('throttleKm', 'Full-throttle kilometres');
     add('lapLeader', 'Laps led');

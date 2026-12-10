@@ -8,12 +8,19 @@ test('every track completes a full simulated race in the actual game scene', asy
   await page.evaluate(() => {
     const g = window.__game;
     g.renderer.setAnimationLoop(null);
-    g.profile.add(86000); // (Delhi 5000, Mumbai 6000, Bengaluru 20000, Manali 35000, Bandung 20000)
+    g.profile.add(158400); // (Delhi 12,000, Mumbai 14,400, Bengaluru 48,000, Manali 84,000; Bandung is free)
     g.profile.unlockCity('delhi');
     g.profile.unlockCity('mumbai');
     g.profile.unlockCity('bengaluru');
     g.profile.unlockCity('manali');
     g.profile.unlockCity('bandung');
+    // every track bought too (in order, at their prices): with one left to buy and the coins
+    // for it, START turns into BUY & RACE and races that one instead of the track asked for
+    for (const id of ['nh48', 'mahipalpur', 'cp', 'kartavya', 'redfort', 'cpc']) {
+      g.profile.add(g.profile.trackCost(id));
+      if (!g.profile.unlockTrack(id)) throw new Error(`could not buy ${id}`);
+    }
+    g._refreshWallet();
     g.params.set('police', 'off'); // (the autopilot running a red could get itself arrested: see police.spec.js)
   });
   const reports = [];

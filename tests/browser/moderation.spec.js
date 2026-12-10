@@ -1,5 +1,5 @@
 import { devices } from '@playwright/test';
-import { test, expect, boot, reachable } from './helpers.js';
+import { test, expect, boot, reachable, INDONESIA } from './helpers.js';
 
 // (TEST_RELAY: a run whose relay isn't on the default port, e.g. when 8765 is taken)
 const RELAY_ADMIN = `${process.env.TEST_RELAY || 'http://127.0.0.1:8765'}/admin/chat`;
@@ -230,7 +230,7 @@ test('Android visitors are asked to join the app test; nobody else is', async ({
     await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
     await boot(page, 'news=1');
     await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('#newsTitle')).toHaveText('HDRI LIGHTING');
+    await expect(page.locator('#newsTitle')).toHaveText(INDONESIA ? 'INDONESIA' : 'HDRI LIGHTING'); // (Indonesia since 10 Dec)
   } finally {
     await desk.close();
   }
@@ -269,8 +269,9 @@ test('the Android test card fits every screen, and covers no control on any', as
         const card = news.root.getBoundingClientRect();
         if (card.left < 0 || card.top < 0 || card.right > innerWidth || card.bottom > innerHeight) out.push('off the screen');
         if (news.root.scrollHeight > news.root.clientHeight + 1 || news.root.scrollWidth > news.root.clientWidth + 1) out.push('cut off inside');
-        for (const el of document.querySelectorAll('#menu .wallet-bar, #menu .auto-card, #menu .arrow, #menu .home-city, #startBtn, #menu .home-row')) {
-          if (el.checkVisibility() && hit(card, el.getBoundingClientRect())) out.push(`over ${el.id || el.className}`);
+        // (the home's controls: the wallet, the side menu, the route, the auto's plate unless it has stepped aside)
+        for (const el of document.querySelectorAll('#menu .wallet-bar, #homeNav, #menu .home-main, #menu .auto-card, #startBtn')) {
+          if (el.checkVisibility({ checkVisibilityCSS: true }) && hit(card, el.getBoundingClientRect())) out.push(`over ${el.id || el.className}`);
         }
         if (new Set([...words('#newsTitle').getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push('title on two lines');
         const x = document.getElementById('newsClose').getBoundingClientRect();
@@ -279,14 +280,16 @@ test('the Android test card fits every screen, and covers no control on any', as
         return out;
       });
     // phones upright (the browser's bars on and off), on their side, foldables shut and open, nearly square windows, tablets
-    const sizes = [[280, 570], [320, 480], [320, 568], [360, 560], [360, 640], [360, 740], [393, 852], [412, 915], [480, 853], [480, 320], [568, 320], [640, 300], [740, 360], [915, 412], [412, 520], [500, 600], [600, 700], [673, 841], [720, 720], [884, 1104], [600, 960], [800, 1280], [1024, 600], [1280, 800]];
+    // (320x568 since the shorter phone home of 9 Dec 2026: room above the country tabs)
+    const sizes = [[280, 570], [320, 568], [360, 640], [360, 740], [393, 852], [412, 915], [480, 853], [852, 393], [915, 412], [500, 600], [600, 700], [673, 841], [884, 1104], [600, 960], [800, 1280], [1024, 600], [1280, 800]];
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(150);
       expect(await look(), `${width}×${height}`).toEqual([]);
     }
-    // a phone's split screen has no room for it: not shown there
-    for (const [width, height] of [[360, 330], [412, 440]]) {
+    // no room for it beside the route or above it: not shown there (a phone's
+    // split screen, the smallest phones either way up, a square window)
+    for (const [width, height] of [[360, 330], [412, 440], [320, 480], [360, 560], [412, 520], [480, 320], [568, 320], [640, 300], [740, 360], [720, 720]]) {
       await page.setViewportSize({ width, height });
       await page.waitForTimeout(150);
       expect(await look(), `${width}×${height}`).toBe(null);

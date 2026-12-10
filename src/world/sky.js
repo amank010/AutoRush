@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { makeCanvas, canvasTexture, mulberry32 } from './textures.js';
-import { WORLD_FX } from './materials.js';
+import { WORLD_FX, IRR_W, IRR_H } from './materials.js';
 
 const skyVert = /* glsl */ `
   varying vec3 vDir;
@@ -110,6 +110,8 @@ const skyFrag = /* glsl */ `
   uniform sampler2D tDome;
   uniform vec3 ground, sunColor, sunDir;
   uniform float time, stars, overcast;
+  uniform float flash, storm; // lightning (fx/Lightning.js): how bright, how dark the cloud it comes out of,
+  uniform vec3 flashDir, flashCol; // where that is, its light
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -121,6 +123,18 @@ const skyFrag = /* glsl */ `
     vec2 uv = vec2(atan(d.x, d.z) / 6.2831853 + 0.5, pow(clamp((alt + 0.12) / 1.6908, 0.0, 1.0), 1.0 / 1.6));
     // (textureLod: the seam behind the camera has no usable derivatives)
     vec3 col = textureLod(tDome, uv, 0.0).rgb;
+    if (flash > 0.001 || storm > 0.001) {
+      float fd = max(dot(d, flashDir), 0.0);
+      float up = smoothstep(-0.04, 0.1, h);
+      // the storm cell it comes out of: the cloud round it darker, heavier (not down at the
+      // horizon, which has to meet the haze over the city)
+      col *= 1.0 - storm * 0.42 * pow(fd, 2.5) * smoothstep(0.0, 0.22, h);
+      // the cloud deck lit from inside: round where the bolt comes out of it, a glow over the whole
+      // sky; the clouds' own shapes kept (lit by how bright they already are); never a white-out
+      float lit = flash * up * (0.08 + 0.3 * pow(fd, 6.0) + 0.6 * pow(fd, 40.0));
+      float body = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)) * 1.6 + 0.35, 0.35, 1.2);
+      col += flashCol * lit * body;
+    }
     float sd = max(dot(d, sunDir), 0.0);
     // the sun's disc, on top of everything
     col += sunColor * (smoothstep(0.9993, 0.9997, sd) * 5.0 + pow(sd, 400.0) * 1.5) * (1.0 - overcast);
@@ -164,7 +178,8 @@ const irrFrag = /* glsl */ `
   }
   void main() {
     float phi = (vUv.x - 0.5) * 6.2831853;
-    float y = vUv.y * 2.0 - 1.0;
+    // (rows from straight down to straight up, both ends included: envEq reads it the same way)
+    float y = clamp((vUv.y * ${IRR_H}.0 - 0.5) / ${IRR_H - 1}.0, 0.0, 1.0) * 2.0 - 1.0;
     float r = sqrt(max(0.0, 1.0 - y * y));
     vec3 n = vec3(sin(phi) * r, y, cos(phi) * r);
     vec3 sum = vec3(0.0), all = vec3(0.0);
@@ -226,6 +241,10 @@ export class Sky {
       cumulus: { value: 0 },
       time: { value: 0 },
       tDome: { value: this.dome.texture },
+      flash: { value: 0 },
+      storm: { value: 0 },
+      flashDir: { value: new THREE.Vector3(0, 0.5, 1).normalize() },
+      flashCol: { value: new THREE.Color(1, 1, 1) },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -248,7 +267,7 @@ export class Sky {
     });
     this.domeQuad = new FullScreenQuad(this.domeMat);
     // the sky's light by direction (only worked out while the sky lighting is on: needed(): world/envLight.js)
-    this.irr = new THREE.WebGLRenderTarget(32, 16, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.irr = new THREE.WebGLRenderTarget(IRR_W, IRR_H, { type: THREE.HalfFloatType, depthBuffer: false, wrapS: THREE.RepeatWrapping, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     // (the panorama's uniforms are the world's own: world/hdri.js sets them)
     this.hdriUniforms = { tHdri: WORLD_FX.uEnvHdri, uHdriOn: WORLD_FX.uEnvHdriOn, uHdriK: WORLD_FX.uEnvHdriK, uHdriRot: WORLD_FX.uEnvHdriRot };
     this.irrQuad = new FullScreenQuad(new THREE.ShaderMaterial({
@@ -293,6 +312,20 @@ export class Sky {
     this.preset = p;
     this.domeDirty = true;
     this.skyline.applyPreset(p);
+  }
+
+  /**
+   * Lightning (fx/Lightning.js): k how bright, dir from the camera to where the cloud lights up, col
+   * its light; storm how dark the cloud round it has gathered (0..1).
+   */
+  setFlash(k, dir, col, storm = 0) {
+    const u = this.uniforms;
+    u.flash.value = k;
+    u.storm.value = storm;
+    if (k > 0 || storm > 0) {
+      u.flashDir.value.copy(dir);
+      u.flashCol.value.copy(col);
+    }
   }
 
   /** Repaint the dome: all of it after a change of sky, otherwise one strip. */

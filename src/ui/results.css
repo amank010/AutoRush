@@ -1,0 +1,201 @@
+/* ======================================================= results (2026-12-09)
+   The theme's look (ui/theme.css), and less on it: the standings, the coins
+   (stars first, six lines at most), and the next stop on the route with
+   BUY & RACE. The day's challenges are in the Daily screen now. One size
+   everywhere: ui/fit.js draws the panel smaller where it doesn't fit. */
+#results .results-panel {
+  width: min(960px, calc(100vw - 20px));
+  max-width: none;
+  padding: 20px 26px 22px;
+  gap: 14px;
+  border-radius: 20px;
+  border: 2.5px solid transparent;
+  background: linear-gradient(var(--sheet), var(--sheet)) padding-box, var(--grad) border-box;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  font-family: var(--f-text);
+}
+#results .res-head { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+#results .res-head .ui-kicker { font-size: var(--fs-md); }
+#results .results-panel h2 {
+  margin: 0;
+  font: 400 var(--fs-4xl) / 0.9 var(--f-display);
+  letter-spacing: 0.03em;
+  color: var(--yellow);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 var(--ink);
+}
+#results .result-sub { margin: 0; font: 500 var(--fs-md) / 1.2 var(--f-text); color: var(--mute); min-height: 0; }
+#results .result-sub:empty { display: none; }
+
+#results .results-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 1fr);
+  grid-template-rows: auto;
+  gap: 18px;
+  align-items: start;
+}
+#results .results-body .results-table { grid-column: 1; grid-row: 1; }
+#results .results-body .rewards { grid-column: 2; grid-row: 1; }
+#results .rw-chal { display: none; }
+
+/* standings */
+#results .results-table { width: 100%; border-collapse: collapse; font: 600 var(--fs-xl) / 1 var(--f-hud); }
+#results .results-table tr.head td { font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.1em; color: var(--mute); padding: 0 8px 6px; }
+#results .results-table td { padding: 8px 8px 5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+#results .results-table td:first-child { width: 34px; font: 400 var(--fs-2xl) / 1 var(--f-display); color: var(--cream); }
+#results .results-table tr.me td { color: var(--yellow); }
+#results .results-table tr.me { background: rgba(255, 210, 63, 0.08); }
+#results .results-table td.cup { text-align: right; }
+#results .results-table td.cup small { font-size: var(--fs-md); margin-left: 4px; color: var(--green); }
+#results .results-table .swatch { width: 12px; height: 12px; margin-right: 8px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 2px var(--ink); vertical-align: 1px; }
+#results .results-table .busted-tag { font-size: var(--fs-md); padding: 3px 6px 0; border-radius: 6px; background: #c62a4b; color: #fff; }
+
+/* coins */
+#results .rewards {
+  padding: 14px 16px 12px;
+  border-radius: 14px;
+  background: rgba(255, 244, 232, 0.05);
+  border: 1.5px solid var(--line);
+}
+#results .rw-title { font: 600 var(--fs-md) / 1 var(--f-hud); letter-spacing: 0.12em; color: var(--yellow); text-shadow: none; }
+#results .rw-stars { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+#results .rw-stars.hidden { display: none; }
+#results .rw-stars li {
+  /* star + goal on top, the bar and the value under it: the goal keeps the whole width */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'i b b' 'u u em';
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+  padding: 6px 8px 6px 7px;
+  border-radius: 9px;
+  background: rgba(255, 244, 232, 0.07);
+  border: 1.5px solid var(--line);
+  font: 600 var(--fs-md) / 1 var(--f-hud);
+  letter-spacing: 0.04em;
+  color: var(--mute);
+}
+#results .rw-stars li b { grid-area: b; font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 2px; }
+#results .rw-stars .rs-bar { grid-area: u; display: block; height: 4px; border-radius: 2px; background: rgba(255, 244, 232, 0.14); overflow: hidden; text-decoration: none; }
+#results .rw-stars .rs-bar s { display: block; height: 100%; border-radius: 2px; background: var(--grad); text-decoration: none; }
+#results .rw-stars li em { grid-area: em; font: 600 var(--fs-sm) / 1 var(--f-hud); font-style: normal; letter-spacing: 0.04em; color: var(--mute); }
+#results .rw-stars li.now em { color: var(--green); }
+#results .rw-stars li i { grid-area: i; width: 16px; height: 16px; margin-top: -2px; background: rgba(255, 244, 232, 0.25); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+#results .rw-stars li.on { color: var(--cream); border-color: rgba(255, 138, 61, 0.6); }
+#results .rw-stars li.on i { background: var(--yellow); }
+#results .rw-stars li.fresh { animation: starIn 0.5s calc(0.4s + var(--i) * 0.18s) both cubic-bezier(0.2, 1.6, 0.4, 1); }
+@keyframes starIn { from { transform: scale(0.4); opacity: 0; } }
+/* the tightest fit (ui/resultsFit.js, with the challenge pips): each star one line, no box, no bar */
+#results .fit-pips .rw-stars { margin: 6px 0 0; gap: 4px; }
+#results .fit-pips .rw-stars li { grid-template-areas: 'i b em'; padding: 2px 2px 0; border-color: transparent; background: none; }
+#results .fit-pips .rw-stars .rs-bar { display: none; }
+/* (and the next unlock, while it's out of reach: only a ready BUY & RACE keeps its card on a screen this tight) */
+#results .fit-pips .res-route:not(.ready) { display: none; }
+#results .rw-list { margin: 8px 0 0; gap: 2px; }
+#results .rw-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0 1px; font: 500 var(--fs-md) / 1.2 var(--f-text); }
+#results .rw-list li span { color: #e6dcff; }
+#results .rw-list li small { margin-left: 5px; font: 600 var(--fs-sm) / 1 var(--f-hud); color: var(--mute); }
+#results .rw-list li b { font: 600 var(--fs-lg) / 1 var(--f-hud); color: var(--yellow); }
+#results .rw-list li.fine b, #results .rw-list li.lost b { color: #ff7a8a; }
+#results .rw-total { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 2px dashed var(--line); font: 600 var(--fs-xl) / 1 var(--f-hud); letter-spacing: 0.06em; }
+#results .rw-total > span:first-child { font: 600 var(--fs-lg) / 1 var(--f-hud); letter-spacing: 0.1em; }
+#results .rw-num { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+#results .rw-num b { font: 400 var(--fs-3xl) / 0.9 var(--f-display); letter-spacing: 0.02em; color: var(--yellow); -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; }
+#results .rw-num svg { width: 30px; height: 30px; }
+#results .rw-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.06em; color: var(--mute); }
+#results .rw-balance.hidden { display: none; }
+
+/* the next stop */
+#results .res-route {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) minmax(150px, 0.8fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 244, 232, 0.05);
+  border: 2px solid var(--line);
+}
+#results .res-route.hidden { display: none; }
+#results .res-route.ready { border-color: transparent; background: linear-gradient(#22183a, #22183a) padding-box, var(--grad) border-box; box-shadow: 0 0 22px rgba(255, 79, 139, 0.3); }
+#results .rr-ph { width: 128px; height: 72px; border-radius: 10px; background: #1b1233 center / cover no-repeat; box-shadow: 0 0 0 2px var(--ink); }
+#results .rr-tt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#results .rr-tt b { font: 600 var(--fs-2xl) / 0.95 var(--f-hud); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#results .rr-tt small { font: 500 var(--fs-sm) / 1.15 var(--f-text); color: var(--mute); }
+#results .rr-cost { display: flex; flex-direction: column; gap: 6px; }
+#results .rr-num { display: inline-flex; align-items: center; gap: 5px; font: 600 var(--fs-lg) / 1 var(--f-hud); }
+#results .rr-num svg { width: 18px; height: 18px; margin-top: -3px; }
+#results .rr-num small { font-size: inherit; color: var(--mute); }
+#results .res-route.ready .ui-bar > i { background: var(--grad); }
+#results #rrBuy { min-height: 60px; padding: 6px 22px 3px; font-size: var(--fs-2xl); }
+#results #rrBuy.hidden { display: none; }
+
+/* buttons */
+#results .results-panel .row { display: flex; gap: 10px; justify-content: center; align-items: stretch; }
+#results .results-panel .row .big-btn {
+  flex: 0 1 auto;
+  min-width: 260px;
+  padding: 10px 26px 6px;
+  border-radius: 16px;
+  border-width: 3px;
+  font: 400 var(--fs-2xl) / 1 var(--f-display);
+  box-shadow: 0 5px 0 var(--ink), 0 0 24px rgba(255, 79, 139, 0.4);
+  text-shadow: 0 3px 0 rgba(27, 18, 51, 0.55);
+}
+#results #againBtn .again-track { font: 600 var(--fs-sm) / 1.05 var(--f-hud); letter-spacing: 0.12em; margin-top: 3px; }
+#results #againBtn.quiet { background: rgba(255, 244, 232, 0.08); border-color: var(--line-2); box-shadow: none; text-shadow: none; font-size: var(--fs-xl); min-width: 200px; }
+#results .results-panel .row .sec-btn {
+  min-width: 120px;
+  padding: 8px 16px 4px;
+  border-radius: 14px;
+  border: 2px solid var(--line-2);
+  background: rgba(22, 13, 44, 0.92);
+  box-shadow: none;
+  font: 600 var(--fs-lg) / 1 var(--f-hud);
+  letter-spacing: 0.06em;
+}
+
+/* a phone on its side: standings and buttons left, coins and the route right */
+@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
+  #results .results-panel { width: min(860px, calc(100vw - 16px)); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto; column-gap: 16px; row-gap: 10px; padding: 14px 18px 16px; }
+  #results .res-head { grid-column: 1; grid-row: 1; }
+  #results .results-body { display: contents; }
+  #results .results-body .results-table { grid-column: 1; grid-row: 2; align-self: start; }
+  #results .results-body .rewards { grid-column: 2; grid-row: 1 / span 2; }
+  #results .res-route { grid-column: 2; grid-row: 3; grid-template-columns: 84px minmax(0, 1fr) auto; }
+  #results .res-route .rr-cost { display: none; }
+  #results .rr-ph { width: 84px; height: 50px; }
+  /* (BUY & RACE beside it: the photo and the button smaller, the name whole) */
+  #results .res-route.ready { grid-template-columns: 60px minmax(0, 1fr) auto; gap: 8px; padding: 8px 10px; }
+  #results .res-route.ready .rr-ph { width: 60px; height: 40px; }
+  #results .res-route.ready #rrKicker { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #results .res-route.ready .rr-tt small { display: none; }
+  #results #rrBuy { min-height: 48px; padding: 5px 12px 2px; font-size: var(--fs-xl); }
+  #results .results-panel > .row { grid-column: 1; grid-row: 3; flex-wrap: wrap; gap: 8px; }
+  /* (the next race across, Garage and Menu side by side under it, whether BUY & RACE is up or not) */
+  #results .results-panel .row .big-btn { min-width: 0; flex: 1 1 100%; padding: 8px 16px 5px; }
+  #results .results-panel .row .sec-btn { min-width: 0; flex: 1 1 40%; padding: 6px 10px 3px; }
+  #results .results-panel h2 { font-size: var(--fs-3xl); }
+  /* (no route card under the coins, out of reach and folded away or none at all: the buttons
+     take its place on the right, and the standings keep the whole left column, your row too) */
+  #results .results-panel.fit-pips:not(:has(.res-route.ready)) > .row,
+  #results .results-panel:has(.res-route.hidden) > .row { grid-column: 2; }
+  #results .results-panel.fit-pips:not(:has(.res-route.ready)) .results-table,
+  #results .results-panel:has(.res-route.hidden) .results-table { grid-row: 2 / span 2; }
+}
+/* upright phones: one column */
+@media (max-aspect-ratio: 4/5) {
+  #results .results-panel { width: calc(100vw - 16px); padding: 16px 16px 18px; gap: 12px; }
+  #results .results-body { grid-template-columns: 1fr; gap: 12px; }
+  #results .results-body .rewards { grid-column: 1; grid-row: 2; }
+  #results .res-route { grid-template-columns: 84px minmax(0, 1fr) auto; gap: 10px; }
+  #results .res-route .rr-cost { grid-column: 1 / -1; grid-row: 2; }
+  #results .rr-ph { width: 84px; height: 50px; }
+  #results #rrBuy { min-height: 54px; padding: 6px 14px 3px; font-size: var(--fs-xl); }
+  #results .results-panel .row { flex-wrap: wrap; }
+  #results .results-panel .row .big-btn { flex: 1 1 100%; min-width: 0; }
+  #results .results-panel .row .sec-btn { flex: 1 1 40%; }
+  #results .results-table { font-size: var(--fs-lg); }
+}

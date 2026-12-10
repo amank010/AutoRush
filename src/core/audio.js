@@ -91,6 +91,17 @@ export const GUNS = {
 const MAX_GUNS = 9; // gunshots sounding at once (the quietest wait)
 
 /**
+ * The weather, recorded (the user's RainSFX.mp3, 2026-12-10, see sfx/CREDITS.txt): rain-loop.m4a,
+ * three thunder-free stretches of it joined into one loop; thunder.m4a, five of its thunder rolls
+ * (the hiss of the rain under them turned down: the loop has it), [start, length] in seconds.
+ * 1: a sharp clap, 4: a close crack (a slow-motion shot's), 3: a long heavy roll.
+ */
+export const THUNDER = [[0.35, 11.3], [12.0, 6.2], [18.55, 7.0], [25.9, 12.3], [38.55, 5.2]];
+const RAIN_GAIN = 0.75; // the recording as loud as the synthesised bed it replaced (K-weighted, +0.5 dB)
+const RAIN_WRAP = 1.5; // s of its end crossfaded into its start once decoded (no codec padding can open a gap)
+const THUNDER_GAIN = 0.85; // a full-strength roll about as loud as the old synthesised one at its peak
+
+/**
  * Auto-rickshaw engines, horn and city ambience are synthesised. Recorded
  * tyre, nitro, coin and impact effects augment them (public/sfx/CREDITS.txt):
  * every knock sounds like what was hit (metal, concrete, wood, glass,
@@ -1336,7 +1347,8 @@ export class AudioEngine {
   ambience(dt, active) {
     if (!this.live) return;
     this.cityHum.gain.gain.setTargetAtTime(active ? 0.22 : 0.14, this.now, 1.2);
-    if (this.rainLevel > 0.05 && Math.random() < dt * 26 * this.rainLevel) {
+    // (the synthesised rain's droplet ticks: the recorded rain has its own)
+    if (this.rainBed && !this.rainLoop && this.rainLevel > 0.05 && Math.random() < dt * 26 * this.rainLevel) {
       this._tone(2600 + Math.random() * 2600, 'sine', this.now + Math.random() * 0.02, 0.018, 0.012 * this.rainLevel, this.ambient);
     }
   }
@@ -1555,6 +1567,8 @@ export class AudioEngine {
     this.duck.frequency.setTargetAtTime(f, t, 0.05);
     this.world.gain.setTargetAtTime(1 - amount * 0.35, t, 0.05);
     this.warp = 1 - amount * 0.45;
+    // (the rain slowed with it: a deeper, heavier wash)
+    this.rainLoop?.src.playbackRate.setTargetAtTime(1 - amount * 0.3, t, 0.05);
   }
 
   /**
@@ -1568,14 +1582,23 @@ export class AudioEngine {
   }
 
   // ------------------------------------------------------------ weather
-  /** Rain on the road and canopy: a soft pink-noise bed plus droplet ticks. */
+  /**
+   * Rain on the road and canopy: the recorded loop (fetched the first time it rains), or if it
+   * can't be had, the old synthesised bed (pink noise plus droplet ticks).
+   */
   setRain(level) {
     if (!this.ready) return;
+    this.rainLevel = level;
+    if (level > 0) this._loadWeather();
+    if (this.rainLoop) {
+      this.rainLoop.g.gain.setTargetAtTime(level * RAIN_GAIN, this.now, 0.6);
+      return;
+    }
+    if (!this.rainFailed) return; // (still on its way: it fades in when it gets here)
     if (!this.rainBed) {
       this.rainBed = this._loopNoise('bandpass', 2200, 0.4, this.ambient, this.pinkBuf);
       this.rainLow = this._loopNoise('lowpass', 420, 0.5, this.ambient, this.brownBuf);
     }
-    this.rainLevel = level;
     this.rainBed.gain.gain.setTargetAtTime(level * 0.3, this.now, 0.4);
     this.rainLow.gain.gain.setTargetAtTime(level * 0.4, this.now, 0.4);
   }
@@ -1608,9 +1631,97 @@ export class AudioEngine {
     this.snowLevel.gain.setTargetAtTime(level ? 0.7 : 0, this.now, 0.8);
   }
 
-  /** Thunder: a crack, then a long low rumble. */
-  thunder(delay = 1, strength = 1) {
+  /**
+   * The recorded rain and thunder (only fetched once it rains: most races are dry). The loop's
+   * end is crossfaded into its start here, in the decoded samples, so it wraps without a seam
+   * whatever padding the decoder left at either end.
+   */
+  _loadWeather() {
+    if (this.weatherAsked) return;
+    this.weatherAsked = true;
+    const get = async (name) => {
+      const res = await fetch(`sfx/${name}.m4a`);
+      if (!res.ok) throw new Error(res.status);
+      return this.ctx.decodeAudioData(await res.arrayBuffer());
+    };
+    get('rain-loop')
+      .then((buf) => {
+        const { from, to } = wrapLoop(buf, RAIN_WRAP);
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.loopStart = from / buf.sampleRate;
+        src.loopEnd = to / buf.sampleRate;
+        const g = this.ctx.createGain();
+        g.gain.value = 0;
+        src.connect(g).connect(this.ambient);
+        src.start(0, (from + Math.random() * (to - from)) / buf.sampleRate);
+        this.rainLoop = { src, g };
+        this.setRain(this.rainLevel || 0);
+      })
+      .catch((e) => {
+        console.warn('sound', 'rain-loop', e);
+        this.rainFailed = true;
+        this.setRain(this.rainLevel || 0);
+      });
+    get('thunder')
+      .then((buf) => (this.samples.thunder = buf))
+      .catch((e) => console.warn('sound', 'thunder', e));
+  }
+
+  /**
+   * Thunder `delay` s from now, strength 0..1. pan: where the bolt was (-1 left .. 1 right); far:
+   * only the clouds lit (a duller, quieter roll); slow: a slow-motion shot's bolt, right overhead:
+   * a crack slowed down to a deep boom and a long roll, on the shot's own bus (not muffled with
+   * the world), a sub-bass drop under it. The recorded rolls (thunder.m4a), the synthesised
+   * crack and rumble until they've arrived.
+   */
+  thunder(delay = 1, strength = 1, { slow = false, pan = 0, far = false } = {}) {
     if (!this.live) return;
+    const buf = this.samples?.thunder;
+    if (!buf) return this._synthThunder(delay, strength);
+    const ctx = this.ctx;
+    const t = this.now + delay;
+    // (a different roll from the last; a slow-motion shot's one of the sharp ones)
+    const pool = slow ? [1, 4] : [0, 1, 2, 3, 4];
+    let i = pool[Math.floor(Math.random() * pool.length)];
+    if (i === this.lastThunder) i = pool[(pool.indexOf(i) + 1) % pool.length];
+    this.lastThunder = i;
+    const [at, len] = THUNDER[i];
+    const rate = slow ? 0.62 : 0.9 + Math.random() * 0.18;
+    const dur = Math.min(len / rate, slow ? 8.5 : len);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = far ? 700 : slow ? 7000 : 1800 + 3400 * strength;
+    const g = ctx.createGain();
+    const v = THUNDER_GAIN * strength * (slow ? 0.6 : far ? 0.7 : 1);
+    g.gain.setValueAtTime(v, t);
+    g.gain.setValueAtTime(v, t + dur - 1.5);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-0.7, Math.min(0.7, pan * 0.7));
+    src.connect(f).connect(g).connect(p).connect(slow ? this.cine : this.ambient);
+    src.start(t, at, dur * rate);
+    if (!slow) return;
+    // the boom under it: a sub-bass drop
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(62, t);
+    o.frequency.exponentialRampToValueAtTime(27, t + 1.8);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.55, t + 0.03);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 2.4);
+    o.connect(og).connect(this.cine);
+    o.start(t);
+    o.stop(t + 2.5);
+  }
+
+  /** The old thunder, synthesised (until the recorded rolls have arrived): a crack, then a long low rumble. */
+  _synthThunder(delay = 1, strength = 1) {
     const t = this.now + delay;
     this._noiseBurst(t, 0.35, 0.35 * strength, 'lowpass', 2600, 0.6, this.ambient);
     const src = this._loopSource(this.brownBuf);
@@ -1626,6 +1737,31 @@ export class AudioEngine {
     src.start(t, Math.random());
     src.stop(t + 4.6);
   }
+}
+
+/**
+ * Make a decoded recording loop seamlessly (in place): the first `wrap` seconds after any
+ * silence the decoder put at its start become a crossfade from its last `wrap` seconds into
+ * them (equal power: the two are uncorrelated noise), and the loop runs [from, to): from the
+ * crossfade's start to where its tail began. Returns { from, to } in samples.
+ */
+export function wrapLoop(buf, wrap) {
+  const chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+  const n = buf.length;
+  const loud = (i) => chans.some((d) => Math.abs(d[i]) > 1e-4);
+  let from = 0;
+  while (from < n && !loud(from)) from++;
+  let end = n;
+  while (end > from && !loud(end - 1)) end--;
+  const F = Math.min(Math.floor(wrap * buf.sampleRate), Math.floor((end - from) / 3));
+  const to = end - F;
+  for (const d of chans) {
+    for (let i = 0; i < F; i++) {
+      const a = (i + 0.5) / F;
+      d[from + i] = d[from + i] * Math.sqrt(a) + d[to + i] * Math.sqrt(1 - a);
+    }
+  }
+  return { from, to };
 }
 
 /** One synthesized single-cylinder auto engine. */

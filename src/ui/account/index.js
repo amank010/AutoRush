@@ -38,7 +38,7 @@ function report(name, params) {
 const NOTES = {
   'signed-in': (name, bonus) => ({
     title: 'PROGRESS LOADED',
-    text: `Welcome back${name ? `, ${name}` : ''}: your progress is here` + (bonus ? `, plus ${fmtPts(bonus)} bonus points` : ''),
+    text: `Welcome back${name ? `, ${name}` : ''}: your progress is here` + (bonus ? `, plus ${fmtPts(bonus)} bonus coins` : ''),
     ...(bonus ? { duration: 5 } : {}),
   }),
   'signed-out': () => ({ title: 'SIGNED OUT', text: 'Your progress is safe in your account' }),

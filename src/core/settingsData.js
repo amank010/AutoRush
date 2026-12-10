@@ -1,5 +1,6 @@
 import { LIVERIES } from '../vehicles/liveries.js';
 import { CAMERA_MODES, CAMERA_DEFAULT } from './ChaseCamera.js';
+import { TALK_LANGS } from '../progress/talkLang.js';
 
 const pick = (value, choices, fallback) => choices.includes(value) ? value : fallback;
 const volume = value => Number.isFinite(value) ? Math.max(0, Math.min(10, Math.round(value))) : 8;
@@ -11,6 +12,9 @@ export const MP_MUSIC_DEFAULT = 3;
  * rivals in the race setup themselves.
  */
 export const SETTINGS_VERSION = 2;
+/** Settings → Touch: the ways to drive on a touch screen, and the buttons' opacities. */
+export const DRIVES = ['arrows', 'auto', 'tilt'];
+export const TOUCH_ALPHAS = [0.25, 0.4, 0.6, 0.8];
 
 /** Saved settings and debug URLs are data, and may come from older builds. */
 export function normalizeSettings(raw, params = new URLSearchParams()) {
@@ -27,6 +31,8 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     difficulty: pick(s.difficulty, ['easy', 'normal', 'hard'], 'normal'),
     lapsPicked: s.lapsPicked === true || (legacy && [1, 5].includes(s.laps)),
     diffPicked: s.diffPicked === true || (legacy && ['easy', 'hard'].includes(s.difficulty)),
+    // the "FULL ACTION!" banner has been shown (the starter route is over: progress/starter.js)
+    fullActionSeen: s.fullActionSeen === true,
     time: pick(params.get('time'), ['morning', 'sunset', 'night'], pick(s.time, ['morning', 'sunset', 'night'], 'sunset')),
     musicVol: volume(s.musicVol),
     musicVolMp: Number.isFinite(s.musicVolMp) ? volume(s.musicVolMp) : MP_MUSIC_DEFAULT,
@@ -42,6 +48,23 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     blur: { on: true, off: false }[params.get('blur')] ?? s.blur !== false,
     // Settings → High detail (phones and tablets: a computer's city, off unless the player turns it on; ?detail=on for tests)
     hiDetail: { on: true, off: false }[params.get('detail')] ?? s.hiDetail === true,
+    // Settings → Touch (ui/touch.css, core/tilt.js): how a touch screen drives. arrows: ◀ ▶ and
+    // GAS / BRAKE; auto: ◀ ▶, the auto speeds up by itself; tilt: lean the phone, auto-gas.
+    // ?drive= for tests
+    drive: pick(params.get('drive'), DRIVES, pick(s.drive, DRIVES, 'arrows')),
+    // the first race asked arrows or tilt (phones with a tilt sensor only)
+    drivePicked: s.drivePicked === true,
+    touchAlpha: pick(s.touchAlpha, TOUCH_ALPHAS, 0.4), // the buttons' opacity until pressed
+    touchSize: pick(s.touchSize, ['s', 'm', 'l'], 'm'),
+    lefty: s.lefty === true, // the steering on the right, the pedals on the left
+    // Settings → Language: what Rani and Ustaad talk in; 'auto': the player's state's
+    // (progress/talkLang.js). ?talk= for tests
+    talk: pick(params.get('talk'), ['auto', ...TALK_LANGS], pick(s.talk, ['auto', ...TALK_LANGS], 'auto')),
+    // Settings → Guide: 'rani' (Rani, and Ustaad on his own lines) or 'ustaad' (Ustaad in
+    // every place Rani would be: ui/guide.js, ui/tour.js). ?host= for tests
+    host: pick(params.get('host'), ['rani', 'ustaad'], pick(s.host, ['rani', 'ustaad'], 'rani')),
+    tiltSens: pick(s.tiltSens, [1, 2, 3], 2), // Low / Mid / High
+    tiltZero: Number.isFinite(s.tiltZero) ? Math.max(-60, Math.min(60, s.tiltZero)) : 0, // Calibrate: the level roll, degrees
   };
 }
 

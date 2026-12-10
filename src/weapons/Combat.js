@@ -325,7 +325,7 @@ export class Combat {
     for (const [v, drv] of g.ai) {
       const a = v.arms;
       if (!a) continue;
-      if (calm || v.crash || v.wrecked || v.finished || drv.calm) {
+      if (calm || v.crash || v.wrecked || v.finished || drv.calm || drv.lesson) {
         a.trigger = false;
         a.hold = 0;
         a.burst = 0;
@@ -461,10 +461,9 @@ export class Combat {
    * Whether it's `v`'s turn to spend a picked-up weapon on the player: one rival at a
    * time, and the next only RIVAL_GUNS.gap s after the last has done (an action game's
    * enemies take turns; every round hitting as hard as the player's, seven armed rivals
-   * at once wrecked it in a minute). Online bots aren't held to it (their rounds are light).
+   * at once wrecked it in a minute). Play Online's bots too, since their rounds hit as hard (10 Dec).
    */
   _turn(v) {
-    if (v.netBot) return true;
     const pack = this.pack;
     if (pack.special === v) return true;
     if (pack.special || pack.gap > 0) return false;
@@ -472,7 +471,7 @@ export class Combat {
     return true;
   }
 
-  /** x a CPU auto's round: 1 (a single-player rival's hits as hard as anyone's), a Play Online bot's as it always was. */
+  /** x a CPU auto's round: 1 (a single-player rival's hits as hard as anyone's), a Play Online bot's BOT_GUNS (the same, since 10 Dec). */
   _botMul(v) {
     return v.netBot ? BOT_GUNS.damage : 1;
   }
@@ -1350,7 +1349,9 @@ export class Combat {
   _dmgOf(o, amount, shooter) {
     const gun = shooter?.stats?.gun ?? 1;
     const armour = o.stats?.armour ?? 1;
-    return damageOf(amount, { gun: shooter?.isPlayer ? gun : 1, armour: o.isPlayer ? armour : 1, taken: toughOf(o).taken });
+    // (the rival in a lesson to shoot at takes a little more from the player's: race/Lessons.js)
+    const lesson = shooter?.isPlayer ? o.lessonTaken || 1 : 1;
+    return damageOf(amount, { gun: shooter?.isPlayer ? gun : 1, armour: o.isPlayer ? armour : 1, taken: toughOf(o).taken * lesson });
   }
 
   /** A CPU rival, up and racing (single player: anything not the player's, a friend's or the police). */
@@ -1688,6 +1689,7 @@ export class Combat {
    */
   _wreck(o, shooter, at, from, weapon = null) {
     const g = this.game;
+    if (shooter && shooter !== o) g.nitroEarn?.takedown(shooter); // (a takedown fills the tank: race/NitroEarn.js)
     o.hp = 0;
     o.wrecked = WRECK_BURN;
     o.arms.trigger = false;

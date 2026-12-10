@@ -128,6 +128,8 @@ export const RIVAL_PATH = [
 export const flyIn = (r) => clamp(0.7 + r / 30, 1.0, 2.0);
 export const glideBack = (r) => clamp(0.75 + r / 30, 1.1, 1.9);
 const LINGER = { r: 9.0, h: 4.6, fov: 50, ease: 1.6, drift: 0.012 }; // behind the results: out to here, then round slowly
+/** In the rain, the shot's lightning: s into it the leader sets off (a rival's after the fly in), the path's az as it comes down. */
+const BOLT = { own: { at: 3.0, az: 0.92 }, rival: { at: 0.35, az: 0.77 } };
 const GLOW = 0.8; // the fire's glow in the shot: exposed for the fire, a few metres from it (it's set for the chase camera)
 
 const $ = (id) => document.getElementById(id);
@@ -445,12 +447,29 @@ export class WreckCine {
       this.s.pilot = prev ? prev.pilot : (cr.pilot = new AIDriver(p, tr, g.racing, Math.random, 'hard'));
     }
     cr.timeScale = cfg.still;
+    this._bolt(kind, fly, F, sgn, side, at);
     this._boom(v, c, tr);
     document.body.classList.add('cine');
     $('cine')?.classList.remove('hidden');
     this._word(WORDS[Math.floor(Math.random() * WORDS.length)], '');
     g.audio.cineHit();
     g.audio.slowMo(1);
+  }
+
+  /**
+   * In the rain (the user, 2026-12-10), the shot's lightning, in slow motion (fx/Lightning.js): its
+   * leader sets off BOLT[kind].at s into the shot and comes down about BOLT[kind].az of the way round
+   * the path (the camera in front of the wreck, looking back past it at the sky), behind the wreck,
+   * a little less far round than the camera (it stays in the picture as the camera goes on round).
+   */
+  _bolt(kind, fly, F, sgn, side, at) {
+    const w = this.game.world;
+    if (!w?.raining || w.snowing || !w.bolts) return;
+    const b = BOLT[kind];
+    const R = this._across(F, sgn, new THREE.Vector3());
+    const a = 0.75 * Math.PI * (1 - b.az); // (off straight back down the road)
+    const look = new THREE.Vector3(-(F.x * Math.cos(a) + R.x * side * Math.sin(a)), 0, -(F.z * Math.cos(a) + R.z * side * Math.sin(a)));
+    w.bolts.cine({ at, look, wait: b.at + (kind === 'rival' ? fly : 0), side });
   }
 
   /** Across the road: the way the track's lateral offset d grows, whichever way the auto was going. */

@@ -5,5 +5,6 @@
 import playersAndSaves from './0001_players_and_saves.js';
 import signInBonus from './0002_signin_bonus.js';
 import reports from './0003_reports.js';
+import laps from './0004_laps.js';
 
-export const MIGRATIONS = [playersAndSaves, signInBonus, reports];
+export const MIGRATIONS = [playersAndSaves, signInBonus, reports, laps];

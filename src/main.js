@@ -8,7 +8,19 @@ import '@fontsource/baloo-2/800.css';
 // (Bengaluru's signs: Kannada, in Baloo 2's sibling; its files load only when a Bengaluru track is built)
 import '@fontsource/baloo-tamma-2/700.css';
 import '@fontsource/baloo-tamma-2/800.css';
+// (Rani and Ustaad's Tamil and Telugu: ui/guide.css; a browser fetches a script's file only when it shows)
+import '@fontsource/baloo-thambi-2/tamil-700.css';
+import '@fontsource/baloo-tammudu-2/telugu-700.css';
+// (Barlow: the sentence font of the 2026-12-09 theme, ui/theme.css)
+import '@fontsource/barlow/500.css';
+import '@fontsource/barlow/600.css';
 import './styles.css';
+import './ui/theme.css';
+import './ui/home.css';
+import './ui/results.css';
+import './ui/touch.css';
+import './ui/comeback.css';
+import './ui/guide.css';
 import { HomeLayout } from './ui/home.js';
 import * as arsenal from './weapons/arsenal.js';
 import { RIVAL, RUBBER, MATCH } from './vehicles/AIDriver.js';

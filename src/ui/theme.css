@@ -1,0 +1,214 @@
+/* ======================================================= theme (2026-12-09)
+   One look for every screen. Three fonts, each with one job:
+     --f-display  Bangers: screen titles and the one big button (START, BUY & RACE)
+     --f-hud      Teko: numbers, labels in capitals, tabs, chips, button words
+     --f-text     Barlow: sentences (descriptions, hints, list lines)
+   and one type scale: use the --fs-* steps, nothing in between.
+   Colours: night purple ground, cream ink, ONE pink-to-orange gradient (--grad)
+   for every action, buy, upgrade and "done" chip and the selected card's outline,
+   its orange (--green now points there too: no green on buttons, the user's call
+   9 Dec 2026), yellow only for numbers and titles. Keep it to these. The one green
+   left (--live): the Online dot and the garage's upgrade-ready dots. */
+:root {
+  --f-display: 'Bangers', 'Impact', system-ui, sans-serif;
+  --f-hud: 'Teko', 'Rajdhani', system-ui, sans-serif;
+  --f-text: 'Barlow', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-2xl: 32px;
+  --fs-3xl: 44px;
+  --fs-4xl: 60px;
+  --bg: #120b24;
+  --s1: #1d1238;
+  --s2: #261847;
+  --s3: #30205a;
+  --line: rgba(255, 244, 232, 0.16);
+  --line-2: rgba(255, 244, 232, 0.32);
+  --mute: #c4b8e0;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --shadow: 0 3px 0 var(--ink);
+  --sheet: rgba(20, 12, 40, 0.95);
+}
+
+/* the sentence font wherever the game writes a sentence */
+.t-text,
+.panel p,
+.sheet p,
+dialog p {
+  font-family: var(--f-text);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ---- shared pieces of the new screens ---- */
+.ui-kicker {
+  font: 600 var(--fs-sm) / 1 var(--f-hud);
+  letter-spacing: 0.12em;
+  color: var(--yellow);
+  text-transform: uppercase;
+}
+.ui-title {
+  margin: 0;
+  font: 400 var(--fs-3xl) / 0.95 var(--f-display);
+  letter-spacing: 0.03em;
+  color: var(--cream);
+  text-shadow: 0 4px 0 var(--ink);
+}
+.ui-sheet {
+  border-radius: var(--r-lg);
+  border: 2px solid transparent;
+  background: linear-gradient(var(--sheet), var(--sheet)) padding-box, var(--grad) border-box;
+}
+.ui-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 6px 16px 3px;
+  border-radius: var(--r-md);
+  border: 2.5px solid var(--cream);
+  background: var(--grad);
+  color: #fff;
+  font: 400 var(--fs-xl) / 1 var(--f-display);
+  letter-spacing: 0.04em;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.ui-btn small {
+  font: 600 var(--fs-sm) / 1 var(--f-hud);
+  letter-spacing: 0.06em;
+}
+/* buy buttons wear the same gradient as every other action (one gradient across the UI) */
+.ui-btn.buy {
+  background: var(--grad);
+  color: #fff;
+}
+.ui-btn.ghost {
+  background: rgba(255, 244, 232, 0.08);
+  border-color: var(--line-2);
+  box-shadow: none;
+}
+.ui-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+.ui-btn:focus-visible,
+.nav-item:focus-visible,
+.tcard:focus-visible,
+.stop:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+.ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px 1px;
+  border-radius: 7px;
+  font: 600 var(--fs-sm) / 1 var(--f-hud);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  background: rgba(18, 11, 36, 0.85);
+  color: var(--cream);
+}
+.ui-chip[hidden],
+.ui-btn[hidden] { display: none; }
+.ui-chip.ok { background: var(--grad); color: #fff; }
+.ui-chip.next { background: var(--yellow); color: var(--ink); }
+.ui-chip.dim { background: rgba(18, 11, 36, 0.9); border: 1.5px solid var(--line-2); }
+.ui-chip svg { width: 13px; height: 13px; margin-top: -3px; flex: none; }
+.ui-stars { display: inline-flex; gap: 2px; }
+.ui-stars i {
+  width: 15px;
+  height: 15px;
+  background: var(--yellow);
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+}
+.ui-stars i.off { background: rgba(255, 244, 232, 0.22); }
+.ui-bar {
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(255, 244, 232, 0.12);
+  overflow: hidden;
+}
+.ui-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--grad);
+}
+/* a country's flag, drawn (no emoji: Windows has no flag emoji) */
+.flag {
+  display: inline-block;
+  width: 24px;
+  height: 16px;
+  border-radius: 2px;
+  flex: none;
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+.flag.in { background: linear-gradient(#ff9933 0 33.3%, #fff 33.3% 66.6%, #138808 66.6%); position: relative; }
+.flag.in::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; border: 1px solid #000080; }
+.flag.id { background: linear-gradient(#e70011 0 50%, #fff 50%); }
+.coin-i {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff2a0, #ffd23f 45%, #ff8a3d);
+  box-shadow: 0 0 0 2px var(--ink);
+  flex: none;
+  vertical-align: -0.12em;
+}
+
+/* ---- Settings (9 Dec 2026 theme pass): one label style, switches all one width, notes one line ---- */
+#settings .rumble-opt { justify-content: space-between; }
+#settings .rumble-label {
+  font: 600 var(--fs-md) / 1 var(--f-hud);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 1;
+  color: var(--cream);
+  padding-top: 3px;
+}
+#settings .rumble-opt > .seg { flex: 0 0 min(56%, 280px); max-width: none; }
+#settings .rumble-opt > .seg button { font: 600 var(--fs-md) / 1 var(--f-hud); letter-spacing: 0.06em; }
+#settings .set-note {
+  font: 500 var(--fs-sm) / 1.35 var(--f-text);
+  letter-spacing: 0;
+  color: var(--mute);
+  opacity: 1;
+}
+#settings details.set-credit summary {
+  cursor: pointer;
+  font: 600 var(--fs-sm) / 1 var(--f-hud);
+  letter-spacing: 0.08em;
+  color: var(--mute);
+  text-transform: uppercase;
+}
+#settings details.set-credit .set-note { font-size: var(--fs-xs); margin-top: 4px; }
+
+/* ---- Online (theme pass): the cards' line in Barlow, the facts as small capitals ---- */
+#lobby .mode-sub { font: 500 var(--fs-md) / 1.25 var(--f-text); letter-spacing: 0; color: var(--cream); opacity: 0.85; margin: -2px 0 0; }
+#lobby .po-hint,
+#lobby .mode-card .lobby-help { font: 600 var(--fs-sm) / 1 var(--f-hud); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); opacity: 1; }
+
+/* ---- one title size for every pop-up (theme pass): bigger on a big screen, never under 36px ---- */
+.panel:not(.results-panel) > h2,
+.panel > .ui-title {
+  font-size: clamp(36px, 7vmin, 56px);
+  line-height: 0.95;
+  -webkit-text-stroke: 2px var(--ink);
+  text-shadow: 0 4px 0 var(--ink), 3px 4px 0 var(--pink);
+}

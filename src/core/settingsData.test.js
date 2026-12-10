@@ -38,3 +38,10 @@ test('render scale is finite and bounded for malformed and extreme URLs', () => 
   assert.equal(renderRatio('100', 4, 1.5), 3);
   assert.equal(renderRatio('0.01', 2, 1.5), 0.5);
 });
+
+test('Settings → Guide: Rani by default, Ustaad when picked, ?host= for tests', () => {
+  assert.equal(normalizeSettings({}).host, 'rani');
+  assert.equal(normalizeSettings({ host: 'ustaad' }).host, 'ustaad');
+  assert.equal(normalizeSettings({ host: 'someone' }).host, 'rani');
+  assert.equal(normalizeSettings({}, new URLSearchParams('host=ustaad')).host, 'ustaad');
+});

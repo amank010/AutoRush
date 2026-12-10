@@ -12,6 +12,9 @@
  *   GET    /api/admin        the admin page (its password: ADMIN_TOKEN)
  *   GET    /api/admin/stats  its numbers and lists (players' reports too)
  *   POST   /api/reports      a player's report, from the race server (REPORTS_KEY)
+ *   GET    /api/laps         a weekly leaderboard (any page may ask: CORS *)
+ *   GET    /api/where        the player's country and state (any page may ask: CORS *)
+ *   POST   /api/laps         a lap for this week's leaderboards
  *
  * The Android app's pages come from another address (config.js APP_ORIGIN),
  * so the game's own addresses answer it with CORS headers; the admin ones and
@@ -28,24 +31,40 @@ import * as save from './routes/save.js';
 import * as account from './routes/account.js';
 import * as admin from './routes/admin.js';
 import * as reports from './routes/reports.js';
+import * as laps from './routes/laps.js';
 
 const router = new Router()
   .on('GET', '/api/health', meta.health)
   .on('GET', '/api/config', meta.config)
+  .on('GET', '/api/where', meta.where)
   .on('POST', '/api/auth/google', auth.signInWithGoogle)
   .on('GET', '/api/save', save.read)
   .on('PUT', '/api/save', save.write)
   .on('DELETE', '/api/account', account.remove)
   .on('GET', '/api/admin', admin.page)
   .on('GET', '/api/admin/stats', admin.stats)
-  .on('POST', '/api/reports', reports.create);
+  .on('POST', '/api/reports', reports.create)
+  .on('GET', '/api/laps', laps.get)
+  .on('POST', '/api/laps', laps.post);
 
 /** What the Android app calls (from APP_ORIGIN): the game's addresses only. */
 const APP_PATHS = new Set(['/api/health', '/api/config', '/api/auth/google', '/api/save', '/api/account']);
 
+/** Addresses any page may call (the portals' copies of the game too): public data, no cookies. */
+const OPEN_PATHS = new Set(['/api/laps', '/api/where']);
+
 /** CORS for an allowed page address calling the game's addresses, or null. */
 function corsFor(request, url, config) {
   const origin = request.headers.get('origin');
+  if (origin && OPEN_PATHS.has(url.pathname)) {
+    return {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST',
+      'access-control-allow-headers': 'authorization, content-type, accept',
+      'access-control-expose-headers': 'retry-after',
+      'access-control-max-age': '600',
+    };
+  }
   if (!origin || !APP_PATHS.has(url.pathname) || !config.appOrigins.includes(origin)) return null;
   return {
     'access-control-allow-origin': origin,

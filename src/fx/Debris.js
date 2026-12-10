@@ -169,9 +169,11 @@ class Kind {
         if ((frame + i) % 4 === 0) {
           track.project(P[k], P[k + 2], this.idx[i], _proj);
           this.idx[i] = _proj.index;
-          this.gy[i] = _proj.y + surfaceAt(track, _proj.index, _proj.d);
+          // (on a shortcut's lane: its own ground, and no race road walls)
+          const lane = track.laneGround?.(P[k], P[k + 2]) ?? null;
+          this.gy[i] = lane ?? _proj.y + surfaceAt(track, _proj.index, _proj.d);
           const wall = track.wallL ? (_proj.d < 0 ? track.wallL : track.wallR)[_proj.index] : track.halfWidth;
-          if (Math.abs(_proj.d) > wall + 0.4) {
+          if (lane === null && Math.abs(_proj.d) > wall + 0.4) {
             track.frameAt(_proj.s, _fr);
             const side = Math.sign(_proj.d);
             const vn = (V[k] * _fr.rx + V[k + 2] * _fr.rz) * side;
@@ -277,7 +279,7 @@ export class Debris {
   burst(track, idx, at, base, dir, colors, amount = 1) {
     const r = Math.random;
     track.project(at.x, at.z, idx, _proj);
-    const gy = _proj.y + surfaceAt(track, _proj.index, _proj.d);
+    const gy = track.laneGround?.(at.x, at.z) ?? _proj.y + surfaceAt(track, _proj.index, _proj.d);
     const fling = (kind, n, spread, up, along) => {
       for (let i = 0; i < n; i++) {
         const a = r() * Math.PI * 2;
@@ -315,7 +317,7 @@ export class Debris {
     const r = Math.random;
     const K = this.kinds[kind];
     track.project(at.x, at.z, -1, _proj);
-    const gy = _proj.y + surfaceAt(track, _proj.index, _proj.d);
+    const gy = track.laneGround?.(at.x, at.z) ?? _proj.y + surfaceAt(track, _proj.index, _proj.d);
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2;
       const sp = spread * (0.3 + r() * 0.7);

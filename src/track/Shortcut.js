@@ -1,6 +1,21 @@
 import { geoFrame } from './route.js';
 
 /**
+ * A lane's verge, lower than the race road's footpath (whose kerb is 0.22 m and
+ * runs on to shop fronts and walls): an auto can ride up onto it, out to the house
+ * fronts or the railings, and knock down what stands there (the user, 9 Dec 2026:
+ * "the shortcut area should allow the auto to hit footpath also ... so the auto
+ * will hit till the buildings"). Distances out from the lane's asphalt edge.
+ *  GALI  a village gali: an open drain, then paving up to the shop-houses;
+ *  LAWN  a lane across lawns: a kerb and a footpath up to the iron railings.
+ */
+export const GALI = { drain: 0.55, front: 2.1, drainY: 0.05, paveY: 0.14 };
+export const LAWN = { walk: 2.2, kerb: 0.3, y: 0.22, rail: 2.0 };
+const VERGE_RAMP = 8; // m along the lane, past its kerb line at either end, for the verge to open up
+const VERGE_SLOPE = 0.5; // (and at most this far out or in, per metre along: no sudden steps)
+const CELL = 4; // m: the grid that finds the lane's nearest sample from a point
+
+/**
  * A shortcut: a real lane off the race road (from the map) that joins it
  * again further round the lap. It has its own centreline, sampled every
  * metre, from a point on the race road out through an opening in the
@@ -82,6 +97,72 @@ export class Shortcut {
     const kerb = (p) => this.project(p[0], p[1], {}).u;
     this.uIn = kerb(a.pts[1]);
     this.uOut = kerb(b.pts[0]);
+    // the verge (GALI, LAWN): how far out from the centre an auto may go, by sample and side
+    // (the asphalt's edge until the world fits the verge, see fitVerge)
+    this.gali = !!def.houses;
+    this.verge = this.gali ? GALI.front : LAWN.rail;
+    this.wallL = null;
+    this.wallR = null;
+    // a coarse grid over the lane and its verge: each cell's nearest sample (a hint for project)
+    this.cells = new Map();
+    const pad = this.halfWidth + this.verge + 2;
+    for (let k = 0; k < this.N; k++) {
+      for (let i = Math.floor((this.x[k] - pad) / CELL); i <= Math.floor((this.x[k] + pad) / CELL); i++) {
+        for (let j = Math.floor((this.z[k] - pad) / CELL); j <= Math.floor((this.z[k] + pad) / CELL); j++) {
+          const key = i * 65536 + j;
+          const was = this.cells.get(key);
+          const cx = (i + 0.5) * CELL - this.x[k];
+          const cz = (j + 0.5) * CELL - this.z[k];
+          const d2 = cx * cx + cz * cz;
+          if (was === undefined || d2 < was[1]) this.cells.set(key, [k, d2]);
+        }
+      }
+    }
+    this._pr = {};
+  }
+
+  /**
+   * The verge's walls: reach(k, side) says how far out from the centre the ground stays
+   * clear of the race road at sample k (world/shortcuts.js); at the lane's ends, where it
+   * crosses the race road's footpath, only the asphalt, the verge opening up past them.
+   */
+  fitVerge(reach) {
+    const hw = this.halfWidth;
+    const ramp = (u) => Math.min(1, Math.max(0, Math.min(u - this.uIn - 4, this.uOut - 4 - u) / VERGE_RAMP));
+    const fit = (side) => {
+      const w = new Float32Array(this.N);
+      for (let k = 0; k < this.N; k++) w[k] = hw + Math.max(0, Math.min(this.verge, reach(k, side) - hw)) * ramp(k * this.ds);
+      const step = VERGE_SLOPE * this.ds;
+      for (let k = 1; k < this.N; k++) w[k] = Math.min(w[k], w[k - 1] + step);
+      for (let k = this.N - 2; k >= 0; k--) w[k] = Math.min(w[k], w[k + 1] + step);
+      return w;
+    };
+    this.wallL = fit(-1);
+    this.wallR = fit(1);
+  }
+
+  /** How far out from the centre an auto's side may go at sample k, on side (-1 left, 1 right). */
+  wallAt(k, side) {
+    return (side < 0 ? this.wallL : this.wallR)?.[k] ?? this.halfWidth;
+  }
+
+  /** The ground's height d out from the centre (the lane is at street level: y 0). */
+  groundAt(d) {
+    const a = Math.abs(d) - this.halfWidth;
+    if (a <= 0) return 0;
+    if (!this.gali) return LAWN.y;
+    return a < GALI.drain ? GALI.drainY : GALI.paveY;
+  }
+
+  /**
+   * Is (x, z) on this lane or its verge, pad metres wider, between its ends' kerb lines?
+   * Fills out as project does; false off it (cheaply, by the grid, far from it).
+   */
+  covers(x, z, pad = 0, out = this._pr) {
+    const c = this.cells.get(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL));
+    if (!c) return false;
+    this.project(x, z, out, c[0]);
+    return !out.past && out.u > this.uIn && out.u < this.uOut && Math.abs(out.d) < this.halfWidth + this.verge + pad;
   }
 
   /**
