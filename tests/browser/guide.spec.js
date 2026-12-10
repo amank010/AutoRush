@@ -1,4 +1,4 @@
-import { test, expect, boot, answerDrive } from './helpers.js';
+import { test, expect, boot, answerDrive, routeOutOfReach } from './helpers.js';
 
 /**
  * Rani and Ustaad (ui/guide.js, the user's design of 9 Dec 2026): at a new
@@ -131,4 +131,60 @@ test('Settings → Guide: Ustaad takes every one of Rani\'s places (a race talk,
   // her hello, his words: "Main Ustaad hoon … dikhata hoon"
   await g(page, () => window.__game.guide.show({ who: 'rani', face: 'point', say: { en: "I'm Rani.", hi: 'Main Rani hoon. Chalo, Auto Rush step by step dikhati hoon.' } }));
   await expect(panel.locator('.gp-line')).toHaveText('Main Ustaad hoon. Chalo, Auto Rush step by step dikhata hoon.');
+});
+
+test("a win's results: the coins count up, Rani's word on the win, and only then the upgrade pop-up", async ({ page }) => {
+  await boot(page, 'guide=on&talk=en');
+  await g(page, () => { const gm = window.__game; gm.tour.store('tour', 'done'); gm.tour._done = true; });
+  // coins for an upgrade, the route's next buy far off (else BUY & RACE takes the pop-up's place),
+  // and no sign-in box in its place
+  await routeOutOfReach(page);
+  await g(page, () => { const gm = window.__game; gm.profile.add(20000); gm._refreshWallet(); gm.signInPrompt = () => false; });
+  await page.locator('#startBtn').click();
+  await answerDrive(page);
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+  await g(page, () => { const gm = window.__game; gm.player.progress = gm.track.length * gm.laps + 1; });
+  await page.waitForFunction(() => window.__game.state === 'results', null, { timeout: 60_000 });
+  expect(await g(page, () => window.__game.resultPos)).toBe(1);
+  // Rani first, with nothing over her
+  const panel = page.locator('.gp');
+  await expect(panel).toBeVisible({ timeout: 20_000 });
+  await expect(panel.locator('.gp-tag')).toHaveText('RANI');
+  await expect(page.locator('#upPop')).toBeHidden();
+  await page.waitForTimeout(800);
+  await expect(page.locator('#upPop')).toBeHidden(); // (she stays until she's done)
+  // then the upgrade pop-up; its UPGRADE NOW goes to the garage
+  await page.locator('.gp .gp-x').click();
+  await expect(panel).toBeHidden();
+  await expect(page.locator('#upPop')).toBeVisible({ timeout: 5000 });
+  await page.locator('#upPopGo').click();
+  await page.waitForFunction(() => window.__game.state === 'garage', null, { timeout: 15_000 });
+});
+
+test.describe('on an Indian clock', () => {
+  test.use({ timezoneId: 'Asia/Kolkata' });
+  test('a player in the USA: English, even on a computer set to India\'s clock (?where=US-CA)', async ({ page }) => {
+    await boot(page, 'where=US-CA');
+    await expect.poll(() => g(page, () => window.__game.talkPlace?.country || null)).toBe('US');
+    expect(await g(page, () => window.__game._talkLang())).toBe('en');
+    await g(page, () => window.__game.settingsUI.open());
+    await expect(page.locator('#talkName')).toHaveText('Auto · English');
+  });
+});
+
+test("in Bahasa, Ustaad is Raka: his tag, the home's notes and the Settings button (an ustadz is a religious teacher in Indonesia)", async ({ page }) => {
+  await boot(page, 'guide=on&talk=id&host=ustaad&news=0');
+  await g(page, () => window.__game.settingsUI.open());
+  await expect(page.locator('#hostSeg button[data-v="ustaad"]')).toHaveText('Raka');
+  await g(page, () => window.__game.settingsUI.close());
+  await g(page, () => window.__game.guide.note('daily', {}));
+  await expect(page.locator('.gn .gp-tag')).toHaveText('RAKA');
+  await g(page, () => window.__game.guide.hideNote());
+  await g(page, () => window.__game.guide.cheer());
+  await expect(page.locator('.gp .gp-tag')).toHaveText('RAKA');
+  await expect(page.locator('.gp')).toHaveAttribute('aria-label', 'Raka');
+  await page.locator('.gp .gp-x').click();
+  // in any other language he's Ustaad
+  await g(page, () => { window.__game.settings.talk = 'hi'; window.__game.settingsUI.open(); });
+  await expect(page.locator('#hostSeg button[data-v="ustaad"]')).toHaveText('Ustaad');
 });

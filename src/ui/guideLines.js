@@ -652,7 +652,7 @@ export const TOUR = {
     te: 'ఇక్కడ: నేనూ ఉస్తాద్ నీతో మాట్లాడే భాష.',
     kn: 'ಇಲ್ಲಿ: ನಾನು ಮತ್ತು ಉಸ್ತಾದ್ ನಿನ್ನ ಜೊತೆ ಮಾತಾಡೋ ಭಾಷೆ.',
     mr: 'आणि इथे: मी आणि उस्ताद तुझ्याशी कोणत्या भाषेत बोलायचं ते.',
-    id: 'Dan di sini: bahasa yang aku dan Ustaad pakai untuk bicara denganmu.',
+    id: 'Dan di sini: bahasa yang aku dan Raka pakai untuk bicara denganmu.',
   },
   setupTap: {
     en: 'RACE SETUP: laps, rivals, time and weather. {Tap} it!',
@@ -680,7 +680,7 @@ export const TOUR = {
     te: 'టూర్ అయిపోయింది! తర్వాతి రేస్‌కి {name} {tap}. నేనూ ఉస్తాద్ తోడుంటాం.',
     kn: 'ಟೂರ್ ಮುಗೀತು! ಮುಂದಿನ ರೇಸ್‌ಗೆ {name} {tap}. ನಾನು, ಉಸ್ತಾದ್ ಜೊತೆಗಿರ್ತೀವಿ.',
     mr: 'टूर संपली! पुढच्या शर्यतीसाठी {name} {tap}. मी आणि उस्ताद सोबत आहोत.',
-    id: 'Tur selesai! {Tap} {name} untuk balapan berikutnya. Aku dan Ustaad selalu ada.',
+    id: 'Tur selesai! {Tap} {name} untuk balapan berikutnya. Aku dan Raka selalu ada.',
   },
   // (Settings → Guide: Ustaad, so Rani never shows: he talks of himself alone)
   settingsTalkSolo: {
@@ -763,6 +763,19 @@ export const CHROME = {
 export const SCRIPT = { en: 'latin', hi: 'latin', id: 'latin', ta: 'tamil', te: 'telugu', kn: 'kannada', mr: 'devanagari' };
 
 /**
+ * The guides' names as the player sees them. In Bahasa, Ustaad is Raka: in
+ * Indonesia an ustadz is a Muslim religious teacher (the user's call, 11 Dec).
+ * Rani is a common Indonesian name too, so she keeps hers.
+ */
+const NAMES = { rani: { all: 'Rani' }, ustaad: { all: 'Ustaad', id: 'Raka' } };
+
+/** A guide's name in `lang` ('rani' | 'ustaad'). */
+export function guideName(who, lang) {
+  const n = NAMES[who === 'ustaad' ? 'ustaad' : 'rani'];
+  return n[lang] || n.all;
+}
+
+/**
  * Settings → Guide: Ustaad in every place Rani would be (the user's ask, 11 Dec).
  * Her lines are his then, said as a man: her name for his, and the few words that
  * are a woman's own (Hindi "dikhati hoon", Marathi "दाखवते"). Tamil, Telugu,
@@ -775,7 +788,7 @@ const AS_USTAAD = {
   te: [['రాణి', 'ఉస్తాద్']],
   kn: [['ರಾಣಿ', 'ಉಸ್ತಾದ್']],
   mr: [['राणी', 'उस्ताद'], ['दाखवते', 'दाखवतो']],
-  id: [['Rani', 'Ustaad']],
+  id: [['Rani', 'Raka']],
 };
 
 /** A line of Rani's as `host` says it: hers as it is, or Ustaad's (AS_USTAAD). */

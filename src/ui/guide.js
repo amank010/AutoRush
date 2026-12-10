@@ -15,7 +15,7 @@
  * ui/guideLines.js). The pictures are the user's (Characters/, as WebP in
  * public/img/guide/).
  */
-import { TALKS, NOTES, CHROME, SCRIPT, WIN_LINES, lineHtml } from './guideLines.js';
+import { guideName, TALKS, NOTES, CHROME, SCRIPT, WIN_LINES, lineHtml } from './guideLines.js';
 
 export const NEW_PLAYER_RACES = 15;
 export const SLOW = 0.06; // the race's pace while a panel is up
@@ -340,9 +340,9 @@ export class Guide {
     el.dataset.script = SCRIPT[t.lang] || 'latin';
     el.dataset.focus = p.focus || '';
     el.dataset.tap = how.tap ? '1' : '';
-    el.setAttribute('aria-label', who === 'rani' ? 'Rani' : 'Ustaad');
+    el.setAttribute('aria-label', guideName(who, t.lang)); // (Ustaad is Raka in Bahasa: guideLines.js)
     el.querySelector('.gp-who').src = src(art);
-    el.querySelector('.gp-tag').textContent = who === 'rani' ? 'RANI' : 'USTAAD';
+    el.querySelector('.gp-tag').textContent = guideName(who, t.lang).toUpperCase();
     el.querySelector('.gp-line').innerHTML = lineHtml(p.say, t.lang, { ...how, who: p.name || '', host: p.who === 'rani' ? host : 'rani' });
     el.querySelector('.gp-cap').textContent = (p.focus === 'nitro' || p.focus === 'fire') && !how.tap ? how.key : '';
     const more = how.tap ? c.more : c.moreKey;
@@ -485,7 +485,7 @@ export class Guide {
     box.dataset.kind = kind;
     box.dataset.who = host === 'ustaad' ? 'ustaad' : 'rani';
     box.dataset.script = SCRIPT[lang] || 'latin';
-    box.innerHTML = `<img class="gn-who" alt="" draggable="false" src="${src(art)}"><div class="gn-say" role="status"><span class="gn-face" aria-hidden="true"></span><b class="gp-tag">${host === 'ustaad' ? 'USTAAD' : 'RANI'}</b><p class="gn-line"></p><i class="gn-tail"></i></div>`;
+    box.innerHTML = `<img class="gn-who" alt="" draggable="false" src="${src(art)}"><div class="gn-say" role="status"><span class="gn-face" aria-hidden="true"></span><b class="gp-tag">${guideName(host, lang).toUpperCase()}</b><p class="gn-line"></p><i class="gn-tail"></i></div>`;
     box.querySelector('.gn-line').innerHTML = lineHtml(n.lines ? this._pick(n.lines, lang) : n.say, lang, { host });
     if (side) box.dataset.side = '1';
     box.querySelector('.gn-face').style.backgroundImage = `url(${faceSrc(art)})`;

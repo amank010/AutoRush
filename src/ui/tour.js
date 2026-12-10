@@ -23,7 +23,7 @@
  * The lines are in ui/guideLines.js (TOUR), in the player's language. The
  * first step is Rani's comic panel (ui/guide.js), the rest are this balloon.
  */
-import { TOUR, CHROME, SCRIPT, lineHtml } from './guideLines.js';
+import { TOUR, CHROME, SCRIPT, lineHtml, guideName } from './guideLines.js';
 
 export const TOUR_KEY = 'tour'; // stored 'done' once it's been (or been skipped)
 export const TOUR_UNTIL = 3; // races: a player further on than this never gets it
@@ -353,8 +353,8 @@ export class Tour {
     const box = this.el;
     box.dataset.script = SCRIPT[lang] || 'latin';
     box.dataset.who = host;
-    box.setAttribute('aria-label', host === 'ustaad' ? 'Ustaad' : 'Rani');
-    box.querySelector('.gp-tag').textContent = host === 'ustaad' ? 'USTAAD' : 'RANI';
+    box.setAttribute('aria-label', guideName(host, lang)); // (Ustaad is Raka in Bahasa: guideLines.js)
+    box.querySelector('.gp-tag').textContent = guideName(host, lang).toUpperCase();
     box.classList.toggle('next', !st.tap);
     let line = this.lineFor(st) || st.line || st.id;
     let name = st.name || '';

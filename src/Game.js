@@ -473,10 +473,15 @@ export class Game {
       },
       onEnd: (how) => {
         track('tour_end', { how, back: this.tour.back ? 1 : 0 });
-        // (over on the home, skipped: what waited for it, the day's gift, then the update card)
-        if (this.state !== 'menu') return;
-        this._maybeDaily();
-        if ($('daily').classList.contains('hidden') && this.newsLater) this._maybeNews();
+        // (over on the home, skipped: what waited for it, the day's gift, then the update card.
+        // Its last step is START itself: that tap ends the tour before the race's own click
+        // handler runs, so look a moment later, once startRace has begun (adPending): the gift
+        // then waits for the home after the race, never over the race, 11 Dec bug)
+        setTimeout(() => {
+          if (this.state !== 'menu' || this.adPending) return;
+          this._maybeDaily();
+          if ($('daily').classList.contains('hidden') && this.newsLater) this._maybeNews();
+        }, 0);
       },
     });
     // (a mouse wheel over the home's rows of countries, cities and tracks scrolls them along)
@@ -2041,6 +2046,11 @@ export class Game {
     // (the pick is what was raced: RETRY after an arrest races it again, and the home row shows it)
     if (this.profile.ownsTrack(TRACKS[idx].id)) this.settings.track = TRACKS[idx].id;
     ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
+    // (nor the day's gift: unclaimed, it's back on the home after the race; Rani's note goes with it)
+    if (!$('daily').classList.contains('hidden')) {
+      $('daily').classList.add('hidden');
+      this.guide.hideNote();
+    }
     this.garage.close();
     await this.loadTrack(idx);
     this.lastRaceTrack = idx;
@@ -4562,8 +4572,19 @@ export class Game {
         // result or calculations done")
         setTimeout(() => {
           if (this.rewardAnim !== token || this.state !== 'results') return;
-          this._offerUpgrade();
-          this.offerDone = token; // (what follows waits for this: Rani's tour, her word on a win)
+          const offer = () => {
+            if (this.rewardAnim !== token || this.state !== 'results') return;
+            this._offerUpgrade();
+            this.offerDone = token; // (what follows waits for this: Rani's tour)
+          };
+          // Rani's word on a win first, then the upgrade pop-up (the user's ask, 11 Dec: she
+          // never came when UPGRADE NOW took the player to the garage). Not when her tour is
+          // due (its hello says it), nor with anything else up: then she comes after, as before
+          if (this.winNote && !this._tourDue() && !this.tour?.active && this._quiet() && this.guide.cheer(offer)) {
+            this.winNote = false;
+            return;
+          }
+          offer();
         }, 350);
       }
     };

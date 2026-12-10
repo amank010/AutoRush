@@ -65,7 +65,9 @@ export function talkLang(setting, { place = null, langs = [], zone = '' } = {}) 
   // the Gulf… may not know it): English, unless the phone itself is set to one of the
   // languages. Where the place isn't known yet, the clock's time zone says whether it's India.
   const india = place?.country ? String(place.country).toUpperCase() === 'IN' : !zone || zoneLang(zone) === 'hi';
-  return deviceLang(langs) || (place && placeLang(place.country, place.region)) || (india && deviceLang(langs, { hi: true })) || zoneLang(zone) || 'en';
+  // (the clock only while the place isn't known: a known place outside India is English even on
+  // an Indian clock, e.g. a traveller, or ?where=US-CA tried from India, 11 Dec)
+  return deviceLang(langs) || (place && placeLang(place.country, place.region)) || (india && deviceLang(langs, { hi: true })) || (!place?.country && zoneLang(zone)) || 'en';
 }
 
 /** A saved place still fresh (under a week old), or null. */

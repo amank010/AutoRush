@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placeLang, deviceLang, talkLang, findPlace, savedPlace, TALK_LANGS, LANG_NAMES } from '../progress/talkLang.js';
-import { TALKS, NOTES, PRESS, CHROME, SCRIPT, LANGS_WRITTEN, TOUR, WIN_LINES, TAP, lineHtml } from './guideLines.js';
+import { TALKS, NOTES, PRESS, CHROME, SCRIPT, LANGS_WRITTEN, TOUR, WIN_LINES, TAP, lineHtml, guideName } from './guideLines.js';
 import { placePanel, ART } from './guide.js';
 import { STEPS, placeTip } from './tour.js';
 import { AFTER, LESSON, pickPrey, inPlace, talkFor, Lessons, STAGE_WAIT, PRE_REACH } from '../race/Lessons.js';
@@ -28,6 +28,8 @@ test('Rani and Ustaad talk in the state\'s language: Hinglish in Delhi, Tamil, T
     assert.equal(talkLang('auto', { place: { country, region }, langs: ['hi-IN', 'en'], zone }), 'en', `${country}, a Hindi phone`);
   }
   assert.equal(talkLang('auto', { place: null, langs: ['hi-IN'], zone: 'America/New_York' }), 'en', 'no answer from the API, a US clock');
+  assert.equal(talkLang('auto', { place: { country: 'US', region: 'CA' }, langs: ['en-GB', 'en'], zone: 'Asia/Kolkata' }), 'en', 'the place beats the clock: ?where=US-CA tried from India');
+  assert.equal(talkLang('auto', { place: { country: 'ID' }, langs: ['en'], zone: 'Asia/Kolkata' }), 'id');
   assert.equal(talkLang('auto', { place: { country: 'US' }, langs: ['ta-IN'] }), 'ta', 'a phone set to Tamil reads Tamil anywhere');
   assert.equal(talkLang('auto', { place: { country: 'IN', region: 'DL' }, langs: ['hi-IN'], zone: 'America/New_York' }), 'hi', "in India: the place's");
   // picked in Settings: that, wherever the player is
@@ -206,6 +208,14 @@ test("Rani's tour: every step's line in every language, with the same blanks; ea
     // (on his own, he never says "Ustaad and I")
     for (const k of ['settingsTalkSolo', 'startSolo']) assert.doesNotMatch(TOUR[k][lang], /Ustaad|உஸ்தாத|ఉస్తాద్|ಉಸ್ತಾದ್|उस्ताद|Rani/, `${k} ${lang}`);
   }
+  // in Bahasa he's Raka, never Ustaad (in Indonesia an ustadz is a religious teacher: the user's call, 11 Dec)
+  assert.equal(guideName('ustaad', 'id'), 'Raka');
+  assert.equal(guideName('ustaad', 'hi'), 'Ustaad');
+  assert.equal(guideName('rani', 'id'), 'Rani');
+  const bahasa = [...Object.values(TALKS).flat().map((p) => p.say), ...Object.values(NOTES).map((n) => n.say), ...Object.values(TOUR)];
+  for (const say of bahasa) for (const host of ['rani', 'ustaad']) assert.doesNotMatch(lineHtml(say, 'id', { host }), /Usta/i, say.id);
+  for (const l of WIN_LINES.id) assert.doesNotMatch(l, /Usta/i);
+  assert.match(lineHtml(TOUR.hello, 'id', { host: 'ustaad' }), /Aku Raka\./);
   // the English lines are all English (no Hinglish for a player outside India)
   for (const t of Object.values(TALKS)) for (const p of t) assert.doesNotMatch(p.say.en, /Udd gaye|Shabaash|Arre|bhai/i);
   for (const l of WIN_LINES.en) assert.doesNotMatch(l, /Shabaash/);

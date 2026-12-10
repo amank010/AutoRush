@@ -157,3 +157,39 @@ test('a player back for another visit who isn’t signed in: hello without a nam
   await page.waitForTimeout(2500);
   expect(await g(page, () => [window.__game.tour.active, window.__game.tour.done])).toEqual([false, false]);
 });
+
+test("the tour's last step is START: the race starts, and the day's gift waits for the home after it, never over the race", async ({ page }) => {
+  // a player back for another visit, the day's gift due: the tour first, the gift held for it
+  await boot(page, 'guide=on&talk=en', { daily: true });
+  await g(page, () => { const gm = window.__game; gm.profile.races = 12; gm.profile.save(); });
+  await page.reload();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  await page.waitForFunction(() => window.__game?.booted);
+  const panel = page.locator('.gp');
+  await expect(panel).toBeVisible({ timeout: 20_000 });
+  for (let i = 0; i < 2; i++) {
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Enter');
+  }
+  await waitStep(page, 'coinsHome');
+  // (straight on to its last step: START)
+  await g(page, () => { const t = window.__game.tour; t._hide(); t.i = t.steps.findIndex((s) => s.id === 'start'); t._wait(); });
+  await waitStep(page, 'start');
+  await expect(page.locator('#daily')).toBeHidden();
+  // the gift, watched from here: it must not come up at all on the way into the race
+  await g(page, () => {
+    window.__dailyUp = false;
+    const d = document.getElementById('daily');
+    new MutationObserver(() => { if (!d.classList.contains('hidden')) window.__dailyUp = true; }).observe(d, { attributes: true, attributeFilter: ['class'] });
+  });
+  await page.locator('#startBtn').click();
+  await answerDrive(page);
+  await page.waitForFunction(() => ['countdown', 'race'].includes(window.__game.state), null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  expect(await g(page, () => window.__game.tour.done)).toBe(true);
+  await expect(page.locator('#daily')).toBeHidden();
+  expect(await g(page, () => window.__dailyUp)).toBe(false);
+  // back on the home: the gift's there, unclaimed
+  await g(page, () => { const gm = window.__game; gm._raceLeft('quit'); gm.enterMenu(); });
+  await expect(page.locator('#daily')).toBeVisible({ timeout: 10_000 });
+});

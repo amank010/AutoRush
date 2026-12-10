@@ -1,6 +1,7 @@
 import { VOL_STEPS } from '../core/audio.js';
 import { fitPanel } from './fit.js';
 import { TALK_LANGS, LANG_NAMES } from '../progress/talkLang.js';
+import { guideName } from './guideLines.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = ['keys', 'pad', 'touch'];
@@ -285,6 +286,9 @@ export class SettingsUI {
       b.setAttribute('aria-checked', String(on));
     });
     const talk = this.talk?.();
+    // (Ustaad's button by his name in the guides' language: Raka in Bahasa, guideLines.js)
+    const his = $('hostSeg')?.querySelector('[data-v="ustaad"]');
+    if (his && talk) his.textContent = guideName('ustaad', talk.lang);
     if (talk && $('talkName')) $('talkName').textContent = talk.setting === 'auto' ? `Auto · ${LANG_NAMES[talk.lang]}` : LANG_NAMES[talk.setting];
     const fps = this.fps?.();
     $('fpsSeg')?.querySelectorAll('button').forEach((b) => {
