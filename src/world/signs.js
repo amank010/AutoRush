@@ -374,9 +374,9 @@ function speedLimit(n) {
   };
 }
 
-function chevronBoard(color = '#ff3fae') {
+function chevronBoard(color = '#ff3fae', bg = '#16102a') {
   return (ctx, w, h) => {
-    ctx.fillStyle = '#16102a';
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = color;
     const n = 4;
@@ -647,7 +647,7 @@ function coworkLetters(ctx, w, h) {
 }
 
 /** Chequered start/finish banner with the grand prix's name. */
-function startBanner(title) {
+function startBanner(title, colors = ['#ff4f8b', '#ff8a3d']) {
   return (ctx, w, h) => {
     const sq = h / 4;
     for (let i = 0; i < w / sq; i++) {
@@ -658,8 +658,8 @@ function startBanner(title) {
       }
     }
     const g = ctx.createLinearGradient(0, 0, w, 0);
-    g.addColorStop(0, '#ff4f8b');
-    g.addColorStop(1, '#ff8a3d');
+    g.addColorStop(0, colors[0]);
+    g.addColorStop(1, colors[1]);
     ctx.fillStyle = g;
     ctx.fillRect(sq * 4, 0, w - sq * 8, h);
     ctx.fillStyle = '#fff';
@@ -699,6 +699,24 @@ export function registerSigns(atlas, city = 'gurugram') {
   atlas.add('men_at_work', 512, 150, boardText(['MEN AT WORK', { text: 'काम चालू है', scale: 0.72 }], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
   atlas.add('chevron', 512, 128, chevronBoard('#ff3fae'));
   atlas.add('chevron_y', 512, 128, chevronBoard('#ffd23f'));
+  // (the Doomsday event's three worlds share one atlas, 'doomsday', every one's signs in it: a
+  // portal swaps worlds within a frame, World.unpark, with no atlas to rebuild)
+  const event = city === 'doomsday';
+  // (Doom City's, the Doomsday event's: green on black, as the storm is)
+  if (city === 'doom' || event) {
+    atlas.add('chevron_g', 512, 128, chevronBoard('#3cff86', '#07130b'));
+    atlas.add('banner_start_doom', 1536, 200, startBanner('DOOMSDAY  ·  DOOM CITY', ['#0b4a2a', '#1d8f4f']));
+  }
+  // (Sky City's, World 2: cyan on night blue)
+  if (city === 'sky' || event) {
+    atlas.add('chevron_c', 512, 128, chevronBoard('#5ff2ff', '#0b1430'));
+    atlas.add('banner_start_sky', 1536, 200, startBanner('DOOMSDAY  ·  SKY CITY', ['#23306e', '#5b3fa8']));
+  }
+  // (the Collision's, World 3: white on red, the barrier boards of the user's reference, 12 Dec)
+  if (city === 'rift' || event) {
+    atlas.add('chevron_r', 512, 128, chevronBoard('#fff4ee', '#c8121f'));
+    atlas.add('banner_start_rift', 1536, 200, startBanner('DOOMSDAY  ·  THE COLLISION', ['#5a0a1c', '#b0263e']));
+  }
   if (gurugram) registerGurugramStations(atlas);
   atlas.add('temple_shiv_big', 768, 176, boardText(['प्राचीन शिव मंदिर', { text: 'PRACHEEN SHIV MANDIR', scale: 0.62 }], { bg: '#ff7a00', fg: '#fff8e1', border: '#b71c1c' }));
   // landmark places from the map: hospitals and hotels (generic, no brands)

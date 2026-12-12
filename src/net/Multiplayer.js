@@ -137,14 +137,23 @@ export class Multiplayer {
   }
 
   // ------------------------------------------------------------ requests
+  /**
+   * An event's prize auto goes with its winner's pass (net/prizes.js): the race server seats
+   * nobody in one without it. passFor(livery id) → the pass or null (Game sets it).
+   */
+  _pass(livery) {
+    const pass = this.passFor?.(livery);
+    return pass ? { pass } : {};
+  }
+
   async create(name, livery) {
     await this._open();
-    return this._request({ t: 'create', name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
+    return this._request({ t: 'create', name, livery, ...this._pass(livery), v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
   }
 
   async join(pin, name, livery) {
     await this._open();
-    return this._request({ t: 'join', pin, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
+    return this._request({ t: 'join', pin, name, livery, ...this._pass(livery), v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
   }
 
   /**
@@ -157,7 +166,7 @@ export class Multiplayer {
   async find(name, livery) {
     await this._open();
     try {
-      return await this._request({ t: 'find', wait: 10, size: 8, name, livery, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
+      return await this._request({ t: 'find', wait: 10, size: 8, name, livery, ...this._pass(livery), v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), dev: deviceId() });
     } catch (err) {
       if (err.code === 'no_room') throw new MpError('no_public', 'Play Online isn’t on the race server yet — race friends with a PIN meanwhile');
       throw err;
@@ -215,7 +224,7 @@ export class Multiplayer {
   }
 
   setLivery(livery) {
-    this._send({ t: 'livery', livery });
+    this._send({ t: 'livery', livery, ...this._pass(livery) });
   }
 
   setSettings(patch) {

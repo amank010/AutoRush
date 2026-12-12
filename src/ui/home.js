@@ -110,6 +110,8 @@ export class HomeLayout {
     }
     this.menu.style.setProperty('--ws', ws.toFixed(3));
     this._float(layout, W, H, s);
+    // (for what else sits on the home and must fit round it: the Doomsday card, ui/doomsday.js)
+    this.menu.dispatchEvent(new CustomEvent('homefit', { detail: { layout, scale: s } }));
   }
 
   /** An element's box in the stage's design pixels (offsets ignore the scale). */

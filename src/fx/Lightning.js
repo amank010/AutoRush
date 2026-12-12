@@ -36,6 +36,10 @@ export const LOOKS = {
   morning: { core: [1, 1, 1], glow: [0.58, 0.66, 1], light: [0.84, 0.89, 1] },
   sunset: { core: [1, 0.96, 0.97], glow: [0.95, 0.58, 0.92], light: [0.97, 0.86, 1] },
   night: { core: [0.9, 0.94, 1], glow: [0.4, 0.5, 1], light: [0.62, 0.72, 1] },
+  // (Doom City's storm, the Doomsday event's: green, whatever the hour)
+  doom: { core: [0.9, 1, 0.92], glow: [0.2, 1, 0.42], light: [0.5, 1, 0.62] },
+  // (the Collision's, World 3: crimson)
+  rift: { core: [1, 0.92, 0.93], glow: [1, 0.16, 0.26], light: [1, 0.42, 0.48] },
 };
 
 const vert = /* glsl */ `

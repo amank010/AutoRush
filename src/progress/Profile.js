@@ -2,6 +2,7 @@ import { LIVERIES, liveryOffered } from '../vehicles/liveries.js';
 import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice, isFreeCity } from '../track/layouts/index.js';
 import { starCount, savedStars, savedPlaces, diffBits, toDiffBits, STARS_V, DIFFS } from './stars.js';
 import { isNick } from './nick.js';
+import { prizeById, passPrize, savedPrizes } from './prizes.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -93,7 +94,10 @@ export class Profile {
     this.points = counter(d.points);
     this.earned = counter(d.earned); // lifetime, for the record
     this.owned = new Set(Array.isArray(d.owned) ? d.owned.filter(id => typeof id === 'string') : []);
-    for (const lv of LIVERIES) if (!lv.price) this.owned.add(lv.id);
+    for (const lv of LIVERIES) if (!lv.price && !lv.reward) this.owned.add(lv.id); // (an event's prize is won, never free)
+    // event prizes won: when, the fight, and the pass the race server asks for (net/prizes.js)
+    this.prizes = savedPrizes(d.prizes);
+    for (const id of this.owned) if (prizeById(id) && !this.prizes[id]) this.prizes[id] = { at: 0, pass: null };
     this.levels = Object.fromEntries(LIVERIES.map(lv => [lv.id, Object.fromEntries(
       UPGRADES.map(({ key }) => [key, Math.min(MAX_LEVEL, counter(d.levels?.[lv.id]?.[key]))])
     )]));
@@ -146,6 +150,7 @@ export class Profile {
       points: this.points,
       earned: this.earned,
       owned: [...this.owned],
+      prizes: structuredClone(this.prizes),
       cities: ['gurugram', ...Object.keys(this.cityPurchases).filter((id) => id !== 'gurugram')],
       cityPurchases: structuredClone(this.cityPurchases),
       trackPurchases: structuredClone(this.trackPurchases),
@@ -230,11 +235,49 @@ export class Profile {
 
   unlock(id) {
     const lv = byId.get(id);
-    if (!lv || this.owns(id) || this.points < lv.price) return false;
+    if (!lv || lv.reward || this.owns(id) || this.points < lv.price) return false;
     this.points -= lv.price;
     this.owned.add(id);
     this.save();
     return true;
+  }
+
+  /**
+   * An event's prize auto (lv.reward: Doomsday's Dr. D), won: the player's for good, its win
+   * kept for the API (net/prizes.js) till its pass comes. False if it already was.
+   */
+  award(id, at = Date.now()) {
+    const lv = byId.get(id);
+    if (!lv?.reward || this.owns(id)) return false;
+    this.owned.add(id);
+    this.prizes[id] = { at, pass: null };
+    this.save();
+    return true;
+  }
+
+  /** The fight a prize was won in ({ ms, diff }), sent with the win. */
+  prizeFight(id, { ms, diff } = {}) {
+    const w = this.prizes[id];
+    if (!w || w.pass || !Number.isFinite(ms)) return;
+    w.fight = { ms: Math.round(ms), diff: String(diff || '') };
+    this.save();
+  }
+
+  /** A prize's pass from the API (a win from the account's other device brings the auto with it). */
+  setPass(id, pass, at) {
+    const lv = byId.get(id);
+    if (!lv?.reward || passPrize(pass) !== id) return false;
+    const was = this.prizes[id];
+    if (was?.pass === pass && this.owned.has(id)) return false;
+    this.owned.add(id);
+    this.prizes[id] = { at: Number.isSafeInteger(at) && at > 0 ? at : was?.at || Date.now(), pass };
+    this.save();
+    return true;
+  }
+
+  /** The pass to drive a prize online (null: none yet, or not a prize). */
+  passFor(id) {
+    return this.owned.has(id) ? this.prizes[id]?.pass || null : null;
   }
 
   ownsCity(id) {
@@ -456,7 +499,7 @@ export class Profile {
   // ----------------------------------------------------- collection book
   /** Autos owned that this build offers, and how many it offers. */
   autoCount() {
-    const offered = LIVERIES.filter(liveryOffered);
+    const offered = LIVERIES.filter((lv) => liveryOffered(lv, (id) => this.owned.has(id)));
     return { owned: offered.filter((lv) => this.owned.has(lv.id)).length, total: offered.length };
   }
 

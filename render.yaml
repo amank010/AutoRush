@@ -36,3 +36,8 @@ services:
       # to an existing service: add it by hand in the dashboard.
       - key: REPORTS_KEY
         sync: false
+      # the same value as the website API's PRIZE_KEY secret: event autos (Dr. D's)
+      # are driven online only with their winner's pass (server/app/prizes.py).
+      # Add it by hand in the dashboard too.
+      - key: PRIZE_KEY
+        sync: false

@@ -93,7 +93,8 @@ export class Crashes {
     for (const h of hits) {
       const o = h.a === p ? h.b : h.b === p ? h.a : null;
       // (not in a lane: the wreck would tumble out of it; a police unit spins out instead, see Police)
-      if (!o || o.crash || o.absent || o.gone || o.finished || o.police || p.sc) continue;
+      // (nor Dr. D: his armoured auto takes a shunt, never goes over for one, race/Boss.js)
+      if (!o || o.crash || o.absent || o.gone || o.finished || o.police || o.boss || p.sc) continue;
       if (this._rearEnd(p, o, h.imp)) {
         this.takedown(o, p, h.imp);
         return;

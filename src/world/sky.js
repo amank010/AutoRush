@@ -12,6 +12,15 @@ const skyVert = /* glsl */ `
   }
 `;
 
+/** A colour's shades for the painted horizons: shade(k, a) is `hex` times k (k > 1 lighter), alpha a. */
+function shadeOf(hex) {
+  const c = new THREE.Color(hex).getRGB({}, THREE.SRGBColorSpace); // (the hex's own numbers, not linear)
+  const r = c.r * 255;
+  const g = c.g * 255;
+  const b = c.b * 255;
+  return (k, a = 1) => `rgba(${Math.min(255, Math.round(r * k))}, ${Math.min(255, Math.round(g * k))}, ${Math.min(255, Math.round(b * k))}, ${a})`;
+}
+
 /**
  * The dome, painted into a texture a bit at a time (it drifts too slowly to
  * need more): a gradient of air, the glow round the sun, and clouds with depth.
@@ -433,6 +442,9 @@ class Skyline {
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);
     if (this.style === 'bandung') return this.paintBandung(layer, color, windowCol);
+    if (this.style === 'doom') return this.paintDoom(layer, color);
+    if (this.style === 'sky') return this.paintSky(layer, color);
+    if (this.style === 'rift') return this.paintRift(layer, color);
     let x = 0;
     while (x < W) {
       const w = 20 + rnd() * 70;
@@ -460,6 +472,477 @@ class Skyline {
     }
     this.hazeBase(ctx, W, H, color);
     layer.tex.needsUpdate = true;
+  }
+
+  /**
+   * Doom City's horizon (the Doomsday event's): a fallen city, tower after tower
+   * gutted and broken off on a slant, rebar against the sky, a few still
+   * burning (orange), the odd green glint; no lit windows.
+   */
+  paintDoom(layer, color) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 616);
+    let x = 0;
+    while (x < W) {
+      const w = 22 + rnd() * 60;
+      const tall = rnd() < 0.3 * dense;
+      const h = (tall ? 80 + rnd() * 120 : 20 + rnd() * 60) * (0.8 + dense * 0.2);
+      // (the break: one side lower, a ragged edge along it)
+      const drop = h * (0.15 + rnd() * 0.4);
+      const left = rnd() < 0.5;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x, H);
+      ctx.lineTo(x, H - (left ? h - drop : h));
+      const steps = 4 + Math.floor(rnd() * 4);
+      for (let k = 1; k < steps; k++) {
+        const u = k / steps;
+        const base = left ? h - drop + drop * u : h - drop * u;
+        ctx.lineTo(x + w * u, H - base - (rnd() - 0.5) * 10);
+      }
+      ctx.lineTo(x + w, H - (left ? h : h - drop));
+      ctx.lineTo(x + w, H);
+      ctx.closePath();
+      ctx.fill();
+      // (the empty floors: rows of holes the sky shows through)
+      ctx.globalCompositeOperation = 'destination-out';
+      for (let wy = H - h + drop + 8; wy < H - 14; wy += 9) {
+        for (let wx = x + 4; wx < x + w - 5; wx += 7) if (rnd() < 0.12) ctx.fillRect(wx, wy, 4, 4);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      // rebar out of the top
+      if (rnd() < 0.5) for (let k = 0; k < 3; k++) ctx.fillRect(x + rnd() * w, H - h - 8, 1.5, 10);
+      // burning floors
+      if (rnd() < 0.3) {
+        const fy = H - h * (0.3 + rnd() * 0.5);
+        ctx.fillStyle = rnd() < 0.8 ? '#ff7a2a' : '#3cff86';
+        for (let k = 0; k < 4; k++) ctx.fillRect(x + 3 + rnd() * (w - 8), fy + rnd() * 6, 3 + rnd() * 4, 2.5);
+      }
+      x += w + (rnd() < 0.35 ? rnd() * 40 : 0);
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /**
+   * Sky City's horizon (World 2 of the Doomsday event's): slim towers banded
+   * with cyan, saucers on stems, the odd spire; the dusk's own colour, lit
+   * lines on them, no windows in rows.
+   */
+  paintSky(layer, color) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 828);
+    let x = 0;
+    while (x < W) {
+      const kind = rnd();
+      const h = (60 + rnd() * 150) * (0.8 + dense * 0.2);
+      ctx.fillStyle = color;
+      if (kind < 0.22) {
+        // a saucer: a stem, a disc, a rim of light
+        const r = 14 + rnd() * 18;
+        ctx.fillRect(x + r - 2, H - h, 4, h);
+        ctx.beginPath();
+        ctx.ellipse(x + r, H - h, r, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(110, 235, 255, 0.85)';
+        ctx.fillRect(x + 1, H - h + 1, r * 2 - 2, 1.2);
+        x += r * 2 + 6 + rnd() * 20;
+        continue;
+      }
+      const w = 10 + rnd() * 26;
+      ctx.fillRect(x, H - h, w, h);
+      // a spire, or a step back at the top
+      if (rnd() < 0.4) {
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.2, H - h);
+        ctx.lineTo(x + w / 2, H - h - 24 - rnd() * 20);
+        ctx.lineTo(x + w * 0.8, H - h);
+        ctx.fill();
+      } else ctx.fillRect(x + w * 0.2, H - h - 10, w * 0.6, 10);
+      // bands of light up it, and its seams
+      ctx.fillStyle = rnd() < 0.2 ? 'rgba(205, 140, 255, 0.8)' : 'rgba(110, 235, 255, 0.8)';
+      for (let y = H - h + 12 + rnd() * 10; y < H - 10; y += 18 + rnd() * 10) ctx.fillRect(x, y, w, 1.3);
+      if (rnd() < 0.5) {
+        ctx.fillRect(x, H - h, 1, h);
+        ctx.fillRect(x + w - 1, H - h, 1, h);
+      }
+      x += w + 3 + (rnd() < 0.4 ? rnd() * 30 : 0);
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /**
+   * The Collision's horizon (World 3 of the Doomsday event's; the user's reference, 12 Dec):
+   * far off, cliffs out of the abyss with an industrial city along their tops (stacks
+   * smoking, furnaces glowing, cooling towers, cranes, red lights on the stacks); nearer,
+   * rocks hanging in the storm, jagged under, strata in their sides, their edges lit red,
+   * ruins and ring towers on them.
+   */
+  paintRift(layer, color) {
+    if (layer.key === 'skylineFar') this.paintRiftCliffs(layer, color);
+    else this.paintRiftRocks(layer, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /** The far ring: cliffs, and the city along their tops. */
+  paintRiftCliffs(layer, color) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 2626);
+    const tone = shadeOf(color);
+    let x = -rnd() * 60;
+    while (x < W) {
+      const w = 300 + rnd() * 560;
+      const top = H * (0.5 + rnd() * 0.15);
+      // (its top: ragged, the ends falling away to the abyss)
+      const n = Math.ceil(w / 12);
+      const pts = [];
+      let y = top;
+      for (let k = 0; k <= n; k++) {
+        const u = k / n;
+        y = Math.min(H * 0.7, Math.max(H * 0.42, y + (rnd() - 0.5) * 7));
+        const shoulder = Math.max(0, 1 - Math.min(u, 1 - u) / 0.12);
+        pts.push([x + w * u, y + shoulder * shoulder * (H * 0.3) + (rnd() - 0.5) * 3]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, H);
+      for (const [px, py] of pts) ctx.lineTo(px, py);
+      ctx.lineTo(x + w, H);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, top - 10, 0, H);
+      g.addColorStop(0, tone(1.18));
+      g.addColorStop(0.5, tone(0.86));
+      g.addColorStop(1, tone(0.62));
+      ctx.fillStyle = g;
+      ctx.fill();
+      // (its face: strata across it, cracks down it; inside its own outline)
+      ctx.save();
+      ctx.clip();
+      for (let k = 0; k < 9; k++) {
+        const sy = top + 6 + k * (6 + rnd() * 7);
+        ctx.strokeStyle = k % 2 ? tone(1.35, 0.22) : tone(0.5, 0.35);
+        ctx.lineWidth = 1 + rnd() * 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, sy);
+        for (let px = x; px < x + w; px += 24) ctx.lineTo(px, sy + (rnd() - 0.5) * 4);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = tone(0.45, 0.5);
+      ctx.lineWidth = 1;
+      for (let k = 0; k < w / 40; k++) {
+        let cx = x + rnd() * w;
+        let cy = top + rnd() * 20;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let i = 0; i < 6; i++) ctx.lineTo((cx += (rnd() - 0.5) * 6), (cy += 6 + rnd() * 9));
+        ctx.stroke();
+      }
+      ctx.restore();
+      // the city along its top
+      this._riftIndustry(ctx, pts, rnd, tone, dense);
+      // its edge lit by the storm
+      ctx.strokeStyle = 'rgba(255, 96, 72, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      pts.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.stroke();
+      x += w + (rnd() < 0.4 ? 30 + rnd() * 140 : 0);
+    }
+    // (the abyss's haze up their feet)
+    const hz = ctx.createLinearGradient(0, H * 0.66, 0, H);
+    hz.addColorStop(0, tone(1.2, 0));
+    hz.addColorStop(1, tone(1.25, 1));
+    ctx.fillStyle = hz;
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillRect(0, H * 0.66, W, H * 0.34);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** An industrial city on a cliff's top line (pts: [x, y] along it, left to right). */
+  _riftIndustry(ctx, pts, rnd, tone, dense) {
+    const x0 = pts[0][0];
+    const x1 = pts[pts.length - 1][0];
+    const step = (pts[1][0] - pts[0][0]) || 1;
+    // (where its top is at x: the lowest of the line over the footprint, so nothing hangs over the edge)
+    const groundAt = (a, b) => {
+      let y = -Infinity;
+      for (let k = Math.max(0, Math.floor((a - x0) / step)); k <= Math.min(pts.length - 1, Math.ceil((b - x0) / step)); k++) y = Math.max(y, pts[k][1]);
+      return y;
+    };
+    const lit = 'rgba(255, 150, 70, 0.85)';
+    const plumes = [];
+    const glows = [];
+    let x = x0 + 30 + rnd() * 30;
+    while (x < x1 - 40) {
+      const r = rnd();
+      let w;
+      if (r < 0.3) {
+        // a shed, its roof a saw's teeth, a row of lit windows
+        w = 30 + rnd() * 50;
+        const h = 10 + rnd() * 16;
+        const gy = groundAt(x, x + w);
+        if (gy > pts[0][1] + 40 && gy > pts[pts.length - 1][1] + 40) break;
+        ctx.fillStyle = tone(0.72);
+        ctx.fillRect(x, gy - h, w, h + 4);
+        const teeth = Math.max(2, Math.round(w / 9));
+        ctx.beginPath();
+        for (let k = 0; k < teeth; k++) {
+          const tx = x + (k * w) / teeth;
+          ctx.moveTo(tx, gy - h);
+          ctx.lineTo(tx + w / teeth, gy - h - 5);
+          ctx.lineTo(tx + w / teeth, gy - h);
+        }
+        ctx.fill();
+        ctx.fillStyle = lit;
+        for (let wx = x + 3; wx < x + w - 3; wx += 4) if (rnd() < 0.45) ctx.fillRect(wx, gy - h * 0.55, 2, 1.6);
+        if (rnd() < 0.4) glows.push([x + w * rnd(), gy - 2, 14 + rnd() * 10]);
+      } else if (r < 0.52) {
+        // a stack or two, smoking, a red light on top
+        const count = 1 + Math.floor(rnd() * 3);
+        w = count * 9;
+        const gy = groundAt(x, x + w);
+        for (let k = 0; k < count; k++) {
+          const sx = x + k * 9;
+          const h = (40 + rnd() * 50) * (0.8 + dense * 0.25);
+          const bw = 3.5 + rnd() * 2.5;
+          ctx.fillStyle = tone(0.66);
+          ctx.beginPath();
+          ctx.moveTo(sx, gy + 2);
+          ctx.lineTo(sx + bw * 0.15, gy - h);
+          ctx.lineTo(sx + bw * 0.85, gy - h);
+          ctx.lineTo(sx + bw, gy + 2);
+          ctx.fill();
+          ctx.fillStyle = tone(1.3, 0.6);
+          ctx.fillRect(sx + bw * 0.15, gy - h * 0.82, bw * 0.7, 1);
+          ctx.fillStyle = '#ff3030';
+          ctx.fillRect(sx + bw * 0.5 - 1, gy - h - 2, 2, 2);
+          if (rnd() < 0.8) plumes.push([sx + bw / 2, gy - h - 2, 0.8 + rnd() * 0.6, false]);
+        }
+      } else if (r < 0.64) {
+        // a cooling tower, steam off it
+        w = 24 + rnd() * 16;
+        const h = 28 + rnd() * 18;
+        const gy = groundAt(x, x + w);
+        ctx.fillStyle = tone(0.8);
+        ctx.beginPath();
+        ctx.moveTo(x, gy + 2);
+        ctx.quadraticCurveTo(x + w * 0.3, gy - h * 0.55, x + w * 0.16, gy - h);
+        ctx.lineTo(x + w * 0.84, gy - h);
+        ctx.quadraticCurveTo(x + w * 0.7, gy - h * 0.55, x + w, gy + 2);
+        ctx.fill();
+        ctx.fillStyle = tone(1.25, 0.35);
+        ctx.fillRect(x + w * 0.16, gy - h, w * 0.68, 1.5);
+        plumes.push([x + w / 2, gy - h, 1.6 + rnd() * 0.8, true]);
+      } else if (r < 0.74) {
+        // a gas holder: a drum and its dome, banded
+        w = 18 + rnd() * 14;
+        const h = 12 + rnd() * 9;
+        const gy = groundAt(x, x + w);
+        ctx.fillStyle = tone(0.76);
+        ctx.fillRect(x, gy - h, w, h + 3);
+        ctx.beginPath();
+        ctx.ellipse(x + w / 2, gy - h, w / 2, 3.5, 0, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = tone(1.2, 0.35);
+        for (let by = gy - h + 4; by < gy; by += 4) ctx.fillRect(x, by, w, 0.8);
+      } else if (r < 0.82) {
+        // a crane: a mast, its jib, a light at the top
+        w = 6;
+        const h = 45 + rnd() * 30;
+        const gy = groundAt(x, x + w);
+        const jib = 28 + rnd() * 20;
+        ctx.strokeStyle = tone(0.7);
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x + 3, gy + 2);
+        ctx.lineTo(x + 3, gy - h);
+        ctx.moveTo(x + 3 - jib * 0.3, gy - h + 2);
+        ctx.lineTo(x + 3 + jib, gy - h + 2);
+        ctx.moveTo(x + 3 + jib * 0.8, gy - h + 2);
+        ctx.lineTo(x + 3 + jib * 0.8, gy - h + 14 + rnd() * 16);
+        ctx.stroke();
+        ctx.fillStyle = '#ff3030';
+        ctx.fillRect(x + 2, gy - h - 3, 2, 2);
+      } else {
+        // a block: lit windows here and there
+        w = 16 + rnd() * 26;
+        const h = 20 + rnd() * 40 * dense;
+        const gy = groundAt(x, x + w);
+        ctx.fillStyle = tone(0.7);
+        ctx.fillRect(x, gy - h, w, h + 3);
+        if (rnd() < 0.5) ctx.fillRect(x + w * 0.3, gy - h - 6, 1.5, 6);
+        ctx.fillStyle = lit;
+        for (let wy = gy - h + 4; wy < gy - 3; wy += 5) for (let wx = x + 3; wx < x + w - 3; wx += 4) if (rnd() < 0.14) ctx.fillRect(wx, wy, 1.8, 2);
+      }
+      x += w + 2 + rnd() * (rnd() < 0.2 ? 40 : 12);
+    }
+    // furnaces' glow at their feet, up the smoke
+    for (const [gx, gy, r] of glows) {
+      const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, r);
+      g.addColorStop(0, 'rgba(255, 140, 50, 0.75)');
+      g.addColorStop(1, 'rgba(255, 70, 30, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
+    }
+    // smoke and steam: puffs drifting off with the wind, thinning as they go
+    for (const [px, py, size, steam] of plumes) {
+      let cx = px;
+      let cy = py;
+      for (let k = 0; k < 9; k++) {
+        const rr = (2.5 + k * 1.6) * size;
+        const a = (steam ? 0.32 : 0.42) * (1 - k / 10);
+        ctx.fillStyle = steam ? `rgba(150, 78, 74, ${a})` : tone(0.5, a);
+        ctx.beginPath();
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+        ctx.fill();
+        cx += 3 + k * 1.4 + rnd() * 2;
+        cy -= 2.4 + rnd() * 1.6 - k * 0.12;
+      }
+    }
+  }
+
+  /** The near ring: rocks hanging in the storm, ruins and ring towers on them. */
+  paintRiftRocks(layer, color) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    const rnd = mulberry32(seed + 1616);
+    const tone = shadeOf(color);
+    let x = rnd() * 40;
+    while (x < W) {
+      const w = 36 + rnd() * 130 * (0.7 + dense * 0.3);
+      const cy = H * (0.28 + rnd() * 0.5);
+      const th = 4 + rnd() * 6;
+      const deep = w * (0.4 + rnd() * 0.45);
+      // (its outline: a ragged top, then under it a jagged point, a drip or two beside it)
+      const n = 9;
+      const top = [];
+      for (let k = 0; k <= n; k++) top.push([x + (w * k) / n, cy + (rnd() - 0.5) * 2.5]);
+      const tip = 0.35 + rnd() * 0.3;
+      const under = [];
+      for (let k = n; k >= 0; k--) {
+        const u = k / n;
+        const bell = Math.max(0, 1 - Math.abs(u - tip) / Math.max(tip, 1 - tip)) ** 1.6;
+        const drip = rnd() < 0.25 ? rnd() * deep * 0.3 : 0;
+        under.push([x + w * u + (rnd() - 0.5) * 3, cy + th + bell * deep + drip + rnd() * 3]);
+      }
+      ctx.beginPath();
+      top.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      for (const [px, py] of under) ctx.lineTo(px, py);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, cy, 0, cy + th + deep);
+      g.addColorStop(0, tone(1.5));
+      g.addColorStop(0.12, tone(1.05));
+      g.addColorStop(1, tone(0.55));
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      // (strata down its sides)
+      for (let k = 1; k < 7; k++) {
+        const sy = cy + th + k * (deep / 8) * (0.8 + rnd() * 0.4);
+        ctx.strokeStyle = k % 2 ? tone(1.4, 0.18) : tone(0.4, 0.3);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, sy);
+        for (let px = x; px < x + w; px += 10) ctx.lineTo(px, sy + (rnd() - 0.5) * 3);
+        ctx.stroke();
+      }
+      ctx.restore();
+      // its top edge lit by the storm; a crystal glowing in its underside now and then
+      ctx.strokeStyle = 'rgba(255, 86, 74, 0.8)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      top.forEach(([px, py], k) => (k ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.stroke();
+      if (rnd() < 0.5) {
+        const gx = x + w * tip;
+        const gy = cy + th + deep * (0.45 + rnd() * 0.3);
+        const gr = 3 + rnd() * 4;
+        const gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr * 2.2);
+        const green = rnd() < 0.2;
+        gg.addColorStop(0, green ? 'rgba(120, 255, 160, 0.95)' : 'rgba(255, 110, 90, 0.95)');
+        gg.addColorStop(1, 'rgba(255, 40, 60, 0)');
+        ctx.fillStyle = gg;
+        ctx.fillRect(gx - gr * 2.2, gy - gr * 2.2, gr * 4.4, gr * 4.4);
+      }
+      // bits of it falling away under it
+      ctx.fillStyle = tone(0.8);
+      for (let k = 0; k < Math.floor(rnd() * 4); k++) {
+        const bx = x + w * (0.15 + rnd() * 0.7);
+        const by = cy + th + deep * (0.6 + rnd() * 0.9);
+        const bs = 1.5 + rnd() * 3.5;
+        ctx.beginPath();
+        ctx.moveTo(bx - bs, by);
+        ctx.lineTo(bx + bs, by - bs * 0.3);
+        ctx.lineTo(bx + bs * 0.2, by + bs * 1.4);
+        ctx.fill();
+      }
+      // what stands on it: a ring tower (rings of light round a spire), a fort's stumps, or a white tower snapped off
+      const big = w > 70;
+      if (big && rnd() < 0.3) {
+        const tx = x + w * (0.3 + rnd() * 0.4);
+        const h = 40 + rnd() * 50 * dense;
+        const tw = 3 + rnd() * 3;
+        ctx.fillStyle = tone(0.9);
+        ctx.beginPath();
+        ctx.moveTo(tx - tw, cy + 1);
+        ctx.lineTo(tx - tw * 0.5, cy - h * 0.85);
+        ctx.lineTo(tx, cy - h);
+        ctx.lineTo(tx + tw * 0.5, cy - h * 0.85);
+        ctx.lineTo(tx + tw, cy + 1);
+        ctx.fill();
+        const rings = 2 + Math.floor(rnd() * 3);
+        for (let k = 0; k < rings; k++) {
+          const ry = cy - h * (0.25 + (0.55 * k) / Math.max(1, rings - 1));
+          const rw = tw * (2.6 + rnd() * 2.4) * (1 - k * 0.12);
+          ctx.strokeStyle = 'rgba(255, 70, 50, 0.25)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.ellipse(tx, ry, rw, rw * 0.22, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255, 128, 92, 0.95)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#ff3a3a';
+        ctx.fillRect(tx - 1, cy - h - 3, 2, 2);
+      } else {
+        const towers = Math.floor(rnd() * (big ? 4 : 2));
+        for (let t = 0; t < towers; t++) {
+          const tw = 4 + rnd() * 9;
+          const tx = x + 4 + rnd() * Math.max(1, w - tw - 8);
+          const h = 8 + rnd() * (30 + 40 * dense);
+          ctx.fillStyle = tone(0.95);
+          ctx.beginPath();
+          ctx.moveTo(tx, cy + 1);
+          ctx.lineTo(tx, cy - h);
+          ctx.lineTo(tx + tw * 0.4, cy - h + 4 + rnd() * 6);
+          ctx.lineTo(tx + tw * 0.7, cy - h - 3 - rnd() * 5);
+          ctx.lineTo(tx + tw, cy - h + 6);
+          ctx.lineTo(tx + tw, cy + 1);
+          ctx.fill();
+          if (rnd() < 0.4) {
+            ctx.fillStyle = 'rgba(110, 235, 255, 0.5)';
+            for (let y = cy - h + 10; y < cy - 3; y += 9 + rnd() * 6) ctx.fillRect(tx, y, tw, 1);
+          } else if (rnd() < 0.5) {
+            ctx.fillStyle = 'rgba(255, 150, 70, 0.8)';
+            for (let y = cy - h + 6; y < cy - 3; y += 5) if (rnd() < 0.4) ctx.fillRect(tx + tw * rnd() * 0.7, y, 1.6, 1.6);
+          }
+        }
+      }
+      x += w + 16 + rnd() * 70;
+    }
   }
 
   /** Haze at the base: low enough that a tower's lit windows carry on down to the city under it. */
@@ -658,6 +1141,10 @@ class Skyline {
   }
 
   applyPreset(p) {
+    // (painted as this already: a Doomsday world's own sky, swapped in at a portal, World.unpark)
+    const key = `${this.style}|${p.skylineFar}|${p.skylineColor}|${p.stars}|${p.windowGlow}`;
+    if (key === this.painted) return;
+    this.painted = key;
     // lit windows at dusk and night; by day the far towers just look glazed
     const win = p.stars > 0 ? 'rgba(255,214,150,0.95)' : p.windowGlow < 0.4 ? 'rgba(70,92,120,0.45)' : 'rgba(255,220,170,0.55)';
     this.paint(this.layers[0], p.skylineFar, win);

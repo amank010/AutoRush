@@ -10,6 +10,7 @@ import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
 import { crackFalls } from './rearPane.js';
 import { lamps, TAIL } from './lamps.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
+import { buildDrdKit, animateCape } from './drdKit.js';
 
 // (the Indonesian auto's kit: optional, a checkout may leave Indonesia's files out: layouts/index.js)
 const buildBajajKit = Object.values(import.meta.glob('./bajajKit.js', { eager: true }))[0]?.buildBajajKit || null;
@@ -55,6 +56,8 @@ export const selfLight = { value: 0.06 };
 export function setAutoSelfLight(v) {
   selfLight.value = v;
 }
+/** The autos' own light now (setAutoSelfLight's). */
+export const autoSelfLightNow = () => selfLight.value;
 // Snow lying on every auto's canopy (a mountain track: World.applyPreset): a
 // little always in the hills, more while it snows. 0 everywhere else.
 const autoSnow = { value: 0 };
@@ -251,7 +254,7 @@ function paintMaterial(livery) {
     uSlotFx: { value: SLOTS.map((s) => new THREE.Vector2(...SLOT_FX[s])) },
     uTrim: { value: col(livery.trim) },
     uStripe: { value: col(livery.stripe) },
-    uKit: { value: livery.kit === 'bajaj' ? 1 : 0 },
+    uKit: { value: livery.kit === 'drd' ? 2 : livery.kit === 'bajaj' ? 1 : 0 },
     uLens: { value: 1 },
     uBlink: { value: new THREE.Vector2() }, // the front indicators' flash: left, right (lamps.js)
     selfLight,
@@ -391,7 +394,32 @@ function paintMaterial(livery) {
           float y = vObj.y;
           float aa = max(fwidth(y) * 0.75, 0.001);
           float cowl = step(-0.2, vObj.z);
-          if (uKit > 0.5) {
+          if (uKit > 1.5) {
+            // Dr. D's (vehicles/drdKit.js): riveted gunmetal plates, their seams dark, gold bands
+            // (a wide one under the windscreen, a thin one round the tub's waist), rust coming
+            // through, scratches, and a gold chevron down the cowl's face
+            float sideP = step(0.45, abs(vObj.x));
+            float az = max(fwidth(vObj.z) * 0.75, 0.001);
+            // (the rear tub's plates are drdKit's own, bevelled, with their own rivets: 13 Dec)
+            float seam = bandY(y, 0.62, 0.632, aa) * sideP;
+            seam = max(seam, cowl * sideP * bandY(vObj.z, 0.296, 0.308, az));
+            paint = mix(paint, vec3(0.05, 0.055, 0.06), clamp(seam, 0.0, 1.0) * 0.9);
+            // rivets along the seams (every 7 cm), raised and catching the light
+            float rz = abs(fract(vObj.z * 14.0) - 0.5) / 14.0;
+            float riv = smoothstep(0.0085, 0.006, length(vec2(rz, min(abs(y - 0.655), abs(y - 0.598))))) * sideP;
+            paint = mix(paint, vec3(0.78, 0.8, 0.82), riv * 0.8);
+            paint = mix(paint, uTrim, cowl * bandY(y, 0.905, 0.99, aa));
+            paint = mix(paint, uTrim, (1.0 - cowl) * bandY(y, 0.95, 0.975, aa));
+            float vy = 0.36 + 0.9 * abs(vObj.x);
+            paint = mix(paint, uTrim, step(0.7, vObj.z) * step(abs(vObj.x), 0.5) * bandY(y, vy - 0.015, vy + 0.015, aa * 1.5));
+            // rust where the water runs and sits, and bright scratches
+            // (13 Dec: fewer, darker: the old orange blotches read as camouflage)
+            float rust = smoothstep(0.7, 0.86, vnoise(vObj * vec3(13.0, 21.0, 13.0)) * 0.6 + vnoise(vObj * 47.0) * 0.4);
+            rust *= 0.25 + 0.75 * smoothstep(0.9, 0.25, y);
+            paint = mix(paint, vec3(0.2, 0.11, 0.06), rust * 0.34);
+            float scr = smoothstep(0.93, 0.97, vnoise(vObj * vec3(60.0, 4.0, 60.0)));
+            paint = mix(paint, vec3(0.72, 0.74, 0.76), scr * 0.35);
+          } else if (uKit > 0.5) {
             // Jakarta's: a band of the trim colour low round the whole body, a white
             // and a stripe-colour pinstripe over it, rising into a point on the doors
             float rise = cowl * (1.0 - step(0.52, vObj.z)) * max(0.0, 0.11 - abs(vObj.z - 0.2) * 0.5) * step(0.6, abs(vObj.x));
@@ -1193,8 +1221,10 @@ function prepareTemplate(gltf) {
   const headL = centre(meta.headL), headR = centre(meta.headR);
   // the kits (world-specific versions of the auto), built the first time one is asked for
   const kits = {};
-  const kitArgs = { tag, outline: outlineGeometry, screenZ, slots: ch.slots, meta, pivots: { front: fr.pivot.clone(), rear: parts.wheelR.pivot.clone() }, regions: { medal: R_KIT_MEDAL, band: R_KIT_BAND }, atlas: ATLAS };
-  const kit = (name) => (name === 'bajaj' && buildBajajKit ? (kits.bajaj ||= buildBajajKit(kitArgs)) : null);
+  const kitArgs = { tag, outline: outlineGeometry, screenZ, slots: ch.slots, meta, pivots: { front: fr.pivot.clone(), rear: parts.wheelR.pivot.clone() }, regions: { medal: R_KIT_MEDAL, band: R_KIT_BAND }, atlas: ATLAS, driver: personFrame(DRIVER_SEAT) };
+  // (the plain wheels too: Dr. D's kit keeps them)
+  kitArgs.wheels = { R: wheelR, F: wheelF };
+  const kit = (name) => (name === 'bajaj' && buildBajajKit ? (kits.bajaj ||= buildBajajKit(kitArgs)) : name === 'drd' ? (kits.drd ||= buildDrdKit(kitArgs)) : null);
   return {
     kit,
     meta,
@@ -1589,6 +1619,22 @@ function torsoFront(y) {
   return 0;
 }
 
+/** Where the auto's driver sits (buildPeopleAt; Dr. D's armour fits him: drdKit.js, kitArgs.driver). */
+export const DRIVER_SEAT = { x: 0, z: 0, seatY: 0.78, lean: 0.2 };
+
+/**
+ * A seated person's frame: `body` (the hips, the torso leant forward by `lean` about them) and
+ * `head`, the centre of the head (kept upright). addPerson builds on these; a kit fitting armour
+ * to the driver reads the same (personFrame(DRIVER_SEAT)).
+ */
+export function personFrame({ x, z, seatY, lean }) {
+  const hip = V3(x, seatY + 0.06, z);
+  const body = new THREE.Matrix4().compose(hip, new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), lean), V3(1, 1, 1));
+  const head = V3(0, 0.665, 0.03).applyMatrix4(body);
+  head.z += lean * 0.06;
+  return { body, head };
+}
+
 /**
  * People sitting down, for one mesh: addPerson() each (it returns the centre
  * of their head), wear() anything on top, then geometry() and ink().
@@ -1657,20 +1703,19 @@ export function seatedPeople(seed = 0, lod = 0) {
    * noArm: +1 or -1, that side's arm left off (it's a rig of its own: addArm).
    * part: 'upper' (no legs) or 'legs' (only them), for a body built in two
    * pieces that move apart (an officer leaning out of a window: his legs stay in).
+   * armour: under a suit of armour (Dr. D, vehicles/drdKit.js puts the plates and helm on):
+   * no face, hair or bare skin (dark mail and gauntlets where skin would be), no shirt pocket.
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hijab, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all' }) => {
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hijab, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all', armour = false }) => {
     const pattern = rnd();
-    variant = plain ? 0.9 : pattern;
-    const skin = col(skinTone);
-    const pants = col(legs);
+    variant = plain || armour ? 0.9 : pattern;
+    const skin = col(armour ? '#1c1e22' : skinTone);
+    const pants = col(armour ? '#202328' : legs);
     const hairCol = col(hair);
-    const hip = V3(x, seatY + 0.06, z);
-    const body = new THREE.Matrix4().compose(hip, new THREE.Quaternion().setFromAxisAngle(V3(1, 0, 0), lean), V3(1, 1, 1));
+    if (armour) shoes = '#141518';
+    const { body, head: H } = personFrame({ x, z, seatY, lean });
     const T = (lx, ly, lz) => V3(lx, ly, lz).applyMatrix4(body);
     const shirtHi = shirt.clone().multiplyScalar(1.12);
-
-    const H = T(0, 0.665, 0.03);
-    H.z += lean * 0.06;
     if (part !== 'legs') {
       // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
       add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
@@ -1680,7 +1725,7 @@ export function seatedPeople(seed = 0, lod = 0) {
         add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, fine ? 16 : 8, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
       } else {
         add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
-        if (fine) {
+        if (fine && !armour) {
           add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
           // placket buttons and a breast pocket with a pen, as every auto-wallah has
           for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
@@ -1700,7 +1745,7 @@ export function seatedPeople(seed = 0, lod = 0) {
       const head = new THREE.Matrix4().makeTranslation(H.x, H.y, H.z);
       add(sphere, place(head, 0, 0, 0, 0, 0, 0, 0.092, 0.108, 0.1), skin, KIND.skin, true);
       add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
-      for (const sx of [-1, 1]) {
+      for (const sx of armour ? [] : [-1, 1]) {
         add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
         if (fine) {
           add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
@@ -1708,7 +1753,7 @@ export function seatedPeople(seed = 0, lod = 0) {
           add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
         }
       }
-      if (fine) {
+      if (fine && !armour) {
         add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
         if (!female) {
           // the mustache: bushy, drooping at the ends
@@ -1722,7 +1767,9 @@ export function seatedPeople(seed = 0, lod = 0) {
       }
 
       // hair (or cap): a cap of hair tilted back to show the forehead
-      if (cap) {
+      if (armour) {
+        // (under the helm: nothing)
+      } else if (cap) {
         const capCol = col(capColor);
         add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
         add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
@@ -1803,7 +1850,9 @@ function buildPeopleAt(livery, opts, lod) {
   // driver on the front seat, hands on the handlebar grips
   // (in Indonesia, opts.indo: the driver in a cap, and the women passengers in hijabs, no bindi)
   const indo = !!opts.indo;
-  crew.addPerson({ x: 0, z: 0, seatY: 0.78, lean: 0.2, shirt: col(livery.shirt), arms: 'bar', cap: indo || opts.cap, capColor: indo ? CAPS_ID[seed % CAPS_ID.length] : opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length] });
+  // (Dr. D in his armour: drdKit.js puts the plates and the helm on him)
+  const armour = livery.kit === 'drd';
+  crew.addPerson({ ...DRIVER_SEAT, shirt: col(livery.shirt), arms: 'bar', cap: !armour && (indo || opts.cap), capColor: indo ? CAPS_ID[seed % CAPS_ID.length] : opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length], armour });
   for (let p = 0; p < (opts.passengers || 0); p++) {
     const x = p === 0 ? 0.28 : -0.28;
     const female = (seed + p) % 3 === 1;
@@ -1969,6 +2018,20 @@ export function buildAuto(livery, opts = {}) {
     chassis.add(band);
     small.push(band);
   }
+  // (Dr. D's: his eyes, always lit; his cape, moved with the speed: animateCape)
+  let cape = null;
+  let eyeMat = null;
+  if (K?.eyes) {
+    eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(K.eyeColor).multiplyScalar(1.6), toneMapped: false });
+    chassis.add(new THREE.Mesh(K.eyes, eyeMat));
+  }
+  if (K?.cape) {
+    const mesh = caster(new THREE.Mesh(K.cape.geo.clone(), paint));
+    mesh.frustumCulled = false;
+    chassis.add(mesh);
+    cape = { mesh, hem: K.cape.hem, rest: K.cape.rest };
+    animateCape(cape, 0, 0);
+  }
 
   // driver + passengers
   const people = buildPeople(livery, opts);
@@ -2058,7 +2121,7 @@ export function buildAuto(livery, opts = {}) {
       chassis.add(s);
       tailGlows.push(s);
     }
-    const headGlowMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff1d0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8 });
+    const headGlowMat = new THREE.SpriteMaterial({ map: glowTex, color: K?.eyeColor ?? 0xfff1d0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8 });
     for (const p of [L.headL, L.headR]) {
       const s = new THREE.Sprite(headGlowMat);
       s.scale.set(0.6, 0.6, 1);
@@ -2104,7 +2167,11 @@ export function buildAuto(livery, opts = {}) {
     headLens,
     lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, K ? L.headL.z + 0.02 : 0.96),
     lens: paint.userData.lens,
-    exhaustPos: new THREE.Vector3(0.2, 0.24, -1.46),
+    exhaustPos: K?.exhaust ? K.exhaust.clone() : new THREE.Vector3(0.2, 0.24, -1.46),
+    // (a kit with a pipe each side, Dr. D's: both smoke and burn, and his pilot flames: Game)
+    exhaustPos2: K?.exhausts?.[1] ? K.exhausts[1].clone() : null,
+    pipeFlame: K?.pipeFlame || null,
+    cape, // (Dr. D's: animateCape each frame, Vehicle.syncModel)
     detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
     setCrew,
     rearPane,
@@ -2119,6 +2186,10 @@ export function buildAuto(livery, opts = {}) {
       crew.far.dispose();
       crew.ink.dispose();
       wiper?.dispose();
+      eyeMat?.dispose();
+      cape?.mesh.geometry.dispose();
     },
   };
 }
+
+export { animateCape };

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Track } from '../track/Track.js';
-import { TRACKS } from '../track/layouts/index.js';
+import { TRACKS, CITY_TRACKS } from '../track/layouts/index.js';
 import { geoFrame } from '../track/route.js';
 import { signalSpots } from './realSignals.js';
 
@@ -13,7 +13,7 @@ const nodesOf = (L) => {
 
 test('every signal stands where the real map has one, and nowhere else', () => {
   // (a mountain road has no traffic lights: the Atal Tunnel's signals are the portals' own)
-  for (const L of TRACKS.filter((t) => t.road !== 'mountain')) {
+  for (const L of CITY_TRACKS.filter((t) => t.road !== 'mountain')) {
     const tr = new Track(L);
     const nodes = nodesOf(L);
     const pj = { index: 0, s: 0, d: 0, y: 0 };
@@ -38,7 +38,7 @@ test('every signal stands where the real map has one, and nowhere else', () => {
 });
 
 test('one signal to a junction, in lap order, none on the grid', () => {
-  for (const L of TRACKS) {
+  for (const L of CITY_TRACKS) {
     const tr = new Track(L);
     const spots = signalSpots(tr, nodesOf(L), L.geo.scale);
     spots.forEach((sp, k) => {

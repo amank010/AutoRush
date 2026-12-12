@@ -164,6 +164,19 @@ export class ChaseCamera {
     this.mode = Number.isInteger(i) && i >= 0 && i < MODES.length ? i : CAMERA_DEFAULT;
   }
 
+  /**
+   * Carried into another world with what it follows (a Doomsday portal's crossing, Game._riftSwap:
+   * M the move from this world's portal to the next one's entry, dYaw its turn): the same shot,
+   * mid-move, nothing reset.
+   */
+  carry(M, dYaw) {
+    this.pos.applyMatrix4(M);
+    this.look.applyMatrix4(M);
+    this.yaw += dYaw;
+    const dy = M.elements[13];
+    if (this.jumpFloor != null) this.jumpFloor += dy;
+  }
+
   snap(vehicle) {
     this.initialized = false;
     this.tail = 0;

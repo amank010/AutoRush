@@ -22,7 +22,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Protocol
 
-from . import bots, chatfilter, moderation
+from . import bots, chatfilter, moderation, prizes
 
 PROTOCOL = 1
 PIN_DIGITS = 4
@@ -200,8 +200,14 @@ def clean_name(raw: Any) -> str:
     return text or "Racer"
 
 
-def clean_livery(raw: Any) -> str:
-    return raw if raw in LIVERIES else LIVERIES[0]
+def clean_livery(raw: Any, prize_pass: Any = None) -> str:
+    """The auto a racer is seated in: one of LIVERIES, an event's prize with its winner's
+    pass (prizes.py), else the first."""
+    if raw in LIVERIES:
+        return raw
+    if raw in prizes.PRIZE_LIVERIES and prizes.pass_ok(raw, prize_pass):
+        return raw
+    return LIVERIES[0]
 
 
 def clean_tracks(raw: Any) -> frozenset[str] | None:
@@ -623,7 +629,7 @@ class Room:
             if actor is not None:
                 self._relay_gun(actor, msg.get("d"), msg.get("to"), now, sender=player)
         elif t == "livery":
-            player.livery = clean_livery(msg.get("livery"))
+            player.livery = clean_livery(msg.get("livery"), msg.get("pass"))
             self.broadcast_room()
         elif t == "settings":
             self._set_settings(player, msg)
@@ -1594,7 +1600,7 @@ class Lobby:
         caps = clean_caps(msg.get("caps"))
         room = self._open_public(caps) or self._new_public(caps, ip, now)
         name = public_name(clean_name(msg.get("name")))
-        player = room.add(name, clean_livery(msg.get("livery")), conn, now, caps, clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
+        player = room.add(name, clean_livery(msg.get("livery"), msg.get("pass")), conn, now, caps, clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.join_public(player, now)
         if room.bots():
             room.bot_says(random.choice(room.bots()), "hello", now + random.uniform(1500.0, 5000.0))
@@ -1782,7 +1788,7 @@ class Lobby:
         room.serial = self.serials
         self.creates[ip].append(now)
         self.rooms[room.pin] = room
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery"), msg.get("pass")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.welcome(player)
         return room, player
 
@@ -1795,7 +1801,7 @@ class Lobby:
         if room is None or room.public:  # (a public room is only ever found by searching)
             self._failed(ip, now)
             raise GameError("not_found", f"No room with PIN {pin}" if isinstance(pin, str) else "No such room")
-        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
+        player = room.add(clean_name(msg.get("name")), clean_livery(msg.get("livery"), msg.get("pass")), conn, now, clean_caps(msg.get("caps")), clean_tracks(msg.get("tracks")), dev=moderation.device_hash(msg.get("dev")))
         room.welcome(player)
         room.broadcast_room()
         room._update_blocks()

@@ -1,4 +1,5 @@
 import { mergeStars, savedStars, savedPlaces, STARS_V, DIFFS } from '../progress/stars.js';
+import { mergePrizes } from '../progress/prizes.js';
 /**
  * What a cloud save holds, how it is made from the game's saves on this
  * device (core/storage.js) and written back to them, and how two copies that
@@ -122,6 +123,8 @@ export function mergeProfiles(base, mine, theirs) {
   out.points = Math.max(0, num(theirs.points) + gained('points'));
   for (const key of COUNTERS) out[key] = num(theirs[key]) + Math.max(0, gained(key));
   out.owned = union(theirs.owned, mine.owned);
+  // event prizes: won on either device, with the pass from whichever has it (progress/prizes.js)
+  if (mine.prizes != null || theirs.prizes != null) out.prizes = mergePrizes(mine.prizes, theirs.prizes);
   out.cities = union(theirs.cities, mine.cities);
   out.cityPurchases = { ...objectOr(mine.cityPurchases), ...objectOr(theirs.cityPurchases) };
   out.trackPurchases = { ...objectOr(mine.trackPurchases), ...objectOr(theirs.trackPurchases) };

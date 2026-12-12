@@ -14,6 +14,7 @@ export const EARN = {
   missSpeed: 60 / 3.6, // m/s: at 60 km/h and up
   missRel: 3, // m/s: one going past the other (two side by side at the same speed: no)
   solidSpell: 1.2, // s: a pole gone past, not a wall hugged
+  solidGap: 2.5, // s: at least this between two near misses off the roadside (a row of lamp posts isn't a chain)
   driftPerM: 0.002, // +2% per 10 m slid
   mega: 0.05, // once, when one slide reaches megaM
   megaM: 100,
@@ -179,7 +180,8 @@ export class NitroEarn {
 
   /** The player close by a pole, a pillar, a barrier's end: a short spell near it, never touching. */
   _solidMiss(v, s, solids, dt) {
-    const n = solids.near(v, EARN.missGap); // 0 clear, 1 close, 2 touching
+    // (only what stands inside the drivable width: the edge's own wall, posts and parapets never count)
+    const n = solids.near(v, EARN.missGap, true); // 0 clear, 1 close, 2 touching
     if (n) {
       s.spell ||= { t: 0, touched: false };
       s.spell.t += dt;
@@ -188,7 +190,10 @@ export class NitroEarn {
     }
     const sp = s.spell;
     s.spell = null;
-    if (sp && !sp.touched && sp.t <= EARN.solidSpell && v.speedAbs >= EARN.missSpeed) this._miss(v, s);
+    if (sp && !sp.touched && sp.t <= EARN.solidSpell && v.speedAbs >= EARN.missSpeed && this.t - (s.lastSolid ?? -9) >= EARN.solidGap) {
+      s.lastSolid = this.t;
+      this._miss(v, s);
+    }
   }
 
   /** A place gained: once each a lap (let one by and pass it again, nothing). */

@@ -31,6 +31,10 @@ Environment:
                    reports are kept in memory only (/admin, until a restart).
   REPORTS_URL      optional: where they go (default
                    https://autorush.autos/api/reports)
+  PRIZE_KEY        a password (16+ characters) shared with the website's API
+                   (its PRIZE_KEY secret): it checks the passes that let an
+                   event's winners drive its auto online (prizes.py). Unset:
+                   nobody drives an event's auto online (they get the first).
   PUBLIC_MAX       optional: at most this many people in Play Online races
                    with other people at once (unset or 0: no limit). Past it,
                    a search gets a race of its own with bots, which the

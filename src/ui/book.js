@@ -82,7 +82,7 @@ export class BookUI {
     const { owned, total } = pr.autoCount();
     $('bookTitle').textContent = `${owned} / ${total} AUTOS`;
     $('bookAutos').innerHTML = LIVERIES.map((lv, i) => {
-      if (!liveryOffered(lv)) return '';
+      if (!liveryOffered(lv, (id) => pr.owns(id))) return '';
       const has = pr.owns(lv.id);
       const tag = has ? '<small class="own">OWNED</small>' : `<small><svg><use href="#i-lock"/></svg>${fmtPts(lv.price)}</small>`;
       return `<li><button class="book-auto${has ? '' : ' locked'}" data-auto="${i}">${autoSticker(lv, !has)}<b>${esc(lv.name)}</b>${tag}</button></li>`;

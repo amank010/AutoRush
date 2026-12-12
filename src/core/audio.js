@@ -91,6 +91,14 @@ export const GUNS = {
 const MAX_GUNS = 9; // gunshots sounding at once (the quietest wait)
 
 /**
+ * The Doomsday event's recorded sounds (public/sfx/doom.wav, see CREDITS.txt; fetched when the
+ * fight starts): [start, length]. bolt: a Hex Bolt hitting (an electric hit, a blast under it, a
+ * thump on the strike); tele: crossing a portal, a swell; blink: a rift ring opening, he goes
+ * through; gate: a portal opening across the road, a rumble.
+ */
+export const DOOM = { bolt: [0, 1.5], tele: [1.58, 1.7439], blink: [3.4039, 0.4471], gate: [3.931, 2.6] };
+
+/**
  * The weather, recorded (the user's RainSFX.mp3, 2026-12-10, see sfx/CREDITS.txt): rain-loop.m4a,
  * three thunder-free stretches of it joined into one loop; thunder.m4a, five of its thunder rolls
  * (the hiss of the rain under them turned down: the loop has it), [start, length] in seconds.
@@ -1667,6 +1675,179 @@ export class AudioEngine {
     get('thunder')
       .then((buf) => (this.samples.thunder = buf))
       .catch((e) => console.warn('sound', 'thunder', e));
+  }
+
+  /**
+   * Dr. D's powers (race/Boss.js), made here like the other effects: no
+   * samples, no voice. Iron Ward going up rings like struck plate; the Hex
+   * Bolts' warning whines up to the strike, a crack with a zap falling off it;
+   * Rift Step, and his exit at TIME UP, a deep swell under a falling whoosh.
+   */
+  bossWard() {
+    if (!this.live) return;
+    const t = this.now;
+    for (const [f, v] of [[196, 0.16], [293.7, 0.12], [415, 0.08]]) this._tone(f, 'triangle', t, 1.4, v, this.sfx, f * 0.985);
+    this._noiseBurst(t, 0.25, 0.22, 'bandpass', 2600, 4);
+  }
+
+  bossCharge(dur = 1.1) {
+    if (!this.live) return;
+    const t = this.now;
+    const { g } = this._tone(180, 'sawtooth', t, dur, 0.05, this.sfx, 1400);
+    g.gain.cancelScheduledValues(t);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.09, t + dur * 0.95);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur + 0.04);
+  }
+
+  /** The bolts let go off his tail (their hit is bossBoltHit): a crack and a zap, lighter than the hit. */
+  bossBolt() {
+    if (!this.live) return;
+    const t = this.now;
+    this._noiseBurst(t, 0.25, 0.4, 'highpass', 2200, 0.7);
+    this._tone(1600, 'square', t, 0.3, 0.035, this.sfx, 120);
+    this._doom('blink', 0.45, 1.5, 0.15);
+  }
+
+  /**
+   * A Hex Bolt into the player (the user, 11 Dec: its hit "not good, change to better, and
+   * have some impact too"): the recorded electric hit with the blast under it, and a sub drop
+   * felt more than heard; the old synthesised crack until the file has arrived.
+   */
+  bossBoltHit() {
+    if (!this.live) return;
+    const t = this.now;
+    if (!this._doom('bolt', 1.15, 1, 0.22)) {
+      this._noiseBurst(t, 0.35, 0.7, 'highpass', 1800, 0.7);
+      this._noiseBurst(t, 0.6, 0.5, 'lowpass', 420, 1);
+    }
+    this._tone(72, 'sine', t, 0.5, 0.45, this.sfx, 30);
+  }
+
+  /** A rift ring opening (Rift Step, Rift Strike): the recorded blink over a deep swell. */
+  bossRift() {
+    if (!this.live) return;
+    const t = this.now;
+    this._doom('blink', 0.8, 0.85, 0.3);
+    this._tone(55, 'sine', t, 1.3, 0.3, this.sfx, 38);
+    this._noiseBurst(t, 0.8, 0.22, 'bandpass', 900, 1.2).f.frequency.exponentialRampToValueAtTime(180, t + 0.8);
+  }
+
+  /** A portal opening across the road (and his exit at TIME UP): its rumble, a low drone under it. */
+  bossPortal() {
+    if (!this.live) return;
+    const t = this.now;
+    if (!this._doom('gate', 0.9, 1, 0.35)) this.bossRift();
+    this._tone(55, 'sine', t, 1.6, 0.25, this.sfx, 41);
+    this._tone(73.4, 'sawtooth', t, 2.2, 0.04, this.sfx, 49);
+  }
+
+  /** Through a portal: the swell, the world changing round the auto. */
+  bossCross() {
+    if (!this.live) return;
+    const t = this.now;
+    if (!this._doom('tele', 1, 1, 0.3)) this.bossRift();
+    this._tone(98, 'sine', t, 0.9, 0.25, this.sfx, 46);
+  }
+
+  /**
+   * His throne breaking (race/ThroneCine.js, won): stone splitting, the recorded blast slowed to
+   * a groan under it, a sub drop. k: 0..1, the crack's first run (0.7) or the back coming down (1).
+   */
+  throneBreak(k = 1) {
+    if (!this.live) return;
+    const t = this.now;
+    this.impact('stone', 14 * k, 1, 0, true);
+    if (!this._doom('bolt', 0.9 * k, 0.55, 0.4)) this._noiseBurst(t, 0.9, 0.6 * k, 'lowpass', 300, 1.4);
+    this._tone(46, 'sine', t, 1.6, 0.4 * k, this.sfx, 28);
+  }
+
+  /** His throne his again (race/ThroneCine.js, lost): the portal's rumble slowed, a drone rising under it. */
+  throneRise() {
+    if (!this.live) return;
+    const t = this.now;
+    this._doom('gate', 1, 0.7, 0.45);
+    this._tone(41, 'sawtooth', t, 3.2, 0.06, this.sfx, 82);
+    this._tone(55, 'sine', t, 3.2, 0.35, this.sfx, 110);
+  }
+
+  /** The event's recorded sounds, fetched once (Game._beginBoss; or at their first use). */
+  loadDoom() {
+    if (this.doomAsked || !this.ctx) return;
+    this.doomAsked = true;
+    fetch('sfx/doom.wav')
+      .then((res) => {
+        if (!res.ok) throw new Error(res.status);
+        return res.arrayBuffer();
+      })
+      .then((ab) => this.ctx.decodeAudioData(ab))
+      .then((buf) => ((this.samples ||= {}).doom = buf))
+      .catch((e) => console.warn('sound', 'doom', e));
+  }
+
+  /** One of the event's recorded sounds (DOOM): false while the file is still on its way. */
+  _doom(key, gain = 1, rate = 1, wet = 0.2, pan = 0) {
+    const buf = this.samples?.doom;
+    if (!buf) {
+      this.loadDoom();
+      return false;
+    }
+    const [t0, len] = DOOM[key];
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate * this.warp;
+    const g = this.ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(this._out(pan, wet));
+    src.start(this.now, t0, len);
+    return true;
+  }
+
+  /** Dr. D's guns locking on (race/Boss.js): three quick rising beeps over `dur` s. */
+  bossLock(dur = 0.8) {
+    if (!this.live) return;
+    const t = this.now;
+    for (let k = 0; k < 3; k++) this._tone(1320 + k * 220, 'square', t + (k * dur) / 3, 0.07, 0.035, this.sfx, 1320 + k * 220);
+  }
+
+  /** One of the Iron Twins shattering: a glassy crack and a falling chime. */
+  bossTwinPop() {
+    if (!this.live) return;
+    const t = this.now;
+    this._noiseBurst(t, 0.3, 0.5, 'highpass', 3200, 0.8);
+    this._tone(1240, 'triangle', t, 0.5, 0.08, this.sfx, 310);
+    this._tone(620, 'sine', t, 0.6, 0.1, this.sfx, 150);
+  }
+
+  /** Siphon forming (race/Boss.js): a hum drawn down under a sucking hiss, `dur` s. */
+  bossSiphon(dur = 1) {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(330, 'sine', t, dur + 0.6, 0.07, this.sfx, 110);
+    this._tone(495, 'triangle', t, dur + 0.4, 0.025, this.sfx, 160);
+    this._noiseBurst(t, dur + 0.5, 0.16, 'bandpass', 2400, 3).f.frequency.exponentialRampToValueAtTime(500, t + dur + 0.5);
+  }
+
+  /** Shock Armour up: one crackle of its lightning (now and then while it lasts). */
+  bossCrackle() {
+    if (!this.live) return;
+    const t = this.now;
+    this._noiseBurst(t, 0.06 + Math.random() * 0.06, 0.12, 'highpass', 3000 + Math.random() * 2000, 0.6);
+  }
+
+  /** The Doom Dart let go off his roof: a hiss rising, a pop. */
+  bossDart() {
+    if (!this.live) return;
+    const t = this.now;
+    this._noiseBurst(t, 0.7, 0.2, 'bandpass', 900, 2).f.frequency.exponentialRampToValueAtTime(4200, t + 0.7);
+    this._tone(220, 'square', t, 0.08, 0.04, this.sfx, 140);
+  }
+
+  /** The dart on the auto: one beep, higher as its fuse runs down (k 0..1). */
+  bossDartBeep(k = 0) {
+    if (!this.live) return;
+    const f = 1500 + 900 * k;
+    this._tone(f, 'square', this.now, 0.06, 0.04, this.sfx, f);
   }
 
   /**

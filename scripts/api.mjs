@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTestKeys, TEST_CLIENT_ID } from '../api/test/helpers/google.js';
+import { PRIZES } from '../src/progress/prizes.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const testing = process.argv.includes('--test');
@@ -34,13 +35,19 @@ if (testing) {
   const keys = await createTestKeys();
   const adminToken = randomBytes(24).toString('hex');
   writeFileSync(join(state, 'google-test-key.json'), JSON.stringify({ clientId: TEST_CLIENT_ID, privateJwk: keys.privateJwk, adminToken }));
-  const vars = { GOOGLE_CLIENT_ID: TEST_CLIENT_ID, SESSION_SECRET: randomBytes(32).toString('hex'), TEST_JWKS: keys.jwks, ADMIN_TOKEN: adminToken };
+  // (PRIZE_KEY: the test race server's too, playwright.config.js; TEST_NOW: an hour into Doomsday,
+  // so a test's win is recorded whatever today's date: tests/browser/prizes.spec.js)
+  const vars = { GOOGLE_CLIENT_ID: TEST_CLIENT_ID, SESSION_SECRET: randomBytes(32).toString('hex'), TEST_JWKS: keys.jwks, ADMIN_TOKEN: adminToken, PRIZE_KEY: 'browser-tests-prize-key-0123456789', TEST_NOW: String(PRIZES[0].from + 3600_000) };
   for (const [name, value] of Object.entries(vars)) args.push('--var', `${name}:${value}`);
 } else {
   const devVars = join(root, 'api/.dev.vars');
   if (!existsSync(devVars)) {
     writeFileSync(devVars, `# Local secrets for npm run api (never committed)\nSESSION_SECRET=${randomBytes(32).toString('hex')}\n`);
     console.log('Made api/.dev.vars with a random SESSION_SECRET.');
+  }
+  if (!/^PRIZE_KEY=/m.test(readFileSync(devVars, 'utf8'))) {
+    writeFileSync(devVars, `${readFileSync(devVars, 'utf8').replace(/\n?$/, '\n')}PRIZE_KEY=${randomBytes(24).toString('hex')}\n`);
+    console.log('Added a random PRIZE_KEY to api/.dev.vars (event autos; a local race server needs the same one to seat them).');
   }
   if (!/^ADMIN_TOKEN=/m.test(readFileSync(devVars, 'utf8'))) {
     writeFileSync(devVars, `${readFileSync(devVars, 'utf8').replace(/\n?$/, '\n')}ADMIN_TOKEN=${randomBytes(24).toString('hex')}\n`);

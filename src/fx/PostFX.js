@@ -340,6 +340,8 @@ const compositeFrag = /* glsl */ `
   uniform mat4 viewMat;
   uniform mat4 camWorld;
   uniform sampler2D tNoise;
+  uniform sampler2D tPortal; // (the next world through Dr. D's portal, finished: race/PortalView.js)
+  uniform float portalOn;
   varying vec2 vUv;
 
   float invZ(float d) {
@@ -557,9 +559,11 @@ const compositeFrag = /* glsl */ `
     }
 
     // ---- wet road: mirror reflections traced through the depth buffer. Wet
-    // ground writes (1 - wetness) to alpha; everything else writes 1.
+    // ground writes (1 - wetness) to alpha; everything else writes 1. (Dr. D's portal's
+    // window writes below 0: how much of the next world shows there, race/PortalView.js)
     float sceneA = texture2D(tScene, uv).a;
-    float wetMask = max((1.0 - sceneA) * wet, step(sceneA, 0.004) * sea);
+    float winVis = portalOn > 0.5 ? clamp(-sceneA, 0.0, 1.0) : 0.0;
+    float wetMask = sceneA < -0.001 ? 0.0 : max((1.0 - sceneA) * wet, step(sceneA, 0.004) * sea);
     if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask, step(sceneA, 0.004) * sea);
 
     // ---- bloom + the sun's shafts + exposure + tone map
@@ -595,6 +599,8 @@ const compositeFrag = /* glsl */ `
 
     // ---- vignette, flash, grain
     col *= mix(1.0, smoothstep(1.15, 0.35, r), vignette);
+    // (through the portal's window: the next world as its own pass finished it, graded as it is there)
+    if (winVis > 0.0) col = mix(col, texture2D(tPortal, uv).rgb, winVis);
     col = mix(col, flashColor, flash);
     col += (hash(uv * resolution + fract(time) * 100.0) - 0.5) * 0.025;
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -846,6 +852,8 @@ export class PostFX {
         uMaskS: { value: this.maskS },
         aspect: { value: 1 },
         inkFade: { value: new THREE.Vector2(40, 160) },
+        tPortal: { value: null },
+        portalOn: { value: 0 },
       },
       vertexShader: quadVert,
       fragmentShader: compositeFrag,
@@ -1140,14 +1148,64 @@ export class PostFX {
     return r.readRenderTargetPixelsAsync(this.rtMask, 0, 0, w, h, buf).then(() => ({ mask: buf, w, h }));
   }
 
-  render(scene, camera, dt) {
+  /**
+   * The next world through Dr. D's portal (race/PortalView.js: its own pass, finished), mixed
+   * into the next frame where the portal's window shows (or none: null).
+   */
+  setPortal(tex) {
+    this.compMat.uniforms.tPortal.value = tex;
+    this.compMat.uniforms.portalOn.value = tex ? 1 : 0;
+  }
+
+  /** The motion blur's memory of the last frame (saveView, loadView: a second view's own, PortalView). */
+  saveView(into = {}) {
+    (into.prevVP ||= new THREE.Matrix4()).copy(this.prevVP);
+    (into.lastCam ||= new THREE.Vector3()).copy(this.lastCam);
+    (into.lastFwd ||= new THREE.Vector3()).copy(this.lastFwd);
+    into.hadFrame = this.hadFrame;
+    return into;
+  }
+
+  loadView(v) {
+    if (!v?.prevVP) {
+      this.hadFrame = false;
+      return;
+    }
+    this.prevVP.copy(v.prevVP);
+    this.lastCam.copy(v.lastCam);
+    this.lastFwd.copy(v.lastFwd);
+    this.hadFrame = v.hadFrame;
+  }
+
+  /**
+   * opts (a second view, PortalView's): target, where the finished picture goes (not the
+   * screen); rect, the part of the picture wanted ({ x, y, w, h } in pixels: only that drawn
+   * and finished); the clock isn't moved on by it.
+   */
+  render(scene, camera, dt, opts = null) {
     const r = this.renderer;
-    this.time += dt;
+    if (!opts) this.time += dt;
     if (!this.enabled) {
-      r.setRenderTarget(null);
+      r.setRenderTarget(opts?.target ?? null);
       r.render(scene, camera);
       return;
     }
+    const cut = opts?.rect ? [this.rtScene, this.rtLit, this.rtPicture, opts.target].filter(Boolean) : null;
+    if (cut) {
+      for (const rt of cut) {
+        rt.scissor.set(opts.rect.x, opts.rect.y, opts.rect.w, opts.rect.h);
+        rt.scissorTest = true;
+      }
+    }
+    try {
+      this._render(scene, camera, dt, opts?.target ?? null);
+    } finally {
+      if (cut) for (const rt of cut) rt.scissorTest = false;
+    }
+  }
+
+  _render(scene, camera, dt, out) {
+    const r = this.renderer;
     r.setRenderTarget(this.rtScene);
     r.clear();
     r.render(scene, camera);
@@ -1213,11 +1271,11 @@ export class PostFX {
     cu.focus.value.copy(p.focus);
     cu.time.value = this.time;
     q.material = this.compMat;
-    r.setRenderTarget(this.rtPicture ?? null);
+    r.setRenderTarget(this.rtPicture ?? out);
     q.render(r);
     if (this.rtPicture) {
       q.material = this.edgesMat;
-      r.setRenderTarget(null);
+      r.setRenderTarget(out);
       q.render(r);
     }
   }

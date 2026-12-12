@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Track } from './Track.js';
-import { TRACKS, CITIES, cityTracks } from './layouts/index.js';
+import { TRACKS, CITY_TRACKS, CITIES, cityTracks } from './layouts/index.js';
 import { Vehicle, PHYS } from '../vehicles/Vehicle.js';
 import { AIDriver, RacingData } from '../vehicles/AIDriver.js';
 import { LIVERIES } from '../vehicles/liveries.js';
@@ -19,7 +19,8 @@ test('each city has unique tracks and every track has a baked map', async () => 
   assert.equal(new Set(TRACKS.map(t => t.id)).size, TRACKS.length);
   // (a new city may open with one track: Mumbai, its cup three races on Marine Drive; Bengaluru, Indiranagar; Manali, the Atal Tunnel; Bandung, Asia-Afrika)
   for (const c of CITIES) assert.ok(cityTracks(c.id).length >= (['mumbai', 'bengaluru', 'manali', 'bandung'].includes(c.id) ? 1 : 3));
-  for (const layout of TRACKS) {
+  // (an event's track, the Doomsday fight's, is in no city and drawn without a map: layouts/doom.js)
+  for (const layout of CITY_TRACKS) {
     assert.ok(CITIES.some(c => c.id === layout.city));
     const geo = JSON.parse(await readFile(new URL(`./geo/${layout.id}.json`, import.meta.url), 'utf8'));
     assert.ok(geo && typeof geo === 'object');

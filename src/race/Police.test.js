@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Track } from '../track/Track.js';
-import { TRACKS } from '../track/layouts/index.js';
+import { TRACKS, CITY_TRACKS } from '../track/layouts/index.js';
 import { Vehicle, PHYS, collideVehicles } from '../vehicles/Vehicle.js';
 import { AIDriver, RacingData } from '../vehicles/AIDriver.js';
 import { LIVERIES } from '../vehicles/liveries.js';
@@ -443,7 +443,7 @@ test('a roadblock plan: every jeep between the walls, one gap at least as wide a
 test('a roadblock on every track: each jeep, corner to corner, stands on the road between its kerbs', () => {
   // (but a two-lane mountain road: 8.8 m between its edges leaves no room for
   // two jeeps and a gap, so the Atal Tunnel's chase has none)
-  for (const layout of TRACKS.filter((t) => t.road !== 'mountain')) {
+  for (const layout of CITY_TRACKS.filter((t) => t.road !== 'mountain')) {
     const track = new Track(layout);
     // (the walls as buildCorridor lays them, with no flyovers or medians: the browser suite has the real ones)
     track.exD.fill(0);
@@ -1121,7 +1121,7 @@ test('a unit gets past an auto stopped in its way that nothing can shove (a frie
   // [m behind it, m beside it, m/s, yaw, a second auto beside the first, the auto by the wall]
   const ways = { stopped: [5.5, 0, 0, 0], nose: [3.4, 0, 0, 0], beside: [0.3, 2.05, 0, 0], grid: [6, 0, 0, 0, true], wall: [4, 0, 0, -0.35, false, true] };
   const stuck = [];
-  for (const layout of TRACKS) {
+  for (const layout of CITY_TRACKS) { // (no police in an event's fight)
     const track = new Track(layout);
     for (const [way, [back, beside, v0, yaw, pair, atWall]] of Object.entries(ways)) {
       for (const k of [0, 1]) {

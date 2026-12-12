@@ -172,9 +172,25 @@ function offRoad(ctx, P, x, z) {
   }
   if (into > 7) return null;
   if (into <= 0) return { P, x, z, nr };
-  const sgn = nr.d < 0 ? -1 : 1;
-  const ox = -track.tz[nr.i] * sgn * into;
-  const oz = track.tx[nr.i] * sgn * into;
+  let sgn = nr.d < 0 ? -1 : 1;
+  let ox = -track.tz[nr.i] * sgn * into;
+  let oz = track.tx[nr.i] * sgn * into;
+  // pushed back square to the road at its middle; on a tight bend that can leave a corner still
+  // in the road itself (Asia-Afrika's s 1076: a pilaster 0.7 m into the lane, people.spec): then
+  // again, square to the road at that corner, until no corner is in the road (or it can't be:
+  // not built). Only the road, not the footpath: what stands over a footpath stays as it was
+  for (let pass = 0; pass < 4; pass++) {
+    let worst = 0.01, at = null; // (a centimetre: what a push leaves of it is rounding)
+    for (let k = 0; k < m; k++) {
+      const q = world.trackGrid.nearest(P[k * 2] + ox, P[k * 2 + 1] + oz, {});
+      if (q && track.hwAt(q.i) + 0.4 - q.dist > worst) (worst = track.hwAt(q.i) + 0.4 - q.dist), (at = q);
+    }
+    if (!at) break;
+    if (pass === 3 || Math.hypot(ox, oz) + worst > 7) return null;
+    sgn = at.d < 0 ? -1 : 1;
+    ox += -track.tz[at.i] * sgn * (worst + 0.02);
+    oz += track.tx[at.i] * sgn * (worst + 0.02);
+  }
   const Q = new Float32Array(P.length);
   for (let k = 0; k < m; k++) {
     Q[k * 2] = P[k * 2] + ox;

@@ -15,6 +15,9 @@
  *   GET    /api/laps         a weekly leaderboard (any page may ask: CORS *)
  *   GET    /api/where        the player's country and state (any page may ask: CORS *)
  *   POST   /api/laps         a lap for this week's leaderboards
+ *   POST   /api/prizes       an event's auto won: recorded, and its pass (any page may ask: CORS *)
+ *   GET    /api/prizes       the event autos this device or account has won, with their passes
+ *   GET    /api/time         the API's clock (the event's, for a copy of the game without one)
  *
  * The Android app's pages come from another address (config.js APP_ORIGIN),
  * so the game's own addresses answer it with CORS headers; the admin ones and
@@ -32,6 +35,7 @@ import * as account from './routes/account.js';
 import * as admin from './routes/admin.js';
 import * as reports from './routes/reports.js';
 import * as laps from './routes/laps.js';
+import * as prizes from './routes/prizes.js';
 
 const router = new Router()
   .on('GET', '/api/health', meta.health)
@@ -45,13 +49,16 @@ const router = new Router()
   .on('GET', '/api/admin/stats', admin.stats)
   .on('POST', '/api/reports', reports.create)
   .on('GET', '/api/laps', laps.get)
-  .on('POST', '/api/laps', laps.post);
+  .on('POST', '/api/laps', laps.post)
+  .on('POST', '/api/prizes', prizes.claim)
+  .on('GET', '/api/prizes', prizes.list)
+  .on('GET', '/api/time', prizes.time);
 
 /** What the Android app calls (from APP_ORIGIN): the game's addresses only. */
 const APP_PATHS = new Set(['/api/health', '/api/config', '/api/auth/google', '/api/save', '/api/account']);
 
 /** Addresses any page may call (the portals' copies of the game too): public data, no cookies. */
-const OPEN_PATHS = new Set(['/api/laps', '/api/where']);
+const OPEN_PATHS = new Set(['/api/laps', '/api/where', '/api/prizes', '/api/time']);
 
 /** CORS for an allowed page address calling the game's addresses, or null. */
 function corsFor(request, url, config) {

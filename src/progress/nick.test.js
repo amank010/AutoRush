@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeNick, isNick } from './nick.js';
 import { LAP_METRES, lapFloorMs } from './ranksData.js';
-import { TRACKS } from '../track/layouts/index.js';
+import { CITY_TRACKS as TRACKS } from '../track/layouts/index.js'; // (an event's fight posts no laps)
 
 test('made-up names: steady per device, varied across devices, and the API knows them', () => {
   assert.equal(makeNick('abc'), makeNick('abc'));

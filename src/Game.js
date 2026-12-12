@@ -23,7 +23,13 @@ import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from '.
 import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
 import { IGNITIONS, pickIgnition, ignitionEvents, liftPops } from './vehicles/nitroIgnite.js';
 import { FinishCine } from './race/FinishCine.js';
+import { ThroneCine } from './race/ThroneCine.js';
 import { AIDriver, RacingData, rivalHits, rivalStats } from './vehicles/AIDriver.js';
+// (the Doomsday event, on until 1 Jan 2027: race/doomsday.js says what to take out after)
+import { DOOMSDAY, doomsdayClock, doomsdayPay, clockHeard } from './race/doomsday.js';
+import { Boss, PORTALS } from './race/Boss.js';
+import { PortalView, PORTAL_ENTRY } from './race/PortalView.js';
+import { DoomsdayUI, WORLD_NAMES } from './ui/doomsday.js';
 import { NitroPickups, leftBehind, whoTakes, CAN } from './race/Pickups.js';
 import { itemScale, REPAIR } from './weapons/arsenal.js';
 import { starGoals, starsMet, starCount, goalProgress, goalMet, STAR_PAY, STARS_ON, DIFF_NAME } from './progress/stars.js';
@@ -83,6 +89,7 @@ import { Profile, STATS, UPGRADES, MAX_LEVEL, GIFTS, STREAK_WINS, dayNumber, COM
 import { boxTime, weekTrack } from './progress/comeback.js';
 import { BookUI } from './ui/book.js';
 import { Guide, SLOW as TALK_SLOW } from './ui/guide.js';
+import { DOOM_INTRO, DOOM_WIN_LINES } from './ui/guideLines.js';
 import { Tour, TOUR_UNTIL } from './ui/tour.js';
 import { Lessons, PRE_REACH, STAGE_WAIT, talkFor } from './race/Lessons.js';
 import { wheelSideways } from './ui/wheelRows.js';
@@ -90,6 +97,7 @@ import { talkLang, findPlace } from './progress/talkLang.js';
 import { RanksUI } from './ui/ranks.js';
 import { TabBar } from './ui/tabBar.js';
 import { Ranks, ranksBase } from './net/ranks.js';
+import { PrizeClient } from './net/prizes.js';
 import { deviceId } from './net/device.js';
 import { makeNick } from './progress/nick.js';
 import { Reminders } from './app/reminders.js';
@@ -204,6 +212,9 @@ const OTHERS_BANG = 0.6; // others' nitro bangs and backfires, against ours at t
 // test and dev builds: ?track= races any track of an owned city (in a real
 // build only an owned one: tracks are bought one by one)
 const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
+
+/** An auto's exhaust tips, in its own space: one, or a pipe each side (Dr. D's: drdKit.js), every effect out of all of them alike. */
+const pipesOf = (v) => (v.model.exhaustPos2 ? [v.model.exhaustPos, v.model.exhaustPos2] : [v.model.exhaustPos]);
 const NOTE_QUICK = 2.3; // s: in a race, a banner with others queued behind it gives way after this
 const GRID_SLOT_PLAYER = 5; // start 6th: plenty to overtake
 // (Game._jumpShot: s in the air or m dropped for the shot, and for its slow motion; s still to fall; s between.
@@ -332,19 +343,31 @@ export class Game {
     // each time of day grades the picture its own way (palette `post`)
     const postBase = { ...this.post.params };
     const HEAD = { intensity: 60, distance: 45, angle: 0.55, penumbra: 0.6, decay: 1.2 };
-    this.world.onPreset = (p) => {
-      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts']) this.post.params[k] = p.post?.[k] ?? postBase[k];
+    /**
+     * A preset's grading and air for PostFX, its headlight and the autos' own light, as this
+     * world's look sets them (onPreset; and a Doomsday world seen through a portal before it's
+     * up: race/PortalView.js). env: its world's (dofScale, fogScale).
+     */
+    this.postLookOf = (p, env = this.world.env) => {
+      const o = { head: { ...HEAD, ...(p.headlight || {}) }, selfLight: p.autoSelfLight ?? 0.06 };
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts']) o[k] = p.post?.[k] ?? postBase[k];
       // (a track whose far distance is mountains, not a city's haze: less of the far blur, env.dofScale)
-      this.post.params.dof *= this.world.env?.dofScale ?? 1;
+      o.dof *= env?.dofScale ?? 1;
       // the air and the sun, for the camera passes
+      o.sunDir = new THREE.Vector3(...p.sunDir).normalize();
+      o.sunColor = new THREE.Color(p.sunColor);
+      o.hazeColor = new THREE.Color(p.hazeColor || p.fogColor);
+      o.hazeSun = new THREE.Color(p.hazeSun || p.sunColor);
+      o.hazeDensity = (p.hazeDensity ?? 0) * (env?.fogScale ?? 1);
+      return o;
+    };
+    this.world.onPreset = (p) => {
+      const o = this.postLookOf(p);
       const pp = this.post.params;
-      pp.sunDir.set(...p.sunDir).normalize();
-      pp.sunColor.set(p.sunColor);
-      pp.hazeColor.set(p.hazeColor || p.fogColor);
-      pp.hazeSun.set(p.hazeSun || p.sunColor);
-      pp.hazeDensity = (p.hazeDensity ?? 0) * (this.world.env?.fogScale ?? 1);
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity']) pp[k] = o[k];
+      for (const k of ['sunDir', 'sunColor', 'hazeColor', 'hazeSun']) pp[k].copy(o[k]);
       // the player's headlight: a broad soft beam at night, off by day
-      if (this.headlight) Object.assign(this.headlight, HEAD, p.headlight || {});
+      if (this.headlight) Object.assign(this.headlight, o.head);
       // (what an underpass's gloom eases away from, see frame())
       this.exposureBase = this.post.params.exposure;
       this.bloomBase = this.post.params.bloomStrength;
@@ -405,6 +428,9 @@ export class Game {
     // (a phone's High detail, before its first city is built: Settings, _applyDetail)
     this._detailFlags(saved.hiDetail);
     this.profile = new Profile(store);
+    // event autos won (Dr. D's): each recorded by the API, its pass kept for online (net/prizes.js)
+    this.prizeNet = new PrizeClient({ profile: this.profile, who: () => ({ device: deviceId(), token: this.accounts?.signedIn ? this.accounts.session.token : null }) });
+    setTimeout(() => this.prizeNet.sync(), 4000);
     const forced = this.params.get('track');
     // a first visit: the player's own country's first city (core/homeCountry.js: Bandung for
     // someone in Indonesia, the user's call 9 Dec 2026), so race 1 is on a road they know
@@ -549,6 +575,7 @@ export class Game {
     this.beam = new HeadlightPool(this.scene, this.world.mats.lightPool);
     this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
     this.finishCine = new FinishCine(this); // over the line: the auto drifts to a stop by itself, a camera by the road
+    this.throneCine = new ThroneCine(this); // (the Doomsday fight's last shot: his wreck onto the throne, race/ThroneCine.js)
     // lamp posts, signs, bins… knocked flat (world/solids.js decides what breaks);
     // a lamp's lit glass falls as plain painted glass: it has gone out
     this.wreckage = new Wreckage(this.scene, { lite: this.lite, lampOff: this.world.mats.plain });
@@ -680,7 +707,7 @@ export class Game {
       ...extra,
       glowTexture: this.world.mats.tex.glow,
       shadowMaterial: this.world.mats.shadowBlob,
-      passengers: [0, 1, 2, 0, 1, 2, 1, 0][seed % 8],
+      passengers: lv.kit === 'drd' ? 0 : [0, 1, 2, 0, 1, 2, 1, 0][seed % 8], // (Dr. D rides alone)
       seed,
       cap: seed % 3 === 1,
       lite: this.lite,
@@ -967,7 +994,9 @@ export class Game {
     });
     // (the tab closed, or the page left, in the middle of a race: where newcomers give up)
     window.addEventListener('pagehide', () => this._raceLeft('closed'));
-    $('againBtn').addEventListener('click', () => this.startRace());
+    $('againBtn').addEventListener('click', () => (this.boss ? this.startDoomsday() : this.startRace()));
+    // the Doomsday event: its card on the home, its sheet, the fight's HUD (ui/doomsday.js)
+    this.doomUI = new DoomsdayUI(this);
     $('rrBuy').addEventListener('click', () => this._routeBuy());
     $('menuBtn').addEventListener('click', () => this.enterMenu());
     // garage, unlocks and rewards
@@ -1245,27 +1274,59 @@ export class Game {
   }
 
   /** Rebuild the city around another track (no-op if it is already built). */
-  async loadTrack(idx) {
+  async loadTrack(idx, { quiet = false } = {}) {
     // (the same city, built as it should be: a phone's High detail unchanged since)
     if (idx === this.trackIdx && this.track && this.world.builtDetail === this.world.hiDetail) return;
     const layout = TRACKS[idx];
     const el = $('loading');
     const loadFill = $('loadFill');
     const loadText = $('loadText');
-    el.classList.remove('hidden');
+    // (quiet: built behind something else on the screen, the Doomsday portal's held frame: Game._riftTo)
+    if (!quiet) el.classList.remove('hidden');
     this.state = 'loading'; // nothing simulates while the city is rebuilt
     loadFill.style.width = '0%';
     loadText.textContent = `Heading to ${layout.short}…`;
-    el.querySelector('.logo-sub').textContent = cityOf(layout.city).grandPrix;
+    el.querySelector('.logo-sub').textContent = layout.event ? DOOMSDAY.name : cityOf(layout.city).grandPrix;
     await new Promise((r) => requestAnimationFrame(() => r()));
     this.trackIdx = idx;
+    // (the Doomsday event's next worlds, built first and put by: a portal swaps one in within a
+    // frame, _riftSwap; the user, 11 Dec: "there is some pause or few seconds of stop from one
+    // city to another. make this smooth". Out of the event, let go)
+    const ahead = layout.id === 'doom' ? Object.values(PORTALS).map((pt) => pt.to).filter((id) => !this.world.parkedFor(id)) : [];
+    if (!layout.event) this.world.disposeParked();
+    const parts = ahead.length + 1;
+    const bar = (k) => (p) => (loadFill.style.width = `${Math.round(((k + p) / parts) * 100)}%`);
+    for (let k = 0; k < ahead.length; k++) await this.world.buildParked(new Track(TRACKS[trackIndex(ahead[k])]), bar(k), () => {
+        // (as _riftSwap will light it: dry, the player's time of day, its preset on its own road (World.unpark))
+        this._applyLook(this.settings.time, false);
+        this.world.applyPreset(this.settings.time);
+      });
     this.track = new Track(layout);
-    await this.world.buildTrack(this.track, (p) => (loadFill.style.width = `${Math.round(p * 100)}%`));
+    await this.world.buildTrack(this.track, bar(ahead.length));
+    this._trackReady(layout);
+    this._saveSettings();
+    loadText.textContent = 'Warming up the engine…';
+    await this.world.precompile(() => this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera))));
+    // (and the worlds put by: their shaders, their buffers up to the GPU; and drawn once as a
+    // portal's window will show them, race/PortalView.js)
+    this.world.warmParked(this.renderer, this.camera);
+    if (this.world.parked?.size) (this.portalView ||= new PortalView(this)).warm();
+    // (a new city's crowds: their buffers up to the GPU before anyone is seen)
+    for (const c of this.world.crowds) c.warm();
+    this.post.render(this.scene, this.camera, 1 / 60);
+    el.classList.add('hidden');
+  }
+
+  /** A city just up (loadTrack; or a Doomsday world swapped in, _riftSwap): the race's data and everything on its road. */
+  _trackReady(layout) {
     this._sayGo();
     // (a race set to rain is snow on a snowy track: its sound goes with it)
     this._weatherAudio();
     this.racing = new RacingData(this.track);
-    for (const v of this.vehicles) {
+    // (every auto, not just this race's: one sitting it out kept the old city's track, and the
+    // showroom then placed it by that one, off this city's roads: the user, 12 Dec, a sandy lot
+    // on the home after picking another auto)
+    for (const v of new Set([...this.vehicles, ...this._allAutos()])) {
       v.track = this.track;
       // a sample index on the old track can be past the end of this one
       v.proj.index = Math.min(v.proj.index, this.track.N - 1);
@@ -1281,13 +1342,6 @@ export class Game {
     // (and their cars, bikes and uniforms: India's or Indonesia's)
     this.police?.restyle(isIndonesia(layout.city) ? 'id' : 'in');
     this._applyEnv();
-    this._saveSettings();
-    loadText.textContent = 'Warming up the engine…';
-    await this.world.precompile(() => this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera))));
-    // (a new city's crowds: their buffers up to the GPU before anyone is seen)
-    for (const c of this.world.crowds) c.warm();
-    this.post.render(this.scene, this.camera, 1 / 60);
-    el.classList.add('hidden');
   }
 
   /**
@@ -1527,7 +1581,7 @@ export class Game {
   _postLap() {
     const p = this.player;
     const id = this.track?.layout?.id;
-    if (this.net || !p || !id || !Number.isFinite(p.bestLap) || p.bestLap <= 0) return;
+    if (this.net || !p || !id || this.track.layout.event || !Number.isFinite(p.bestLap) || p.bestLap <= 0) return;
     const lv = LIVERIES[this.settings.livery];
     this.ranks.post(id, p.bestLap, lv?.id || 'classic').then((r) => {
       if (!r?.kept || !r.rank) return;
@@ -1629,12 +1683,14 @@ export class Game {
   setWeather(rain) {
     this.settings.weather = rain ? 'rain' : 'clear';
     this._applyLook(this.world.presetName, rain);
+    if (rain && !this.world.raining) return; // (a city with weather of its own: Doom City's storm)
     if (rain && this.world.snowing) this._rainNote('SNOWFALL ON', 'Snow on the road — slippery, brake early');
     else if (rain) this._rainNote('MONSOON MODE', 'Rain on — wet roads, brake early');
   }
 
   /** Time of day and rain (rain also takes grip off the road). */
   _applyLook(time, rain) {
+    if (this.track?.layout?.env?.dry) rain = false; // (its own weather: Doom City's green storm, never the rain look)
     if (this.world.raining !== rain) {
       this.world.setRain(rain);
       PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
@@ -1792,7 +1848,7 @@ export class Game {
     const tier = $('autoTier');
     tier.textContent = lv.tier;
     tier.className = 'tier ' + lv.tier;
-    const offered = LIVERIES.filter(liveryOffered);
+    const offered = LIVERIES.filter((l) => liveryOffered(l, (id) => pr.owns(id)));
     $('autoCount').textContent = `${offered.indexOf(LIVERIES[this.settings.livery]) + 1} / ${offered.length}`;
     // stat bars: the auto's base in the gradient, the player's upgrades in yellow
     const pct = (v) => Math.max(4, Math.round(((v - 0.85) / 0.45) * 100));
@@ -1835,6 +1891,7 @@ export class Game {
     this.challenges?.load();
     this._starterSetup(); // (an account with races behind it: no starter races)
     this._showLivery();
+    this.prizeNet?.sync(); // (signed in: the account's event autos, won on its other devices)
   }
 
   /** Points, win streak and daily streak in the garage's top corner. */
@@ -1887,7 +1944,7 @@ export class Game {
     let i = this.settings.livery;
     // (past an auto this build doesn't offer: liveryOffered)
     do i = (i + dir + n) % n;
-    while (!liveryOffered(LIVERIES[i]) && i !== this.settings.livery);
+    while (!liveryOffered(LIVERIES[i], (id) => this.profile.owns(id)) && i !== this.settings.livery);
     this.settings.livery = i;
     if (this.profile.owns(LIVERIES[this.settings.livery].id)) this._saveSettings();
     this._showLivery();
@@ -1901,12 +1958,16 @@ export class Game {
   async enterMenu() {
     // the race's banners (the track, rain, now playing…) don't follow us out of it
     const fromRace = RACING.has(this.state) || this.state === 'results';
+    this._endBoss();
+    this.doomUI?.close();
     if (fromRace) this.clearNotes();
     this.cityUnlockUI?.close();
     if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
     if (!this.profile.ownsCity(this.settings.city)) this.settings.city = CITIES[0].id;
     // (the showroom stays in the city it's in: another city picked on the home, or back from an
-    // online race in another one, is built when START is pressed, not now: setCity)
+    // online race in another one, is built when START is pressed, not now: setCity. Not one of
+    // the Doomsday event's worlds, though: _leaveEventWorld)
+    if (this.track?.layout?.event) await this._leaveEventWorld(); // (only then: everywhere else this stays all in one go)
     this._toShowroom('menu');
     this.updates?.raceOver(); // (left a race with a new version waiting for it: its countdown now)
     // an online race may have raced at night or in the rain
@@ -1914,11 +1975,26 @@ export class Game {
     this._showLivery();
     this._showCity();
     this._bestText();
+    this.doomUI?.refresh();
     if (this.booted) this._maybeDaily();
     // (the card held back over Rani's tour: this visit's, once the tour's over; with the daily
     // gift up, its claim brings the card on as at the start)
     if (this.newsLater && this.booted && !this._tourHolds() && $('daily').classList.contains('hidden')) this._maybeNews();
     if (fromRace) this._raniHome();
+  }
+
+  /**
+   * Out of the Doomsday event's worlds (race/doomsday.js), back to the home's city, built
+   * behind its loading screen: the showroom has no place in them (the user, 12 Dec, after the
+   * fight: the autos shown over the Collision's broken road, off any road). No-op elsewhere.
+   */
+  async _leaveEventWorld() {
+    if (!this.track?.layout?.event) return;
+    this._endBoss();
+    ['pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
+    this.hud.show(false);
+    this.finishCine.end();
+    await this.loadTrack(trackIndex(this._selectedTrack()));
   }
 
   /** Rani's tour is on, or still to come: the home's own cards wait (ui/tour.js). */
@@ -1992,6 +2068,7 @@ export class Game {
     const indo = isIndonesia(this.track.layout.city);
     this.fleet.forEach((v, i) => {
       v.model.setCrew?.(indo);
+      v.track = this.track; // (placed on the city that's up: _trackReady)
       v.reset();
       v.remote = false;
       v.hazard = true; // (parked: its hazard lights flash)
@@ -2019,6 +2096,11 @@ export class Game {
    */
   async startRace() {
     if (this.adPending) return;
+    // (the Doomsday fight's own restart: the fight again; anything else leaves it)
+    if (this.boss) {
+      if (RACING.has(this.state) || this.state === 'pause') return this.startDoomsday();
+      this._endBoss();
+    }
     // START as BUY & RACE: the next track bought first, then raced (home screen)
     if (this.state === 'menu' && this._homeTrack() !== this._selectedTrack() && !this._buyPicked()) return;
     if (!this.profile.ownsCity(this.settings.city)) {
@@ -2173,7 +2255,7 @@ export class Game {
     // first race: the controls card has that time)
     this.starCard.hide(true);
     this.starWrecks = 0;
-    if (STARS_ON && !this.net && !first && this.track?.layout?.id) this.starCard.show(starGoals(this.track.layout.id, this.laps, this.starDiff), this.profile.starBits(this.track.layout.id, this.starDiff));
+    if (STARS_ON && !this.net && !first && this.track?.layout?.id && !this.track.layout.event) this.starCard.show(starGoals(this.track.layout.id, this.laps, this.starDiff), this.profile.starBits(this.track.layout.id, this.starDiff));
     this.comms?.setMode(this.net ? 'race' : 'off');
     // (Play Online: quitting leaves it altogether, for the Multiplayer screen)
     $('mpRetireBtn').textContent = this.mp?.isPublic ? 'Quit to Multiplayer' : 'Quit to the room';
@@ -2218,8 +2300,10 @@ export class Game {
     this.clearNotes();
     const others = this.mp?.room?.public ? 'racer' : 'friend';
     const friends = this.net ? ` — vs ${order.length - 1} ${others}${order.length > 2 ? 's' : ''}` : '';
-    const cupRace = !this.net && this.cup ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
-    this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
+    // (the Doomsday fight isn't a race of a cup: what it's for instead, _bossIntro)
+    const cupRace = !this.net && this.cup && !this.boss ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
+    if (this.boss) this._bossIntro(difficulty);
+    else this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
     // the race after a new player's starter races: the game is Normal from here, and says so
     if (!this.net && this.params.get('starter') !== 'off' && isFullActionRace(this.settings, this.profile.races, this.profile.ownsTrack(ROUTE_GOAL))) {
       this.settings.fullActionSeen = true;
@@ -2534,9 +2618,17 @@ export class Game {
     }
     this._cameraWork();
     this._followHeadlight();
+    // (Dr. D's portal open: the next world drawn live through its window first, race/PortalView.js)
+    this.post.setPortal(this.boss?.gate ? (this.portalView ||= new PortalView(this)).render(dt) : null);
     this.post.render(this.scene, this.camera, dt);
     if (this._skyProbe) this._takeSkyMask();
     this.speedRing.draw(this.renderer, this.camera, this.post); // (over the picture: never smeared by its blur)
+    // (the Doomsday portal's crossing: this frame, just drawn, held on the screen: Game._riftTo)
+    if (this._crossSnap) {
+      const snap = this._crossSnap;
+      this._crossSnap = null;
+      snap();
+    }
     if (import.meta.env.DEV && this.params.get('stats')) this._showStats(raw);
     else if (this.settings?.fps) this._showFps(raw);
   }
@@ -2841,6 +2933,8 @@ export class Game {
       this.repairs.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
+      this._cityFires(dt);
+      this.particles.update(dt);
       return;
     }
     if (this.state === 'loading') return;
@@ -2857,6 +2951,10 @@ export class Game {
       const slowTo = this.jumpShotSt?.slow ? JUMP_SLOW : 1;
       this.jumpSlow = (this.jumpSlow ?? 1) + (slowTo - (this.jumpSlow ?? 1)) * Math.min(1, dt * 8);
       k *= this.jumpSlow;
+      // (the Doomsday fight's last shot: its impact in slow motion, race/ThroneCine.js)
+      k *= this.throneCine.rate;
+      // (and the hero shot after it, its flick into the drift: race/FinishCine.js)
+      k *= this.finishCine.rate;
       // (a comic panel up over the race: ui/guide.js)
       k *= this.guide.slow;
       if (this.hitStopT > 0) {
@@ -2889,7 +2987,7 @@ export class Game {
     for (const veh of this.vehicles) veh.syncModel(dt);
     this.world.update(dt, cam, v.pos);
     this.pickups.update(dt, [], this.time, this.camera);
-    if (Math.random() < dt * 6) this.particles.exhaust(v.localToWorld(v.model.exhaustPos, new THREE.Vector3()), new THREE.Vector3());
+    if (Math.random() < dt * 6) for (const at of pipesOf(v)) this.particles.exhaust(v.localToWorld(at, new THREE.Vector3()), new THREE.Vector3());
     this.particles.update(dt);
   }
 
@@ -2976,6 +3074,13 @@ export class Game {
       ai.calm = calm;
       ai.update(dt, traffic, p, onHorn, this.pickups, this.weaponPickups, this.repairs);
     }
+    if (this.boss) this._bossStep(dt, realDt); // (Dr. D's leash and powers, the clock: after his driver's update)
+    // (through a portal into a world built ahead: Game._riftSwap)
+    if (this._riftNow) {
+      const id = this._riftNow;
+      this._riftNow = null;
+      this._riftSwap(id);
+    }
     // (the autopilot goes for a repair kit when hurt, as a player would: AIDriver._seekRepair)
     if (this.autopilot) this.autopilot.update(dt, traffic, null, undefined, null, null, this.state === 'race' ? this.repairs : null);
     this.crashes.drive(dt);
@@ -2999,6 +3104,8 @@ export class Game {
       steps++;
     }
     if (steps >= 8) this.acc = 0; // don't try to catch up after a long stall
+    // (a gap in the road, the Collision's: whoever fell in is put back on the far side)
+    if (this.track.void) this._voidRescue(dt);
     this.finishCine.drive(dt); // (over the line: the player's auto on its way to its stop)
     // who is in whose slipstream (Vehicle.DRAFT): the autos racing, single player and online alike
     if (this.state === 'race') computeDrafts(this.vehicles, dt);
@@ -3140,6 +3247,8 @@ export class Game {
         const other = h.a === p ? h.b : h.a;
         if (other.netBot && h.imp > 6) this.botSay(other, 'bumped'); // (Play Online: a word from the bot)
         if (!other.police) this.police.ram(other, h.imp); // (the police see a shunt into a rival)
+        // (Dr. D: a hard enough ram costs him health, race/Boss.js)
+        if (other.boss && other.boss === this.boss) other.boss.rammed(h.imp, h.at);
         this.audio.hit(h.imp); // (tin on tin)
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
         this.chase.wiggle(Math.min(1, h.imp / 11), this._sideOf(p, other.pos));
@@ -3282,17 +3391,26 @@ export class Game {
       vel.set(v.vx, 0, v.vz);
       // (at speed a puff is left behind at once, a grey blob sliding down the road under the auto)
       const puffs = 1 - 0.9 * THREE.MathUtils.smoothstep(Math.abs(v.speed), 8, 18);
+      // (a pipe each side, Dr. D's: both, alike, each roll of the dice for the pair: the user, 12 Dec)
+      const pipes = pipesOf(v);
       if (Math.random() < dt * puffs * (v === p ? (v.controls.throttle ? 12 : 4) : 3)) {
-        v.localToWorld(v.model.exhaustPos, tmp);
-        this.particles.exhaust(tmp, vel, v.controls.throttle && Math.abs(v.speed) < 12);
+        for (const at of pipes) this.particles.exhaust(v.localToWorld(at, tmp), vel, v.controls.throttle && Math.abs(v.speed) < 12);
       }
+      const back = v.nitroActive || v.model.pipeFlame ? new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading)) : null;
       if (v.nitroActive && !v.crash) {
         // (before its hit, nitroIgnite.js, only a flicker of the jet between the pops)
         const lit = this._nitroLit(v);
         if (lit || Math.random() < 0.3) {
-          v.localToWorld(v.model.exhaustPos, tmp);
-          const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
-          this.particles.nitroFlame(tmp, back, vel, lit ? 1 : 0.45);
+          const tongue = Math.random();
+          for (const at of pipes) this.particles.nitroFlame(v.localToWorld(at, tmp), back, vel, lit ? 1 : 0.45, tongue);
+        }
+      }
+      // Dr. D's pilot flames: green, licking off both pipes, longer the harder he drives
+      if (v.model.pipeFlame && !v.crash && !v.absent && v.model.root.visible && !v.nitroActive) {
+        const k = Math.min(1, Math.abs(v.speed) / 40) * 0.7 + (v.controls.throttle ? 0.3 : 0);
+        if (Math.random() < dt * 30) {
+          const halo = Math.random();
+          for (const at of pipes) this.particles.pipeFlame(v.localToWorld(at, tmp), back, vel, k, v.model.pipeFlame, halo);
         }
       }
       if (WORLD_FX.uWet.value > 0.4 && Math.abs(v.speed) > 7 && Math.random() < dt * 40) {
@@ -3307,8 +3425,10 @@ export class Game {
       this._driftFx(v, dt, vel, tmp);
     }
     this.combat.update(dt, realDt); // (gunfire, rockets, wrecks burning: after every vehicle has moved)
+    this._cityFires(dt);
     this.particles.update(dt);
     this.skids.update(this.time);
+    this.throneCine.update(realDt); // (after every auto's own place: his wreck where the shot wants it)
 
     // ---- camera
     // (up to nitro's twice the top speed: the camera pulls back a little more and the blur builds)
@@ -3363,6 +3483,7 @@ export class Game {
     }
     this.crashes.camera(realDt); // the takedown cut scene (or our own flip) takes over
     this.finishCine.camera(realDt); // (over the line: the roadside camera, and behind the results)
+    this.throneCine.camera(realDt); // (the Doomsday fight's last shot)
     this.particles.setViewport(this.height * this.pixelRatio, this.camera.fov);
     this.pickups.focusS = p.proj.s;
     this.pickups.hideNear(this.camera);
@@ -3461,12 +3582,15 @@ export class Game {
       this.state = 'finished';
       this.finishTimer = 0;
       const pos = race.standings.indexOf(p) + 1;
-      this.hud.countdown(pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()}!`, pos === 1);
-      this.audio.fanfare(pos <= 3);
+      const fight = race.boss; // (the Doomsday fight's: won, or the world fell)
+      if (fight) this.hud.countdown(fight.won ? '1ST · DR. D DEFEATED' : 'THE WORLD FELL', !!fight.won, fight.won ? '' : 'wreck');
+      else this.hud.countdown(pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()}!`, pos === 1);
+      this.audio.fanfare(fight ? !!fight.won : pos <= 3);
       // the auto drifts to a stop by itself, a camera by the road (FinishCine: the user's
       // call, 2026-12-06, every race's end); until it can (still in the air from a jump over
       // the line) an autopilot has the wheel, as it does on its cool-down lap if it never can
-      if (this.finishCine.start()) this.autopilot = null; // (a debug autopilot too: it would think the stopped auto stuck)
+      // (the Doomsday fight won: the hero shot instead, from the ground to the front three-quarter)
+      if (this.finishCine.start({ hero: !!fight?.won })) this.autopilot = null; // (a debug autopilot too: it would think the stopped auto stuck)
       else {
         this.autopilot = new AIDriver(p, this.track, this.racing, Math.random, 'easy');
         this.autopilot.laps = this.laps;
@@ -3477,7 +3601,7 @@ export class Game {
     if (this.state === 'finished') {
       this.finishTimer += dt;
       // (landed after a jump over the line, soon enough: the drift to a stop after all)
-      if (this.autopilot && this.finishTimer < 1.2 && !this.finishCine.active && this.finishCine.start()) this.autopilot = null;
+      if (this.autopilot && this.finishTimer < 1.2 && !this.finishCine.active && this.finishCine.start({ hero: !!race.boss?.won })) this.autopilot = null;
       // a moment to see the WINNER / 4TH! pop, then the leaderboard. With a
       // finish grid (single player): first the field lining up on it as it
       // started, the player's auto driving in to its own place (AIDriver._park),
@@ -3687,17 +3811,24 @@ export class Game {
     }
   }
 
-  /** One pop (or nitro's hit, e.kind 'kick') out of `v`'s exhaust: the flame, the bang, and on ours the kick of it. */
+  /**
+   * One pop (or nitro's hit, e.kind 'kick') out of `v`'s exhaust: the flame, the bang, and on ours
+   * the kick of it. Out of every pipe at once, alike (Dr. D's two: the user, 12 Dec, saw the
+   * kick and the pops out of one, the jet out of both); one bang for them all.
+   */
   _ignite(v, e) {
     const p = this.player;
     const ours = v === p;
     const near = ours ? { vol: 1, pan: 0, d: 0 } : this.crashes._near(v.pos);
     if (near.vol < 0.05 || !v.model?.exhaustPos) return;
-    const at = v.localToWorld(v.model.exhaustPos, new THREE.Vector3());
+    const at = new THREE.Vector3();
     const back = new THREE.Vector3(-Math.sin(v.heading), 0.05, -Math.cos(v.heading));
     const vel = new THREE.Vector3(v.vx, 0, v.vz);
+    const flame = (k, blue = false) => {
+      for (const pipe of pipesOf(v)) this.particles.backfire(v.localToWorld(pipe, at), back, vel, k, blue);
+    };
     if (e.kind === 'kick') {
-      this.particles.backfire(at, back, vel, 1.5, true);
+      flame(1.5, true);
       this.audio.nitroKick(near.vol * (ours ? 1 : OTHERS_BANG), near.pan); // (a pack lighting up: not every bang as loud as ours)
       if (!ours) return;
       this.chase.hitSurge(1);
@@ -3710,7 +3841,7 @@ export class Game {
     }
     // (a run of pops builds: each a little bigger than the last; one off the throttle, smaller)
     const k = e.lift ? 0.55 + Math.random() * 0.25 : 0.75 + (0.35 * e.i) / Math.max(1, e.of - 1);
-    this.particles.backfire(at, back, vel, k);
+    flame(k);
     this.audio.backfire(k, near.vol * (ours ? 1 : OTHERS_BANG), near.pan);
     if (!ours) return;
     this.chase.wiggle(e.lift ? 0.12 : 0.3 * k, 0, -0.5);
@@ -3891,7 +4022,7 @@ export class Game {
         this.winNote = false; // (her hello says it)
       } else if (results && this.quietT > 0.12 && this.winNote && !this._tourDue()) {
         this.winNote = false;
-        this.guide.cheer(); // (the big panel: a win is a big thing, the user's call)
+        this.guide.cheer(undefined, this.winLines); // (the big panel: a win is a big thing, the user's call)
       }
     } else if (!t.active) this.quietT = 0;
     t.update(dt);
@@ -4333,6 +4464,7 @@ export class Game {
     this.comms?.setMode(this.net ? 'results' : 'off');
     this.hud.show(false);
     this.coach.hide();
+    if (this.boss && this.race?.boss) return this._showBossResults();
     const race = this.race;
     const goal = this.track.progressAtLap(this.laps);
     // estimate finish times for CPUs still racing
@@ -4357,6 +4489,7 @@ export class Game {
     this.resultPos = pos;
     // (single player: online the next race's clock runs on these results; never for the tests' ?guide=off)
     this.winNote = pos === 1 && !busted && !wrecked && !timeUp && !this.net && !this.autopilot && this.params.get('guide') !== 'off';
+    this.winLines = undefined;
     this.quietT = 0;
     $('resultTitle').textContent = busted ? 'BUSTED!' : wrecked ? 'WRECKED!' : timeUp ? 'TIME UP!' : pos === 1 ? 'WINNER!' : `${pos}${ordinal(pos).toUpperCase()} PLACE`;
     const local = cityOf(TRACKS[this.trackIdx].city).local;
@@ -4465,7 +4598,7 @@ export class Game {
     const chal = busted || wrecked || timeUp ? { fresh: [] } : this.challenges.record({ ...this.rewards.stats(pos), cup: cup ? 1 : 0 });
     // the track's three-star goals (progress/stars.js): single player, a race finished
     let stars = null;
-    if (STARS_ON && !busted && !wrecked && !timeUp && !this.net && this.track?.layout?.id) {
+    if (STARS_ON && !busted && !wrecked && !timeUp && !this.net && this.track?.layout?.id && !this.track.layout.event) {
       const id = this.track.layout.id;
       const p = this.player;
       const diff = this.starDiff;
@@ -4477,7 +4610,9 @@ export class Game {
     }
     this.lastStars = stars;
     this._resultStars(stars);
-    const sum = busted
+    const sum = this.race?.boss
+      ? this._bossSum(this.race.boss)
+      : busted
       ? this.rewards.busted(busted.taken, cup)
       : wrecked || timeUp
         ? this.rewards.wreckedOut(cup, timeUp ? 'Out of time — no finishing bonus' : undefined)
@@ -4518,6 +4653,7 @@ export class Game {
       ? 'Online race'
       : sum.starter
         ? busted ? 'Starter race · no fine' : 'Starter race · full coins'
+        : sum.event ? `${diff} · Doomsday`
         : busted ? `${diff} police` : sum.mult === 1 ? `${diff} rivals` : `${diff} rivals ×${sum.mult}`;
     const n = streak.streak % STREAK_WINS || (streak.streak ? STREAK_WINS : 0);
     $('rwStreak').innerHTML = 'WIN STREAK' + Array.from({ length: STREAK_WINS }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('');
@@ -4580,7 +4716,7 @@ export class Game {
           // Rani's word on a win first, then the upgrade pop-up (the user's ask, 11 Dec: she
           // never came when UPGRADE NOW took the player to the garage). Not when her tour is
           // due (its hello says it), nor with anything else up: then she comes after, as before
-          if (this.winNote && !this._tourDue() && !this.tour?.active && this._quiet() && this.guide.cheer(offer)) {
+          if (this.winNote && !this._tourDue() && !this.tour?.active && this._quiet() && this.guide.cheer(offer, this.winLines)) {
             this.winNote = false;
             return;
           }
@@ -4677,7 +4813,8 @@ export class Game {
     const card = $('resRoute');
     this.routeOffer = null;
     const busted = this.race?.busted;
-    if (this.net || !this.profile) {
+    // (not after the Doomsday fight: REMATCH is its way on, race/doomsday.js)
+    if (this.net || !this.profile || this.race?.boss) {
       card.classList.add('hidden');
       return null;
     }
@@ -5102,6 +5239,12 @@ export class Game {
   openGarage(tab = null) {
     const lv = LIVERIES[this.settings.livery];
     if (!this.profile.owns(lv.id)) return;
+    // (straight from the Doomsday fight's results: the home's city first, _leaveEventWorld)
+    if (this.track?.layout?.event) {
+      this.audio.init();
+      this._leaveEventWorld().then(() => this.openGarage(tab));
+      return;
+    }
     this.audio.init();
     this.audio.click();
     this.state = 'garage';
@@ -5411,6 +5554,8 @@ export class Game {
    */
   _initMultiplayer(url) {
     const mp = (this.mp = new Multiplayer(url));
+    // (an event's auto online only with its winner's pass: server/app/prizes.py)
+    mp.passFor = (id) => this.profile?.passFor(id) || null;
     mp.ownedTracks = () => this.profile.allOwnedTracks(); // (a host's Random race is on one of them)
     $('mpBtn').classList.remove('hidden');
     // the Online screen's banner keeps its room only where one can be shown (styles.css .lobby-ad)
@@ -5437,7 +5582,7 @@ export class Game {
       store,
       audio: this.audio,
       goWord: () => this._goWord(),
-      livery: () => LIVERIES[this.settings.livery].id,
+      livery: () => this._netLivery(),
       onCycleAuto: (dir) => this.cycleOwned(dir),
       onBack: () => this.enterMenu(),
       link: (pin) => this._roomLink(pin),
@@ -5454,6 +5599,7 @@ export class Game {
       beforeOnline: () => this.beforeOnline?.() ?? true,
       // the first screen showing: its banner (our own site only; none where the panel had no room for it)
       onEntry: () => {
+        this.prizeNet?.sync();
         if ($('lobby').querySelector('.lobby-panel').dataset.ad !== 'off') showAd($('lobbyAd'), SLOTS.lobby);
         showAd($('lobbyAdTop'), SLOTS.lobby);
       },
@@ -5746,15 +5892,24 @@ export class Game {
     let i = this.settings.livery;
     for (let k = 0; k < n; k++) {
       i = (i + dir + n) % n;
-      if (this.profile.owns(LIVERIES[i].id)) break;
+      if (this.profile.owns(LIVERIES[i].id) && this._netLivery(i) === LIVERIES[i].id) break;
     }
     this.settings.livery = i;
     this._saveSettings();
     this._arrangeShowroom();
     this.audio.init();
     this.audio.horn(0.6);
-    this.mp.setLivery(LIVERIES[i].id);
+    this.mp.setLivery(this._netLivery(i));
     this.lobby.render();
+  }
+
+  /**
+   * The auto to race online: the one picked, but an event's prize only with its pass (the
+   * race server seats nobody in one without it: Dilli Classic, as everyone would see it).
+   */
+  _netLivery(i = this.settings.livery) {
+    const lv = LIVERIES[i] || LIVERIES[0];
+    return lv.reward && !this.profile?.passFor(lv.id) ? LIVERIES[0].id : lv.id;
   }
 
   /** The host pressed START: build the track and line up on the grid. */
@@ -6209,6 +6364,517 @@ export class Game {
       t._roofDepthFor = t.roofed;
     }
     return t._roofDepth[i] ?? 0;
+  }
+
+  // ------------------------------------------------------------- the Doomsday event
+  /** The fight with Dr. D (race/doomsday.js): from the event's sheet, REMATCH, or a restart. */
+  async startDoomsday() {
+    if (this.adPending || this.net || this.doomWait) return;
+    this.audio.init();
+    // (the server's date first, then only while it's open: the 17th to the 22nd, race/doomsday.js;
+    // a phone's clock set forward opens nothing)
+    this.doomWait = true;
+    await this.doomUI.clockReady;
+    if (!this.doomUI.canFight && !clockHeard()) await this.doomUI.resync(); // (offline at the start: once more)
+    this.doomWait = false;
+    if (!this.doomUI.canFight) {
+      this.doomUI.refresh();
+      return;
+    }
+    if (!this.profile.owns(LIVERIES[this.settings.livery].id)) {
+      this.doomUI.close();
+      if (this.state !== 'menu') this.enterMenu();
+      this.unlockSelected();
+      return;
+    }
+    this.audio.click();
+    this.adPending = true;
+    if (this.racesPlayed) {
+      CG.gameplayStop();
+      await CG.midgameAd({
+        onStart: () => this.audio.setHidden(true),
+        onEnd: () => this.audio.setHidden(document.hidden),
+      });
+    }
+    this.doomUI.close();
+    ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
+    if (!$('daily').classList.contains('hidden')) {
+      $('daily').classList.add('hidden');
+      this.guide.hideNote();
+    }
+    this.garage.close();
+    const idx = trackIndex(DOOMSDAY.track);
+    await this.loadTrack(idx);
+    this.lastRaceTrack = idx;
+    this.adPending = false;
+    track('doomsday_start', { difficulty: this.doomDiff, won_before: this.profile.owns(DOOMSDAY.reward) ? 1 : 0 });
+    this._beginBoss();
+  }
+
+  /** The grid for the fight: Dr. D and the player, nobody else; the clock set. */
+  _beginBoss() {
+    const s = this.settings;
+    const diff = this.doomDiff;
+    this.audio.loadDoom?.(); // (the event's recorded sounds: the bolts' hit, the portals)
+    this._applyLook(s.time, s.weather === 'rain'); // (dry: the menu's rain stays behind)
+    this.player = this.fleet[s.livery];
+    const lv = LIVERIES.find((l) => l.id === DOOMSDAY.reward);
+    // (his own auto, built once: the player may be driving the one won off him)
+    if (!this.bossAuto) {
+      this.bossAuto = this._buildVehicle(lv, 616);
+      this.extraAutos.push(this.bossAuto);
+    }
+    const bv = this.bossAuto;
+    bv.track = this.track;
+    bv.absent = false;
+    bv.gone = false;
+    this.vehicles = [this.player, bv];
+    for (const v of this._allAutos()) v.model.root.visible = false;
+    for (const v of this.vehicles) {
+      v.remote = false;
+      v.model.root.visible = true;
+    }
+    bv.name = 'Dr. D';
+    bv.isPlayer = false;
+    this.player.name = 'You';
+    this.player.isPlayer = true;
+    this.player.stats = this.profile.statsFor(this.player.livery.id);
+    this.player.skill = 1;
+    this.player.gripMul = 1;
+    // (his auto about as quick as the player's, a touch quicker: the leash does the rest, Boss.js)
+    const st = rivalStats(lv.stats, this.player.livery.stats, this.player.stats, diff);
+    bv.stats = { ...st, topSpeed: st.topSpeed * 1.04, accel: st.accel * 1.04 };
+    this.ai = new Map();
+    const drv = new AIDriver(bv, this.track, this.racing, Math.random, diff);
+    drv.laps = 999;
+    this.ai.set(bv, drv);
+    this.autopilot = null;
+    this.finishCine.end();
+    this.boss?.dispose();
+    this.throneCine.end();
+    this.boss = new Boss(this, bv, drv, diff);
+    // (him in front, the player beside him: the fight starts under the Iron Gate)
+    this._startGrid([bv, this.player], 999, diff, {});
+    this.race.boss = { clock: doomsdayClock(diff), won: false, lost: false, endT: 0, firstWin: false };
+    this.world.doomClock?.set(this.race.boss.clock);
+    this.doomUI.hudOn(true);
+    this.doomUI.update(this.race.boss, this.boss);
+  }
+
+  /**
+   * As the fight starts (the user, 12 Dec): the first time, Rani says what it's for and Ustaad
+   * how, the lights held under the panel (guideLines.js DOOM_INTRO); after that, a banner.
+   * ?doomintro=1 has them say it again.
+   */
+  _bossIntro(difficulty) {
+    const clock = doomsdayClock(difficulty);
+    const fmt = `${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, '0')}`;
+    if (this.params.get('doomintro') === '1') store('doomIntro', null);
+    if (!store('doomIntro') && !this.autopilot && this.params.get('guide') !== 'off' && this.guide.show(DOOM_INTRO)) {
+      store('doomIntro', 1);
+      return;
+    }
+    this.notify({ icon: 'target', title: 'DEFEAT DR. D', text: `Hard · ${fmt} to wreck him`, duration: 3.4 });
+  }
+
+  /** Each frame of the fight: Dr. D (Boss.js), the clock, the end of it (won, or out of time). */
+  _bossStep(dt, realDt = dt) {
+    const race = this.race;
+    const b = race?.boss;
+    const boss = this.boss;
+    if (!b) return;
+    boss.update(dt);
+    const p = this.player;
+    if (this.state === 'race' && !b.won && !b.lost) {
+      b.clock = Math.max(0, b.clock - dt);
+      if (boss.down) {
+        // wrecked: the clock stops; the race over once his slow-motion shot is
+        b.won = true;
+        b.left = b.clock;
+        track('doomsday_win', { difficulty: boss.difficulty, left: Math.round(b.clock), world: boss.world });
+      } else if (b.clock <= 0) {
+        // out of time: he laughs and is gone through a portal
+        b.lost = true;
+        race.timeUp = true;
+        boss.escapeNow();
+        this.hud.countdown('TIME UP!', false, 'wreck');
+        track('doomsday_lose', { difficulty: boss.difficulty, damage: Math.round(boss.damage * 100), world: boss.world });
+      }
+    }
+    this.world.doomClock?.set(b.clock);
+    if ((b.won || (b.lost && boss.gone)) && !p.finished && this.state === 'race') {
+      b.endT += realDt;
+      if (b.endT > (b.won ? 1.4 : 1.0) && !this.crashes.wreckCine.active) {
+        // (won in the Collision: his wreck comes down on his throne first, race/ThroneCine.js)
+        // (and lost there: he drops out of his portal onto it, race/ThroneCine.js 'lose')
+        const throne = boss.world === 3 && !this.throneCine.done && (this.throneCine.active || this.throneCine.start(boss, b.won ? 'win' : 'lose'));
+        if (!throne) {
+          p.finished = true;
+          p.finishTime = race.time;
+        }
+      }
+    }
+    this.doomUI.update(b, boss);
+  }
+
+  /** Out of the fight (back to the home, or another race): Dr. D and his HUD put away. */
+  _endBoss() {
+    if (!this.boss) return;
+    this.throneCine.end();
+    this.boss.dispose();
+    this.boss = null;
+    this.doomUI?.hudOn(false);
+    const bv = this.bossAuto;
+    if (bv) {
+      bv.model.root.visible = false;
+      bv.absent = false;
+      bv.frozen = false;
+    }
+  }
+
+  /**
+   * The Doomsday fight's difficulty: Hard, always (the user, 13 Dec: "it's Dr. D, it is supposed
+   * to be hard"; the sheet says so). It was Normal or Hard, picked on the sheet, from 11 Dec;
+   * an old settings.doomDiff is ignored. The races' own difficulty untouched.
+   */
+  get doomDiff() {
+    return 'hard';
+  }
+
+  /** Dr. D's Iron Twins (race/Boss.js): two more of his autos, built once, kept out of sight till wanted. */
+  bossTwins() {
+    if (!this.twinAutos) {
+      const lv = LIVERIES.find((l) => l.id === DOOMSDAY.reward);
+      this.twinAutos = [617, 618].map((seed) => {
+        const tv = this._buildVehicle(lv, seed);
+        tv.model.root.visible = false;
+        tv.absent = true;
+        this.extraAutos.push(tv);
+        return tv;
+      });
+    }
+    return this.twinAutos;
+  }
+
+  /**
+   * Through Dr. D's portal (race/Boss.js, BossGate.js): the fight's next world
+   * built behind the last frame at the portal's window, held and pushed in,
+   * instead of the loading screen, the player landing on its road
+   * at their speed and him a way ahead; the clock, everyone's health and
+   * weapons as they were (the clock stands still while it builds).
+   */
+  async _riftTo(id) {
+    const boss = this.boss;
+    const race = this.race;
+    const idx = trackIndex(id);
+    if (!boss || !race?.boss || this._rifting || idx < 0) return;
+    // (its world built ahead: swapped in at once, right after Dr. D's step, _riftSwap)
+    if (this.world.parkedFor(id)) {
+      this._riftNow = id;
+      return;
+    }
+    this._rifting = true;
+    const p = this.player;
+    const layout = TRACKS[idx];
+    // the crossing: the frame with the auto at the portal's window, held on the screen (taken
+    // just after it is drawn, frame()) and pushed in while the next world is built under it
+    const style = boss.gate?.gate?.style || 'stone';
+    await new Promise((r) => (this._crossSnap = () => (this.doomUI.cross(this.renderer.domElement, style), r())));
+    this.audio.bossCross?.();
+    this.haptics?.pulse?.(0.6, 0.8, 260);
+    if (this.boss !== boss || this.race !== race) {
+      this._rifting = false;
+      this.doomUI.crossed();
+      return;
+    }
+    const speed = Math.max(18, Math.abs(p.speed));
+    const nitro = p.nitro;
+    try {
+      await this.loadTrack(idx, { quiet: true });
+    } catch (e) {
+      console.warn(`${layout.short} did not build`, e);
+    }
+    const tr = this.track;
+    const s0 = 6;
+    for (const [v, s, d, sp] of [[p, s0, 0, speed], [boss.v, s0 + 38, Math.random() < 0.5 ? -2 : 2, speed + 2]]) {
+      v.place(s, d);
+      const fr = tr.frameAt(s);
+      v.vx = Math.sin(fr.heading) * sp;
+      v.vz = Math.cos(fr.heading) * sp;
+      v.speed = sp;
+      v.lapsDone = 0;
+      v.lapStart = race.time;
+      v.syncModel(0.016);
+    }
+    p.nitro = nitro;
+    const drv = new AIDriver(boss.v, tr, this.racing, Math.random, boss.difficulty);
+    drv.laps = 999;
+    this.ai = new Map([[boss.v, drv]]);
+    boss.drv = drv;
+    boss.enterWorld(layout.world || 2);
+    // (an autopilot driving the player, a wreck's or a test's: on this road now)
+    if (this.autopilot) this.autopilot = new AIDriver(p, tr, this.racing, Math.random, this.autopilot.difficulty || 'easy');
+    // (the last world's rounds in the air, its debris, its skid marks: left behind)
+    this.combat.clearFlying?.();
+    this.world.solids?.reset();
+    this.wreckage.clear();
+    this.particles.clear();
+    this.skids.clear();
+    this.pickups.reset();
+    this.weaponPickups.reset();
+    this.repairs.reset();
+    this._applyLook(this.settings.time, false);
+    this.chase.snap(p);
+    this.acc = 0;
+    this.state = 'race';
+    this._rifting = false;
+    this.doomUI.hudOn(true);
+    // (two frames of the new world drawn under the held one, then it lets go onto them: the
+    // same spot, the same way, the auto as it was)
+    requestAnimationFrame(() => requestAnimationFrame(() => this.doomUI.crossed()));
+    this.hud.countdown(layout.name, true);
+    track('doomsday_portal', { difficulty: boss.difficulty, left: Math.round(race.boss.clock), to: id });
+  }
+
+  /**
+   * Fallen into a gap in the road (Track.void, the Collision's broken slabs: Vehicle._vertical):
+   * seen falling for a moment, then put back on the far slab at a crawl, as far round the lap as
+   * that is (the time lost is the price). Never online (no gaps in an online track).
+   */
+  _voidRescue(dt) {
+    const tr = this.track;
+    for (const v of this.vehicles) {
+      if (!v.fallen || v.remote || v.crash) {
+        v.fallT = 0;
+        continue;
+      }
+      v.fallT = (v.fallT || 0) + dt;
+      const me = v === this.player;
+      if (v.fallT < (me ? 1.1 : 0.5)) continue;
+      v.fallT = 0;
+      // the gap it went into: the one whose far side is nearest ahead of where it is
+      let gap = tr.voids[0];
+      let best = Infinity;
+      for (const g of tr.voids) {
+        const ahead = tr.deltaS(v.proj.s, g.s1);
+        const k = ahead >= -40 ? Math.abs(ahead) : Infinity;
+        if (k < best) {
+          best = k;
+          gap = g;
+        }
+      }
+      const s = tr.wrapS(gap.s1 + 5);
+      const hw = tr.hwAt(tr.indexAt(s)) - 1.4;
+      const progress = v.progress + tr.deltaS(v.proj.s, s);
+      v.place(s, THREE.MathUtils.clamp(v.proj.d, -hw, hw));
+      v.progress = progress;
+      const fr = tr.frameAt(s);
+      const sp = 14;
+      v.vx = Math.sin(fr.heading) * sp;
+      v.vz = Math.cos(fr.heading) * sp;
+      v.speed = sp;
+      v.syncModel(0.016);
+      if (me) {
+        this.chase.snap(v);
+        const pp = this.post?.params;
+        if (pp) {
+          pp.flashColor.setRGB(1, 0.22, 0.28);
+          pp.flash = Math.max(pp.flash || 0, 0.7);
+        }
+        this.audio.bossCross?.();
+        this.haptics?.pulse?.(0.8, 0.6, 300);
+        this.hud.toast?.('THE COLLISION · SPEED OVER THE GAPS', 'wreck');
+      }
+    }
+  }
+
+  /**
+   * Through a portal into a world built ahead (World.buildParked, behind the race's loading
+   * screen): swapped in within this step, the camera at the window's plane (Boss._gateStep).
+   * The window has been showing that world live from where the camera would be there
+   * (race/PortalView.js), so the crossing changes nothing on the screen (the user, 12 Dec: "full
+   * smooth and with no flash ... without any gap and without any other color change"): the
+   * player's auto, the chase camera and the motion blur's memory are carried by the portal's move,
+   * Dr. D comes out where he was drawn through it, the world goes up with its own sky and shade
+   * map. No loading, no held frame, no flash; the clock running on.
+   */
+  _riftSwap(id) {
+    const boss = this.boss;
+    const race = this.race;
+    const p = this.player;
+    const idx = trackIndex(id);
+    const gt = boss?.gate;
+    if (!boss || !race?.boss || idx < 0 || !this.world.parkedFor(id)) return;
+    const layout = TRACKS[idx];
+    const old = this.track;
+    const speed = Math.max(18, Math.abs(p.speed));
+    const nitro = p.nitro;
+    // the portal's move (no portal up, a test's or a debug call's crossing: from where the player is, as before)
+    const pv = (this.portalView ||= new PortalView(this));
+    const carried = !!gt && (pv.gt === gt && pv.snap ? true : pv.aim(gt));
+    const M = carried ? pv.M.clone() : null;
+    const dYaw = pv.dYaw;
+    const out = carried && gt.in ? pv.bossOut(boss.v) : null;
+    const past = gt ? THREE.MathUtils.clamp(old.deltaS(gt.s, p.proj.s), 0, 14) : 0;
+    const across = p.proj.d;
+    const bossSpeed = Math.max(speed + 2, Math.abs(boss.v.speed));
+    this.world.unpark(id);
+    this.trackIdx = idx;
+    this.track = this.world.track;
+    this._trackReady(layout);
+    const tr = this.track;
+    const go = (v, s, d, sp, turn = 0) => {
+      v.place(s, d);
+      const fr = tr.frameAt(s);
+      v.heading = v.prevHeading = v.renderHeading = fr.heading + turn;
+      v.vx = Math.sin(v.heading) * sp;
+      v.vz = Math.cos(v.heading) * sp;
+      v.speed = sp;
+      v.syncModel(0.016);
+    };
+    if (M) p.carry(M, dYaw, tr);
+    else {
+      const s0 = 6 + past;
+      const hw = tr.hwAt(tr.indexAt(s0)) - 1.2;
+      go(p, s0, THREE.MathUtils.clamp(across, -hw, hw), speed);
+    }
+    // (Dr. D: where the window showed him, or a way ahead)
+    if (out) go(boss.v, tr.wrapS(out.s), THREE.MathUtils.clamp(out.d, -tr.hwAt(tr.indexAt(tr.wrapS(out.s))) + 1.2, tr.hwAt(tr.indexAt(tr.wrapS(out.s))) - 1.2), bossSpeed, out.dHeading);
+    else go(boss.v, tr.wrapS(p.proj.s + 38), Math.random() < 0.5 ? -2 : 2, bossSpeed);
+    for (const v of [p, boss.v]) {
+      v.lapsDone = 0;
+      v.lapStart = race.time;
+    }
+    p.nitro = nitro;
+    const drv = new AIDriver(boss.v, tr, this.racing, Math.random, boss.difficulty);
+    drv.laps = 999;
+    this.ai = new Map([[boss.v, drv]]);
+    boss.drv = drv;
+    boss.enterWorld(layout.world || 2);
+    if (this.autopilot) this.autopilot = new AIDriver(p, tr, this.racing, Math.random, this.autopilot.difficulty || 'easy');
+    // (the last world's rounds in the air, its debris, its skid marks: left behind)
+    this.combat.clearFlying?.();
+    this.world.solids?.reset();
+    this.wreckage.clear();
+    this.skids.clear();
+    // (the smoke and the flames round the auto go through with it, as the window showed them)
+    if (M) this.particles.carry?.(M);
+    else this.particles.clear();
+    this.pickups.reset();
+    this.weaponPickups.reset();
+    this.repairs.reset();
+    this._applyLook(this.settings.time, false);
+    if (M) {
+      // the same shot, mid-move; the motion blur's memory the window's view's
+      this.chase.carry(M, dYaw);
+      this.post.loadView(pv.view);
+    } else {
+      this.chase.snap(p);
+      const pp = this.post?.params;
+      if (pp) {
+        pp.flashColor.setRGB(0.45, 1, 0.6);
+        pp.flash = Math.max(pp.flash || 0, 0.6);
+      }
+    }
+    pv.aim(null);
+    this.audio.bossCross?.();
+    this.haptics?.pulse?.(0.45, 0.6, 220);
+    // (where you are now, said quietly: the boss bar names the world too)
+    this.hud.toast?.(layout.name, 'gun');
+    track('doomsday_portal', { difficulty: boss.difficulty, left: Math.round(race.boss.clock), to: id, seamless: 2 });
+  }
+
+  /** The fight's results: won (his auto, the coins) or lost (coins for the damage done), REMATCH. */
+  _showBossResults() {
+    const race = this.race;
+    const b = race.boss;
+    const boss = this.boss;
+    const won = !!b.won;
+    b.firstWin = won && this.profile.award(DOOMSDAY.reward);
+    // (recorded by the API for good, with the pass that lets the winner drive it online; sent
+    // again later if it can't be now: net/prizes.js)
+    if (won) this.prizeNet?.claim(DOOMSDAY.reward, { ms: Math.round((doomsdayClock(boss.difficulty) - (b.left ?? b.clock)) * 1000), diff: boss.difficulty });
+    const wrecked = !won && race.wrecked;
+    // (Rani's word on beating him, last of all on the results as on any win: _showRewards)
+    this.winNote = won && !this.net && !this.autopilot && this.params.get('guide') !== 'off';
+    this.winLines = DOOM_WIN_LINES;
+    this.quietT = 0;
+    $('resultTitle').textContent = won ? 'DR. D DEFEATED!' : 'THE WORLD FELL';
+    $('resultSub').textContent = won
+      ? b.firstWin
+        ? 'His auto is yours — find Dr. D in the garage'
+        : 'Beaten again, with time to spare'
+      : wrecked
+        ? 'Wrecked by Dr. D — rematch!'
+        : 'He escaped through a portal — rematch!';
+    $('resultKicker').textContent = `DOOMSDAY · ${WORLD_NAMES[boss.world] || WORLD_NAMES[1]}`;
+    $('results').classList.toggle('busted', !won);
+    $('results').classList.remove('hidden');
+    showAd($('resultsAd'), SLOTS.results);
+    this.audio.stopMusic();
+    const left = won ? b.left ?? b.clock : 0;
+    const pct = Math.round(boss.damage * 100);
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    const table = $('resultsTable');
+    table.classList.remove('cup-on');
+    const you = (n, right) => `<tr class="me"><td>${n}</td><td><span class="swatch" style="background:${this.player.livery.body}"></span>You</td><td>${right}</td></tr>`;
+    const him = (n, right) => `<tr><td>${n}</td><td><span class="swatch" style="background:#1d5a35"></span>Dr. D</td><td>${right}</td></tr>`;
+    // (a loss: he's the one who got away, first; what you did to him beside you)
+    table.innerHTML =
+      '<tr class="head"><td></td><td>THE FIGHT</td><td></td></tr>' +
+      (won
+        ? you(1, `${fmt(left)} left`) + him(2, '<b class="busted-tag">WRECKED</b>')
+        : him(1, 'ESCAPED') + you(2, `${pct}% damage · <b class="busted-tag">${wrecked ? 'WRECKED' : 'TIME UP'}</b>`)) +
+      (b.firstWin ? '<tr class="me"><td>★</td><td>Dr. D\'s auto</td><td>YOURS</td></tr>' : '');
+    const again = $('againBtn');
+    again.textContent = 'REMATCH';
+    $('resRoute')?.classList.add('hidden');
+    this._showRewards(won ? 1 : 2);
+    this.updates.raceOver();
+  }
+
+  /**
+   * The fight's coins: won, whatever the race paid on the way (RaceRewards) and the fight's own;
+   * lost, nothing at all (the user, 13 Dec: "no need to give any coins if the player loses").
+   */
+  _bossSum(b) {
+    const boss = this.boss;
+    const won = !!b.won;
+    const base = this.rewards.wreckedOut(null, '');
+    if (!won) return { ...base, lines: [{ kind: 'lost', label: 'Dr. D got away · no coins', count: 1, points: 0, lost: true }], total: 0, event: true };
+    // (his auto, when it's won, is in the table: no '+0' line for it here; the
+    // only one wrecked is him, so the usual 'Rivals wrecked' reads as his wreck)
+    const lines = base.lines.filter((l) => l.kind !== 'lost').map((l) => (l.kind === 'wreck' ? { ...l, label: 'Wrecked his auto' } : l));
+    const pay = doomsdayPay(true, b.firstWin);
+    lines.unshift({ kind: 'cup', label: b.firstWin ? 'Dr. D defeated' : 'Dr. D defeated again', count: 1, points: pay });
+    return { ...base, lines, total: base.total + pay, event: true };
+  }
+
+  /**
+   * A burning city's fires (Doom City's ruins and the Iron Gate's braziers: world.fireSpots):
+   * flames, and smoke off the big ones, on the few nearest the camera, 15 times a second.
+   */
+  _cityFires(dt) {
+    const spots = this.world.fireSpots;
+    if (!spots?.length) return;
+    this._fireT = (this._fireT || 0) + dt;
+    if (this._fireT < 1 / 15) return;
+    const step = this._fireT;
+    this._fireT = 0;
+    const cam = this.camera.position;
+    const near = [];
+    for (const f of spots) {
+      const d2 = (f.x - cam.x) ** 2 + (f.z - cam.z) ** 2;
+      if (d2 < 280 * 280) near.push([d2, f]);
+    }
+    near.sort((a, b) => a[0] - b[0]);
+    const p = (this._fireP ||= new THREE.Vector3());
+    const still = (this._fireV ||= new THREE.Vector3());
+    for (let k = 0; k < Math.min(8, near.length); k++) {
+      const f = near[k][1];
+      this.particles.flame(p.set(f.x, f.y, f.z), f.k, null, f.size);
+      if (f.smoke && Math.random() < step * 2) this.particles.smokePuff(p.set(f.x, f.y + 2.5, f.z), still, true);
+    }
   }
 
   /** Debug hook: override URL params at runtime, e.g. __game.setView({ s: 300 }) */

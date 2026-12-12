@@ -1327,6 +1327,23 @@ body.cine #notify {
 .cine-word.named.pop {
   animation: cineWord 1.3s cubic-bezier(0.2, 0.9, 0.25, 1.2) forwards;
 }
+/* the Doomsday fight's last shot (race/ThroneCine.js): THE IRON KING FALLS in the event's green,
+   THE THRONE IS HIS in its crimson; both stay up to the end of the shot */
+.cine-word.doom {
+  top: 24%;
+  font-size: clamp(34px, 6.4vw, 96px);
+  color: #d9ffe6;
+  -webkit-text-stroke-color: #04140a;
+  text-shadow: 0.06em 0.06em 0 #0b4a2a, 0 0 0.6em rgba(60, 255, 134, 0.7);
+}
+.cine-word.doom.lost {
+  color: #ffe3e6;
+  -webkit-text-stroke-color: #14030a;
+  text-shadow: 0.06em 0.06em 0 #5a0a1c, 0 0 0.6em rgba(255, 74, 98, 0.75);
+}
+.cine-word.doom.pop {
+  animation: cineWreck 1.4s cubic-bezier(0.2, 0.9, 0.25, 1.2) forwards;
+}
 /* (and the letterbox drawn back as the race's own view comes back) */
 #cine.closing .cine-bar {
   animation: cineBarOut 0.4s cubic-bezier(0.4, 0, 0.8, 0.2) forwards;
@@ -1765,6 +1782,11 @@ svg.coin {
   background: linear-gradient(90deg, #e8b33c, #ff8a3d);
   color: var(--ink);
   border-color: var(--cream);
+}
+/* (the Doomsday event's prize: Dr. D's auto) */
+.tier.BOSS {
+  background: linear-gradient(90deg, #0d5a3a, #27a565);
+  border-color: #6af0a8;
 }
 .stat-bar {
   display: flex;

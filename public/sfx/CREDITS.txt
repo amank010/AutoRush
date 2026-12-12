@@ -67,3 +67,17 @@ rain-loop.m4a, thunder.m4a (the rain, and the thunder after a lightning strike)
   into a 32.5 s stereo loop at 128 kbps; the game crossfades its seam (src/core/audio.js wrapLoop).
   thunder.m4a: five rolls of thunder, mono at 96 kbps, the rain under them turned down above
   1.2 kHz (src/core/audio.js THUNDER lists where each one starts).
+
+doom.wav (the Doomsday event: a Hex Bolt's hit, crossing a portal, a rift ring opening, a portal's rumble)
+  "Electricity Game Sound Pack" by faxcorp (OpenGameArt) — CC0
+  https://opengameart.org/content/electricity-game-sound-pack
+    hit, groundhit
+  "50 CC0 Sci-Fi SFX" by rubberduck (OpenGameArt) — CC0
+  https://opengameart.org/content/50-cc0-sci-fi-sfx
+    explosion_01, teleport_01, teleport_02
+  "4 Space / Portal Sounds" by Écrivain (OpenGameArt) — CC0
+  https://opengameart.org/content/4-space-portal-sounds
+    2 (its opening 2.6 s)
+  Decoded, mixed to mono at 44.1 kHz; the bolt's hit layers the electric hit, the blast and the
+  thump on one onset; trimmed with short fades, levelled with a soft limiter and packed into one
+  file (src/core/audio.js DOOM lists where each one starts).

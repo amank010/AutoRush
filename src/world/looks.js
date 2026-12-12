@@ -207,6 +207,13 @@ const HDRIS = {
   // (Manali: the user's snow pack, 2026-12-05: a sunlit snowfield under a deep blue sky by day and in the
   // evening, a snowy forest under a white sky while it snows, a lamp-lit square in the snow at night)
   manali: { morning: 'horn_koppe_snow', sunset: 'horn_koppe_snow', night: 'winter_evening', rain: { morning: 'snowy_forest_path_02', sunset: 'snowy_forest_path_02', night: 'winter_evening' } },
+  // (Doom City, the Doomsday event's: its storm at every hour, a dark lamp-lit street's light; the
+  // user's overcast sky, 2026-12-11, tried and dropped: a bright day's, it washed the green storm grey)
+  doom: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp', rain: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp' } },
+  // (Sky City, World 2: an evening of glass and lit streets, whatever the hour)
+  // (the Collision, World 3: the dark lamp-lit street's light again, under the crimson storm)
+  rift: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp', rain: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp' } },
+  sky: { morning: 'modern_evening_street', sunset: 'modern_evening_street', night: 'modern_evening_street', rain: { morning: 'modern_evening_street', sunset: 'modern_evening_street', night: 'modern_evening_street' } },
   bandung: { morning: 'cloud_layers', sunset: 'golden_bay', night: 'cobblestone_street_night', rain: { morning: 'urban_street_02', sunset: 'modern_evening_street', night: 'street_lamp' } },
 };
 

@@ -5,7 +5,7 @@ import { Track, wrapAngle } from '../track/Track.js';
 import { TRACKS } from '../track/layouts/index.js';
 import { Vehicle, collideVehicles } from '../vehicles/Vehicle.js';
 import { LIVERIES } from '../vehicles/liveries.js';
-import { FINISH, FinishCine, planFinish, planD, planYaw, pickSide } from './FinishCine.js';
+import { FINISH, HERO, FinishCine, planFinish, planHero, planD, planYaw, pickSide, solidFrom } from './FinishCine.js';
 
 const sink = new Proxy({}, { get: () => () => {} });
 
@@ -55,8 +55,8 @@ test('the run out: braking in, past the camera close, sliding sideways to a stop
 });
 
 /** Enough of a Game to finish a race in: a real track, the player's auto over the line. */
-function finishing(speed, s = 400, d = 1) {
-  const track = new Track(TRACKS[0]);
+function finishing(speed, s = 400, d = 1, id = TRACKS[0].id) {
+  const track = new Track(TRACKS.find((t) => t.id === id));
   const p = new Vehicle({ track, livery: LIVERIES[0], model: {}, isPlayer: true });
   p.syncModel = () => {};
   p.place(s, d);
@@ -162,4 +162,84 @@ test('stopped at the end it is solid (the user saw autos drive through it): a ri
   assert.ok(hits > 0, 'they met');
   assert.equal(through, false, 'not through it');
   assert.ok(p.pos.distanceTo(at) < 1e-6, 'it stays where it stopped');
+});
+
+test('the hero shot (the Doomsday fight won): in from far off, straight or drifting, to a stop on the road', () => {
+  for (const drift of [true, false]) {
+    for (const speed of [0, 12, 22, 40]) {
+      const pl = planHero({ s0: 100, d0: 2, speed, hw: 7, side: 1, drift, r: 0.5 });
+      assert.ok(pl.v0 >= HERO.speed[0] && pl.v0 <= HERO.speed[1], `${speed}: comes in at speed, never a crawl (${pl.v0})`);
+      assert.ok(pl.sBrake > pl.s0 && pl.sStop > pl.sBrake, 'at speed a while, then braking to its stop');
+      if (drift) assert.ok(pl.yaw >= HERO.yaw[0] && pl.yaw <= HERO.yaw[1] && pl.sFlick < pl.sStop, 'a short drift');
+      else assert.ok(pl.yaw === 0 && pl.vF === 0, 'straight in on the brakes');
+      for (const d of [pl.d0, pl.dPass, pl.dStop]) assert.ok(Math.abs(d) < 7 - 1.5, `${d} on the road`);
+    }
+  }
+  // round something lying in the road (his wreck)
+  const pl = planHero({ s0: 0, d0: 0, speed: 22, hw: 7, side: 1, drift: false, avoid: { d: 0.5 } });
+  assert.ok(Math.abs(pl.dPass - 0.5) >= 4.2 - 1e-9 && Math.abs(pl.dStop - 0.5) >= 4.2 - 1e-9, 'the other side of it');
+});
+
+test('the finish never drives out over a gap in the road (the Collision): plain, or the hero shot', () => {
+  const probe = new Track(TRACKS.find((t) => t.id === 'rift'));
+  assert.ok(probe.voids.length, 'the Collision has its gaps');
+  const gap = probe.voids[0];
+  // (from just short of one: the run in starts past it)
+  const s1 = solidFrom(probe, gap.s0 - 12, 60);
+  assert.ok(s1 > gap.s1, `past the gap (${s1.toFixed(0)} > ${gap.s1.toFixed(0)})`);
+  for (const hero of [false, true]) {
+    for (const drift of hero ? [0.1, 0.9] : [0.5]) {
+      const { game, p, track, cine } = finishing(0, gap.s0 - 12, 1, 'rift');
+      // (held still through the throne's shot, its speed kept: ThroneCine)
+      p.heldSpeed = 24;
+      p.frozen = true;
+      game.boss = null;
+      const rnd = Math.random;
+      Math.random = () => drift;
+      try {
+        assert.ok(cine.start({ hero }), 'it takes the auto');
+      } finally {
+        Math.random = rnd;
+      }
+      assert.ok(!p.frozen && !p.heldSpeed, 'the held speed used up');
+      const pl = cine.plan;
+      assert.ok(pl.v0 >= 18, `at speed, not a crawl (${pl.v0})`);
+      let t = 0;
+      let slow = 1;
+      let first = null;
+      for (; t < FINISH.most + 1 && !cine.ready; t += 1 / 60) {
+        cine.drive((1 / 60) * cine.rate);
+        cine.camera(1 / 60);
+        slow = Math.min(slow, cine.rate);
+        assert.ok(!track.void[p.proj.index], `${hero ? 'hero' : 'plain'}: never over the gap (s ${p.proj.s.toFixed(1)})`);
+        assert.ok(Math.abs(p.proj.d) < track.hwAt(p.proj.index) - 0.5, 'on the road');
+        assert.ok(Number.isFinite(p.heading) && Number.isFinite(game.camera.position.x), 'no NaN');
+        if (!first) first = { cam: game.camera.position.clone(), to: p.pos.clone(), y: track.frameAt(track.wrapS(p.proj.s)).y };
+      }
+      assert.ok(cine.ready && t < FINISH.most, `stopped and held in ${t.toFixed(1)} s`);
+      if (!hero) continue;
+      // the hero shot's camera: from the ground far off ...
+      assert.ok(first.cam.distanceTo(first.to) > 35, `starts far off (${first.cam.distanceTo(first.to).toFixed(0)} m)`);
+      const roadY = (pos) => {
+        const pr = { index: 0 };
+        track.project(pos.x, pos.z, p.proj.index, pr, p.pos.y);
+        return track.frameAt(track.wrapS(pr.s)).y;
+      };
+      assert.ok(first.cam.y - roadY(first.cam) < 0.4, 'on the ground');
+      // ... to a few metres off its nose, a little to one side, up a little
+      const cam = game.camera;
+      const to = new THREE.Vector3().subVectors(cam.position, p.pos);
+      const dist = Math.hypot(to.x, to.z);
+      assert.ok(dist > 5 && dist < 9, `close, not a full close up (${dist.toFixed(1)} m)`);
+      assert.ok(cam.position.y - p.pos.y > 1, 'up off the ground by the end');
+      const off = Math.abs(wrapAngle(Math.atan2(to.x, to.z) - p.heading));
+      assert.ok(off > 0.25 && off < 0.95, `its front and a little of its side (${off.toFixed(2)} rad off its nose)`);
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      const at = new THREE.Vector3().subVectors(p.pos, cam.position).normalize();
+      assert.ok(fwd.dot(at) > 0.97, 'the auto in the middle of the picture');
+      assert.ok(slow < 0.7, 'slow motion at its moment');
+      cine.end();
+      assert.equal(cine.rate, 1);
+    }
+  }
 });

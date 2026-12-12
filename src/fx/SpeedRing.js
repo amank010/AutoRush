@@ -160,8 +160,10 @@ export class SpeedRing {
   /**
    * Once the frame's picture is on the screen (PostFX.render): the ring over it,
    * where it lies in the scene. Without PostFX the scene draws it, as before.
+   * target: a picture of the screen's size to draw it on instead (Dr. D's portal's,
+   * race/PortalView.js: past the window, the auto's ring is on the next world's road).
    */
-  draw(renderer, camera, post) {
+  draw(renderer, camera, post, target = null) {
     const over = !!post?.enabled && !!post.rtScene?.depthTexture;
     this.mesh.material.visible = !over;
     if (!over || !this.mesh.parent) return;
@@ -177,14 +179,16 @@ export class SpeedRing {
     this.top.matrixWorldNeedsUpdate = true;
     const u = this.overUniforms;
     u.tDepth.value = post.rtScene.depthTexture;
-    u.res.value.copy(renderer.getDrawingBufferSize(this._res));
+    if (target) u.res.value.set(target.width, target.height);
+    else u.res.value.copy(renderer.getDrawingBufferSize(this._res));
     u.near.value = camera.near;
     u.far.value = camera.far;
     u.exposure.value = post.params?.exposure ?? 1;
     const auto = renderer.autoClear;
     renderer.autoClear = false;
-    renderer.setRenderTarget(null);
+    renderer.setRenderTarget(target);
     renderer.render(this.overlay, camera);
+    if (target) renderer.setRenderTarget(null);
     renderer.autoClear = auto;
   }
 }

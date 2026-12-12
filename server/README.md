@@ -384,6 +384,7 @@ was a bot.
 | `ADMIN_TOKEN` | — | A password (16+ characters) that turns on `/admin`: a live view of the chat messages the open rooms hold in memory (their last 30 each), refreshed every 4 s, and the players' reports since the server started. Rooms are shown by number, never PIN, and no addresses; nothing is written anywhere. Unset, `/admin` is a 404. The privacy page says the operator can see this. |
 | `REPORTS_KEY` | — | A password (16+ characters) shared with the website's API (the `REPORTS_KEY` secret of the `autorush` Worker): each player report is then also sent to `REPORTS_URL`, which keeps it for 90 days and lists it on `https://autorush.autos/api/admin`. Unset (or short): reports are kept in memory only, for `/admin`, until the next restart. |
 | `REPORTS_URL` | `https://autorush.autos/api/reports` | Where reports go when `REPORTS_KEY` is set. |
+| `PRIZE_KEY` | — | A password (16+ characters) shared with the website's API (the `PRIZE_KEY` secret of the `autorush` Worker). An event's auto (Dr. D's, `drd`) is seated online only with its winner's pass, which the API signs with this key (`app/prizes.py`); a racer without one gets the first auto, and everyone sees that. Unset (or short): nobody races an event auto online. Bots never drive one. |
 
 ### One service for everything (optional)
 

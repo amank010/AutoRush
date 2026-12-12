@@ -6,7 +6,7 @@
  */
 import './account.css';
 import { LIVERIES } from '../../vehicles/liveries.js';
-import { TRACKS } from '../../track/layouts/index.js';
+import { CITY_TRACKS } from '../../track/layouts/index.js';
 import { track } from '../../core/gtag.js';
 import { fmtPts } from '../points.js';
 import { AccountButton } from './AccountButton.js';
@@ -65,8 +65,8 @@ export function mountAccountUI(service, game) {
       const p = game.profile;
       return {
         points: p.points,
-        autos: [LIVERIES.filter((lv) => p.owns(lv.id)).length, LIVERIES.length],
-        tracks: [TRACKS.filter((t) => p.ownsTrack(t.id)).length, TRACKS.length],
+        autos: [LIVERIES.filter((lv) => p.owns(lv.id)).length, LIVERIES.filter((lv) => !lv.reward || p.owns(lv.id)).length],
+        tracks: [CITY_TRACKS.filter((t) => p.ownsTrack(t.id)).length, CITY_TRACKS.length],
         wins: p.wins,
       };
     },

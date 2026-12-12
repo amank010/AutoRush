@@ -6,7 +6,7 @@ import { TRACKS } from '../track/layouts/index.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { Vehicle } from '../vehicles/Vehicle.js';
 import { LIVERIES } from '../vehicles/liveries.js';
-import { buildCorridor } from './corridor.js';
+import { buildCorridor, openWall } from './corridor.js';
 import { Solids } from './solids.js';
 
 /** A track as the world would leave it: flags, corridor walls, an empty Solids. */
@@ -288,4 +288,25 @@ test('a brush with a wall or a post on a turn slides along it, the steering stil
   }
   assert.ok(met > 2, `it met the wall's face (${met.toFixed(1)} m/s)`);
   assert.equal(bk, 0, 'and slid along it');
+});
+
+test('a near miss counts only what stands inside the drivable width, never the posts along the edge (the user, 11 Dec)', () => {
+  const { tr, solids } = world();
+  const s = 500;
+  const i = Math.round(s / tr.ds) % tr.N;
+  const wall = openWall(tr, i, 1);
+  // a post on the edge's own line, and a pillar out in the road
+  const [ex, ez] = at(tr, s, wall);
+  const edge = solids.circle(ex, ez, 0.25, 0, 3, 'metal');
+  const [px, pz] = at(tr, s + 40, 2);
+  const pillar = solids.circle(px, pz, 0.6, 0, 6, 'concrete');
+  assert.equal(solids._atEdge(edge), true);
+  assert.equal(solids._atEdge(pillar), false);
+  // an auto riding along just inside the edge: close to the post, but no near miss off it
+  const v = auto(tr, s, wall - 1.4, 30);
+  assert.ok(solids.near(v, 1) > 0, 'the post is within a metre');
+  assert.equal(solids.near(v, 1, true), 0, 'the edge is not counted');
+  // beside the pillar it counts
+  const w = auto(tr, s + 40, 2 - 0.6 - 0.74 - 0.5, 30);
+  assert.ok(solids.near(w, 1, true) > 0);
 });

@@ -1,7 +1,7 @@
 {
   "name": "Auto Rush",
   "short_name": "Auto Rush",
-  "description": "Race an Indian auto-rickshaw against 7 rivals through five Indian cities: Gurugram, Delhi, Mumbai, Bengaluru and Manali. Free browser racing game.",
+  "description": "Race an auto-rickshaw against 7 rivals through real cities in India and Indonesia: Gurugram, Delhi, Mumbai, Bengaluru, Manali and Bandung. Free browser racing game.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

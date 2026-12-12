@@ -190,6 +190,35 @@ export const LIVERIES = [
     price: 14400,
     upgrade: { topSpeed: 1080, accel: 960, handling: 910, growth: 1.5 },
   },
+  {
+    // Dr. D's: the Doomsday event's boss (race/doomsday.js), won by wrecking him before the
+    // clock runs out, never sold (`reward`), and kept for good once won, after the event too.
+    // Riveted gunmetal armour with gold trim over our auto, a torn green canvas canopy and
+    // cape, green eyes for lamps, a spiked bumper, twin pipes (vehicles/drdKit.js)
+    id: 'drd',
+    tag: 'DOOMSDAY',
+    kit: 'drd',
+    reward: 'doomsday',
+    name: 'Dr. D',
+    tagline: 'Twin pipes, twice the nitro, won off the boss', // (12 Dec: its boost, nitroBoost, said where it's seen)
+    body: '#3b4045',
+    roof: '#1d5a35',
+    trim: '#b48a3a',
+    stripe: '#38e889',
+    seat: '#2b2521',
+    rim: '#2b2e33',
+    shirt: '#26332a',
+    slogan: 'FEAR THE CLOCK',
+    plate: 'DR 0 D 2026',
+    stats: { topSpeed: 1.07, accel: 1.07, handling: 1.04 },
+    maxStats: { topSpeed: 1.2, accel: 1.24, handling: 1.17 },
+    // (its two side pipes: twice any other auto's boost when the player drives it, Vehicle.step:
+    // nitro adds twice the speed over its top and pushes twice as hard; the user, 12 Dec)
+    nitroBoost: 2,
+    tier: 'BOSS',
+    price: 0,
+    upgrade: { topSpeed: 1560, accel: 1440, handling: 1320, growth: 1.6 },
+  },
 ];
 
 /** Which country's cities each kit auto is from (CITIES country). */
@@ -199,9 +228,14 @@ const KIT_COUNTRY = { bajaj: 'id' };
  * Whether the garage offers a livery: a country's own auto (lv.kit) only in a
  * build that has one of its cities (the Android app leaves a city out until
  * it has been tried on phones: track/cities.js HIDDEN_CITIES). It still draws
- * if a bot online drives it.
+ * if a bot online drives it. An event's prize (lv.reward) only to a player who
+ * won it (owns: id => bool; none, as for what's on sale: never).
  */
-export const liveryOffered = (lv) => !lv?.kit || CITIES.some((c) => c.country === KIT_COUNTRY[lv.kit]);
+export const liveryOffered = (lv, owns = null) => {
+  // (an event's prize, lv.reward: never for sale; in the garage once won)
+  if (lv?.reward) return typeof owns === 'function' && !!owns(lv.id);
+  return !lv?.kit || CITIES.some((c) => c.country === KIT_COUNTRY[lv.kit]);
+};
 
 export const CPU_NAMES = ['Raju', 'Pappu', 'Bunty', 'Chintu', 'Guddu', 'Sonu', 'Tinku', 'Babloo', 'Munna', 'Pinky'];
 /** The rivals' names in Indonesia (Bandung's are Sundanese names, Asep, Ujang, Cecep, with the country's commonest). */

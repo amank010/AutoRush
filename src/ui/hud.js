@@ -615,7 +615,8 @@ export class HUD {
     c.style.fontSize = c.style.marginTop = c.style.marginLeft = '';
     void c.offsetWidth; // restart animation
     c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
-    this._popUntil = this._clock + (hold ? Infinity : POP_TIME); // (call-outs wait for it: it covers the middle of the screen)
+    // (call-outs wait for it: it covers the middle of the screen; an empty one, a clear, holds nothing up)
+    this._popUntil = text ? this._clock + (hold ? Infinity : POP_TIME) : 0;
     this._fitPop(c);
     if (hold) this._holdSize(c);
     else if (!go) this._hold = null; // (चलो! itself still has the room the 3-2-1 kept for it)
@@ -796,6 +797,11 @@ export class HUD {
   toast(text, cls = '') {
     this.callouts.push(text, cls, this._clock);
     this.callouts.update(this._clock, this._clock < this._popUntil); // (straight on, if the line is free)
+  }
+
+  /** Take back the call-outs test(text) picks (on screen or waiting): what they warned of is off. */
+  untoast(test) {
+    this.callouts.drop(test, this._clock);
   }
 
   /** Per frame: metres slid in the drift going on now (0: none). */

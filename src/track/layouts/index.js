@@ -9,6 +9,9 @@ import { REDFORT } from './redfort.js';
 import { MARINE } from './marine.js';
 import { INDIRANAGAR } from './indiranagar.js';
 import { ATAL } from './atal.js';
+import { DOOM } from './doom.js';
+import { SKY } from './sky.js';
+import { RIFT } from './rift.js';
 import { CITIES, isFreeCity } from '../cities.js';
 
 // Indonesia's track (Bandung) may be missing from a checkout (kept out of the deployed code for now,
@@ -25,8 +28,14 @@ function optionalLayout() {
   }
 }
 
-/** Every race track. A race picks one of its city's (see Game.pickTrack). */
-export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE, INDIRANAGAR, ATAL, ASIAAFRIKA].filter((t) => t && CITIES.some((c) => c.id === t.city)); // (a city this build leaves out: its tracks too)
+/**
+ * Every race track. A race picks one of its city's (see Game.pickTrack). An event's
+ * track (layout.event: Doomsday's Doom City, race/doomsday.js) comes last: its
+ * city is none of the home screen's, so no city's list, ladder or cup has it.
+ */
+export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE, INDIRANAGAR, ATAL, ASIAAFRIKA, DOOM, SKY, RIFT].filter((t) => t && (t.event || CITIES.some((c) => c.id === t.city))); // (a city this build leaves out: its tracks too)
+/** The race tracks of the home screen's cities (TRACKS without an event's). */
+export const CITY_TRACKS = TRACKS.filter((t) => !t.event);
 
 /** The cities, in menu order (in their own file: the build reads it for the loading screen). */
 export { CITIES };
@@ -49,7 +58,7 @@ export const cityTracks = (city) => TRACKS.flatMap((t, i) => (t.city === city ? 
  * so race 1 buys NH-48 and a race or two more buys Mahipalpur. The rest went up
  * 20% on 2026-12-10 (with every city, auto and upgrade); the route's two did not.
  */
-export const TRACK_PRICES = { cyber: 0, nh48: 750, mahipalpur: 1500, sansad: 0, cp: 4800, kartavya: 6000, redfort: 7200, cpc: 8400, marine: 0, indiranagar: 0, atal: 0, asiaafrika: 0 };
+export const TRACK_PRICES = { doom: 0, cyber: 0, nh48: 750, mahipalpur: 1500, sansad: 0, cp: 4800, kartavya: 6000, redfort: 7200, cpc: 8400, marine: 0, indiranagar: 0, atal: 0, asiaafrika: 0 };
 /** A city's track ids in the order they are bought. */
 export const cityLadder = (city) => TRACKS.filter((t) => t.city === city).map((t) => t.id);
 /** Points for a track (null: no such track). A city's first is free; a new track missing from the table defaults to a paid one. */

@@ -117,6 +117,8 @@ export const WORLD_FX = {
   // the walls' real surfaces (Bandung's, high quality: hqAssets.js, setWallDetail): on (1) or off
   uDetail: { value: 0 },
   uCrackTex: { value: null },
+  // the cracks lit from below (a look's crackGlow, Doom City's green; black: none; not on phones)
+  uCrackGlow: { value: new THREE.Color(0, 0, 0) },
 };
 WORLD_FX.uCityAO.value.needsUpdate = true;
 
@@ -593,6 +595,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         vec2 dUv = vec2(0.0);
         vec3 dT = vec3(1.0, 0.0, 0.0), dB = vec3(0.0, 1.0, 0.0);` : ''}
         uniform sampler2D uCrackTex;
+        uniform vec3 uCrackGlow;
         uniform vec3 uSkyRefl;
         uniform float uEnvSheen;
         uniform vec4 uEnvLamps[8];
@@ -798,6 +801,22 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         if (reliefOn > 0.5) totalEmissiveRadiance = reliefEmit;`
+      );
+    }
+    if (asphalt && !lite) {
+      // the cracks lit from below (World.applyPreset: a look's crackGlow; the user's reference for
+      // Doom City, 12 Dec, "a wet cracked road with green cracks"): where the asphalt map is both
+      // dark and grooved (a crack, not a stain nor a patch), read a little blurred so the groove's
+      // floor glows with its edges, and in patches (a large mask), not one 8 m tile over and over
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (uCrackGlow.r + uCrackGlow.g + uCrackGlow.b > 0.001) {
+          vec3 ct = texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0), 1.0).rgb;
+          float crackK = smoothstep(0.6, 0.38, ct.r * 1.3) * smoothstep(0.07, 0.2, length(ct.gb - 0.5));
+          crackK *= smoothstep(0.4, 0.62, texture2D(uBrush, vWPos.xz * 0.011 + 0.37).r);
+          totalEmissiveRadiance += uCrackGlow * crackK;
+        }`
       );
     }
     if (road) {
@@ -1012,8 +1031,15 @@ export function setWallDetail(mat, wall, k = 1, { tile = 2.5, flat = false, reli
   if (D.flat.value) D.base.value.copy(meanOf(mat.map.image));
 }
 
-/** An image's or a canvas's average colour, linear. */
+/** An image's or a canvas's average colour, linear (worked out once an image: a read back from the GPU's canvas). */
+const MEANS = new WeakMap();
 export function meanOf(image) {
+  let m = MEANS.get(image);
+  if (!m) MEANS.set(image, (m = meanNow(image)));
+  return m.clone();
+}
+
+function meanNow(image) {
   const c = document.createElement('canvas');
   c.width = c.height = 16;
   const g = c.getContext('2d');

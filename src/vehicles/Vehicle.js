@@ -6,10 +6,16 @@ import { surfaceAt, SURF, GROUNDS } from '../world/corridor.js';
 import { Indicators } from './indicators.js';
 import { lightLamps } from './lamps.js';
 import { pickIgnition, ignitionGate } from './nitroIgnite.js';
+import { animateCape } from './drdKit.js';
 
 // Arcade tuning (metres, seconds). Autos top out ~115 km/h, and nitro takes
 // them on to ~230 (twice that, the buildings flying by; past any police unit):
 // every auto's the same, the rivals' and the police's too
+/** m under the line across a gap in the road (Track.void) past which an auto has fallen in. */
+export const VOID_DEEP = 2.6;
+/** m/s a rival leaves a gap's lip at, at least (it flies the Collision's gaps at 86 km/h and up). */
+const VOID_CLEAR = 26;
+
 export const PHYS = {
   topSpeed: 32,
   nitroTop: 64,
@@ -310,6 +316,7 @@ export class Vehicle {
 
   /** Place on the track at arc length s, lateral d, facing along the track. */
   place(s, d) {
+    this.fallen = false;
     const fr = this.track.frameAt(s);
     this.pos.set(fr.x + fr.rx * d, fr.y, fr.z + fr.rz * d);
     this.heading = fr.heading;
@@ -322,6 +329,32 @@ export class Vehicle {
     this._settle();
     this.progress = this.track.deltaS(0, this.proj.s);
     this.snapRender();
+    this.syncModel(0);
+  }
+
+  /**
+   * Carried rigidly into another world (a Doomsday portal's crossing, Game._riftSwap: M the move
+   * from this world's portal to the next one's entry, dYaw its turn about the vertical): where it
+   * is and was, its heading and its velocity as they were against the portal, its springs as they
+   * were; then found on `track`, the new road (the drawn pose can't jump: the camera is carried too).
+   */
+  carry(M, dYaw, track) {
+    for (const p of [this.pos, this.prevPos, this.renderPos]) p.applyMatrix4(M);
+    this.heading = wrapAngle(this.heading + dYaw);
+    this.prevHeading = wrapAngle(this.prevHeading + dYaw);
+    this.renderHeading = wrapAngle(this.renderHeading + dYaw);
+    const c = Math.cos(dYaw);
+    const sn = Math.sin(dYaw);
+    const vx = this.vx;
+    this.vx = vx * c + this.vz * sn;
+    this.vz = -vx * sn + this.vz * c;
+    const dy = M.elements[13];
+    if (this.groundY !== undefined) this.groundY += dy;
+    this.track = track;
+    this.fallen = false;
+    this.sc = null;
+    track.project(this.pos.x, this.pos.z, -1, this.proj, this.pos.y);
+    this.progress = track.deltaS(0, this.proj.s);
     this.syncModel(0);
   }
 
@@ -382,8 +415,10 @@ export class Vehicle {
     const G = GROUNDS[this.ground] || GROUNDS.road;
     // (in another's slipstream: quicker, DRAFT)
     const draft = this.draft || 0;
-    const vmax = (nitroOn ? P.nitroTop : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
-    const accel = (nitroOn ? P.accel + (P.nitroAccel - P.accel) * gate : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
+    // (Dr. D's auto, twin pipes: twice the boost, the player's own: livery.nitroBoost; the user, 12 Dec)
+    const nb = this.isPlayer ? this.livery?.nitroBoost || 1 : 1;
+    const vmax = (nitroOn ? P.topSpeed + (P.nitroTop - P.topSpeed) * nb : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
+    const accel = (nitroOn ? P.accel + (P.nitroAccel - P.accel) * gate * nb : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
     let a = 0;
     // (in the air the wheels have nothing to push on)
     const throttle = this.frozen || this.air ? 0 : c.throttle;
@@ -643,10 +678,39 @@ export class Vehicle {
     const along = this.vx * tr.tx[i] + this.vz * tr.tz[i];
     const roadVy = tr.slope[i] * along;
     const roadAy = tr.ycurv[i] * along * along;
+    // a gap in the road (Track.void): nothing under the auto. Over it, it flies (off the lip at
+    // the road's rise); well under the line across it, it has fallen in, and only falls on
+    // (Game._voidRescue puts it back on the far side)
+    if (this.fallen || tr.void?.[i]) {
+      if (!this.air) {
+        this.air = true;
+        this.airTime = 0;
+        this.vy = roadVy;
+        // (a rival, Dr. D: never into it; at the lip at least fast enough to fly across)
+        const v = this.speedAbs;
+        if (!this.isPlayer && !this.fallen && v > 1 && v < VOID_CLEAR) {
+          this.vx *= VOID_CLEAR / v;
+          this.vz *= VOID_CLEAR / v;
+          this.vy = Math.max(this.vy, 1.5);
+        }
+      }
+      this.vy -= P.gravity * dt;
+      this.pos.y += this.vy * dt;
+      this.airTime += dt;
+      if (this.pos.y < ry - VOID_DEEP) this.fallen = true;
+      this.overVoid = 0.3;
+      return;
+    }
+    if (this.overVoid > 0) this.overVoid -= dt;
     if (this.air) {
       this.vy -= P.gravity * dt;
       this.pos.y += this.vy * dt;
       this.airTime += dt;
+      // (just past a gap and well under the far slab's lip: into its broken face, and down)
+      if (this.overVoid > 0 && this.pos.y < ry - 1.1) {
+        this.fallen = true;
+        return;
+      }
       if (this.pos.y <= ry || this.airTime > 4) {
         const imp = roadVy - this.vy;
         this.landImpact = Math.max(this.landImpact, imp);
@@ -874,6 +938,8 @@ export class Vehicle {
     this.signals.update(dt, this, this.hazard);
     lightLamps(m, braking, this.signals);
     m.wiper?.update(dt); // (sweeping the windscreen while it rains)
+    // (Dr. D's cape, streaming out behind with the speed, swinging out in a bend)
+    if (m.cape && m.root.visible) animateCape(m.cape, t, this.speed, this.visualSteer * Math.min(1, spd / 12));
   }
 
   /** The tumbling body's pose; its shadow stays flat on the road below. */

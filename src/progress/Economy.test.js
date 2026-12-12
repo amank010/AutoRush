@@ -17,7 +17,13 @@ test('every auto unlock and every upgrade spends once, caps at five, and survive
   p.add(1_000_000);
   for (const lv of LIVERIES) {
     const before = p.points;
-    if (!p.owns(lv.id)) {
+    if (!p.owns(lv.id) && lv.reward) {
+      // (an event's prize, Dr. D's auto: never sold, only won, and then upgraded as any other)
+      assert.equal(p.unlock(lv.id), false);
+      assert.equal(p.award(lv.id), true);
+      assert.equal(p.award(lv.id), false);
+      assert.equal(p.points, before);
+    } else if (!p.owns(lv.id)) {
       assert.equal(p.unlock(lv.id), true);
       assert.equal(p.points, before - lv.price);
     }

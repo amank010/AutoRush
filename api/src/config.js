@@ -37,6 +37,12 @@ export const MIN_SECRET_LENGTH = 32;
  *                     the race server sends players' reports to /api/reports
  *                     with it. Without one (or a short one) that address
  *                     doesn't exist (404).
+ *   PRIZE_KEY         a secret shared with the race server (its PRIZE_KEY):
+ *                     signs the passes that let an event's winners drive its
+ *                     auto online (routes/prizes.js). Without one (or a short
+ *                     one) /api/prizes answers 503 and the game asks again later.
+ *   TEST_NOW          local tests only: the time (ms) the prize addresses take
+ *                     as now, honoured only for requests made to this machine.
  *   APP_ORIGINS       optional: the pages allowed to call the API from another
  *                     address (CORS), comma-separated. Default: the Android
  *                     app's, https://app.autorush.autos (APP_ORIGIN).
@@ -58,6 +64,8 @@ export function readConfig(env) {
     sessionSecret,
     adminToken: String(env.ADMIN_TOKEN ?? ''),
     reportsKey: String(env.REPORTS_KEY ?? ''),
+    prizeKey: String(env.PRIZE_KEY ?? ''),
+    testNow: env.TEST_NOW != null && Number.isFinite(Number(env.TEST_NOW)) ? Number(env.TEST_NOW) : null,
     appOrigins: env.APP_ORIGINS ? String(env.APP_ORIGINS).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean) : [APP_ORIGIN],
     testJwks: env.TEST_JWKS ? String(env.TEST_JWKS) : null,
     missing,

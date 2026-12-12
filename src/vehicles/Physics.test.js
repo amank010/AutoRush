@@ -219,3 +219,27 @@ test('a rub never steers an auto round by itself; a rival alongside keeps off it
   assert.equal(room([{ ...level, proj: { s: 112, d: 1.6 } }]), 1.5, 'one well ahead: the overtaking code\'s');
   assert.equal(room([{ ...level, proj: { s: 101, d: 5 } }]), 1.5, 'one well clear: nothing to do');
 });
+
+test("Dr. D's auto (twin pipes): the player's nitro boost is twice the normal one; a rival's isn't", () => {
+  const drd = LIVERIES.find((l) => l.id === 'drd');
+  assert.equal(drd.nitroBoost, 2);
+  const gain = (livery, isPlayer) => {
+    const v = new Vehicle({ track: new Track(TRACKS[1]), livery, model: {}, isPlayer });
+    v.syncModel = () => {};
+    v.place(100, 0);
+    v.controls.throttle = 1;
+    run(v, 3);
+    const before = v.speed;
+    v.controls.nitro = true;
+    v.nitro = 1;
+    run(v, 2.5);
+    return v.speed - before;
+  };
+  const plain = gain({ ...drd, nitroBoost: undefined }, true);
+  const twin = gain(drd, true);
+  assert.ok(plain > 20, `a boost at all (${plain.toFixed(1)} m/s)`);
+  assert.ok(twin > plain * 1.6 && twin < plain * 2.4, `about twice (${twin.toFixed(1)} vs ${plain.toFixed(1)} m/s)`);
+  // (each boost's ignition is picked at random, vehicles/nitroIgnite.js: a little either way)
+  const rival = gain(drd, false);
+  assert.ok(Math.abs(rival - plain) < plain * 0.15, `a rival driving it: the normal boost (${rival.toFixed(1)} vs ${plain.toFixed(1)} m/s)`);
+});

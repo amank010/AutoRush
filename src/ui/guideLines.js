@@ -726,6 +726,49 @@ export const WIN_LINES = {
   id: ['Juara satu! Kamu memang Raja Bajaj sejati.', 'Nomor satu! Lawan-lawanmu nggak punya peluang.', 'Menang! Aku tahu kamu bisa.', 'Langsung ke puncak podium. Mantap!', 'Juara! Seluruh kota membicarakanmu.'],
 };
 
+/**
+ * The Doomsday fight (race/doomsday.js; the user, 12 Dec): what it's for, as it starts (the first
+ * fight; later ones a banner says it), and the word on beating him (the results, as WIN_LINES).
+ * Removed with the event.
+ */
+export const DOOM_INTRO = [
+  {
+    who: 'rani',
+    face: 'whoa',
+    say: {
+      en: 'Dr. D has torn our world apart! Wreck his armoured auto before the clock runs out, and save the world.',
+      hi: 'Dr. D ne hamari duniya tod daali hai! Time khatam hone se pehle uska armoured auto tabaah karo, aur duniya bachao.',
+      ta: 'Dr. D நம்ம உலகத்தையே உடைச்சிட்டான்! நேரம் முடியறதுக்குள்ள அவனோட கவச ஆட்டோவை நொறுக்கு, உலகத்தைக் காப்பாத்து.',
+      te: 'Dr. D మన ప్రపంచాన్నే ముక్కలు చేశాడు! టైమ్ అయిపోయేలోపు వాడి కవచ ఆటోని ధ్వంసం చేసి, ప్రపంచాన్ని కాపాడు.',
+      kn: 'Dr. D ನಮ್ಮ ಜಗತ್ತನ್ನೇ ಒಡೆದು ಹಾಕಿದ್ದಾನೆ! ಸಮಯ ಮುಗಿಯೋದ್ರೊಳಗೆ ಅವನ ಕವಚದ ಆಟೋವನ್ನ ಪುಡಿ ಮಾಡು, ಜಗತ್ತನ್ನ ಉಳಿಸು.',
+      mr: 'Dr. D ने आपलं जगच फोडलंय! वेळ संपायच्या आत त्याची चिलखती रिक्षा उद्ध्वस्त कर आणि जग वाचव.',
+      id: 'Dr. D sudah mengoyak dunia kita! Hancurkan bajaj lapis bajanya sebelum waktunya habis, dan selamatkan dunia.',
+    },
+  },
+  {
+    who: 'ustaad',
+    say: {
+      en: 'Rifles, rockets and shotguns lie on the road. Hit him hard, and follow him through his portals!',
+      hi: 'Sadak pe rifle, rocket aur shotgun pade hain. Usse zor se maaro, aur uske portal mein uske peeche jao!',
+      ta: 'ரோட்டில் ரைஃபிள், ராக்கெட், ஷாட்கன் கிடக்குது. அவனை பலமா அடி, அவன் போர்டல் வழியா அவனைத் துரத்து!',
+      te: 'రోడ్డు మీద రైఫిల్, రాకెట్, షాట్‌గన్ ఉన్నాయి. వాడిని గట్టిగా కొట్టు, వాడి పోర్టల్ గుండా వెంటాడు!',
+      kn: 'ರಸ್ತೆಯಲ್ಲಿ ರೈಫಲ್, ರಾಕೆಟ್, ಶಾಟ್‌ಗನ್ ಬಿದ್ದಿವೆ. ಅವನಿಗೆ ಜೋರಾಗಿ ಹೊಡಿ, ಅವನ ಪೋರ್ಟಲ್ ಮೂಲಕ ಅವನನ್ನ ಹಿಂಬಾಲಿಸು!',
+      mr: 'रस्त्यावर रायफल, रॉकेट आणि शॉटगन पडल्यात. त्याला जोरात मार आणि त्याच्या पोर्टलमधून त्याचा पाठलाग कर!',
+      id: 'Senapan, roket dan shotgun tergeletak di jalan. Hajar dia, dan kejar dia lewat portalnya!',
+    },
+  },
+];
+
+export const DOOM_WIN_LINES = {
+  en: ['You did it! Dr. D is wrecked and the world is safe. What a hero!', 'The Iron King has fallen! The whole world owes you one.', 'Three worlds, one auto, and you beat him! Dr. D never stood a chance.'],
+  hi: ['Kar dikhaya! Dr. D tabaah, aur duniya surakshit. Kya hero ho tum!', 'Iron King gir gaya! Poori duniya tumhari ehsaanmand hai.', 'Teen duniya, ek auto, aur tumne use hara diya! Dr. D ke paas koi chance hi nahi tha.'],
+  ta: ['செஞ்சிட்ட! Dr. D நொறுங்கிட்டான், உலகம் பாதுகாப்பா இருக்கு. நீ தான் ஹீரோ!', 'இரும்பு ராஜா விழுந்துட்டான்! உலகமே உனக்கு கடன்பட்டிருக்கு.', 'மூணு உலகம், ஒரு ஆட்டோ, நீ அவனை ஜெயிச்சிட்ட! Dr. D-க்கு வாய்ப்பே இல்ல.'],
+  te: ['చేసి చూపించావ్! Dr. D ధ్వంసం, ప్రపంచం సురక్షితం. నువ్వే హీరో!', 'ఐరన్ కింగ్ పడిపోయాడు! ప్రపంచమంతా నీకు రుణపడి ఉంది.', 'మూడు ప్రపంచాలు, ఒక ఆటో, నువ్వు వాడిని ఓడించావ్! Dr. Dకి ఛాన్సే లేదు.'],
+  kn: ['ಮಾಡಿ ತೋರಿಸಿದೆ! Dr. D ಪುಡಿ ಪುಡಿ, ಜಗತ್ತು ಸುರಕ್ಷಿತ. ನೀನೇ ಹೀರೋ!', 'ಐರನ್ ಕಿಂಗ್ ಬಿದ್ದ! ಇಡೀ ಜಗತ್ತು ನಿನಗೆ ಋಣಿ.', 'ಮೂರು ಜಗತ್ತು, ಒಂದು ಆಟೋ, ನೀನು ಅವನನ್ನ ಸೋಲಿಸಿದೆ! Dr. Dಗೆ ಚಾನ್ಸೇ ಇರಲಿಲ್ಲ.'],
+  mr: ['करून दाखवलंस! Dr. D उद्ध्वस्त, जग सुरक्षित. काय हीरो आहेस तू!', 'आयर्न किंग पडला! अख्खं जग तुझं ऋणी आहे.', 'तीन जग, एक रिक्षा, आणि तू त्याला हरवलंस! Dr. D ला संधीच नव्हती.'],
+  id: ['Kamu berhasil! Dr. D hancur dan dunia selamat. Benar-benar pahlawan!', 'Raja Besi sudah jatuh! Seluruh dunia berutang padamu.', 'Tiga dunia, satu bajaj, dan kamu mengalahkannya! Dr. D tak punya peluang.'],
+};
+
 /** {tap}: clicking a button with a mouse (key), or tapping it on a touch screen. */
 export const TAP = {
   en: { key: 'click', tap: 'tap' },

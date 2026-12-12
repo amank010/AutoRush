@@ -250,14 +250,15 @@ export class Guide {
 
   /**
    * Rani's word on a win, last of all on its results: the big panel, the user's
-   * call of 10 Dec ("as it is a big thing"), one of WIN_LINES (not the last one).
+   * call of 10 Dec ("as it is a big thing"), one of WIN_LINES (not the last one);
+   * `lines` another set of them (Dr. D beaten: guideLines.js DOOM_WIN_LINES).
    */
-  cheer(onEnd) {
-    const n = WIN_LINES.en.length;
+  cheer(onEnd, lines = WIN_LINES) {
+    const n = lines.en.length;
     let k = Math.floor(Math.random() * n);
     if (n > 1 && k === this.lastPick) k = (k + 1) % n;
     this.lastPick = k;
-    const say = Object.fromEntries(Object.entries(WIN_LINES).map(([lang, list]) => [lang, list[k]]));
+    const say = Object.fromEntries(Object.entries(lines).map(([lang, list]) => [lang, list[k]]));
     return this.show({ who: 'rani', face: 'cheer', say }, onEnd);
   }
 

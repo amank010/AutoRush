@@ -577,10 +577,12 @@ body.touch #menu.home .site-links { row-gap: 12px; }
 /* a computer: the plate is a card, the auto's stats in small bars under its name (the user,
    9 Dec 2026: "there is more space below the auto, we can have more stats of auto there") */
 #menu.home > .auto-plate .ap-stats { display: none; }
+/* (the collection's count sizes its own column: a fixed 40 px one cramped "10/10" once
+   Dr. D's auto made ten, the user, 12 Dec) */
 #menu.home[data-home-layout='wide'] > .auto-plate {
   display: grid;
-  grid-template-columns: 40px 1fr 1fr 40px;
-  grid-template-areas: 'prev mid mid next' 'stats stats stats stats' 'book up up up';
+  grid-template-columns: 40px auto 1fr 1fr 40px;
+  grid-template-areas: 'prev mid mid mid next' 'stats stats stats stats stats' 'book book up up up';
   align-items: center;
   gap: 10px 8px;
   width: 330px;
@@ -605,7 +607,7 @@ body.touch #menu.home .site-links { row-gap: 12px; }
 #menu.home > .auto-plate .ap-stats .st span { font: 600 var(--fs-xs) / 1 var(--f-hud); letter-spacing: 0.12em; color: #c9bde6; }
 #menu.home > .auto-plate .ap-stats .stat-bar { height: 6px; border-radius: 4px; }
 /* (the collection: a quiet pill; upgrading: the one green button, as in the user's references) */
-#menu.home > .auto-plate #bookBtn { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 3px 12px 0; border-radius: 11px; border: 2px solid rgba(255, 244, 232, 0.5); background: rgba(255, 244, 232, 0.08); box-shadow: none; color: var(--cream); font: 600 var(--fs-lg) / 1 var(--f-hud); }
+#menu.home > .auto-plate #bookBtn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; height: 40px; padding: 3px 12px 0; border-radius: 11px; border: 2px solid rgba(255, 244, 232, 0.5); background: rgba(255, 244, 232, 0.08); box-shadow: none; color: var(--cream); font: 600 var(--fs-lg) / 1 var(--f-hud); }
 #menu.home > .auto-plate #bookBtn svg { width: 16px; height: 16px; margin-top: -3px; }
 #menu.home > .auto-plate #upgradeBtn { background: var(--grad); border-color: transparent; color: #fff; }
 

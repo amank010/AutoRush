@@ -9,7 +9,7 @@ const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE t
 test('a new database gets every table, and the migrations are recorded', async () => {
   const db = createD1();
   assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
-  assert.deepEqual(tables(db), ['laps', 'players', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence']);
+  assert.deepEqual(tables(db), ['laps', 'players', 'prizes', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence']);
 });
 
 test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
@@ -33,9 +33,23 @@ test('the weekly leaderboards come with 0004, on top of a live database', async 
   const db = createD1();
   await migrate(db, MIGRATIONS.slice(0, 3));
   db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
-  assert.deepEqual(await migrate(db), ['0004_laps']);
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 4)), ['0004_laps']);
   assert.ok(tables(db).includes('laps'));
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+});
+
+test('event prizes come with 0005, on top of a live database (players, saves and laps kept)', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 4));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  db.sqlite.exec("INSERT INTO laps (week, track, who, nick, ms, at) VALUES (1, 'cyber', 'd:x', 'n', 70000, 1)");
+  assert.deepEqual(await migrate(db), ['0005_prizes']);
+  assert.ok(tables(db).includes('prizes'));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM laps').get().n, 1);
+  // (one win of a prize per device)
+  db.sqlite.exec("INSERT INTO prizes (id, reward, event, device, won_at) VALUES ('a', 'drd', 'doomsday', 'dev1', 1)");
+  assert.throws(() => db.sqlite.exec("INSERT INTO prizes (id, reward, event, device, won_at) VALUES ('b', 'drd', 'doomsday', 'dev1', 2)"));
 });
 
 test('migrating again changes nothing', async () => {

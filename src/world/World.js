@@ -31,8 +31,12 @@ import { buildShortcuts } from './shortcuts.js';
 import { loadGeo } from '../track/geoData.js';
 import { loadDem } from '../track/demData.js';
 import { buildManali } from './manali.js';
-import { loadHqAssets, loadSnowSurfaces } from './hqAssets.js';
-import { hdriFor, useHdri } from './hdri.js';
+import { buildDoomCity, ashGround } from './doomCity.js';
+import { buildSkyCity, skyGround } from './skyCity.js';
+import { buildRiftWorld, riftGround } from './riftWorld.js';
+import { loadHqAssets, loadSnowSurfaces, loadEventSurfaces } from './hqAssets.js';
+import { cutVoids } from './voids.js';
+import { hdriFor, useHdri, hdriState } from './hdri.js';
 import { lookFor, presetFor } from './looks.js';
 import { buildHqDressing } from './hqDressing.js';
 import { setCrowdStyle } from '../people/Crowd.js';
@@ -45,6 +49,26 @@ import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js'
 import { setAutoSelfLight, setAutoWipers, setAutoLamps, setAutoSnow, setVehicleLook } from '../vehicles/autoModel.js';
 
 // (the bore's lamps: what lights an auto in the tunnel)
+/**
+ * What a built world keeps on the World (buildParked, unpark): its track and content, its solids,
+ * its grids, and whatever its builders noted on it. PARK_EMPTY: what each starts as with no world.
+ */
+const PARK_KEYS = [
+  'track', 'trackGrid', 'boreDepth', 'boreHides', 'groundAt', 'carvedAt', 'terrain', '_deepInBore', 'occ', 'clear',
+  'animated', 'treeRequests', 'diyas', 'landmarks', 'brandPlacements', 'metroPath', 'glowMaterials', 'chevronMat',
+  'people', 'crowds', 'groves', 'crowdCount', 'heroPlaced', 'civicPlaced', 'signals', 'fronts', 'noPier', 'highwayY',
+  'highwayFrame', 'env', 'fireSpots', 'doomClock', 'riftThrone', 'riftCalm', 'flags', 'stationBoxes', 'stationNames',
+  'gatherings', 'content', 'solids', 'statics', 'buildMask', 'turnBoards', 'treeCount', 'shelters', 'seaFront', 'piers',
+  'manaliTrees', 'lampSpots', 'hqCounts', 'festivalStats', 'cpPumps', 'bayBoards',
+];
+const PARK_EMPTY = { animated: () => [], statics: () => [], people: () => [], crowds: () => [], groves: () => [], _deepInBore: () => false };
+/**
+ * WORLD_FX values a parked world's captured look leaves as they are (World.lookOf): the player's
+ * settings and the weather now (sky lighting, the panorama: lookOf sets that world's own), and
+ * what a city's own textures are (set from its own sky and shade map instead).
+ */
+const LOOK_KEEP = new Set(['uEnv', 'uWet', 'uSnow', 'uEnvHdri', 'uEnvHdriOn', 'uEnvHdriK', 'uEnvHdriRot', 'uSkyTex', 'uEnvIrr', 'uEnvMean', 'uCityAO', 'uCityBox', 'uCrackTex']);
+
 const TUNNEL_LAMPS = new THREE.Color('#fff1d8');
 const TUNNEL_FLOOR = new THREE.Color('#5a5650');
 
@@ -180,75 +204,67 @@ export class World {
     });
   }
 
-  /** Build the city around a track, replacing whatever was there. */
-  async buildTrack(track, onProgress = () => {}) {
-    this.disposeTrack();
+  /**
+   * Doom City's surfaces (the user's event pack, 2026-12-11): the road's
+   * asphalt cracked into plates, grey setts on the pavements, the ruins'
+   * concrete cracked as the road is. (Every other track's build puts the
+   * usual ones back: _groundSurfaces.)
+   */
+  async _eventSurfaces() {
+    const ev = await loadEventSurfaces(this.renderer);
+    if (ev) this.eventSurf = ev;
+    if (!ev || !this.content || !(this.env?.doom || this.env?.rift)) return;
+    this._eventSurfacesNow(ev);
+  }
+
+  /** The event's surfaces, loaded (ev), on this world's road, pavements and ruins. */
+  _eventSurfacesNow(ev) {
+    this._eventRoad(ev, this.env);
+    const seen = new Set();
+    this.content.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (seen.has(mat) || !mat.userData.ruin) continue;
+        seen.add(mat);
+        setWallDetail(mat, ev.cracked_concrete, 0.6, { tile: 2.6, relief: 2.2 });
+      }
+    });
+  }
+
+  /** The event's road and pavements (shared materials: set again whenever its world comes back, unpark). */
+  _eventRoad(ev, env) {
+    const m = this.mats;
+    // (the Collision's road: Kaalgarh's setts down it, Sky City's chrome laid over its right half: world/riftWorld.js)
+    if (env.rift) for (const r of [m.road, m.roadOld]) setWallDetail(r, ev.cobblestone_floor_04, 0.8, { tile: 1.6, flat: true, relief: 2.4 });
+    else for (const r of [m.road, m.roadOld]) setWallDetail(r, ev.cracked_concrete, 0.7, { tile: 3.4, relief: 2.6 });
+    setWallDetail(m.paver, ev.cobblestone_floor_04, 0.75, { tile: 1.3, flat: true, relief: 2.4 });
+    // (and everything else of plain concrete, the walls, the slabs' rock, the islands, the throne's
+    // steps: the same cracked concrete as the ruins, a broken world's; _wallSurfaces puts it back elsewhere)
+    setWallDetail(m.plain, ev.cracked_concrete, env.rift ? 0.9 : 0.8, { tile: 2.6, relief: 2.6 });
+    setWallDetail(m.curb, ev.cracked_concrete, 0.7, { tile: 1.4, relief: 2 });
+  }
+
+  /**
+   * What every city shares, set as this track has it (buildTrack, before its builders; and
+   * unpark, a Doomsday world built ahead swapped in): the road's width for what's built beside
+   * it, the surfaces' detail, the ground, the road's and the kerbs' paint, the pavers, the
+   * skyline, the crowds' dress and the signs' atlas.
+   */
+  _applyShared(track) {
+    const env = track.layout.env || {};
     setCross(track.halfWidth); // (this road's width, for everything built beside it)
-    // the real map round the track (streets, metro, parks), fetched on demand
-    if (track.geo === undefined) {
-      track.geo = await loadGeo(track.layout).catch((e) => {
-        console.warn('map data', e);
-        // (this version's file for the track is gone: a new version is up, core/updates.js)
-        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
-        return null;
-      });
-    }
-    // a mountain track's real ground (track/demData.js), fetched on demand too
-    if (track.layout.road === 'mountain' && track.dem === undefined) {
-      track.dem = await loadDem(track.layout).catch((e) => {
-        console.warn('elevation data', e);
-        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
-        return null;
-      });
-    }
-    // the realistic models, wall surfaces and panoramas (world/hqAssets.js; not on phones: the light
-    // build keeps its own drawn ones), fetched before the city is built, for every city drawn for
-    // realism (world/looks.js)
-    // (a phone or a tablet only when its player turned on High detail: Game._applyDetail)
-    this.builtDetail = this.hiDetail;
-    this.hq = lookFor(track.layout).detail && (!this.lite || this.hiDetail) ? await loadHqAssets(this.renderer) : null;
     METAL_SPLIT.on = !!this.hq; // (posts and rails a draw of their own only where their surface shows)
     if (this.hq) this._wallSurfaces(this.hq, track.layout.city);
-    this.track = track;
-    this.trackGrid = null;
-    // (a long tunnel's bore: world/manali.js sets these; deep inside it the outside isn't drawn)
-    this.boreDepth = null;
-    this.boreHides = null;
-    // (a mountain track's ground as drawn and as carved, and the terrain itself: world/manali.js
-    // sets them; any other track has none, whatever was built before it)
-    this.groundAt = null;
-    this.carvedAt = null;
-    this.terrain = null;
-    this._deepInBore = false;
     this.snowFx.setCut(null);
     WORLD_FX.uSea.value = 0; // (world/mumbai.js sets it for its sea)
-    // (a long lap, Marine Drive's, takes a bigger grid than the usual 1.4 km square)
-    const gb = track.layout.gridBounds;
-    this.occ = gb ? new Occupancy(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Occupancy();
-    this.clear = gb ? new Clearance(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Clearance(); // what is built overhead, for tall props
-    this.animated = [];
-    this.treeRequests = [];
-    this.diyas = [];
-    this.landmarks = [];
-    this.brandPlacements = [];
-    this.metroPath = null;
-    this.glowMaterials = [];
-    this.chevronMat = null;
-    this.people = []; // [x, z] of everyone standing about (no auto may reach them)
-    this.crowds = []; // (people/Crowd.js)
-    this.groves = []; // (the trees, vegetation.js)
-    this.crowdCount = 0;
-    this.heroPlaced = []; // (where the big converted buildings and the civic blocks went)
-    this.civicPlaced = [];
-    this.signals = null; // the traffic signals' lamps (streetProps.js)
-    // (the building fronts the builders note for the high-quality build's AC units and shutters: hqDressing.js)
-    this.fronts = this.hq ? [] : null;
-    this.noPier = null;
-    this.highwayY = null;
-    this.highwayFrame = null;
-    // the track's own ground, pavement stone and lamps (layout.env)
-    const env = (this.env = track.layout.env || {});
     this.mats.ground.color.setRGB(...(env.ground || [1, 1, 1]));
+    // (Doom City's ash and grit for the grass: env.groundTex; the grass's own shader paints grass whatever its map)
+    if (env.groundTex === 'ash') this.mats.groundAsh ||= ashGround(this.mats);
+    // (Sky City's pale paving far below the highways)
+    if (env.groundTex === 'sky') this.mats.groundSky ||= skyGround(this.mats);
+    // (the Collision's abyss far below the ring)
+    if (env.groundTex === 'rift') this.mats.groundRift ||= riftGround(this.mats);
+    if (this.ground) this.ground.material = env.groundTex === 'ash' ? this.mats.groundAsh : env.groundTex === 'sky' ? this.mats.groundSky : env.groundTex === 'rift' ? this.mats.groundRift : this.mats.ground;
     // lane markings for this road's width (a wide road gets another lane)
     const roadW = track.halfWidth * 2;
     const laneN = track.layout.lanes || 0; // (a road with its own lane count: Marine Drive's three)
@@ -300,13 +316,408 @@ export class World {
     }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
     if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock');
-    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung'].includes(track.layout.city) ? track.layout.city : 'gurugram';
+    // (the Doomsday event's own road and pavements, once loaded: _eventSurfaces)
+    if (this.hq && (env.doom || env.rift) && this.eventSurf) this._eventRoad(this.eventSurf, env);
+    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift'].includes(track.layout.city) ? track.layout.city : 'gurugram';
     this.sky.setSkyline(city);
     // (the crowds dress for the country: no Indian dress abroad)
     setCrowdStyle(isIndonesia(track.layout.city) ? 'id' : 'in');
+    // (the Doomsday event's three worlds share one atlas, every one's signs in it: a portal's
+    // crossing swaps worlds within a frame, no atlas rebuilt then)
+    const signs = city === 'doom' || city === 'sky' || city === 'rift' ? 'doomsday' : city;
+    if (signs !== this.signCity) this._buildSigns(signs);
+  }
+
+  // ------------------------------------------------- the Doomsday event's worlds built ahead
+
+  /**
+   * Build a track's world now and put it by, out of the scene, for unpark() to swap in within
+   * a frame (the user, 11 Dec, of the portals: "there is some pause or few seconds of stop from
+   * one city to another. make this smooth"): Game builds the event's next worlds behind the
+   * race's loading screen. The world as it was (none: it's built after these) is left empty.
+   */
+  async buildParked(track, onProgress = () => {}, prep = null) {
+    await this.buildTrack(track, onProgress);
+    this.solids?.endCapture();
+    // (its light and weather as the crossing will set them (Game._riftSwap: the player's time of
+    // day, dry), before its sky is painted and its look captured: built under the menu's rain, a
+    // portal showed a wet, fogged world and the crossing turned it dry and clear)
+    prep?.();
+    const snap = { id: track.layout.id, state: {}, groundShown: !!this.ground?.visible };
+    for (const k of PARK_KEYS) snap.state[k] = this[k];
+    this.scene.remove(this.content);
+    // (seen through Dr. D's portal before it's crossed, PortalView: its own sky, its own map of
+    // what shades its streets, and its light and surfaces as its preset left them, put back on
+    // the shared lights and materials for the portal's view; and at the crossing, swapped in as
+    // they are: nothing repainted then)
+    snap.ambient = this.ambient;
+    this.ambient = new CityAmbient(this.renderer, { lite: this.lite });
+    const sky = (snap.sky = new Sky(new THREE.Group(), { lite: this.lite }));
+    sky.renderer = this.renderer;
+    sky.irrNeeded = () => WORLD_FX.uEnv.value > 0;
+    sky.setSkyline(this.sky.skyline.style);
+    sky.applyPreset(this.preset);
+    sky._paintDome();
+    snap.look = this.captureLook();
+    snap.preset = this.preset;
+    snap.presetName = this.presetName;
+    snap.hdri = null;
+    const want = this.preset?.detail && (this.lite ? this.envOn : !!this.hq);
+    if (want) {
+      const skyMid = new THREE.Color(this.preset.skyMid);
+      hdriState(hdriFor(this.presetName, this.raining, track.layout.city), this.sunDir, (0.2126 * skyMid.r + 0.7152 * skyMid.g + 0.0722 * skyMid.b) * 0.8, this.lite).then((h) => (snap.hdri = h));
+    }
+    for (const k of PARK_KEYS) this[k] = PARK_EMPTY[k] === undefined ? null : PARK_EMPTY[k]();
+    (this.parked ||= new Map()).set(snap.id, snap);
+    return snap;
+  }
+
+  /** A world built ahead, ready to swap in (or null). */
+  parkedFor(id) {
+    return this.parked?.get(id) || null;
+  }
+
+  /**
+   * Swap a parked world in for the one up now, at once: the one up now disposed, the parked
+   * one's content back in the scene and its state back on the world, the shared materials as
+   * it has them, the city's ambient bake, its sky and its weather. Returns its track.
+   */
+  unpark(id) {
+    const snap = this.parked?.get(id);
+    if (!snap) return null;
+    this.parked.delete(id);
+    this.disposeTrack();
+    for (const k of PARK_KEYS) this[k] = snap.state[k];
+    this.scene.add(this.content);
+    // (its own sky and shade map, as the portal showed them: swapped in, not painted again)
+    const old = this.sky;
+    this.scene.remove(old.mesh, old.skyline.group);
+    this._disposeSky(old);
+    this.sky = snap.sky;
+    this.scene.add(this.sky.mesh, this.sky.skyline.group);
+    WORLD_FX.uSkyTex.value = this.sky.dome.texture;
+    WORLD_FX.uEnvIrr.value = this.sky.irr.texture;
+    WORLD_FX.uEnvMean.value = this.sky.irrMean.texture;
+    this.ambient.dispose?.();
+    this.ambient = snap.ambient;
+    this.ambient.use();
+    this._applyShared(this.track);
+    this.ground.position.y = -0.1;
+    this.ground.visible = !!snap.groundShown;
+    this._envLampTick = 2; // (the next frame finds this road's lamps)
+    if (this.raining !== undefined && this.snowing !== (this.raining && !!this.env?.snow)) this.setRain(this.raining, true);
+    else if (this.presetName) this.applyPreset(this.presetName);
+    return this.track;
+  }
+
+  /** A sky no longer up (unpark: the next world came with its own) let go of. */
+  _disposeSky(sky) {
+    for (const rt of [sky.dome, sky.irr, sky.irrMean]) rt.dispose();
+    sky.mesh.geometry.dispose();
+    sky.mesh.material.dispose();
+    sky.domeMat.dispose();
+    for (const l of sky.skyline.layers) {
+      l.tex?.dispose?.();
+      l.mesh?.geometry?.dispose?.();
+      l.mesh?.material?.dispose?.();
+    }
+  }
+
+  // ------------------------------------------------- the light of a world seen through a portal
+
+  /** The materials every city shares whose look a preset or a city's surfaces set (captureLook). */
+  _lookMats() {
+    const n = Object.keys(this.mats).length + Object.keys(this.signMats || {}).length;
+    if (this._lookN !== n) {
+      this._lookN = n;
+      const list = (this._lookList = []);
+      const add = (m) => m?.isMaterial && !list.includes(m) && list.push(m);
+      for (const v of Object.values(this.mats)) Array.isArray(v) ? v.forEach(add) : add(v);
+      for (const v of Object.values(this.signMats || {})) add(v);
+    }
+    return this._lookList;
+  }
+
+  /**
+   * The light and the shared surfaces as they are now: the lights, the shadow's softness and
+   * reach, the fog, the world-wide uniforms (WORLD_FX), each shared material's colours, maps,
+   * real surface and whether it's drawn, the ground. Dr. D's portal (race/PortalView.js) draws
+   * the next world under its own (captured as it was built: buildParked), then puts this
+   * one's back. into: an object to fill (reused, nothing allocated after the first time).
+   */
+  captureLook(into = {}) {
+    const st = into;
+    const c = (k, v) => (st[k] ||= v.clone()).copy(v);
+    c('hemiSky', this.hemi.color);
+    c('hemiGround', this.hemi.groundColor);
+    st.hemiK = this.hemi.intensity;
+    c('sunCol', this.sun.color);
+    st.sunK = this.sun.intensity;
+    c('sunDir', this.sunDir);
+    c('lightDir', this.lightDir);
+    st.shadowSoft = this.sun.shadow.radius;
+    st.shadowReach = this.sun.shadow.camera.right;
+    c('fogCol', this.scene.fog.color);
+    st.fogK = this.scene.fog.density;
+    st.lampGlow = this.lampGlow;
+    st.lampStreak = this.lampStreak;
+    st.ground = this.ground?.material;
+    st.groundShown = !!this.ground?.visible;
+    // (the world-wide uniforms: numbers and colours copied, textures by reference)
+    const fx = (st.fx ||= {});
+    for (const k in WORLD_FX) {
+      if (k === 'uBrush') continue;
+      const v = WORLD_FX[k].value;
+      if (Array.isArray(v)) {
+        const a = (fx[k] ||= v.map((x) => x.clone()));
+        for (let i = 0; i < v.length; i++) a[i].copy(v[i]);
+      } else if (v?.isColor || v?.isVector2 || v?.isVector3 || v?.isVector4) (fx[k] ||= v.clone()).copy(v);
+      else fx[k] = v;
+    }
+    const mats = (st.mats ||= new Map());
+    for (const m of this._lookMats()) {
+      let r = mats.get(m);
+      if (!r) mats.set(m, (r = { color: m.color?.clone() || null, emissive: m.emissive?.clone() || null, det: null }));
+      if (r.color) r.color.copy(m.color);
+      if (r.emissive) r.emissive.copy(m.emissive);
+      r.ei = m.emissiveIntensity;
+      r.map = m.map;
+      r.opacity = m.opacity;
+      r.visible = m.visible;
+      r.size = m.size;
+      const D = m.userData?.detail;
+      if (D) {
+        const d = (r.det ||= { mean: D.mean.value.clone(), base: D.base.value.clone() });
+        d.nk = D.nk.value;
+        d.map = D.map.value;
+        d.nrm = D.nrm.value;
+        d.mean.copy(D.mean.value);
+        d.k = D.k.value;
+        d.s = D.s.value;
+        d.flat = D.flat.value;
+        d.base.copy(D.base.value);
+      }
+    }
+    return st;
+  }
+
+  /**
+   * Put a captured look back (captureLook). keep: WORLD_FX keys left as they are (the
+   * player's settings, the weather of the moment: what a city's capture mustn't undo).
+   */
+  applyLook(st, keep = null) {
+    this.hemi.color.copy(st.hemiSky);
+    this.hemi.groundColor.copy(st.hemiGround);
+    this.hemi.intensity = st.hemiK;
+    this.sun.color.copy(st.sunCol);
+    this.sun.intensity = st.sunK;
+    this.sunDir.copy(st.sunDir);
+    this.lightDir.copy(st.lightDir);
+    this.sun.shadow.radius = st.shadowSoft;
+    const sc = this.sun.shadow.camera;
+    if (sc.right !== st.shadowReach) {
+      sc.left = sc.bottom = -st.shadowReach;
+      sc.right = sc.top = st.shadowReach;
+      sc.updateProjectionMatrix();
+    }
+    this.scene.fog.color.copy(st.fogCol);
+    this.scene.fog.density = st.fogK;
+    this.lampGlow = st.lampGlow;
+    this.lampStreak = st.lampStreak;
+    if (this.ground && st.ground) {
+      this.ground.material = st.ground;
+      this.ground.visible = st.groundShown;
+    }
+    for (const k in st.fx) {
+      if (keep?.has(k)) continue;
+      const u = WORLD_FX[k];
+      const v = st.fx[k];
+      if (Array.isArray(v)) for (let i = 0; i < v.length; i++) u.value[i].copy(v[i]);
+      else if (v?.isColor || v?.isVector2 || v?.isVector3 || v?.isVector4) u.value.copy(v);
+      else u.value = v;
+    }
+    for (const [m, r] of st.mats) {
+      if (r.color) m.color.copy(r.color);
+      if (r.emissive) m.emissive.copy(r.emissive);
+      if (r.ei !== undefined) m.emissiveIntensity = r.ei;
+      m.map = r.map;
+      m.opacity = r.opacity;
+      m.visible = r.visible;
+      if (r.size !== undefined) m.size = r.size;
+      const D = r.det && m.userData?.detail;
+      if (D) {
+        const d = r.det;
+        D.nk.value = d.nk;
+        D.map.value = d.map;
+        D.nrm.value = d.nrm;
+        D.mean.value.copy(d.mean);
+        D.k.value = d.k;
+        D.s.value = d.s;
+        D.flat.value = d.flat;
+        D.base.value.copy(d.base);
+      }
+    }
+  }
+
+  /**
+   * A parked world's light on the shared lights and materials (PortalView, its pass): its
+   * look as captured, its own sky's and shade map's textures, its panorama, its road's lamps
+   * near the camera that sees it. The world up now's look first captured into `cur`, to put back.
+   */
+  lookOf(snap, camera, cur) {
+    this.captureLook(cur);
+    this.applyLook(snap.look, LOOK_KEEP);
+    const sky = snap.sky;
+    WORLD_FX.uSkyTex.value = sky.dome.texture;
+    WORLD_FX.uEnvIrr.value = sky.irr.texture;
+    WORLD_FX.uEnvMean.value = sky.irrMean.texture;
+    WORLD_FX.uCityAO.value = snap.ambient.rtMap.texture;
+    WORLD_FX.uCityBox.value.copy(snap.ambient.box);
+    if (snap.hdri && WORLD_FX.uEnvHdriOn.value > 0) {
+      WORLD_FX.uEnvHdri.value = snap.hdri.tex;
+      WORLD_FX.uEnvHdriK.value = snap.hdri.k;
+      WORLD_FX.uEnvHdriRot.value = snap.hdri.rot;
+    }
+    // (its road's lamps, those nearest the camera seeing it)
+    const spots = this.lampSpots;
+    this.lampSpots = snap.state.lampSpots;
+    this._envLampTick = 2;
+    this._envLamps(camera);
+    this.lampSpots = spots;
+  }
+
+  /** Keep the shadow's frustum on `target` (m, world), snapped to its texels (update). */
+  aimSun(target) {
+    const sun = this.sun;
+    const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
+    const z = this.lightDir;
+    const x = _lx.set(z.z, 0, -z.x).normalize();
+    const y = _ly.crossVectors(z, x);
+    const u = Math.round((target.x * x.x + target.z * x.z) / texel) * texel;
+    const v = Math.round((target.x * y.x + target.z * y.z) / texel) * texel;
+    const w = target.x * z.x + target.z * z.z;
+    const c = _lc.set(0, 0, 0).addScaledVector(x, u).addScaledVector(y, v).addScaledVector(z, w);
+    sun.target.position.copy(c);
+    sun.position.copy(c).addScaledVector(z, 300);
+  }
+
+  /**
+   * Shaders compiled and every buffer up on the GPU for each world built ahead (the loading
+   * screen's warm-up, Game.loadTrack), so its first frame after a portal draws as any other.
+   */
+  warmParked(renderer, camera) {
+    if (!this.parked?.size) return;
+    const rt = (this._warmRt ||= new THREE.WebGLRenderTarget(4, 4));
+    const prev = renderer.getRenderTarget();
+    for (const snap of this.parked.values()) {
+      const content = snap.state.content;
+      // (its shared materials as it has them: their shaders as it draws them)
+      this._applyShared(snap.state.track);
+      const culled = [];
+      content.traverse((o) => {
+        if (o.frustumCulled) {
+          o.frustumCulled = false;
+          culled.push(o);
+        }
+      });
+      this.scene.add(content);
+      this.scene.add(snap.sky.mesh, snap.sky.skyline.group);
+      renderer.compile(this.scene, camera);
+      renderer.setRenderTarget(rt);
+      renderer.render(this.scene, camera);
+      this.scene.remove(content, snap.sky.mesh, snap.sky.skyline.group);
+      for (const o of culled) o.frustumCulled = true;
+    }
+    renderer.setRenderTarget(prev);
+    if (this.track) this._applyShared(this.track);
+  }
+
+  /** Every world built ahead let go (out of the event; or a rebuild). */
+  disposeParked() {
+    if (!this.parked?.size) return;
+    for (const snap of this.parked.values()) {
+      snap.state.content.parent?.remove(snap.state.content);
+      this._disposeContent(snap.state.content);
+      snap.sky.mesh.parent?.remove(snap.sky.mesh);
+      snap.sky.skyline.group.parent?.remove(snap.sky.skyline.group);
+      this._disposeSky(snap.sky);
+      snap.ambient.dispose?.();
+    }
+    this.parked.clear();
+  }
+
+  /** Build the city around a track, replacing whatever was there. */
+  async buildTrack(track, onProgress = () => {}) {
+    this.disposeTrack();
+    // the real map round the track (streets, metro, parks), fetched on demand
+    if (track.geo === undefined) {
+      track.geo = await loadGeo(track.layout).catch((e) => {
+        console.warn('map data', e);
+        // (this version's file for the track is gone: a new version is up, core/updates.js)
+        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
+        return null;
+      });
+    }
+    // a mountain track's real ground (track/demData.js), fetched on demand too
+    if (track.layout.road === 'mountain' && track.dem === undefined) {
+      track.dem = await loadDem(track.layout).catch((e) => {
+        console.warn('elevation data', e);
+        if (staleFile(e)) window.dispatchEvent(new Event('autorush:stale'));
+        return null;
+      });
+    }
+    // the realistic models, wall surfaces and panoramas (world/hqAssets.js; not on phones: the light
+    // build keeps its own drawn ones), fetched before the city is built, for every city drawn for
+    // realism (world/looks.js)
+    // (a phone or a tablet only when its player turned on High detail: Game._applyDetail)
+    this.builtDetail = this.hiDetail;
+    this.hq = lookFor(track.layout).detail && (!this.lite || this.hiDetail) ? await loadHqAssets(this.renderer) : null;
+    this.track = track;
+    this.trackGrid = null;
+    // (a long tunnel's bore: world/manali.js sets these; deep inside it the outside isn't drawn)
+    this.boreDepth = null;
+    this.boreHides = null;
+    // (a mountain track's ground as drawn and as carved, and the terrain itself: world/manali.js
+    // sets them; any other track has none, whatever was built before it)
+    this.groundAt = null;
+    this.carvedAt = null;
+    this.terrain = null;
+    this._deepInBore = false;
+    // (a long lap, Marine Drive's, takes a bigger grid than the usual 1.4 km square)
+    const gb = track.layout.gridBounds;
+    this.occ = gb ? new Occupancy(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Occupancy();
+    this.clear = gb ? new Clearance(gb.minX, gb.minZ, gb.maxX, gb.maxZ) : new Clearance(); // what is built overhead, for tall props
+    this.animated = [];
+    this.treeRequests = [];
+    this.diyas = [];
+    this.landmarks = [];
+    this.brandPlacements = [];
+    this.metroPath = null;
+    this.glowMaterials = [];
+    this.chevronMat = null;
+    this.people = []; // [x, z] of everyone standing about (no auto may reach them)
+    this.crowds = []; // (people/Crowd.js)
+    this.groves = []; // (the trees, vegetation.js)
+    this.crowdCount = 0;
+    this.heroPlaced = []; // (where the big converted buildings and the civic blocks went)
+    this.civicPlaced = [];
+    this.signals = null; // the traffic signals' lamps (streetProps.js)
+    // (the building fronts the builders note for the high-quality build's AC units and shutters: hqDressing.js)
+    this.fronts = this.hq ? [] : null;
+    this.noPier = null;
+    this.highwayY = null;
+    this.highwayFrame = null;
+    // the track's own ground, pavement stone and lamps (layout.env)
+    this.env = track.layout.env || {};
+    // (a city of the event's sets these: none other has them)
+    this.fireSpots = null;
+    this.doomClock = null;
+    this.riftThrone = null; // (the Collision's: world/riftWorld.js)
+    this.riftCalm = null;
     // (Bengaluru's signs are lettered in Kannada: its font first, Baloo Tamma 2)
-    if (city === 'bengaluru') await loadKannada();
-    if (city !== this.signCity) this._buildSigns(city);
+    if (track.layout.city === 'bengaluru') await loadKannada();
+    // the shared materials, the ground, the skyline and the signs as this track has them
+    this._applyShared(track);
     this.flags = new FlagSet(); // every builder hangs its flags here; one mesh at the end
     this.stationBoxes = []; // (the metro's viaduct stations: see metro.js)
     this.stationNames = []; // (each station on this track, once, and where its name is: see metro.js, delhi.js)
@@ -322,6 +733,13 @@ export class World {
     // (a mountain track: no city round it; the mountains, the snow and the
     // road's own furniture are world/manali.js's)
     const mountain = L.road === 'mountain';
+    // (Doom City, the Doomsday event's: a fallen city, its own ruins, no streets, shops or trees: world/doomCity.js)
+    const doom = !!L.env?.doom;
+    // (Sky City, World 2 of the event's: the future at dusk, all towers and highways: world/skyCity.js)
+    const skyC = !!L.env?.skyCity;
+    // (the Collision, World 3: the ring hanging in the crimson storm: world/riftWorld.js)
+    const riftW = !!L.env?.rift;
+    const event = doom || skyC || riftW;
     const steps = [
       ['Laying the roads', () => {
         if (mountain) track.mouth = track.mouthReach = null;
@@ -348,8 +766,11 @@ export class World {
       ...(L.manali ? [['Raising the Pir Panjal', () => (solids().material('concrete'), add(buildManali(this)))]] : []),
       // Bandung: Braga's fronts, Asia-Afrika's landmarks (Gedung Merdeka, the Preanger, the Savoy Homann, the Masjid Raya), the Alun-alun
       ...(L.bandung ? [['Strolling down Braga', () => (solids().material('concrete'), add(buildBandung(this)))]] : []),
+      ...(doom ? [['Raising Doom City', () => (solids().material('stone'), add(buildDoomCity(this)))]] : []),
+      ...(skyC ? [['Raising Sky City', () => (solids().material('concrete'), add(buildSkyCity(this)))]] : []),
+      ...(riftW ? [['Tearing the worlds apart', () => (solids().material('stone'), add(buildRiftWorld(this)))]] : []),
       // after everything placed on purpose (it gives way to them), before the city fill
-      ...(mountain
+      ...(mountain || event
         ? []
         : [
             ['Mapping the side streets', () => {
@@ -364,8 +785,12 @@ export class World {
           ]),
       // (lamps and gantries first: the trees are planted clear of them)
       ['Switching on streetlights', () => (solids().material('pole'), add(buildPropsPhase2(this)))],
-      ['Planting neem trees', () => (solids().material('wood'), add(buildVegetation(this)))],
-      ['Letting the grass grow', () => add(buildGrassTufts(this))],
+      ...(event
+        ? []
+        : [
+            ['Planting neem trees', () => (solids().material('wood'), add(buildVegetation(this)))],
+            ['Letting the grass grow', () => add(buildGrassTufts(this))],
+          ]),
       ['Raising the flags', () => add(this.flags.build(this))],
       ...(this.festival === 'diwali' ? [['Lighting the diyas', () => add(solids().quiet(() => buildDiwali(this)))]] : []),
     ];
@@ -385,9 +810,13 @@ export class World {
     // the high-quality build's real things (AC units, shutters, bins, benches, plants: world/hqDressing.js),
     // after the trees and the walls an auto drives between: they stand clear of the trees, out of every
     // auto's reach, and are not solid (a phone, without them, has the same street to hit)
-    if (this.hq) add(buildHqDressing(this));
+    if (this.hq && !event) add(buildHqDressing(this));
+    // (gaps in the road, the Collision's: everything laid across them cut away, open to the abyss)
+    if (track.void) cutVoids(this);
     // (Manali's high-quality build: the snow pack's real snow on the slopes, the banks and the caps)
     if (this.hq && track.layout.city === 'manali') await this._snowSurfaces();
+    // (Doom City's high-quality build: its road cracked, its pavements setts, its ruins' concrete broken)
+    if (this.hq && (doom || riftW)) await this._eventSurfaces();
     this._collectStatics();
     if (this.boreHides) {
       const veg = this.content.getObjectByName('vegetation');
@@ -397,6 +826,8 @@ export class World {
     // (the weather as this track has it: a set-to-rain race is snow on a snowy track, rain elsewhere)
     if (this.raining !== undefined && this.snowing !== (this.raining && !!this.env?.snow)) this.setRain(this.raining, true);
     else if (this.presetName) this.applyPreset(this.presetName);
+    // (a new city as wet as it stands, not drying or soaking through its first seconds)
+    if (!this.raining) WORLD_FX.uWet.value = this.standingWet || 0;
   }
 
   /**
@@ -448,17 +879,22 @@ export class World {
     this.solids?.endCapture();
     this.solids = null;
     if (!this.content) return;
-    this.content.traverse((o) => {
+    this._disposeContent(this.content);
+    this.scene.remove(this.content);
+    this.content = null;
+    this.animated = [];
+    this.statics = [];
+  }
+
+  /** A world's meshes let go of: their geometry, and every material not shared between worlds. */
+  _disposeContent(content) {
+    content.traverse((o) => {
       o.geometry?.dispose();
       for (const g of o.userData.geometries || []) g.dispose();
       if (o.isInstancedMesh) o.dispose(); // (its matrices' buffer)
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       for (const m of mats) if (!this.shared.has(m)) m.dispose();
     });
-    this.scene.remove(this.content);
-    this.content = null;
-    this.animated = [];
-    this.statics = [];
   }
 
   async _run(steps, onProgress) {
@@ -683,7 +1119,7 @@ export class World {
     if (p.ambientK || p.sunK) p = { ...p, hemiIntensity: p.hemiIntensity * (p.ambientK ?? 1), sunIntensity: p.sunIntensity * (p.sunK ?? 1) };
     this.rainFx.setNight(name === 'night');
     this.snowFx.setNight(name === 'night');
-    this.bolts.setLook(name);
+    this.bolts.setLook(this.env?.bolts || name);
     this._unlit = null; // (the lightning's flash goes on from the new sky's lights: _flashLight)
     this.preset = p;
     this.presetName = name;
@@ -719,7 +1155,7 @@ export class World {
     m.stud.color.setScalar(p.studGlow ?? 0.55);
     this.signMats.neon.color.setScalar(1.3 + 0.6 * p.neon);
     this.signMats.board.color.setScalar(0.85 + 0.2 * p.neon);
-    if (this.chevronMat) this.chevronMat.color.setScalar(1.4 + 0.5 * p.neon);
+    if (this.chevronMat) this.chevronMat.color.setScalar(p.chevronGlow ?? 1.4 + 0.5 * p.neon); // (a preset's own: the Collision's red boards, lit not blown out)
     // lamp glows: off by day (morning), a halo at dusk, bright at night
     for (const gm of this.glowMaterials || []) {
       gm.opacity = p.lampGlow < 0.5 ? p.lampGlow * 0.9 : Math.min(1, 0.45 + 0.35 * p.lampGlow);
@@ -743,8 +1179,12 @@ export class World {
     // standing water in the gutters and the hollows after rain (a look's `puddles`), and the
     // asphalt's cracks (`cracks`): materials.js, paintWorld's roads
     WORLD_FX.uPuddle.value = p.puddles ?? 0;
+    // (a look's `wet`: a road still wet with no rain falling, the Doomsday worlds' mirror of their
+    // lights (the user's reference, 12 Dec: "wet, reflective racing asphalt"); update eases to it)
+    this.standingWet = p.wet ?? 0;
     // (phones: no cracks, two texture reads a road pixel saved: the lite paint's budget, PAINT.lite)
     WORLD_FX.uCracks.value = this.lite ? 0 : p.cracks ?? 0;
+    WORLD_FX.uCrackGlow.value.setRGB(...(!this.lite && p.crackGlow ? p.crackGlow : [0, 0, 0]));
     WORLD_FX.uGrimeMul.value = p.grime ?? 1;
     WORLD_FX.uCityAOK.value = p.aoK ?? 1;
     // (the high-quality build: the walls' real surfaces, and a real panorama for what is reflected
@@ -832,19 +1272,8 @@ export class World {
     this.time += dt;
     this.sky.update(dt, camera);
     this._envLamps(camera);
-    const sun = this.sun;
-    const target = focus || camera.position;
-    const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
-    // the shadow camera's basis, exactly as lookAt() builds it (up = +Y)
-    const z = this.lightDir;
-    const x = _lx.set(z.z, 0, -z.x).normalize();
-    const y = _ly.crossVectors(z, x);
-    const u = Math.round((target.x * x.x + target.z * x.z) / texel) * texel;
-    const v = Math.round((target.x * y.x + target.z * y.z) / texel) * texel;
-    const w = target.x * z.x + target.z * z.z;
-    const c = _lc.set(0, 0, 0).addScaledVector(x, u).addScaledVector(y, v).addScaledVector(z, w);
-    sun.target.position.copy(c);
-    sun.position.copy(c).addScaledVector(z, 300);
+    // (the shadow camera's basis, exactly as lookAt() builds it, up = +Y: aimSun)
+    this.aimSun(focus || camera.position);
     this._cullFogged(camera);
     // deep in a long tunnel (more than 260 m from either end) nothing outside
     // can be seen: the ground, the trees and the banks aren't drawn
@@ -856,7 +1285,7 @@ export class World {
     for (const a of this.animated) a.update(dt, this.time, camera);
     // weather: roads soak up / dry out gradually, rain eases in and out
     // (snowing: the fresh snow settles slowly, a few seconds to whiten)
-    const wet = this.raining && !this.snowing ? 1 : 0;
+    const wet = this.raining && !this.snowing ? 1 : this.snowing ? 0 : this.standingWet || 0;
     WORLD_FX.uWet.value += (wet - WORLD_FX.uWet.value) * Math.min(1, dt * 0.5);
     WORLD_FX.uSnow.value += ((this.snowing ? 1 : 0) - WORLD_FX.uSnow.value) * Math.min(1, dt * 0.25);
     if (this.rainFx.amount > 0.01 || this.snowFx.amount > 0.01) this.cover.update(this.renderer, camera, this.content);
@@ -865,14 +1294,15 @@ export class World {
     // lightning, in the rain (not the snow): now and then somewhere over the city (a crash's
     // slow-motion shot calls its own down: Crashes, WreckCine; none other meanwhile)
     const lt = this.bolts;
-    if (this.raining && !this.snowing) {
+    // (Doom City's storm never stops: green bolts, dry or wet, more often)
+    if ((this.raining && !this.snowing) || this.env?.storm) {
       if (this._aim) {
         // (waiting a frame or two on the sky mask: given up after a second, a paused or hidden page)
         if ((this._aim.t -= realDt) <= 0) this._aim = null;
       } else {
         this.lightningTimer -= dt;
         if (this.lightningTimer <= 0) {
-          this.lightningTimer = 8 + Math.random() * 14;
+          this.lightningTimer = this.env?.storm ? 2.5 + Math.random() * 5 : 8 + Math.random() * 14;
           this._randomBolt(camera);
         }
       }
@@ -898,7 +1328,7 @@ export class World {
     const done = (sky) => {
       if (this._aim !== aim) return;
       this._aim = null;
-      if (!this.raining || this.snowing || lt.held) return;
+      if ((!this.raining && !this.env?.storm) || this.snowing || lt.held) return;
       if (lt.random(camera, sky, this.boltMisses >= 3)) this.boltMisses = 0;
       else {
         this.boltMisses++;

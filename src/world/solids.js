@@ -332,9 +332,12 @@ export class Solids {
   /**
    * How near vehicle `v` is to anything solid (race/NitroEarn.js: a near miss
    * with a pole, a pillar, a barrier): 0 nothing within `margin` m of its body,
-   * 1 within it, 2 touching.
+   * 1 within it, 2 touching. inside: only what stands inside the drivable width
+   * (a pillar, a pole on the footpath, a prop in the road), never the wall line
+   * at the road's edge and the posts, parapets and merlons along it (the user,
+   * 11 Dec: near misses "through the road edges", one a post along a parapet).
    */
-  near(v, margin) {
+  near(v, margin, inside = false) {
     const R = v.radius;
     const off = v.circleOffset;
     const fx = Math.sin(v.heading);
@@ -355,6 +358,7 @@ export class Solids {
             const col = this.colliders[list[k]];
             if (col.y1 < yLo || col.y0 > yHi) continue;
             if (col.br >= 0 && this.breakables[col.br].broken) continue;
+            if (inside && this._atEdge(col)) continue;
             if (!contact(col, cx, cz, R + margin)) continue;
             if (_c.pen > margin) return 2;
             out = 1;
@@ -363,6 +367,27 @@ export class Solids {
       }
     }
     return out;
+  }
+
+  /**
+   * Does this collider stand on the road's edge or past it (its centre within
+   * 0.9 m of the corridor's wall line, or off the road altogether)? Worked out
+   * once per collider, from the road's nearest stretch.
+   */
+  _atEdge(col) {
+    if (col.edge !== undefined) return col.edge;
+    const tr = this.track;
+    let best = Infinity;
+    let edge = true;
+    this._samples.each(col.x, col.z, (i, d) => {
+      const a = Math.abs(d);
+      if (a < best) {
+        best = a;
+        edge = a > openWall(tr, i, d < 0 ? -1 : 1) - 0.9;
+      }
+      return false;
+    });
+    return (col.edge = edge);
   }
 
   /** Would a body of radius r (m) fit at (x, z), standing on ground at height y? For a driver looking ahead. */

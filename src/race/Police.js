@@ -359,7 +359,8 @@ export class Police {
     // online: only with a server that passes the units round the room (and then
     // every racer's build has them: the server keeps older builds out)
     this.online = !!g.net && !!g.mp?.supports?.('police');
-    this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off'; // (?police=off: testing)
+    // (?police=off: testing; none in an event's race, the Doomsday boss fight's: race/doomsday.js)
+    this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off' && !g.track?.layout?.event;
     this._fresh();
     this.traffic = this.main ? this.main.traffic : g.vehicles ? [...g.vehicles] : [];
     if (!this.main) g.audio?.stopSirens?.();

@@ -298,6 +298,22 @@ class Pool {
     this.grav[to] = this.grav[from];
   }
 
+  /** Every one carried by M (a Doomsday portal's crossing: Particles.carry). */
+  carry(M) {
+    const e = M.elements;
+    const { p, v } = this;
+    for (let i = 0, k = 0; i < this.count; i++, k += 3) {
+      const x = p[k], y = p[k + 1], z = p[k + 2];
+      p[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      p[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      p[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      const vx = v[k], vy = v[k + 1], vz = v[k + 2];
+      v[k] = e[0] * vx + e[4] * vy + e[8] * vz;
+      v[k + 1] = e[1] * vx + e[5] * vy + e[9] * vz;
+      v[k + 2] = e[2] * vx + e[6] * vy + e[10] * vz;
+    }
+  }
+
   clear() {
     this.count = 0;
     this.geo.setDrawRange(0, 0);
@@ -464,6 +480,22 @@ class Streaks {
     this.grav[to] = this.grav[from];
   }
 
+  /** Every one carried by M (a Doomsday portal's crossing: Particles.carry). */
+  carry(M) {
+    const e = M.elements;
+    const { p, v } = this;
+    for (let i = 0, k = 0; i < this.count; i++, k += 3) {
+      const x = p[k], y = p[k + 1], z = p[k + 2];
+      p[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      p[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      p[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      const vx = v[k], vy = v[k + 1], vz = v[k + 2];
+      v[k] = e[0] * vx + e[4] * vy + e[8] * vz;
+      v[k + 1] = e[1] * vx + e[5] * vy + e[9] * vz;
+      v[k + 2] = e[2] * vx + e[6] * vy + e[10] * vz;
+    }
+  }
+
   clear() {
     this.count = 0;
     this.geo.setDrawRange(0, 0);
@@ -531,9 +563,10 @@ export class Particles {
   /**
    * Nitro burning (2026-12-06, after the user's clip of a street racer): a jet out of the
    * pipe, white-hot at its root and blue along it, a halo of its light on the back of the
-   * auto, and now and then an orange tongue licking off its tip. k: how fierce (0..1).
+   * auto, and now and then an orange tongue licking off its tip. k: how fierce (0..1);
+   * tongue: the dice for that (0..1), one roll for every pipe of an auto, so a pair flares together.
    */
-  nitroFlame(p, back, vel, k = 1) {
+  nitroFlame(p, back, vel, k = 1, tongue = Math.random()) {
     const r = Math.random;
     for (let i = 0; i < 3; i++) {
       const core = i === 0;
@@ -558,11 +591,24 @@ export class Particles {
     }
     // (its light on the bumper: a big faint halo that goes with the auto)
     this.glow.spawn(p.x - back.x * 0.25, p.y + 0.15, p.z - back.z * 0.25, vel.x, 0, vel.z, 0.05, 1.5, 1.4, 0.35, 0.55, 1.4, 0.22 * k, 0, 0);
-    if (r() < 0.22 * k) {
+    if (tongue < 0.22 * k) {
       const sp = 7 + r() * 3;
       const s0 = 0.18 + r() * 0.12;
       this.fire.spawn(p.x + back.x * 0.5, p.y, p.z + back.z * 0.5, vel.x * 0.9 + back.x * sp, 0.3 + r() * 0.5, vel.z * 0.9 + back.z * sp, 0.09 + r() * 0.06, s0, s0 * 1.7, 1.05, r(), 0, 0.8, 5, -1);
     }
+  }
+
+  /**
+   * A pilot flame at a pipe's tip (Dr. D's side pipes): a small tongue of coloured fire
+   * licking back off it, k (0..1) how hard he's on it; col [r, g, b], lit (> 1 glows);
+   * halo: the dice for its glow (0..1), one roll for both pipes.
+   */
+  pipeFlame(p, back, vel, k, col, halo = Math.random()) {
+    const r = Math.random;
+    const sp = 2 + k * 6 + r() * 2;
+    const s0 = 0.09 + k * 0.1;
+    this.glow.spawn(p.x, p.y, p.z, vel.x * 0.94 + back.x * sp + (r() - 0.5) * 0.4, back.y * sp + 0.25 + r() * 0.3, vel.z * 0.94 + back.z * sp + (r() - 0.5) * 0.4, 0.07 + k * 0.08, s0, s0 * 0.4, col[0], col[1], col[2], 0.9, 2.2, -1);
+    if (halo < 0.5) this.glow.spawn(p.x, p.y, p.z, vel.x, 0, vel.z, 0.04, s0 * 1.8, s0 * 1.2, col[0] * 0.6, col[1] * 0.6, col[2] * 0.6, 0.35, 0, 0);
   }
 
   /**
@@ -825,5 +871,10 @@ export class Particles {
     this.streaks.clear();
     this.puffs.clear();
     this.fire.clear();
+  }
+
+  /** Everything in the air carried rigidly by M into another world (a Doomsday portal's crossing, Game._riftSwap). */
+  carry(M) {
+    for (const pool of [this.smoke, this.glow, this.streaks, this.puffs, this.fire]) pool.carry(M);
   }
 }

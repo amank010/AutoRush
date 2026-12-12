@@ -156,6 +156,11 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       <div class="scroll"><table id="top"></table></div>
     </section>
 
+    <section class="card" aria-labelledby="prizesTitle">
+      <div class="card-head"><h2 id="prizesTitle">Event autos won</h2><small>each win, by device; how many winners were signed in</small></div>
+      <div class="scroll"><table id="prizes"></table></div>
+    </section>
+
     <section class="card" aria-labelledby="reportsTitle">
       <div class="card-head"><h2 id="reportsTitle">Reports</h2><small id="reportsSub">from players in online rooms, kept 90 days</small></div>
       <div id="reports"></div>
@@ -287,6 +292,10 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       data.top.map(function (p, i) {
         return [{ text: String(i + 1), num: true }, p.email || '–', { text: p.name || '–', dim: !p.name }, { text: num(p.earned), num: true }, { text: num(p.points), num: true }, { text: num(p.races), num: true }, { text: num(p.wins), num: true }];
       }), 'No saved progress yet.');
+    table($('prizes'), ['Auto', { label: 'Winners', num: true }, { label: 'Signed in', num: true }, 'Latest win'],
+      (data.prizes || []).map(function (p) {
+        return [p.reward, { text: num(p.wins), num: true }, { text: num(p.accounts), num: true }, p.latest ? whenFmt.format(new Date(p.latest)) : '–'];
+      }), 'Nobody has won an event auto yet.');
     renderReports();
   }
 

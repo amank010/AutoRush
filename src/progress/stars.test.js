@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { starGoals, starsMet, starCount, mergeStars, goalsLine, goalProgress, targetTime, TARGET_LAP, STAR_POINTS, STAR_PAY, DIFFS, diffBits, savedStars, savedPlaces } from './stars.js';
-import { TRACKS } from '../track/layouts/index.js';
+import { CITY_TRACKS as TRACKS } from '../track/layouts/index.js'; // (an event's fight has no stars)
 import { Profile } from './Profile.js';
 import { RaceRewards } from './RaceRewards.js';
 import { mergeProfiles } from '../account/saveData.js';

@@ -92,7 +92,8 @@ const rand = (a, b) => a + Math.random() * (b - a);
 
 /** Whether `v` is a police unit (the player's own or, online, somebody else's). */
 const isPolice = (v) => !!v.police;
-const toughOf = (v) => TOUGH[v.kind === 'jeep' || v.kind === 'bike' ? v.kind : 'auto'];
+// (Dr. D, the Doomsday event's boss, has his own: race/Boss.js)
+const toughOf = (v) => v.boss?.tough || TOUGH[v.kind === 'jeep' || v.kind === 'bike' ? v.kind : 'auto'];
 
 export class Combat {
   /**
@@ -110,6 +111,18 @@ export class Combat {
     this.netHpT = 0;
     this.netShots = null;
     this.reset();
+  }
+
+  /**
+   * Nothing in the air any more, and nobody mended (through the Doomsday portal
+   * into the next world: race/Boss.js, Game._riftTo).
+   */
+  clearFlying() {
+    for (const p of this.projectiles) this._dropProjectile(p);
+    this.projectiles.length = 0;
+    this.fx?.clear();
+    this.lock = null;
+    this._list = null;
   }
 
   /** A new race (or back to the menu): everyone mended, no pickups held, nothing in the air. */
@@ -156,6 +169,8 @@ export class Combat {
   }
 
   get difficulty() {
+    // (the Doomsday fight: its own Normal or Hard, race/Boss.js)
+    if (this.game.boss) return this.game.boss.difficulty;
     // (online, the bots this browser drives for a Play Online room shoot as a Normal race's rivals do)
     return this.game.net ? 'normal' : this.game.settings?.difficulty || 'normal';
   }
@@ -174,6 +189,8 @@ export class Combat {
     const list = [];
     for (const v of g.vehicles || []) if (!v.absent && !v.gone) list.push(v);
     for (const u of g.police?.drawn || []) if (!u.absent) list.push(u);
+    // (Dr. D's Iron Twins, riding with him: rounds and rockets for him go into them, race/Boss.js)
+    for (const t of g.boss?.decoys || []) list.push(t);
     this._list = list;
     return list;
   }
@@ -325,7 +342,12 @@ export class Combat {
     for (const [v, drv] of g.ai) {
       const a = v.arms;
       if (!a) continue;
-      if (calm || v.crash || v.wrecked || v.finished || drv.calm || drv.lesson) {
+      // (Dr. D's own guns: on whoever is in front of him, after a lock-on, race/Boss.js)
+      if (v.boss && !calm && !v.crash && !v.wrecked) {
+        v.boss.guns(dt, a, prey);
+        continue;
+      }
+      if (calm || v.crash || v.wrecked || v.finished || drv.calm || drv.lesson || v.boss) {
         a.trigger = false;
         a.hold = 0;
         a.burst = 0;
@@ -797,19 +819,21 @@ export class Combat {
     let n = 0;
     while (a.cool <= 0 && n++ < MAX_SHOTS) {
       const kind = a.weapon;
-      const w = kind === 'police' ? { rate: POLICE_MG.rate } : WEAPONS[kind];
+      const w = kind === 'police' ? { rate: POLICE_MG.rate } : kind === 'boss' ? v.boss?.gunCfg : WEAPONS[kind];
+      if (!w) break;
       a.cool += 1 / w.rate;
       if (kind === 'mg') {
         heatUp(a);
         this._mg(v);
       } else if (kind === 'police') this._mg(v, { damage: POLICE_MG.damage * (a.dmgMul ?? 1), acc: a.accMul ?? 0.5, range: 70, weapon: 'police' });
       else if (kind === 'rifle') this._mg(v, { damage: WEAPONS.rifle.damage, acc: WEAPONS.rifle.acc, range: WEAPONS.rifle.range, weapon: 'rifle', both: true });
+      else if (kind === 'boss') this._mg(v, { damage: w.damage, acc: w.acc, range: w.range, weapon: 'rifle' });
       else if (kind === 'shotgun') this._shotgun(v);
       else if (kind === 'grenade' || kind === 'rocket') this._launch(v, kind, a.target);
       else if (kind === 'mine') this._lay(v);
       if (v === this.game.player) this._kick(kind);
       if (kind === 'mg' && a.hot) break;
-      if (kind !== 'mg' && kind !== 'police' && --a.ammo <= 0) {
+      if (kind !== 'mg' && kind !== 'police' && kind !== 'boss' && --a.ammo <= 0) {
         this._empty(v);
         break;
       }
@@ -1301,6 +1325,16 @@ export class Combat {
       if (!blast && at) this._ricochet(o, at);
       return;
     }
+    // (Dr. D's Iron Ward or his open portal: everything glances off, race/Boss.js; the dome
+    // flares, and the first of a run of them says so, so it's seen not to count)
+    if (o.boss?.blocks()) {
+      if (!blast && at) this._ricochet(o, at);
+      o.boss.glance?.();
+      if (shooter === g.player && at && this.t - (this.glancedT ?? -9) > 1.5) g.hud?.comic('BLOCKED!', at, g.camera, g.width, g.height, '#9dffc3');
+      if (shooter === g.player) this.glancedT = this.t;
+      o.hpShowT = SHOW_HP;
+      return;
+    }
     this._crack(o, at, amount, blast, from);
     const mine = shooter === g.player && o !== g.player;
     if (mine) this._impact(o, at, from, blast);
@@ -1323,6 +1357,12 @@ export class Combat {
     // (a Play Online bot's rounds on anyone but the player: a scrap, never the end of them)
     if (shooter?.netBot && o !== g.player) dmg = Math.min(dmg, Math.max(0, o.hp - (o.hpMax || AUTO_HP) * 0.25));
     o.hp = Math.max(0, o.hp - dmg);
+    // (one of Dr. D's Iron Twins: broken when its health is gone, nothing wrecked)
+    if (o.decoy) {
+      if (o.hp <= 0) o.decoy.popTwin(o);
+      return;
+    }
+    if (o.boss && dmg > 0) o.boss.hit(dmg);
     if (o === g.player) this._playerHit(dmg, shooter, at, blast);
     if (o.hp <= 0) this._wreck(o, shooter, at, from, weapon);
   }
@@ -1356,7 +1396,7 @@ export class Combat {
 
   /** A CPU rival, up and racing (single player: anything not the player's, a friend's or the police). */
   _rival(o) {
-    return !!o && !o.isPlayer && !o.police && !o.remote && !o.ghost && !o.wrecked && !o.crash && o.hp > 0;
+    return !!o && !o.isPlayer && !o.police && !o.remote && !o.ghost && !o.decoy && !o.wrecked && !o.crash && o.hp > 0;
   }
 
   /**
@@ -1824,7 +1864,7 @@ export class Combat {
         v.wrecked = Math.max(0, v.wrecked - dt);
         continue;
       }
-      if (v === g.player || v.remote) continue; // (the race ends / back to the start: Game; a friend's: their game says)
+      if (v === g.player || v.remote || v.boss) continue; // (the race ends / back to the start: Game; a friend's: their game says; Dr. D stays down)
       if (v.mending) {
         // burnt out and being heaved back onto its wheels: once it's on them, mended
         if (!v.crash) this.mend(v);
@@ -1851,7 +1891,8 @@ export class Combat {
 
   /** Has `v` anything a repair kit could mend (RepairPickups)? Up and racing, below full health. */
   hurt(v) {
-    return !!v.arms && !v.wrecked && v.hp > 0 && v.hp < (v.hpMax || AUTO_HP) - 0.5;
+    // (Dr. D drives through the kits: what's done to him stays done, race/Boss.js)
+    return !!v.arms && !v.boss && !v.wrecked && v.hp > 0 && v.hp < (v.hpMax || AUTO_HP) - 0.5;
   }
 
   /** A repair kit taken (RepairPickups): `amount` of the damage mended, never past full. Returns what it mended. */

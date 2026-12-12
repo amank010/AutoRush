@@ -84,6 +84,19 @@ function measure(tex) {
   return { sunU: best > median * 40 ? bu : null, median: Math.max(median, mid(ground)), skyMedian: median };
 }
 
+/**
+ * What useHdri would set for this panorama, without setting it (a Doomsday world seen through a
+ * portal before it's up, World.lookOf): { tex, k, rot }, or null.
+ */
+export function hdriState(name, sunDir, skyLum, small = false) {
+  if (!name) return Promise.resolve(null);
+  return loadHdri(name, small).then((h) => {
+    if (!h) return null;
+    const ours = Math.atan2(sunDir.x, sunDir.z) / (Math.PI * 2) + 0.5;
+    return { tex: h.tex, k: Math.min(8, Math.max(0.02, skyLum / Math.max(h.median, 1e-4))), rot: h.sunU === null ? 0 : h.sunU - ours };
+  });
+}
+
 let wanted = null;
 /**
  * Light the world with this panorama (or none: null): turned so its sun is at

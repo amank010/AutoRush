@@ -49,6 +49,16 @@ export class Callouts {
     }
   }
 
+  /** Take back call-outs no longer true (test(text)): waiting ones go, one on screen fades now. */
+  drop(test, now) {
+    this.queue = this.queue.filter((q) => !test(q.text));
+    if (this.cur && test(this.cur.text)) {
+      this.out(this.cur);
+      this.leaving = { until: now + CALLOUT.FADE };
+      this.cur = null;
+    }
+  }
+
   /** Per frame. blocked: a centre pop is playing. */
   update(now, blocked = false) {
     const C = CALLOUT;

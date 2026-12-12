@@ -23,6 +23,8 @@ export function stations(track) {
   // (a short lap with tight corners can ask for them closer: layout.nitroEvery, against the usual 125)
   const every = (STATION_EVERY * (track.layout.nitroEvery ?? 125)) / 125;
   const off = Math.max(2, Math.min(SIDE, track.halfWidth - 1.8));
+  // (a track of its own may lay its own round: Doom City's chase, all ahead of you, the weapons that fire ahead)
+  const kinds = track.layout.pickups ?? PICKUPS;
   let k = 0;
   // (each leg of the race: the lap; a sprint's up to its finish line, none past it
   // nor in its hidden end; a shuttle's way up and way back, each its own, never
@@ -33,7 +35,7 @@ export function stations(track) {
       for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
       if (!gentle) continue;
       const side = k % 2 ? 1 : -1; // (the canister's side: they take turns)
-      out.push({ s, nitro: side * off, weapon: -side * off, kind: PICKUPS[k % PICKUPS.length] });
+      out.push({ s, nitro: side * off, weapon: -side * off, kind: kinds[k % kinds.length] });
       k++;
       s += every - 10;
     }

@@ -46,6 +46,9 @@ const WALL_NAMES = ['concrete_layers_02', 'concrete_slab_wall_02', 'concrete_wal
 const wallUrls = import.meta.glob('./models/hq/{concrete_layers_02,concrete_slab_wall_02,concrete_wall_001,concrete_wall_004,concrete_wall_007,plaster_brick_pattern,asphalt_02,pavement_03,concrete_tiles_02,concrete_floor_damaged_01,checkered_pavement_tiles,corrugated_iron_03}_{diff,nor}.jpg', { query: '?url', import: 'default', eager: true });
 // (the snow pack, 2026-12-05: fresh snow's surface; Manali only, fetched with it)
 const snowUrls = import.meta.glob('./models/hq/snow_01_{diff,nor}.jpg', { query: '?url', import: 'default', eager: true });
+// (the user's event pack, 2026-12-11, Poly Haven CC0: cracked concrete for Doom City's road and ruins,
+// grey setts for its pavements; the Doomsday event's only, fetched with Doom City)
+const eventUrls = import.meta.glob('./models/hq/{cracked_concrete,cobblestone_floor_04}_{diff,nor}.jpg', { query: '?url', import: 'default', eager: true });
 
 let loading = null;
 export function loadHqAssets(renderer) {
@@ -161,6 +164,33 @@ export function loadSnowSurfaces(renderer) {
     return null;
   });
   return snowLoading;
+}
+
+let eventLoading = null;
+/** The Doomsday event's surfaces: { cracked_concrete, cobblestone_floor_04: { diff, nor, mean } }, or null. */
+export function loadEventSurfaces(renderer) {
+  eventLoading ||= (async () => {
+    const tl = new THREE.TextureLoader();
+    const aniso = Math.min(8, renderer?.capabilities?.getMaxAnisotropy?.() || 4);
+    const tex = (url, srgb) =>
+      tl.loadAsync(url).then((t) => {
+        t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = aniso;
+        return t;
+      });
+    const out = {};
+    for (const name of ['cracked_concrete', 'cobblestone_floor_04']) {
+      const [diff, nor] = await Promise.all([tex(eventUrls[`./models/hq/${name}_diff.jpg`], true), tex(eventUrls[`./models/hq/${name}_nor.jpg`], false)]);
+      out[name] = { diff, nor, mean: meanColour(diff.image) };
+    }
+    return out;
+  })().catch((e) => {
+    console.warn('Event surfaces did not load', e);
+    eventLoading = null;
+    return null;
+  });
+  return eventLoading;
 }
 
 /** A real model's maps, drawn with the world's own lighting (the sky, the occlusion, the wet). */

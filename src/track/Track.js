@@ -318,6 +318,17 @@ export class Track {
       }
     }
 
+    // gaps in the road (layout.voids: the Collision's broken slabs): nothing to drive on, an
+    // auto too slow to fly across falls in (Vehicle._vertical, Game._voidRescue)
+    this.voids = (layout.voids || []).map((v) => ({ s0: this.cpS[v.from[0]] + v.from[1], s1: this.cpS[v.to[0]] + v.to[1] }));
+    this.void = this.voids.length ? new Uint8Array(N) : null;
+    for (const v of this.voids) {
+      for (let s = v.s0; this.inRange(s, v.s0, v.s1); s += this.ds) {
+        this.void[this.indexAt(s)] = 1;
+        if (s - v.s0 > this.length) break;
+      }
+    }
+
     // Zones -> s ranges.
     this.zones = layout.zones.map((zn) => ({
       ...zn,

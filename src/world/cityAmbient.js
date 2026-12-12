@@ -91,7 +91,19 @@ export class CityAmbient {
       depthWrite: false,
     });
     this.quad = new FullScreenQuad(this.blurMat);
+    this.box = new THREE.Vector4(0, 0, 1, 1); // (uv.x = (x - box.x) * box.z, uv.y = (z - box.y) * box.w)
     WORLD_FX.uCityAO.value = this.rtMap.texture;
+  }
+
+  /** This map on the world's materials (a Doomsday world's, built ahead and swapped in: World.unpark). */
+  use() {
+    WORLD_FX.uCityAO.value = this.rtMap.texture;
+    WORLD_FX.uCityBox.value.copy(this.box);
+  }
+
+  dispose() {
+    for (const rt of [this.rtHeight, this.rtBlur, this.rtMap]) rt?.dispose();
+    for (const m of [this.heightMat, this.blurMat, this.smoothMat]) m?.dispose();
   }
 
   /** Draw the map for the city now in world.content (trees and all). */
@@ -169,6 +181,7 @@ export class CityAmbient {
     r.autoClear = prevAuto;
     r.setClearColor(prevColor, prevAlpha);
     // uv.x = (x - x0) / W, uv.y = (z1 - z) / D
-    WORLD_FX.uCityBox.value.set(x0, z1, 1 / W, -1 / D);
+    this.box.set(x0, z1, 1 / W, -1 / D);
+    WORLD_FX.uCityBox.value.copy(this.box);
   }
 }

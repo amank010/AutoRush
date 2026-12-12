@@ -4,6 +4,7 @@ import { assertAdminOn, requireAdmin } from '../auth/requireAdmin.js';
 import { database } from '../db/index.js';
 import { overview } from '../db/stats.js';
 import { latestReports } from '../db/reports.js';
+import { counts as prizeCounts } from '../db/prizes.js';
 import { ADMIN_PAGE } from '../admin/page.js';
 
 const PAGE_HEADERS = {
@@ -26,6 +27,6 @@ export function page(request, { config }) {
 export async function stats(request, context) {
   await requireAdmin(request, context);
   const db = await database(context.config);
-  const [numbers, reports] = await Promise.all([overview(db), latestReports(db)]);
-  return json({ ...numbers, reports, at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
+  const [numbers, reports, prizes] = await Promise.all([overview(db), latestReports(db), prizeCounts(db)]);
+  return json({ ...numbers, reports, prizes, at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
 }

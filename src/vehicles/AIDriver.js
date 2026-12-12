@@ -1156,11 +1156,12 @@ export class AIDriver {
       if (run >= 0 && this.mind && this._canAhead(s, pickups, plan.onFar)) plan.wantFar = plan.onFar;
     }
     if (this.mind) this._placeVs(player); // (in front of the player, or behind it: what it goes for, and its nitro)
-    v.denyCans = this.mind && this.vsPlayer > 0; // (in front: every can on its line, full tank or not, Pickups)
+    v.denyCans = this.mind && this.vsPlayer > 0 && !v.boss; // (in front: every can on its line, full tank or not, Pickups)
     this._slips(dt, s, speed, vehicles); // (the player well back: a mistake now and then, SLIPS)
     // (hurt, a repair kit first: _seekRepair; while it's after one, nothing else)
     // (playing along with a lesson, race/Lessons.js: nothing on its mind but that)
-    if (!this.lesson && !this._seekRepair(s, repairs)) this._seekPickup(dt, s, pickups, weapons);
+    // (Dr. D goes for nothing on the road: his line is the chase's, race/Boss.js)
+    if (!this.lesson && !this.v.boss && !this._seekRepair(s, repairs)) this._seekPickup(dt, s, pickups, weapons);
     const goal = this.lesson ? null : this.goal;
     if (goal) plan.wantFar = data.lanes.isFar(tr.indexAt(goal.s), goal.d);
     // (over a median it follows its line closely: nothing cut across the way it checked)
@@ -1332,6 +1333,14 @@ export class AIDriver {
     if (!plan.cross) dTarget = THREE.MathUtils.clamp(dTarget, c0 - chw + 1.3, c0 + chw - 1.3);
     if (threading) dTarget = block.d;
     if (tr.wallR) dTarget = Math.min(dTarget, tr.wallR[iAhead] - v.halfW - 0.6);
+    // (Dr. D: round what his Sky Fall brings down on the road, race/Boss.js clearLine; within
+    // the same bounds, the wall on the right too)
+    const clear = v.boss && !plan.cross ? v.boss.clearLine(s, speed, dTarget, c0 - chw + 1.3, Math.min(c0 + chw - 1.3, tr.wallR ? tr.wallR[iAhead] - v.halfW - 0.6 : Infinity)) : null;
+    if (clear) {
+      dTarget = clear.d;
+      followSpeed = Math.min(followSpeed, clear.slow);
+      look = Math.min(look, clear.look);
+    }
     if (craft?.look) look = Math.min(look, craft.look);
     // (weaving: steered at a nearer point, so the swing shows on the road, not smoothed away)
     if (weaving) look = Math.min(look, 6 + speed * 0.2);

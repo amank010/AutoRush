@@ -108,3 +108,27 @@ test('asked for the next race from inside the welcome of a resume (back from a d
   mp._message(JSON.stringify({ t: 'welcome', pid: 'p4', token: 'u', room: { pin: 'Q5', public: true, phase: 'lobby', players: [] }, features: ['next'] }));
   assert.equal((await going).room.pin, 'Q5');
 });
+
+test("an event's auto goes online with its winner's pass, and only then (server/app/prizes.py)", async () => {
+  const mp = client();
+  globalThis.WebSocket = { OPEN: 1 };
+  const sent = [];
+  mp.ws = { readyState: 1, bufferedAmount: 0, send: (s) => sent.push(JSON.parse(s)) };
+  mp.setLivery('pink');
+  assert.equal(sent.at(-1).pass, undefined);
+  mp.setLivery('drd');
+  assert.equal(sent.at(-1).pass, undefined, 'no pass known: none sent');
+  mp.passFor = (id) => (id === 'drd' ? 'drd.AbCdEfGhIjKlMnOp.o5Amf6aWuhSyXNWKt-P9ehANW-baKUPBmvI1jFD7pfw' : null);
+  mp.setLivery('drd');
+  assert.deepEqual(sent.at(-1), { t: 'livery', livery: 'drd', pass: 'drd.AbCdEfGhIjKlMnOp.o5Amf6aWuhSyXNWKt-P9ehANW-baKUPBmvI1jFD7pfw' });
+  mp.setLivery('classic');
+  assert.deepEqual(sent.at(-1), { t: 'livery', livery: 'classic' });
+  // create / join / find carry it the same way
+  const asked = [];
+  mp._open = async () => {};
+  mp._request = async (msg) => asked.push(msg);
+  await mp.create('Aman', 'drd');
+  await mp.join('1234', 'Aman', 'drd');
+  await mp.find('Aman', 'drd');
+  assert.deepEqual(asked.map((m) => [m.t, m.livery, !!m.pass]), [['create', 'drd', true], ['join', 'drd', true], ['find', 'drd', true]]);
+});

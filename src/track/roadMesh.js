@@ -75,6 +75,10 @@ export function buildRoad(track, mats, occ) {
   const L = track.length;
   const texLen = L / Math.round(L / ROAD_TEX_LENGTH);
   const curbLen = L / Math.round(L / 2);
+  // (a flyover's parapet: the city's pale concrete, or a layout's own, layout.env.parapet [top, face])
+  const para = layout.env?.parapet;
+  const PARA_TOP = para ? C(para[0]) : COL.parapet;
+  const PARA_BAND = para ? C(para[1]) : COL.parapetBand;
 
   // ---- per-sample flags ---------------------------------------------------
   const divided = (track.divided = new Uint8Array(N));
@@ -508,14 +512,14 @@ export function buildRoad(track, mats, occ) {
         const dMid = side * (HW + (PARAPET_IN * CURB_H) / PARAPET_H);
         if (side < 0) {
           band(i, dMid, CURB_H, dIn, 0);
-          slope('plain', i, dTop0, PARAPET_H, dMid, CURB_H, COL.parapetBand);
-          flat('plain', i, dTop1, dTop0, PARAPET_H, 'unit', COL.parapet);
-          wall('plain', i, dTop1, bottom, PARAPET_H, false, COL.wall, 'unit');
+          slope('plain', i, dTop0, PARAPET_H, dMid, CURB_H, PARA_BAND);
+          flat('plain', i, dTop1, dTop0, PARAPET_H, 'unit', PARA_TOP);
+          wall('plain', i, dTop1, bottom, PARAPET_H, false, para ? PARA_BAND : COL.wall, 'unit');
         } else {
           band(i, dIn, 0, dMid, CURB_H);
-          slope('plain', i, dMid, CURB_H, dTop0, PARAPET_H, COL.parapetBand);
-          flat('plain', i, dTop0, dTop1, PARAPET_H, 'unit', COL.parapet);
-          wall('plain', i, dTop1, bottom, PARAPET_H, true, COL.wall, 'unit');
+          slope('plain', i, dMid, CURB_H, dTop0, PARAPET_H, PARA_BAND);
+          flat('plain', i, dTop0, dTop1, PARAPET_H, 'unit', PARA_TOP);
+          wall('plain', i, dTop1, bottom, PARAPET_H, true, para ? PARA_BAND : COL.wall, 'unit');
         }
       }
       if (!solid) {

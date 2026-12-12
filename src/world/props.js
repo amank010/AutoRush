@@ -105,6 +105,8 @@ export function buildPropsPhase1(world) {
       if (Math.abs(d) < hw || (track.divided[k] && d > CROSS.oppStart - 1.4 && d < CROSS.oppEnd + 1.4)) blocked = true;
     }
     if (!blocked && world.noPier?.(fr.x, fr.z)) blocked = true;
+    // (a road hanging in the air, the Collision's: rock under it, no piers: world/riftWorld.js)
+    if (track.layout.env?.floating) blocked = true;
     if (blocked) continue;
     last = s;
     const deckBottom = track.y[i] - 1.4;
@@ -560,17 +562,23 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------ neon chevron boards
   // (a mountain road has its own, the hill roads' yellow and black boards on
   // each bend's real outer edge, never on the cone line: world/manali.js)
+  // (the Collision's ring: round every bend, a near-unbroken line of them on the wall, the
+  // user's reference, 12 Dec; elsewhere only the sharp bends)
+  const rift = !!track.layout.env?.rift;
+  const sharp = rift ? 1 / 240 : 1 / 70;
+  const every = rift ? 4 : 5;
   let acc = 0;
   for (let s = 0; track.layout.road !== 'mountain' && s < track.length; s += 1) {
     const i = track.indexAt(s);
     const k = track.curv[i];
-    if (Math.abs(k) < 1 / 70) {
+    if (Math.abs(k) < sharp) {
       acc = 0;
       continue;
     }
     acc += 1;
-    if (acc % 5 !== 1) continue; // one board every 5 m
+    if (acc % every !== 1) continue; // one board every 5 m (4 on the ring)
     if (track.sunk?.[i]) continue; // (in an underpass: the walls guide you)
+    if (track.void && (track.void[i] || track.void[track.indexAt(s + 4)] || track.void[track.indexAt(s - 4)])) continue; // (never over the Collision's broken slabs)
     const outer = k > 0 ? 1 : -1; // left bend -> boards on the right edge
     if (track.mouth?.[i] & (outer < 0 ? 1 : 2)) continue; // (not across a side street's mouth)
     track.frameAt(s, fr);
@@ -582,7 +590,7 @@ export function buildPropsPhase2(world) {
     // face the road
     const ry = Math.atan2(-outer * fr.rx, -outer * fr.rz);
     const zone = track.zones[track.zoneIndex[i]].style;
-    const item = atlas.get(zone === 'bazaar' ? 'chevron_y' : 'chevron');
+    const item = atlas.get(track.layout.env?.doom ? 'chevron_g' : track.layout.env?.skyCity ? 'chevron_c' : track.layout.env?.rift ? 'chevron_r' : zone === 'bazaar' ? 'chevron_y' : 'chevron');
     const base = y + (elev ? 1.05 : CURB_TOP);
     if (clear.blocked(x, z, base, base + 1.9, 1.6)) continue;
     // (on a flyover's parapet nothing can reach it: Solids.end drops it)

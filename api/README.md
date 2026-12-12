@@ -56,6 +56,9 @@ api/
 | GET | `/api/admin` | | the admin page (holds no data; asks for the password) |
 | GET | `/api/admin/stats` | | `{ today, totals, daily, latest, top, reports }` with `Authorization: Bearer <ADMIN_TOKEN>` (`reports`: `{ week, list }`, the newest 100 players' reports) |
 | POST | `/api/reports` | a player's report, as the race server sends it (`server/app/moderation.py`) | 201 `{ id }`, with `Authorization: Bearer <REPORTS_KEY>`; 404 while `REPORTS_KEY` isn't set. Reports older than 90 days are deleted as new ones come in |
+| POST | `/api/prizes` | `{ reward, device, fight: { ms, diff } }` (an event's auto won; session token optional) | 201 `{ reward, pass, at, kept: false }` a new win, 200 `{ …, kept: true }` one this device or account had; 403 `closed` outside the event (`src/progress/prizes.js`: its days plus 3); 503 while `PRIZE_KEY` isn't set. Any page may ask (CORS `*`) |
+| GET | `/api/prizes?device=…` | (session token optional) | `{ prizes: [{ reward, pass, at }] }`: this device's wins, and signed in the account's (a guest's wins on this device join the account) |
+| GET | `/api/time` | | `{ now }`: the API's clock, for the event's window where the game has no other (the Android app). Any page may ask |
 
 The save and account addresses need `Authorization: Bearer <session token>`; the admin stats the admin password instead. Errors are
 `{ error: { code, message } }` with a stable `code` (`signed_out`, `conflict`,
@@ -69,8 +72,8 @@ that origin only. The admin and reports addresses never do.
 
 ## Data
 
-Three tables (`src/db/migrations/0001_players_and_saves.js`, then
-`0002_signin_bonus.js` and `0003_reports.js`), plus `schema_migrations`, which
+The tables (`src/db/migrations/0001_players_and_saves.js`, then
+`0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js` and `0005_prizes.js`), plus `schema_migrations`, which
 records the migrations applied (`reports`: players' reports from the race
 server, see `src/db/reports.js`; kept 90 days):
 
@@ -83,6 +86,19 @@ server, see `src/db/reports.js`; kept 90 days):
 - **saves**: one JSON document per player (`src/account/saveData.js` describes
   it: profile, challenges, race setup, online name; about 1.6 kB fully upgraded),
   its revision `rev`, and `push_ids`, the last 8 writes' ids.
+- **laps** (`0004_laps.js`): the weekly leaderboards, a racer's best lap per track
+  per week (four weeks kept).
+- **prizes** (`0005_prizes.js`): one row per win of an event's auto (Dr. D's,
+  `drd`): `id` (the win's, in its pass), `reward`, `event`, `device` (a hash of
+  the device's id, never the id), `player_id` (signed in, or linked when the
+  guest signs in on that device; set back to empty when the account is
+  deleted), `won_at`, `country`, `fight` (the time and difficulty the game
+  reported). One win per prize per device. The pass,
+  `<prize>.<win id>.<HMAC-SHA256>` signed with `PRIZE_KEY`, is checked by the
+  race server (`server/app/prizes.py`) before it seats anyone in that auto
+  online. A win is decided in the player's own browser, so a determined
+  cheater can still fake one; this stops anyone who hasn't won from simply
+  picking the auto, or editing a save to get it online.
 
 **How saving stays correct.** The game always saves on the device first and
 copies up a moment later. Each write names the revision it grew from; if
@@ -167,6 +183,12 @@ old answer until then).
    (*Environment → Add Environment Variable*, then a deploy). Reports then
    reach the admin page and stay there for 90 days; without it they live only
    in the race server's memory (its own `/admin`) until it restarts.
+
+6. **Event prizes** (needed for Dr. D's auto online): add a secret `PRIZE_KEY`
+   here, 32+ random characters (`openssl rand -hex 24`), and the same value as
+   `PRIZE_KEY` in the race server's environment on Render, then deploy both.
+   Without it the game keeps a win on the device and asks again later, and
+   nobody races an event auto online.
 
 ## Running it
 

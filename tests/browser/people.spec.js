@@ -220,8 +220,10 @@ test.describe('people', () => {
         const clearance = (x, z) => {
           const thigh = hits(G, x, z, (i) => kind(i) === KIND.pants).filter((y) => y > 0.6);
           if (!thigh.length) return null;
-          // (the seat: the auto's highest surface below the shoulders)
-          return Math.min(...thigh) - Math.max(...auto.flatMap((g) => hits(g, x, z)).filter((y) => y < 1.05));
+          // (the seat: the auto's highest surface below the shoulders, and within a hand of the thigh:
+          // Dr. D's breastplate, drdKit.js, hangs 20 cm over his lap and is no seat)
+          const low = Math.min(...thigh);
+          return low - Math.max(...auto.flatMap((g) => hits(g, x, z)).filter((y) => y < Math.min(1.05, low + 0.12)));
         };
         // (the back seat, from the ankles to below the fingertips resting on the lap: only legs can be there)
         let bare = 0;
