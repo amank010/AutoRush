@@ -27,6 +27,7 @@ import {
 } from './arsenal.js';
 import { UFLAG } from '../race/Police.js';
 import { knock } from '../vehicles/Vehicle.js';
+import { EASE } from '../progress/ease.js';
 
 /**
  * Guns in the race (weapons/arsenal.js has the numbers). Every auto fires the
@@ -324,6 +325,8 @@ export class Combat {
     const cfg = RIVAL_GUNS[this.difficulty] || RIVAL_GUNS.normal;
     // (a new player's starter races: the rivals hold their fire, progress/starter.js)
     const calm = (g.race && g.race.time < cfg.calm) || !!g.race?.starter;
+    // (a player who keeps losing: longer breathers between bursts and weapon turns, progress/ease.js)
+    const slow = 1 + EASE.guns * (g.race?.ease || 0);
     const p = g.player;
     const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent ? p : null;
     const ready = (this._ready ||= []); // (rivals with the player in their guns' sights, ready to fire)
@@ -337,7 +340,7 @@ export class Combat {
     const turn = pack.special;
     if (turn && (turn.arms.weapon === 'mg' || turn.crash || turn.wrecked || turn.finished || !g.ai.has(turn) || turn.arms.lost > 0.6 || turn.arms.sight <= 0)) {
       pack.special = null;
-      pack.gap = rand(cfg.gap[0], cfg.gap[1]);
+      pack.gap = rand(cfg.gap[0], cfg.gap[1]) * slow;
     }
     for (const [v, drv] of g.ai) {
       const a = v.arms;
@@ -426,7 +429,7 @@ export class Combat {
       const temper = a.temper;
       if (a.burst > 0) {
         a.burst -= dt;
-        if (a.burst <= 0) a.rest = rand(cfg.rest[0], cfg.rest[1]) * temper;
+        if (a.burst <= 0) a.rest = rand(cfg.rest[0], cfg.rest[1]) * temper * slow;
       } else if ((a.rest -= dt) <= 0) a.burst = rand(cfg.burst[0], cfg.burst[1]) / temper;
       a.trigger = a.burst > 0;
     };
@@ -440,7 +443,7 @@ export class Combat {
     // round now hits as hard as the player's: 6 Dec)
     if (pack.burst > 0) {
       pack.burst -= dt;
-      if (pack.burst <= 0) pack.rest = rand(cfg.rest[0], cfg.rest[1]);
+      if (pack.burst <= 0) pack.rest = rand(cfg.rest[0], cfg.rest[1]) * slow;
     } else pack.rest -= dt;
     if (!ready.length) return;
     ready.sort((x, y) => x.pos.distanceToSquared(prey.pos) - y.pos.distanceToSquared(prey.pos));
@@ -902,7 +905,9 @@ export class Combat {
       const ax = (tp.x - from.x) / Math.max(1, dist);
       const az = (tp.z - from.z) / Math.max(1, dist);
       const cross = (target.vx - v.vx) * -az + (target.vz - v.vz) * ax;
-      hit = Math.random() < hitChance(acc, dist, range, cross);
+      // (a player who keeps losing: a rival's rounds at them a little wilder, never weaker: progress/ease.js)
+      const ease = target === g.player && !v.isPlayer && !v.police ? g.race?.ease || 0 : 0;
+      hit = Math.random() < hitChance(acc * (1 - EASE.aim * ease), dist, range, cross);
       local = this._bodyPoint(target, from, hit);
       to = this._worldOf(target, local, new THREE.Vector3());
       dir.subVectors(to, from).normalize();

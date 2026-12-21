@@ -3,6 +3,8 @@ import { CITIES, TRACKS, cityUnlockPrice, cityLadder, trackPrice, isFreeCity } f
 import { starCount, savedStars, savedPlaces, diffBits, toDiffBits, STARS_V, DIFFS } from './stars.js';
 import { isNick } from './nick.js';
 import { prizeById, passPrize, savedPrizes } from './prizes.js';
+import { emitOp } from '../economy/bus.js';
+import { boxDice } from '../economy/dice.js';
 
 /** The three things an auto can be tuned in, and where they live on it. */
 export const STATS = [
@@ -77,6 +79,13 @@ export function dayNumber(date = new Date()) {
  * The player's progress: points wallet, autos owned, upgrade levels, win
  * streak and daily streak. Persisted through the game's save function (the
  * CrazyGames data module, falling back to localStorage).
+ *
+ * Each thing the player does with their coins (buying, upgrading, a gift, the
+ * box, the book, a race finished) is also announced (economy/bus.js emitOp):
+ * where the API keeps the wallet, account/WalletSync.js sends it there, and
+ * the API applies the very same method to its own copy (economy/apply.js).
+ * What happens inside a race (add, fine, recordRace…) isn't announced on its
+ * own: the race's report (raceDone) carries it.
  */
 export class Profile {
   /** store(key) reads, store(key, value) writes (core/storage.js). */
@@ -239,6 +248,7 @@ export class Profile {
     this.points -= lv.price;
     this.owned.add(id);
     this.save();
+    emitOp('buy.auto', { id }, this.points);
     return true;
   }
 
@@ -261,6 +271,7 @@ export class Profile {
     if (!w || w.pass || !Number.isFinite(ms)) return;
     w.fight = { ms: Math.round(ms), diff: String(diff || '') };
     this.save();
+    emitOp('prizeFight', { id, ms: w.fight.ms, diff: w.fight.diff }, this.points);
   }
 
   /** A prize's pass from the API (a win from the account's other device brings the auto with it). */
@@ -272,6 +283,7 @@ export class Profile {
     this.owned.add(id);
     this.prizes[id] = { at: Number.isSafeInteger(at) && at > 0 ? at : was?.at || Date.now(), pass };
     this.save();
+    emitOp('pass', { id, pass, at: this.prizes[id].at }, this.points);
     return true;
   }
 
@@ -296,6 +308,7 @@ export class Profile {
     this.cityPurchases[id] = { price: cost, at: Date.now() };
     this.cities.add(id);
     this.save();
+    emitOp('buy.city', { id }, this.points);
     return true;
   }
 
@@ -342,6 +355,7 @@ export class Profile {
     this.points -= cost;
     this.trackPurchases[id] = { price: cost, at: Date.now() };
     this.save();
+    emitOp('buy.track', { id }, this.points);
     return true;
   }
 
@@ -370,6 +384,7 @@ export class Profile {
     this.points -= cost;
     (this.levels[id] ||= {})[key] = this.level(id, key) + 1;
     this.save();
+    emitOp('upgrade', { auto: id, key }, this.points);
     return true;
   }
 
@@ -464,6 +479,7 @@ export class Profile {
     if (offer.kind === 'auto') this.owned.add(offer.auto);
     if (offer.points) this.add(offer.points); // saves
     else this.save();
+    emitOp('daily', {}, this.points);
     return offer;
   }
 
@@ -472,6 +488,7 @@ export class Profile {
     if (!this.n2oStarts) return false;
     this.n2oStarts--;
     this.save();
+    emitOp('n2o', {}, this.points);
     return true;
   }
 
@@ -483,17 +500,21 @@ export class Profile {
   }
 
   /** Open the waiting free box: { kind: 'coins', points } or { kind: 'n2o', points: 0 }; null if none waits. */
-  openBox(now = Date.now(), rnd = Math.random) {
+  openBox(now = Date.now(), rnd = boxDice()) {
     if (this.boxLeft(now) > 0) return null;
     this.boxAt = now;
+    let got;
     if (Math.floor(rnd() * BOX_N2O_ONE_IN) === 0) {
       this.n2oStarts++;
       this.save();
-      return { kind: 'n2o', points: 0 };
+      got = { kind: 'n2o', points: 0 };
+    } else {
+      const points = BOX_COINS[Math.min(BOX_COINS.length - 1, Math.floor(rnd() * BOX_COINS.length))];
+      this.add(points); // saves
+      got = { kind: 'coins', points };
     }
-    const points = BOX_COINS[Math.min(BOX_COINS.length - 1, Math.floor(rnd() * BOX_COINS.length))];
-    this.add(points); // saves
-    return { kind: 'coins', points };
+    emitOp('box', {}, this.points);
+    return got;
   }
 
   // ----------------------------------------------------- collection book
@@ -524,7 +545,31 @@ export class Profile {
     if (!step?.ready) return null;
     this.bookPaid |= 1 << i;
     this.add(step.coins); // saves
+    emitOp('book', { i }, this.points);
     return step;
+  }
+
+  // ------------------------------------------------------- nick and races
+  /** The made-up name on the leaderboards (progress/nick.js), made once: false if it already has one or this isn't one. */
+  setNick(nick) {
+    if (this.nick || !isNick(nick)) return false;
+    this.nick = nick;
+    this.save();
+    emitOp('nick', { nick }, this.points);
+    return true;
+  }
+
+  /** A race on `track` is starting (where the API keeps the wallet: its ticket, the API's own clock for it). */
+  raceStart(track) {
+    emitOp('race.start', { track: String(track || '') }, this.points);
+  }
+
+  /**
+   * A race has been banked (Game._showRewards, after add): its report
+   * (economy/settle.js readReport), for the API to bank it the same way.
+   */
+  raceDone(report) {
+    emitOp('race', { report }, this.points);
   }
 
   /** Count a finished cup (position: the final standing). */

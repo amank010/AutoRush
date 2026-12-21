@@ -37,24 +37,41 @@ function pick(source, keys) {
   return Object.keys(out).length ? out : null;
 }
 
-/** This device's progress as a cloud save. store: core/storage.js's store(). */
-export function collect(store) {
+/**
+ * What the wallet keeps once the API keeps it (account/WalletSync.js, ECONOMY
+ * on): a cloud save then leaves them out, both ways.
+ */
+export const WALLET_KEYS = ['profile', 'challenges'];
+
+/** A cloud save without what the wallet keeps (wallet: true), or as it is. */
+export function saveView(data, { wallet = false } = {}) {
+  if (!wallet || !isObject(data)) return data ?? null;
+  return Object.fromEntries(Object.entries(data).filter(([key]) => !WALLET_KEYS.includes(key)));
+}
+
+/** This device's progress as a cloud save. store: core/storage.js's store(). wallet: leave out what the wallet keeps. */
+export function collect(store, { wallet = false } = {}) {
   const profile = store('profile');
   const challenges = store('challenges');
   const name = store('mpName');
-  return {
-    v: FORMAT,
-    profile: isObject(profile) ? profile : null,
-    challenges: isObject(challenges) ? challenges : null,
-    setup: pick(store('settings'), SETUP_KEYS),
-    name: typeof name === 'string' && name ? name : null,
-  };
+  return saveView(
+    {
+      v: FORMAT,
+      profile: isObject(profile) ? profile : null,
+      challenges: isObject(challenges) ? challenges : null,
+      setup: pick(store('settings'), SETUP_KEYS),
+      name: typeof name === 'string' && name ? name : null,
+    },
+    { wallet }
+  );
 }
 
-/** Write a cloud save over this device's progress. The device's own settings (sound…) stay. */
-export function apply(store, data) {
-  store('profile', isObject(data?.profile) ? data.profile : null);
-  store('challenges', isObject(data?.challenges) ? data.challenges : null);
+/** Write a cloud save over this device's progress. The device's own settings (sound…) stay. wallet: never what the wallet keeps. */
+export function apply(store, data, { wallet = false } = {}) {
+  if (!wallet) {
+    store('profile', isObject(data?.profile) ? data.profile : null);
+    store('challenges', isObject(data?.challenges) ? data.challenges : null);
+  }
   const settings = store('settings');
   const own = isObject(settings) ? Object.fromEntries(Object.entries(settings).filter(([key]) => !SETUP_KEYS.includes(key))) : {};
   store('settings', { ...own, ...(pick(data?.setup, SETUP_KEYS) ?? {}) });

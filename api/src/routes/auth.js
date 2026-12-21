@@ -5,7 +5,8 @@ import * as players from '../db/players.js';
 import * as saves from '../db/saves.js';
 import { InvalidTokenError, keysFor, verifyGoogleIdToken } from '../auth/google.js';
 import { signSession } from '../auth/session.js';
-import { publicSave } from './save.js';
+import { publicSave, withWallet } from './save.js';
+import { playerWallet, credit } from './wallet.js';
 import { SIGN_IN_BONUS } from '../config.js';
 
 /**
@@ -21,6 +22,10 @@ import { SIGN_IN_BONUS } from '../config.js';
  * Only a game that sends `bonus: true` gets the bonus, because only that game
  * knows to add the points. An older copy still open in a tab doesn't, so the
  * bonus stays owed until a sign-in that can take it.
+ *
+ * ECONOMY shadow or on (config.js): the player's wallet (routes/wallet.js) is
+ * made now if it isn't there yet, and the bonus goes into it; on, the save
+ * comes with the wallet's coins.
  */
 export async function signInWithGoogle(request, { config, url }) {
   const db = await database(config);
@@ -42,6 +47,9 @@ export async function signInWithGoogle(request, { config, url }) {
   const player = await players.upsertFromGoogle(db, google, now);
   const save = await saves.get(db, player.id);
   const bonus = body.bonus === true && (await players.claimSignInBonus(db, player.id, now)) ? SIGN_IN_BONUS : 0;
+  // (a wallet, from the save as it stands before this device's progress joins it; the bonus into it)
+  let wallet = config.economy !== 'off' ? await playerWallet(db, player, request, now) : null;
+  if (wallet && bonus) wallet = await credit(db, wallet, 'signin-bonus', bonus, request, now);
   return json({
     // (a new account: its created_at is this moment; a returning one keeps its own)
     created: player.createdAt === now,
@@ -54,7 +62,9 @@ export async function signInWithGoogle(request, { config, url }) {
       givenName: google.givenName,
       picture: google.picture,
     },
-    save: publicSave(save),
+    save: publicSave(config.economy === 'on' ? withWallet(save, wallet) : save),
     bonus,
+    // (the admin reset this account: the game tells the player, as GET /api/save does)
+    ...(player.notice ? { notice: player.notice } : {}),
   });
 }

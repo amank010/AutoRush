@@ -34,8 +34,8 @@ api/
       meta.js              GET /api/health, GET /api/config
       auth.js              POST /api/auth/google
       save.js              GET, PUT /api/save
-      account.js           DELETE /api/account
-      admin.js             GET /api/admin, GET /api/admin/stats
+      account.js           DELETE /api/account, POST /api/account/notice
+      admin.js             GET /api/admin, GET /api/admin/stats, POST /api/admin/reset
     admin/page.js          the admin page (one self-contained HTML string)
   test/
     helpers/               D1 on Node's built-in SQLite, test signing keys, in-process Worker
@@ -50,21 +50,28 @@ api/
 | GET | `/api/health` | | `{ ok: true }` |
 | GET | `/api/config` | | `{ signIn, googleClientId, signInBonus }`: `signIn` is false until the setup below is done; `signInBonus` is the points a first sign-in brings (500, `SIGN_IN_BONUS` in `src/config.js`) |
 | POST | `/api/auth/google` | `{ credential, bonus }` (Google's ID token; `bonus: true` from a game that adds the sign-in bonus) | `{ created, token, player, save, bonus }` (`created`: a new account; `bonus`: the sign-in bonus, paid once per account, 0 after that) |
-| GET | `/api/save` | | `{ save, token? }` (`token`: a renewed session, when it was a week old) |
+| GET | `/api/save` | | `{ save, token?, notice? }` (`token`: a renewed session, when it was a week old; `notice`: `{ kind: 'reset', what, at }` after an admin reset, until the player closes it) |
 | PUT | `/api/save` | `{ rev, data, pushId }` | `{ rev }`; 409 `{ error, save }` if another device saved first; 429 if saving more than once a second |
 | DELETE | `/api/account` | | 204 |
+| POST | `/api/account/notice` | `{ at }` | 204: the player closed the notice made at `at` (a newer one stays) |
 | GET | `/api/admin` | | the admin page (holds no data; asks for the password) |
 | GET | `/api/admin/stats` | | `{ today, totals, daily, latest, top, reports }` with `Authorization: Bearer <ADMIN_TOKEN>` (`reports`: `{ week, list }`, the newest 100 players' reports) |
+| POST | `/api/admin/reset` | `{ player, what: 'coins' \| 'all' }` | `{ ok, before, after }`: a player caught editing their progress set back (the admin page's buttons; `Authorization: Bearer <ADMIN_TOKEN>`) |
 | POST | `/api/reports` | a player's report, as the race server sends it (`server/app/moderation.py`) | 201 `{ id }`, with `Authorization: Bearer <REPORTS_KEY>`; 404 while `REPORTS_KEY` isn't set. Reports older than 90 days are deleted as new ones come in |
 | POST | `/api/prizes` | `{ reward, device, fight: { ms, diff } }` (an event's auto won; session token optional) | 201 `{ reward, pass, at, kept: false }` a new win, 200 `{ …, kept: true }` one this device or account had; 403 `closed` outside the event (`src/progress/prizes.js`: its days plus 3); 503 while `PRIZE_KEY` isn't set. Any page may ask (CORS `*`) |
 | GET | `/api/prizes?device=…` | (session token optional) | `{ prizes: [{ reward, pass, at }] }`: this device's wins, and signed in the account's (a guest's wins on this device join the account) |
 | GET | `/api/time` | | `{ now }`: the API's clock, for the event's window where the game has no other (the Android app). Any page may ask |
+| POST | `/api/wallet/guest` | `{ profile?, challenges? }` (a device's progress) | 201 `{ token, wallet }`: a guest's wallet and its token. Only while `ECONOMY` is `shadow` or `on` (else 404), as every wallet address |
+| GET | `/api/wallet` | (session or guest token) | `{ wallet: { rev, profile, challenges, box } }`; signed in, made from the cloud save the first time; 409 `merged` for a guest's that joined an account |
+| POST | `/api/wallet/race` | `{ track }` | `{ ticket }`: a race starting (one at a time) |
+| POST | `/api/wallet/ops` | `{ day, ops: [{ id, kind, args, expect? }] }` (up to 20) | `{ wallet, results: [{ id, ok, delta, balance, … }] }`: each op applied once by the game's rules; a known op id gets its first answer (`again`) |
+| POST | `/api/wallet/join` | `{ guest }` (session token) | `{ wallet, joined }`: this device's guest wallet joins the account, once |
 
-The save and account addresses need `Authorization: Bearer <session token>`; the admin stats the admin password instead. Errors are
+The save and account addresses need `Authorization: Bearer <session token>` (the wallet ones that or a guest token); the admin stats the admin password instead. Errors are
 `{ error: { code, message } }` with a stable `code` (`signed_out`, `conflict`,
 `too_soon`, `bad_credential`, `not_configured`, `bad_request`, `too_large`…).
 
-The game's own addresses (health, config, sign-in, save, account) also answer
+The game's own addresses (health, config, sign-in, save, account, wallet) also answer
 the Android app, whose pages come from `https://app.autorush.autos`
 (`APP_ORIGIN` in `src/config.js`; `APP_ORIGINS` overrides it): a preflight
 `OPTIONS` gets 204 and every answer carries `Access-Control-Allow-Origin` for
@@ -73,7 +80,7 @@ that origin only. The admin and reports addresses never do.
 ## Data
 
 The tables (`src/db/migrations/0001_players_and_saves.js`, then
-`0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js` and `0005_prizes.js`), plus `schema_migrations`, which
+`0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js`, `0005_prizes.js` and `0006_wallets.js`), plus `schema_migrations`, which
 records the migrations applied (`reports`: players' reports from the race
 server, see `src/db/reports.js`; kept 90 days):
 
@@ -99,6 +106,89 @@ server, see `src/db/reports.js`; kept 90 days):
   online. A win is decided in the player's own browser, so a determined
   cheater can still fake one; this stops anyone who hasn't won from simply
   picking the auto, or editing a save to get it online.
+- **wallets** (`0006_wallets.js`): each player's coins and everything they own,
+  as the API keeps them (`id` `p:<player>` or `g:<guest>`; `profile` and
+  `challenges` as the game saves them, `meta` for the checks, `coins` and
+  `flagged` for the admin page, `merged_into` for a guest's that joined an
+  account). **wallet_ops** is the ledger: every op applied (its id, kind, the
+  coins it changed by and left, its answer, what the limits cut, and any
+  `drift` from the game's own count), kept 60 days. **race_tickets**: the race
+  each wallet has under way.
+
+**Wallets (`ECONOMY`).** Coins are worth something (and may be sold), so the
+device can't be the one that keeps them: anyone can edit its storage in the
+browser's DevTools. With `ECONOMY` on, the API keeps them. The game asks for
+every change as an op that names what the player did and never an amount
+("buy track nh48", "a race finished like this", "open the free box"). The API
+applies it with the game's own rules: `src/economy/apply.js` runs
+`src/progress/Profile.js` on the API's copy. The game runs the same file to
+show the change at once, then takes the API's copy as the truth, so prices
+and payouts can't differ between them. A race runs in the browser, so its
+report is the game's word. The API pays it once (by its ticket), refuses a
+finish quicker than the track allows, and holds every award to what a race
+that long could earn (`src/economy/limits.js`). A made-up report can earn no
+more than the best real race in the same time. Turning it on:
+
+**The game's side** (`src/account/WalletSync.js`, wherever the game has
+accounts: our own site, and the Android app once it is built with this code.
+The portals have no accounts and keep their own coins.) Nothing in a race or
+a menu waits for the network:
+
+- At the start of a visit the game reads `/api/config`. With wallets kept, a
+  device without one makes a guest wallet from its progress
+  (`POST /api/wallet/guest`); a signed-in player's comes from their cloud save.
+- Every op goes into an outbox kept in the device's storage, and goes up a
+  moment later (a race's at once, with its ticket). Offline, a closed tab or a
+  blocked request loses nothing: it goes at the next chance or the next visit.
+- `on`: each answer is the truth. The device's progress becomes the API's copy
+  with the ops still on their way replayed on top (the same rules), so an
+  honest player's screen never moves. Only a difference that would show (an
+  edited coin count, a box opened on another device) changes it, and the game
+  re-reads its progress as it does for a merge.
+- Signing in: the guest wallet's ops go first, then it joins the account
+  (`/api/wallet/join`), once. Signing out or deleting the account forgets it on
+  the device, and a new guest wallet starts from the empty progress.
+- `off` again (404s): the device forgets its wallet and plays on with its own
+  progress, as before.
+
+Turning it on (`ECONOMY` is a Worker variable in `vars` in `../wrangler.jsonc`:
+change it there, commit and push, and Workers Builds deploys it. Don't set it
+in the dashboard: every `wrangler deploy` replaces the dashboard's plain
+variables with the file's, so the next push would quietly put it back to `off`.
+Same for `ECONOMY_IMPORT_UNTIL`):
+
+1. `ECONOMY=shadow`: the game keeps its own coins as before and also sends the
+   API every op with its own count (`expect`). Watch `drift` and `flags` in
+   `wallet_ops`; both should be empty for honest play. A few days of races is
+   enough. To look:
+   `npx wrangler d1 execute autorush --remote --command "SELECT kind, flags, COUNT(*) n FROM wallet_ops WHERE flags NOT IN ('', '[]') AND at > strftime('%s','now','-3 days')*1000 GROUP BY kind, flags ORDER BY n DESC LIMIT 50"`
+2. `ECONOMY=on`: the wallet is the truth. Cloud saves stop carrying `profile`
+   and `challenges` (a save without a wallet gets one from it first, so
+   nothing is lost), and the sign-in bonus goes into the wallet. Back to
+   `off` is the way out: saves carry everything again. Not before the Android
+   app's build with this code is out: an older app keeps playing, but its
+   cloud saves would stop carrying its coins (the API strips them), so a
+   player's progress on the app would stop reaching their account.
+3. `ECONOMY_IMPORT_UNTIL` (a time in ms), optional and only weeks after step 2:
+   from then, a new guest's wallet starts empty instead of from the device's
+   progress. That shuts the last door (a fresh browser with edited storage,
+   held to the import's limits below), but a
+   player who never visited between step 1 and that date loses what only
+   their device held. Leave it unset unless edited imports show up in the
+   `import` rows' flags.
+
+**The move (import).** Each player's coins come into their wallet once, the
+first time the game opens after wallets go on: from the cloud save if signed
+in, else from the device. Everything bought, unlocked and upgraded comes as it
+is. The coins come whole unless they are more than the player could have:
+`IMPORT_BASE` + `IMPORT_PER_RACE` per race run, never more than they ever
+earned (+ `IMPORT_EARNED_SLACK` for saves from before 26 Oct, when `earned`
+started), and `IMPORT_MAX_COINS` at most (`src/routes/wallet.js`). On 21 Dec
+2026 that kept every honest top player whole (they held 700-2,100 coins a
+race) and cut the five edited saves to what their races could earn. Every cut
+is in `wallet_ops` (`kind = 'import'`, flag `import:coins:<what the save
+said>`), so a mistake can be put right:
+`npx wrangler d1 execute autorush --remote --command "SELECT wallet_id, balance, flags FROM wallet_ops WHERE kind = 'import' AND flags LIKE '%import:coins%' ORDER BY at DESC LIMIT 100"`
 
 **How saving stays correct.** The game always saves on the device first and
 copies up a moment later. Each write names the revision it grew from; if
@@ -200,6 +290,21 @@ old answer until then).
   (`openssl rand -hex 24`). Without it (or with one under 24 characters) the page
   doesn't exist (404). "Remember on this device" keeps it in that browser; **Lock**
   forgets it. It refreshes every two minutes while open.
+- **Cheaters** (the admin page's player lists): **Check** says "looks edited" when a
+  player has more coins than they ever earned, or more earned than their races could
+  pay (the same limits as the move to wallets). **Zero coins** sets their coins and
+  earned to 0 and keeps what they unlocked; **Reset all** puts their whole progress
+  back to a new player's (their online name stays). Each asks you to type RESET, and
+  can't be undone. It is done to the player's wallet (made then if they have none
+  yet, so the move can't bring the coins back) and to their cloud save, and the ledger
+  keeps an `admin.reset` op with what there was. While the game keeps its own coins
+  (ECONOMY off or shadow) the player's device can put its copy back into the save, but
+  not into the wallet: the reset holds from the day ECONOMY is on. Anything they play
+  between the reset and that day isn't kept. The next time the player's game starts
+  (or they sign in), an **ACCOUNT RESET** box says their account was found cheating
+  and what was reset, with a link to the contact page; once they press OK it never
+  shows again, on any device (`players.notice`, `src/ui/account/notice.js`). Players
+  on an Android app from before this see nothing until they update.
 - **Google Analytics**: each sign-in sends `sign_up` (a new account) or `login` (method
   Google), never who. GA4 → Reports → Engagement → Events (Realtime shows them at once).
 - **Look at the data**: the D1 console in the dashboard, or
@@ -225,6 +330,17 @@ resets at 05:30 IST; the game keeps saving on each device and catches up
 afterwards. The Workers Paid plan ($5/month) raises all of these far beyond
 what the game needs.
 
+With `ECONOMY` shadow or on, every player on our own site (guests too) calls
+the API: one or two requests a visit (the config, the wallet), about two a
+race (its ticket, then its ops), and a few rows written per op (the ledger
+row, its index, the wallet). 1,000 players a day racing 5 races each is about
+15,000 requests and 30,000 rows written a day: well inside the Free plan
+(100,000 requests, 100,000 rows written). Only a day several times busier
+would reach the limit, and then the API's calls fail until 05:30 IST: the game
+plays on, and the ops wait in each device's outbox until then (nothing lost,
+nothing paid twice). The Workers Paid plan ($5/month) is for if that starts to
+happen; the static site is never counted.
+
 ## Security notes
 
 - Sign-in tokens from Google are checked against Google's published keys
@@ -234,9 +350,11 @@ what the game needs.
 - No cookies: the game sends the token in a header, so other sites can't make
   requests as a player (no CSRF).
 - Each player can write at most once a second, and a save may be at most 32 kB.
-- The API stores the save the game sends, the same trust as the save on the
-  device. That's fine for a single-player economy; anything competitive built
-  on it later (leaderboards, rewards for online wins) needs server-side checks.
+- With `ECONOMY` off the API stores the save the game sends, which is only
+  as trustworthy as the device's storage: its coins and unlocks can be edited
+  in DevTools. That is why the wallets exist (`ECONOMY` above): with it on, the
+  API keeps coins and everything owned, and takes from the game only what the
+  player did, never an amount.
 
 ## Later
 

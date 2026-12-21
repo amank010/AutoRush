@@ -504,19 +504,110 @@ test('rubber banding (the user’s ask, 6 Dec): far behind a rival speeds up, gr
   assert.ok(RUBBER.easy.down > RUBBER.normal.down && RUBBER.normal.down > RUBBER.hard.down, 'Easy rivals wait the most');
 });
 
-test('rivals race autos about as quick as the player’s (the user, 6 Dec: a stock Neon Tuk won every race): its edge matched, its upgrades partly', async () => {
-  const { rivalStats, MATCH } = await import('./AIDriver.js');
+test('a player who keeps losing (progress/ease.js): an eased rival is a little slower and catches up less; the player’s autopilot never eased', async () => {
+  const { RUBBER } = await import('./AIDriver.js');
+  const { EASE } = await import('../progress/ease.js');
+  const at = (n, gap) => {
+    const v = auto(LIVERIES[1], 300, 0);
+    v.isPlayer = false;
+    const ai = rival(v, 'normal', 3);
+    const base = ai.baseSkill;
+    ai.ease(n);
+    const p = auto(LIVERIES[0], 300, 3, { player: true });
+    p.progress = v.progress + gap;
+    for (let i = 0; i < 60 * 8; i++) ai.update(1 / 60, [v], p);
+    return { ai, v, base };
+  };
+  const plain = at(0, 0);
+  const eased = at(2, 0);
+  assert.equal(plain.ai.baseSkill, plain.base, 'none: as it was');
+  assert.ok(Math.abs(eased.ai.baseSkill - eased.base * (1 - 2 * EASE.pace)) < 1e-9, 'two notches: its pace down');
+  const R = RUBBER.normal;
+  const far = at(2, R.far * 1.5);
+  assert.ok(Math.abs(far.ai.rubber - R.up * (1 - 2 * EASE.catchUp)) < 1e-9, `far behind, less of a catch-up (${far.ai.rubber.toFixed(3)})`);
+  const ahead = at(2, -R.far * 1.5);
+  assert.ok(Math.abs(ahead.ai.rubber + R.down) < 1e-9, 'far in front, it still eases off as much');
+  // (the player's own autopilot, and the cut scenes' pilot: no mind of its own, never eased)
+  const p = auto(LIVERIES[0], 300, 3, { player: true });
+  const pilot = new AIDriver(p, track, data, mulberry32(4), 'normal');
+  const was = pilot.baseSkill;
+  pilot.ease(3);
+  assert.equal(pilot.baseSkill, was);
+  assert.equal(pilot.eased, 0);
+});
+
+test('rivals race autos about as quick as the player’s (the user, 6 Dec: a stock Neon Tuk won every race): its edge matched, its upgrades not at all (a player’s email, 15 Dec)', async () => {
+  const { rivalStats } = await import('./AIDriver.js');
   const plain = { topSpeed: 1, accel: 1, handling: 1 };
   const neon = { topSpeed: 1.04, accel: 1.04, handling: 1.02 };
   const n = rivalStats(plain, neon, neon, 'normal');
   assert.ok(Math.abs(n.topSpeed - 1.04) < 1e-9 && Math.abs(n.accel - 1.04) < 1e-9, 'Normal: the Neon Tuk’s edge, all of it');
   const e = rivalStats(plain, neon, neon, 'easy');
   assert.ok(e.topSpeed > 1 && e.topSpeed < n.topSpeed, 'Easy: half of it');
+  // (fully tuned, on any difficulty: the upgrades are all the player's own)
   const upgraded = { topSpeed: 1.15, accel: 1.19, handling: 1.14 };
-  const u = rivalStats(plain, neon, upgraded, 'normal');
-  assert.ok(Math.abs(u.topSpeed - (1.04 + 0.11 * MATCH.normal.up)) < 1e-9, 'upgrades: a share');
-  assert.ok(u.topSpeed < upgraded.topSpeed, 'an upgrade still pays');
+  for (const diff of ['easy', 'normal', 'hard']) assert.deepEqual(rivalStats(plain, neon, upgraded, diff), rivalStats(plain, neon, neon, diff), `${diff}: upgrades count in full`);
   assert.deepEqual(rivalStats(plain, plain, plain, 'hard'), plain, 'the plain auto: rivals as they were');
+});
+
+test('off nitro a rival is never quicker than the player’s own auto, catch-up, hunt and slipstream and all; on nitro it is; never the player, nor Dr. D (a player’s email, 15 Dec: a tuned Raja Red couldn’t catch a rival in the first auto)', async () => {
+  const { PHYS } = await import('./Vehicle.js');
+  const raja = LIVERIES.find((l) => l.id === 'raja');
+  const classic = LIVERIES.find((l) => l.id === 'classic');
+  // a Hard rival in a fully tuned Raja Red (21% quicker than the first auto), 200 m behind a player
+  // in the first auto and tucked into a slipstream: every boost it has, all at once
+  const v = auto(raja, 40, 0);
+  v.isPlayer = false;
+  v.stats = { ...raja.maxStats };
+  const ai = rival(v, 'hard', 7);
+  const p = auto(classic, 40, 3, { player: true });
+  const cap = PHYS.topSpeed * classic.stats.topSpeed;
+  let most = 0;
+  for (let i = 0; i < 60 * 30; i++) {
+    p.progress = v.progress + 200;
+    v.nitro = 0;
+    v.draft = 1;
+    ai.update(1 / 60, [v], p);
+    v.step(1 / 120);
+    v.step(1 / 120);
+    most = Math.max(most, v.speed);
+  }
+  assert.equal(v.topCap, cap, 'held to the player’s own top speed');
+  assert.ok(ai.rubber > 0.15, `with the full catch-up on (${ai.rubber.toFixed(2)})`);
+  assert.ok(most <= cap + 0.25, `never past it off nitro (${(most * 3.6).toFixed(0)} vs ${(cap * 3.6).toFixed(0)} km/h)`);
+  assert.ok(most > cap * 0.97, `and it gets there: the cap holds it, not its own pace (${(most * 3.6).toFixed(0)} km/h)`);
+  // on nitro: as quick as its nitro takes it
+  let boosted = 0;
+  for (let i = 0; i < 60 * 4; i++) {
+    p.progress = v.progress + 200;
+    v.nitro = 1;
+    ai.update(1 / 60, [v], p);
+    v.controls.nitro = true;
+    v.step(1 / 120);
+    v.step(1 / 120);
+    boosted = Math.max(boosted, v.speed);
+  }
+  assert.ok(boosted > cap * 1.2, `on nitro, past it (${(boosted * 3.6).toFixed(0)} km/h)`);
+  // the player's own auto is never held (one that raced as a rival before keeps no cap), nor the autopilot driving it
+  const me = auto(raja, 300, 0, { player: true });
+  me.stats = { ...raja.maxStats };
+  me.topCap = 10;
+  const fr = track.frameAt(300);
+  me.vx = fr.tx * 30;
+  me.vz = fr.tz * 30;
+  me.controls.throttle = 1;
+  for (let i = 0; i < 60; i++) me.step(1 / 120);
+  assert.ok(me.speed > 25, `the player’s auto keeps its pace (${me.speed.toFixed(1)} m/s)`);
+  const pilot = new AIDriver(me, track, data, mulberry32(2), 'hard');
+  pilot.update(1 / 60, [me], me);
+  assert.equal(me.topCap, 0, 'its autopilot clears any it had');
+  // Dr. D: a touch quicker than the player on purpose (Boss.js), never held
+  const d = auto(raja, 60, 0);
+  d.isPlayer = false;
+  d.boss = { clearLine: () => null }; // (Boss.js: nothing of his on the road)
+  const dd = rival(d, 'hard', 3);
+  dd.update(1 / 60, [d], p);
+  assert.equal(d.topCap, 0, 'Dr. D isn’t held');
 });
 
 test('the slipstream (the user’s pick, 6 Dec): tucked in behind another an auto goes quicker; alongside, or too far back, nothing', async () => {

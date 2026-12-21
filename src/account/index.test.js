@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AccountService, bonusPoints } from './index.js';
+import { AccountService, bonusPoints, NOTICE_SEEN_KEY, readNotice } from './index.js';
+import { ApiError } from './api.js';
 import { PUSH_DELAY_MS } from './CloudSave.js';
 import { FakeAccountServer, manualTimers, memoryStorage, memoryStore, profile } from './testing.js';
 
@@ -135,4 +136,95 @@ test('the bonus on offer comes from /api/config, only while sign-in is on', () =
   assert.equal(service.bonusOffer, 0);
   assert.equal(bonusPoints(250), 250);
   assert.equal(bonusPoints(100_001), 0);
+});
+
+/**
+ * A signed-in device starting up against `server`, whose GET /api/save also
+ * carries server.notice, and whose POST /api/account/notice clears it.
+ */
+async function startSignedIn(server, storage) {
+  const store = memoryStore();
+  const service = new AccountService({ store, onStore: store.onStore, storage });
+  if (!service.signedIn) service.session.set({ token: 'session-token', player: PLAYER });
+  const posts = [];
+  const api = {
+    ...server.api,
+    get: async (path) => {
+      const answer = await server.api.get(path);
+      return path === '/api/save' && server.notice ? { ...answer, notice: server.notice } : answer;
+    },
+    post: async (path, body) => {
+      if (server.offline) throw new ApiError(0, 'network', 'offline');
+      posts.push({ path, body });
+      if (path === '/api/account/notice' && body.at === server.notice?.at) server.notice = null;
+      return null;
+    },
+  };
+  service.api = api;
+  service.cloud.api = api;
+  const heard = [];
+  service.on('notice', (n) => heard.push(n));
+  await service.start();
+  await new Promise((resolve) => setTimeout(resolve, 0)); // (anything it sends in the background)
+  return { service, posts, heard };
+}
+
+test('a notice from the admin: kept at the start for the box, gone once closed, on every start after', async () => {
+  const server = new FakeAccountServer();
+  server.save = accountSave(0);
+  server.notice = { kind: 'reset', what: 'coins', at: 1_765_000_000_000 };
+  const storage = memoryStorage();
+  const first = await startSignedIn(server, storage);
+  assert.deepEqual(first.service.notice, server.notice);
+  await first.service.noticeSeen();
+  assert.equal(first.service.notice, null);
+  assert.deepEqual(first.posts, [{ path: '/api/account/notice', body: { at: 1_765_000_000_000 } }]);
+  assert.equal(server.notice, null);
+  assert.equal(storage.getItem(NOTICE_SEEN_KEY), null); // (the API heard: nothing kept here)
+  const again = await startSignedIn(server, storage);
+  assert.equal(again.service.notice, null);
+  assert.deepEqual(again.posts, []);
+});
+
+test('a notice closed offline isn’t shown again, and the API hears at the next start', async () => {
+  const server = new FakeAccountServer();
+  server.save = accountSave(0);
+  const notice = { kind: 'reset', what: 'all', at: 1_765_000_000_000 };
+  server.notice = notice;
+  const storage = memoryStorage();
+  const first = await startSignedIn(server, storage);
+  server.offline = true;
+  await first.service.noticeSeen();
+  assert.deepEqual(server.notice, notice); // (still on the API)
+  assert.ok(storage.getItem(NOTICE_SEEN_KEY));
+  server.offline = false;
+  const again = await startSignedIn(server, storage);
+  assert.equal(again.service.notice, null);
+  assert.deepEqual(again.heard, []);
+  assert.deepEqual(again.posts, [{ path: '/api/account/notice', body: { at: notice.at } }]);
+  assert.equal(server.notice, null);
+  assert.equal(storage.getItem(NOTICE_SEEN_KEY), null);
+  // a later reset is a new notice: shown
+  server.notice = { kind: 'reset', what: 'coins', at: notice.at + 1 };
+  const later = await startSignedIn(server, storage);
+  assert.deepEqual(later.service.notice, server.notice);
+  assert.deepEqual(later.heard, [server.notice]);
+});
+
+test('only a notice the game knows is kept', () => {
+  assert.deepEqual(readNotice({ kind: 'reset', what: 'all', at: 5, extra: 'x' }), { kind: 'reset', what: 'all', at: 5 });
+  for (const odd of [null, 'reset', { kind: 'reset', what: 'everything', at: 5 }, { kind: 'ban', what: 'all', at: 5 }, { kind: 'reset', what: 'coins', at: 'now' }]) {
+    assert.equal(readNotice(odd), null, JSON.stringify(odd));
+  }
+});
+
+test('a sign-in can bring the notice too (no restart needed for it)', async () => {
+  const server = new FakeAccountServer();
+  const notice = { kind: 'reset', what: 'coins', at: 1_765_000_000_000 };
+  const d = device(server, { extra: { bonus: 0, notice } });
+  const heard = [];
+  d.service.on('notice', (n) => heard.push(n));
+  await d.service.signInWithGoogle('google-credential');
+  assert.deepEqual(d.service.notice, notice);
+  assert.deepEqual(heard, [notice]);
 });

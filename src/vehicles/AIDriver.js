@@ -3,6 +3,7 @@ import { PHYS, DRAFT } from './Vehicle.js';
 import { REPAIR } from '../weapons/arsenal.js';
 import { Lanes, LanePlan, CROSS_SPEED } from './lanes.js';
 import { LESSON } from '../race/Lessons.js';
+import { EASE } from '../progress/ease.js';
 
 /**
  * Per-track data shared by all AI drivers: an ideal racing line (lateral
@@ -136,9 +137,11 @@ export const RUBBER = {
  * stock Neon Tuk, 4% quicker than the rivals' autos, every race was an easy win):
  * each of the player's auto's edges over the plain auto (topSpeed, accel,
  * handling) is added to the rival's own auto, `base` of it, and of what the
- * player's upgrades add on top, `up` of it: an upgrade still pays, just less.
+ * player's upgrades add on top, `up` of it. None of the upgrades since 21 Dec
+ * (a player's email, 15 Dec: a fully tuned Raja Red couldn't catch a rival in
+ * the first auto; the user: "your upgrades count in full against them").
  */
-export const MATCH = { easy: { base: 0.5, up: 0 }, normal: { base: 1, up: 0.35 }, hard: { base: 1, up: 0.6 } };
+export const MATCH = { easy: { base: 0.5, up: 0 }, normal: { base: 1, up: 0 }, hard: { base: 1, up: 0 } };
 
 /** A rival's auto's stats for a race against a player in `playerLivery` tuned to `playerStats`. */
 export function rivalStats(own, playerLivery, playerStats, difficulty = 'normal') {
@@ -323,6 +326,7 @@ export class AIDriver {
     // ---- a Play Online bot's character (applyPersona; none: a single-player rival)
     this.persona = null;
     this.maxSkill = Infinity; // (a Play Online bot's: a person's, see applyPersona)
+    this.eased = 0; // notches of help for a player who keeps losing (ease; progress/ease.js)
     this.charge = 0; // per s: the chance of a run at a person's back, hard enough to flip them
     this.chargeCool = 12; // s before the first (applyPersona: its own; no draw here, so a rival's dice stay as they were)
     this.ramT = 0; // s left of one going on …
@@ -423,6 +427,23 @@ export class AIDriver {
     // (thrown back, or laid behind: only of use with the player behind it)
     if (it.kind === 'grenade' || it.kind === 'mine') return vs > 0 ? 1 : 0;
     return vs > 0 ? 0 : 2;
+  }
+
+  /**
+   * A player who keeps losing (progress/ease.js, Easy and Normal single player):
+   * `n` notches of help, a single-player rival only: its pace a little lower,
+   * the rubber band's and a hunt's extra pace a share of what they were.
+   */
+  ease(n) {
+    if (!this.mind || this.persona || !(n > 0)) return;
+    this.eased = n;
+    this.baseSkill *= 1 - EASE.pace * n;
+    this.v.skill = this.baseSkill;
+  }
+
+  /** The share of its catch-up pace (rubber band, hunt) it keeps: less with the player eased. */
+  _catchUp() {
+    return Math.max(0, 1 - EASE.catchUp * this.eased);
   }
 
   /**
@@ -792,7 +813,7 @@ export class AIDriver {
     }
     this.leadT = place === 0 ? this.leadT + dt : 0;
     const leader = this.leadT > LEAD_DEFEND;
-    this.boost = 1 + (this.chase ? 0.03 * cfg.reclaim : 0) + (last ? cfg.lastLap : 0) + (leader ? 0.01 * cfg.leader : 0) + (this.hunting ? cfg.hunt.pace : 0);
+    this.boost = 1 + (this.chase ? 0.03 * cfg.reclaim : 0) + (last ? cfg.lastLap : 0) + (leader ? 0.01 * cfg.leader : 0) + (this.hunting ? cfg.hunt.pace * this._catchUp() : 0);
     let keen = !!this.chase || last;
 
     // ---- drift: a sharp corner coming up (or round someone, on a bend)
@@ -1364,7 +1385,7 @@ export class AIDriver {
       const R = RUBBER[this.difficulty] || RUBBER.normal;
       const gap = player.progress - v.progress; // + if AI behind the player
       const k = THREE.MathUtils.smoothstep(Math.abs(gap), R.near, R.far);
-      const adj = gap > 0 ? R.up * k : -R.down * k;
+      const adj = gap > 0 ? R.up * k * this._catchUp() : -R.down * k;
       this.rubber = adj;
       v.skill = Math.min(this.maxSkill, THREE.MathUtils.lerp(v.skill, this.baseSkill * (1 + adj) * (mind ? this.boost : 1), dt * 0.5));
       if (mind) {
@@ -1376,6 +1397,12 @@ export class AIDriver {
         if (gap > R.far && v.nitro < 1) v.nitro = Math.min(1, v.nitro + R.nitro * dt);
       }
     }
+    // ---- never quicker than the player's own auto off nitro (a player's email, 15 Dec 2026: a
+    // fully tuned Raja Red couldn't catch a rival in the first auto, nor get past one; the user
+    // agreed): the rubber band, a hunt and a slipstream all stop at the player's top speed
+    // (Vehicle topCap), so a rival makes up ground in the corners, on its line and on nitro. Not
+    // Dr. D's: a touch quicker than the player on purpose, on a leash (Boss.js)
+    v.topCap = this.mind && player && player !== v && !v.boss ? PHYS.topSpeed * (player.stats?.topSpeed ?? 1) : 0;
 
     // ---- speed control from the profile
     // corner speeds scale with the square root of available grip (wet roads; the rubber band's)
@@ -1390,8 +1417,9 @@ export class AIDriver {
     if (this.slip?.kind === 'wide') target *= 1.2;
     // (what the road would let it do here, the next corner's braking and all, and nobody in the way)
     const roadSpeed = Math.min(target, followSpeed, les ? les.cap : Infinity);
-    // (on nitro, as fast as nitro takes anyone: the player's own)
-    target = Math.min(target, followSpeed, les ? les.cap : Infinity, PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? PHYS.nitroTop / PHYS.topSpeed : 1) * (1 + DRAFT.top * (v.draft || 0)));
+    // (on nitro, as fast as nitro takes anyone: the player's own; off it, never past the player's top speed)
+    const top = PHYS.topSpeed * v.stats.topSpeed * v.skill * (v.nitroActive ? PHYS.nitroTop / PHYS.topSpeed : 1) * (1 + DRAFT.top * (v.draft || 0));
+    target = Math.min(target, followSpeed, les ? les.cap : Infinity, !v.nitroActive && v.topCap > 0 ? Math.min(top, v.topCap) : top);
     c.throttle = speed < target - 0.3 ? 1 : 0;
     // (brakes for a corner or someone in the way, never just for going faster than it could
     // itself: off the nitro, the extra speed bleeds away on its own, as anyone's does)

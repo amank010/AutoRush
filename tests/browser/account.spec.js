@@ -248,6 +248,18 @@ test('the admin page: a password, then the players, the sign-ups chart and the l
   await expect(page.locator('#top')).toContainText(account.email);
   await expect(page.locator('#chart .bar').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('admin-page.png'), fullPage: true });
+  // a player caught editing their coins: Zero coins, asked to type RESET first (a cancel does nothing)
+  const row = page.locator('#top tr', { hasText: account.email });
+  page.once('dialog', (d) => d.dismiss());
+  await row.getByRole('button', { name: 'Zero coins' }).click();
+  await expect(row).not.toContainText('reset: coins');
+  page.once('dialog', (d) => {
+    expect(d.message()).toContain(account.email);
+    d.accept('RESET');
+  });
+  await row.getByRole('button', { name: 'Zero coins' }).click();
+  await expect(page.locator('#dashNote')).toContainText('set to 0');
+  await expect(page.locator('#top tr', { hasText: account.email })).toContainText('reset: coins');
   // remembered on this device: straight in next time
   await page.reload();
   await expect(page.locator('#dash')).toBeVisible();
@@ -514,4 +526,57 @@ test('the account button and box fit and can be reached at every screen size', a
   await expect(page.locator('#acctDone')).toBeVisible();
   await page.keyboard.press('Escape');
   await check('signed in');
+});
+
+test('a player the admin reset for cheating: the next start says so first, the update card after it, and never again once closed', async ({ page }, info) => {
+  test.skip(!['chromium', 'phone'].includes(info.project.name), 'home screen flow: one desktop, one touch screen');
+  test.setTimeout(120_000);
+  const account = newAccount('Edit Coins');
+  await start(page);
+  await addPoints(page, 50_000);
+  await signIn(page, account);
+  await expect(page.locator('#acctSync')).toHaveText(/Saved to your account/);
+  await page.locator('#acctDone').click();
+  // the admin page's Zero coins for this player (what its button sends)
+  const { adminToken } = JSON.parse(readFileSync(KEY_FILE, 'utf8'));
+  const status = await page.evaluate(async (adminToken) => {
+    const { player } = JSON.parse(localStorage.getItem('autorush.account'));
+    const res = await fetch('/api/admin/reset', { method: 'POST', headers: { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ player: player.id, what: 'coins' }) });
+    return res.status;
+  }, adminToken);
+  expect(status).toBe(200);
+  // the next start: the box, over everything, the update card waiting for it
+  await page.evaluate(() => localStorage.removeItem('autorush.news'));
+  await start(page, '', { daily: true });
+  await page.waitForFunction(() => document.getElementById('accountNotice')?.open, null, { polling: 'raf', timeout: 15_000 });
+  const box = page.locator('#accountNotice');
+  await expect(box.locator('#noticeTitle')).toHaveText('ACCOUNT RESET');
+  await expect(box).toContainText('Your account was found cheating');
+  await expect(box.locator('#noticeWhat')).toHaveText('So your coins have been reset to 0. Your autos, tracks and upgrades stay.');
+  await expect(box.locator('a[href="contact.html"]')).toBeVisible();
+  await expect(page.locator('#news')).toBeHidden();
+  expect(await points(page)).toBe(0);
+  // all of it on screen, nothing to scroll
+  const fits = await box.locator('.panel').evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1; });
+  expect(fits).toBe(true);
+  await capture(page, info, 'reset-notice');
+  // a tap on the backdrop doesn't close it; OK does (after its moment)
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(1000); // (NOTICE_GUARD_MS)
+  await page.mouse.click(5, 5);
+  await expect(box).toBeVisible();
+  await box.locator('#noticeOk').click();
+  await expect(box).toBeHidden();
+  // then the rest of the start as usual: the daily bonus, the update card (a computer's: news.js)
+  if (await page.locator('#daily').isVisible()) await page.locator('#dailyClaim').click();
+  if (info.project.name === 'chromium') await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
+  // closed on the server: not on the next start, nor on another device
+  await page.reload();
+  await page.waitForFunction(() => window.__game?.booted);
+  await page.waitForTimeout(2500);
+  expect(await page.evaluate(() => !!document.getElementById('accountNotice')?.open)).toBe(false);
+  expect(await page.evaluate(async () => {
+    const { token } = JSON.parse(localStorage.getItem('autorush.account'));
+    return (await (await fetch('/api/save', { headers: { authorization: `Bearer ${token}` } })).json()).notice ?? null;
+  })).toBe(null);
 });

@@ -10,6 +10,10 @@
  *                                .wrangler/api-test/google-test-key.json for
  *                                the tests to sign their tokens with)
  *
+ *   ECONOMY=on (or shadow)       either way, with wallets kept (off unless
+ *                                given); API_TEST_NOW=real with --test: the
+ *                                real clock, not one fixed in Doomsday
+ *
  * The compatibility date and GOOGLE_CLIENT_ID come from the live config
  * (wrangler.jsonc). SESSION_SECRET comes from api/.dev.vars, which this
  * makes (with a random secret) the first time.
@@ -38,6 +42,8 @@ if (testing) {
   // (PRIZE_KEY: the test race server's too, playwright.config.js; TEST_NOW: an hour into Doomsday,
   // so a test's win is recorded whatever today's date: tests/browser/prizes.spec.js)
   const vars = { GOOGLE_CLIENT_ID: TEST_CLIENT_ID, SESSION_SECRET: randomBytes(32).toString('hex'), TEST_JWKS: keys.jwks, ADMIN_TOKEN: adminToken, PRIZE_KEY: 'browser-tests-prize-key-0123456789', TEST_NOW: String(PRIZES[0].from + 3600_000) };
+  // (API_TEST_NOW=real: the real clock, as a race's day needs to be the browser's when the API keeps the coins)
+  if (process.env.API_TEST_NOW === 'real') delete vars.TEST_NOW;
   for (const [name, value] of Object.entries(vars)) args.push('--var', `${name}:${value}`);
 } else {
   const devVars = join(root, 'api/.dev.vars');
@@ -57,6 +63,9 @@ if (testing) {
   if (live.vars?.GOOGLE_CLIENT_ID) args.push('--var', `GOOGLE_CLIENT_ID:${live.vars.GOOGLE_CLIENT_ID}`);
   else console.log('GOOGLE_CLIENT_ID is empty in wrangler.jsonc: the API runs, but sign-in stays off (api/README.md).');
 }
+
+// ECONOMY=shadow|on: wallets kept by this API (api/README.md, "Wallets"); off unless given
+if (process.env.ECONOMY) args.push('--var', `ECONOMY:${process.env.ECONOMY}`);
 
 const wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
 const child = spawn(process.execPath, [wrangler, ...args], { cwd: join(root, 'api'), stdio: 'inherit' });

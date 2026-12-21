@@ -8,6 +8,7 @@ import { SLAM_SPEED, SLAM_HEAD } from '../world/solids.js';
 import { wrapAngle } from '../track/Track.js';
 import { ROADSIDE } from '../world/corridor.js';
 import { RemoteDriver } from '../net/RemoteDriver.js';
+import { EASE } from '../progress/ease.js';
 import { personaOf } from '../net/personas.js';
 
 /**
@@ -662,12 +663,19 @@ export class Police {
     if (!this.enabled || this.caught || !['race', 'finished', 'results'].includes(g.state) || this.suspect?.finished) return;
     if (!this.main && g.state !== 'race') return;
     const top = this.cfg.heat + 0.5;
+    // (a player who keeps losing: each offence a little less heat, progress/ease.js; single player)
+    if (!this.online) amount *= 1 - EASE.heat * (g.race?.ease || 0);
     this.heat = Math.min(top, trigger ? Math.max(1, this.heat + amount) : this.heat + amount);
     if (why && !this.main) g.hud.toast(why, 'cop');
     if (this.active) this.alert = Math.max(this.alert, this.cfg.alert * 0.6);
     if (!this.active) {
       if (this.heat >= 1) this._start(why);
     } else this._heatLevel();
+  }
+
+  /** s out of sight to get away: a player who keeps losing a little sooner (progress/ease.js; single player). */
+  _escapeS() {
+    return this.cfg.escape * (this.online ? 1 : 1 - EASE.escape * (this.game.race?.ease || 0));
   }
 
   /** Into the next heat level, if the heat has got there: more units come. */
@@ -897,7 +905,7 @@ export class Police {
       if (known) this.evade = Math.max(0, this.evade - dt * 2);
       else this.evade += dt;
       if (this.bust >= BUST_TIME) this._caught();
-      else if (this.evade >= this.cfg.escape) this._escaped();
+      else if (this.evade >= this._escapeS()) this._escaped();
     }
 
     // ---- drive the units, keep the ones in use on hand, let the others go
@@ -1996,7 +2004,7 @@ export class Police {
     if (!this.enabled || g.state !== 'race') return hud.set(null);
     if (this.active) {
       if (this.bust > 0.05) hud.set('bust', this.level, this.cfg.heat, this.bust / BUST_TIME, BUST_TIME - this.bust);
-      else if (!this.seen && this.alert <= 0) hud.set('evade', this.level, this.cfg.heat, this.evade / this.cfg.escape, this.cfg.escape - this.evade);
+      else if (!this.seen && this.alert <= 0) hud.set('evade', this.level, this.cfg.heat, this.evade / this._escapeS(), this._escapeS() - this.evade);
       else hud.set('pursuit', this.level, this.cfg.heat, 0, 0);
     } else if (this.heat >= 0.3 && !this.caught) hud.set('warn', 0, this.cfg.heat, Math.min(1, this.heat), 0);
     else hud.set(null);

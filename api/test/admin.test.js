@@ -127,3 +127,125 @@ test('an empty database is all zeros', async () => {
   assert.deepEqual(o.latest, []);
   assert.deepEqual(o.top, []);
 });
+
+// ---------------------------------------------------------------- resetting a player caught editing
+
+const post = (api, body, token = ADMIN) => api.call('POST', '/api/admin/reset', { body, headers: token ? { authorization: `Bearer ${token}` } : {} });
+/** A signed-in player whose save says what an edited one would: { api, token, player }. */
+async function editedPlayer(env = {}) {
+  const api = await startApi({ env: { ADMIN_TOKEN: ADMIN, ...env } });
+  const { token, player } = await api.signIn({ sub: 'g-edited', email: 'edited@example.com' });
+  const profile = { v: 4, points: 4_866_256_895, earned: 453_470_848, races: 38, wins: 19, owned: ['classic', 'mumbai', 'sunshine', 'pink'], cityPurchases: { delhi: { price: 1, at: 1 } }, trackPurchases: {}, levels: { classic: { topSpeed: 5 } } };
+  const put = await api.call('PUT', '/api/save', { token, body: { rev: 0, pushId: 'push-0001', data: { v: 1, profile, name: 'GameHacker' } } });
+  assert.equal(put.status, 200);
+  return { api, token, player };
+}
+const savedProfile = (api) => JSON.parse(api.db.sqlite.prepare('SELECT data FROM saves').get().data).profile;
+const walletProfile = (api, id) => JSON.parse(api.db.sqlite.prepare('SELECT profile FROM wallets WHERE id = ?').get(`p:${id}`).profile);
+
+test('a reset needs the admin password, a player and what to reset', async () => {
+  const { api, token, player } = await editedPlayer();
+  assert.equal((await post(api, { player: player.id, what: 'coins' }, null)).status, 401);
+  assert.equal((await post(api, { player: player.id, what: 'coins' }, token)).status, 401); // (a player's session is no admin password)
+  assert.equal((await post(api, { player: player.id, what: 'everything' })).status, 400);
+  assert.equal((await post(api, { what: 'coins' })).status, 400);
+  assert.equal((await post(api, { player: 'nobody', what: 'coins' })).status, 404);
+  assert.equal(savedProfile(api).points, 4_866_256_895); // (nothing changed)
+});
+
+test('Zero coins: coins and earned to 0 in the save and the wallet (made now), what they unlocked kept, the ledger says what there was', async () => {
+  const { api, player } = await editedPlayer();
+  const r = await post(api, { player: player.id, what: 'coins' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.before, { points: 4_866_256_895, earned: 453_470_848, races: 38 });
+  assert.deepEqual(r.body.after, { points: 0, earned: 0, races: 38 });
+  for (const p of [savedProfile(api), walletProfile(api, player.id)]) {
+    assert.equal(p.points, 0);
+    assert.equal(p.earned, 0);
+    assert.ok(p.owned.includes('pink'));
+    assert.equal(p.levels.classic.topSpeed, 5);
+  }
+  const op = api.db.sqlite.prepare("SELECT kind, delta, balance, flags FROM wallet_ops WHERE kind = 'admin.reset'").get();
+  assert.deepEqual({ ...op }, { kind: 'admin.reset', delta: -4_866_256_895, balance: 0, flags: 'reset:coins' });
+  // the admin page shows it
+  const top = (await admin(api, '/api/admin/stats')).body.top[0];
+  assert.equal(top.id, player.id);
+  assert.equal(top.points, 0);
+  assert.equal(top.reset, 'coins');
+});
+
+test('Reset all: the whole progress back to a new player’s; the online name stays', async () => {
+  const { api, player } = await editedPlayer();
+  const r = await post(api, { player: player.id, what: 'all' });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.after, { points: 0, earned: 0, races: 0 });
+  for (const p of [savedProfile(api), walletProfile(api, player.id)]) {
+    assert.equal(p.points, 0);
+    assert.equal(p.races, 0);
+    assert.ok(!p.owned.includes('pink'));
+    assert.deepEqual(p.cityPurchases, {});
+    assert.ok(!p.levels.classic?.topSpeed);
+  }
+  assert.equal(JSON.parse(api.db.sqlite.prepare('SELECT data FROM saves').get().data).name, 'GameHacker');
+  assert.equal((await admin(api, '/api/admin/stats')).body.top[0].reset, 'all');
+});
+
+test('a reset made before wallets are on lasts: the move can’t bring the coins back, nor can the device’s copy once ECONOMY is on', async () => {
+  const { api, token, player } = await editedPlayer();
+  await post(api, { player: player.id, what: 'all' });
+  // the player's device sends its edited copy again, as a game without wallets would
+  await new Promise((r) => setTimeout(r, 1100));
+  const rev = (await api.call('GET', '/api/save', { token })).body.save.rev;
+  await api.call('PUT', '/api/save', { token, body: { rev, pushId: 'push-0002', data: { v: 1, profile: { v: 4, points: 9_999_999, earned: 9_999_999, races: 38, owned: ['classic', 'pink'] }, name: 'GameHacker' } } });
+  // wallets on: the wallet is the reset one, whatever the save says
+  api.env.ECONOMY = 'on';
+  const w = (await api.call('GET', '/api/wallet', { token })).body.wallet;
+  assert.equal(w.profile.points, 0);
+  assert.ok(!w.profile.owned.includes('pink'));
+  assert.equal((await api.call('GET', '/api/save', { token })).body.save.data.profile.points, 0);
+  assert.equal(api.db.sqlite.prepare("SELECT COUNT(*) n FROM wallet_ops WHERE kind = 'import'").get().n, 0);
+});
+
+test('a reset of a player already on wallets: their wallet set back, and their next op starts from it', async () => {
+  const { api, token, player } = await editedPlayer();
+  api.env.ECONOMY = 'on';
+  assert.equal((await api.call('GET', '/api/wallet', { token })).body.wallet.profile.points, 5_000 + 38 * 6_000); // (the move held it to what 38 races could earn)
+  await post(api, { player: player.id, what: 'coins' });
+  const w = (await api.call('GET', '/api/wallet', { token })).body.wallet;
+  assert.equal(w.profile.points, 0);
+  // a purchase it can't afford now is refused
+  const day = Math.floor(Date.now() / 86_400_000);
+  const buy = await api.call('POST', '/api/wallet/ops', { token, body: { day, ops: [{ id: 'op-buy-0001', kind: 'buy.track', args: { id: 'nh48' } }] } });
+  assert.equal(buy.body.results[0].ok, false);
+  assert.equal(buy.body.wallet.profile.points, 0);
+});
+
+test('a reset leaves the player a notice: with their save and at sign-in, until they close it, on every device', async () => {
+  const { api, token, player } = await editedPlayer();
+  assert.equal((await api.call('GET', '/api/save', { token })).body.notice, undefined); // (none before)
+  await post(api, { player: player.id, what: 'all' });
+  const { notice } = (await api.call('GET', '/api/save', { token })).body;
+  assert.equal(notice.kind, 'reset');
+  assert.equal(notice.what, 'all');
+  assert.ok(Number.isSafeInteger(notice.at));
+  // another device signing in hears it too
+  const signIn = await api.signIn({ sub: 'g-edited', email: 'edited@example.com' });
+  assert.deepEqual(signIn.notice, notice);
+  // closing an older one leaves it; a bad request changes nothing; closing this one clears it everywhere
+  assert.equal((await api.call('POST', '/api/account/notice', { token, body: { at: notice.at - 1 } })).status, 204);
+  assert.deepEqual((await api.call('GET', '/api/save', { token })).body.notice, notice);
+  assert.equal((await api.call('POST', '/api/account/notice', { token, body: { at: 'soon' } })).status, 400);
+  assert.equal((await api.call('POST', '/api/account/notice', { body: { at: notice.at } })).status, 401);
+  assert.equal((await api.call('POST', '/api/account/notice', { token, body: { at: notice.at } })).status, 204);
+  assert.equal((await api.call('GET', '/api/save', { token })).body.notice, undefined);
+  assert.equal((await api.signIn({ sub: 'g-edited', email: 'edited@example.com' })).notice, undefined);
+  // a second reset brings a new one
+  await post(api, { player: player.id, what: 'coins' });
+  assert.equal((await api.call('GET', '/api/save', { token })).body.notice.what, 'coins');
+});
+
+test('the notice address is open to the Android app (CORS), like the save', async () => {
+  const api = await startApi({ env: { APP_ORIGINS: 'https://localhost' } });
+  const r = await api.call('OPTIONS', '/api/account/notice', { headers: { origin: 'https://localhost', 'access-control-request-method': 'POST' } });
+  assert.equal(r.headers.get('access-control-allow-origin'), 'https://localhost');
+});

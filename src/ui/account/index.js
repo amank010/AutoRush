@@ -12,6 +12,7 @@ import { fmtPts } from '../points.js';
 import { AccountButton } from './AccountButton.js';
 import { AccountDialog, NOTE_KEY } from './AccountDialog.js';
 import { SignInPrompt } from './prompt.js';
+import { ResetNotice } from './notice.js';
 
 /** The name a signed-in player races under online until they pick one: their first name (never part of their email). */
 const onlineName = (player) => player?.givenName || player?.name?.split(/\s+/)[0] || null;
@@ -74,6 +75,8 @@ export function mountAccountUI(service, game) {
   const button = new AccountButton({ bar, onOpen: (opener) => dialog.open(opener) });
   // and now and then it comes by itself: at the start for a player back for another visit, after a race for a new one (prompt.js)
   const prompt = new SignInPrompt({ game, service, open: ({ onClose }) => dialog.open(null, { auto: true, onClose }), report });
+  // and a player whose progress the admin reset for cheating is told so, once, before anything else (notice.js)
+  new ResetNotice({ service, game });
   const render = () => {
     button.render({ available: service.available, player: service.player });
     // online, a signed-in player races under their first name until they pick another

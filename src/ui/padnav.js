@@ -11,6 +11,7 @@
 const LAYERS = [
   ['updateDialog', ['updateNow']], // ("new update incoming": in front of everything)
   ['cityUnlock', ['cityUnlockBuy', 'cityUnlockBack']],
+  ['accountNotice', ['noticeOk']], // (after the admin reset a player's progress: ui/account/notice.js)
   ['account', ['acctDone', 'acctKeep', 'acctStay', 'acctLater']], // (ui/account/: our own site only)
   ['playerMenu', ['pmDone', 'pmCancel', 'pmBack']], // (block / report another racer: ui/players.js)
   ['chatRules', ['rulesAgree']], // (the Android app's chat rules, the first time online: src/app/chatRules.js)

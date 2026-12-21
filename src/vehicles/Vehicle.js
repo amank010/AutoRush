@@ -92,7 +92,8 @@ export const COLLIDE = {
  * (a player's email, 2026-12-10: since the knock came in, every brush with a wall or
  * a post on a turn slewed the auto round and steering stopped answering). A scrape,
  * slow or glancing, slides along it as it did before the knock (nothing); a hard
- * hit, square on, gets all of it (the 2026-12-06 crashes stay).
+ * hit, square on, gets all of it (the 2026-12-06 crashes stay). Posts, small
+ * things and other autos only: since 21 Dec a wall never knocks (Vehicle.step).
  */
 export function hitShare(vn, speed) {
   const C = COLLIDE;
@@ -161,7 +162,6 @@ export function computeDrafts(vehicles, dt) {
 
 const tmpV = new THREE.Vector3();
 const KERB_MID = 0.11; // m: half a kerb's height
-const WALL_SPIN = 0.45; // s after a hard hit on a wall that the nose isn't steered back along it (its spin shows)
 
 export class Vehicle {
   constructor({ track, model, livery, name, isPlayer = false }) {
@@ -186,6 +186,7 @@ export class Vehicle {
     this.controls = { throttle: 0, brake: 0, steer: 0, nitro: false, drift: false };
     this.steerSmooth = 0;
     this.skill = 1; // AI speed multiplier (1 for the player)
+    this.topCap = 0; // m/s: a rival's top speed off nitro, at most (AIDriver: the player's own); 0, none
     this.gripMul = 1;
     this.proj = { index: 0, s: 0, d: 0, y: 0 };
     // Physics runs at a fixed 120 Hz but the screen refreshes at 60, 90, 120,
@@ -267,7 +268,6 @@ export class Vehicle {
     this.pitch = 0;
     this.wallTimer = 0;
     this.wallImpact = 0;
-    this.wallSpinT = 0; // s left of a hard hit's spin off a wall
     this.hitImpact = 0;
     this.solidImpact = 0; // m/s: hardest hit on something solid this frame (read and cleared by the game)
     this.solidMat = 'concrete';
@@ -417,7 +417,9 @@ export class Vehicle {
     const draft = this.draft || 0;
     // (Dr. D's auto, twin pipes: twice the boost, the player's own: livery.nitroBoost; the user, 12 Dec)
     const nb = this.isPlayer ? this.livery?.nitroBoost || 1 : 1;
-    const vmax = (nitroOn ? P.topSpeed + (P.nitroTop - P.topSpeed) * nb : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
+    let vmax = (nitroOn ? P.topSpeed + (P.nitroTop - P.topSpeed) * nb : P.topSpeed) * st.topSpeed * this.skill * G.speed * (1 + DRAFT.top * draft);
+    // (a rival off nitro: never quicker than the player's own auto would be here, slipstream and all)
+    if (!nitroOn && !this.isPlayer && this.topCap > 0) vmax = Math.min(vmax, this.topCap * G.speed);
     const accel = (nitroOn ? P.accel + (P.nitroAccel - P.accel) * gate * nb : P.accel) * st.accel * (0.92 + 0.08 * this.skill) * (1 + DRAFT.accel * draft);
     let a = 0;
     // (in the air the wheels have nothing to push on)
@@ -503,7 +505,7 @@ export class Vehicle {
     // ---- anything solid beside the road: posts, trees, piers… (first:
     // the face where a footpath ends at a flyover's ramp stops an auto
     // on it before the walls below see it past the end)
-    tr.solids?.collide(this);
+    tr.solids?.collide(this, dt);
     this.solidTimer = Math.max(0, this.solidTimer - dt);
 
     // ---- stay inside the corridor: the walls at the back of the footpath,
@@ -527,39 +529,29 @@ export class Vehicle {
       this.pos.x -= nx * pen;
       this.pos.z -= nz * pen;
       const vn = this.vx * nx + this.vz * nz;
+      // a wall bounces it off and turns it back along it, however hard it went in: no spin, no
+      // grip lost (a player's email, 15 Dec 2026: off the side of the road the auto lost its
+      // balance and never steadied, where before 6 Dec it slid along and drove on, as in other
+      // racing games; the user agreed). Posts and other autos still knock it round (knock)
       if (vn > 0) {
-        const hit = hitShare(vn, Math.hypot(this.vx, this.vz));
         this.vx -= nx * vn * 1.3;
         this.vz -= nz * vn * 1.3;
         this.wallImpact = Math.max(this.wallImpact, vn);
-        // a real hit (hard, and more than a glance: a brush on a turn only slides along it):
-        // struck at the corner that met the wall, the leading one, it slews round and slides
-        // (knock), and for a moment isn't straightened up along the wall (not where a two-way
-        // road's far side ends: that edge only eases it back across)
-        if (hit > 0 && !this.crash && !tr.eased?.[this.proj.index]) {
-          const hf = Math.sin(this.heading);
-          const hz = Math.cos(this.heading);
-          const lead = Math.sign(this.vx * hf + this.vz * hz) || 1;
-          const reach = (this.circleOffset + this.radius * 0.6) * lead;
-          knock(this, hf * reach + nx * this.halfW, hz * reach + nz * this.halfW, -nx, -nz, vn * 1.3, hit);
-          if (hit > 0.25) this.wallSpinT = WALL_SPIN;
-        }
       }
       // scraping friction (where a two-way road's far side ends, it just eases the auto across)
       const glide = tr.eased?.[this.proj.index] && vn < 1;
       const fric = Math.min(1, (glide ? 0.15 : 1.6 + vn * 0.35) * dt);
       this.vx *= 1 - fric;
       this.vz *= 1 - fric;
-      // steer the nose back along the wall (hardly, just after a hard hit: its spin plays out)
+      // steer the nose back along the wall
       const along = Math.sign(Math.sin(this.heading) * fr.tx + Math.cos(this.heading) * fr.tz) || 1;
       const wallHeading = along > 0 ? fr.heading : wrapAngle(fr.heading + Math.PI);
-      this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, (this.wallSpinT > 0 ? 0.6 : 4) * dt));
+      this.heading = wrapAngle(this.heading + wrapAngle(wallHeading - this.heading) * Math.min(1, 4 * dt));
       if (!glide) this.wallTimer = 0.12;
       this.driftWall = true; // (a drift that hits a wall scores nothing)
       this.proj.d = side * edge;
     }
     this.wallTimer = Math.max(0, this.wallTimer - dt);
-    if (this.wallSpinT > 0) this.wallSpinT -= dt;
     if (lane) {
       // (lanes are at street level; their verge, a drain and paving or a footpath, a step up)
       const surf = lane.groundAt(this.scProj.d);

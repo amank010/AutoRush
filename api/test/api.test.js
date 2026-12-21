@@ -106,7 +106,7 @@ test('only the Google id and email are stored, never the name or picture', async
   const api = await startApi();
   await api.signIn({ sub: 'g-1', name: 'Real Name', picture: 'https://lh3.googleusercontent.com/me' });
   const row = api.db.sqlite.prepare('SELECT * FROM players').get();
-  assert.deepEqual(Object.keys(row).sort(), ['bonus_at', 'created_at', 'email', 'google_sub', 'id', 'last_seen', 'token_gen']);
+  assert.deepEqual(Object.keys(row).sort(), ['bonus_at', 'created_at', 'email', 'google_sub', 'id', 'last_seen', 'notice', 'token_gen']); // (notice: what the admin did, never who: migrations/0007)
   assert.ok(!JSON.stringify(row).includes('Real Name'));
 });
 

@@ -9,24 +9,17 @@ import { REDFORT } from './redfort.js';
 import { MARINE } from './marine.js';
 import { INDIRANAGAR } from './indiranagar.js';
 import { ATAL } from './atal.js';
+import { ASIAAFRIKA } from './asiaafrika.js';
 import { DOOM } from './doom.js';
 import { SKY } from './sky.js';
 import { RIFT } from './rift.js';
 import { CITIES, isFreeCity } from '../cities.js';
 
-// Indonesia's track (Bandung) may be missing from a checkout (kept out of the deployed code for now,
-// 2026-12-04): the build picks it up by glob if it's there (nothing if not; the city then hides
-// itself, cities.js), the unit tests (plain Node) require it if it's there.
-const ASIAAFRIKA = optionalLayout();
-function optionalLayout() {
-  if (import.meta.env) return Object.values(import.meta.glob('./asiaafrika.js', { eager: true }))[0]?.ASIAAFRIKA || null;
-  const req = globalThis.process?.getBuiltinModule?.('node:module')?.createRequire(import.meta.url);
-  try {
-    return req?.('./asiaafrika.js').ASIAAFRIKA || null;
-  } catch {
-    return null;
-  }
-}
+// Indonesia's track (Bandung), imported like the rest since it was committed (8537e19). It was
+// loaded only if its file was there (kept out of the deployed code, 2026-12-04), but that loader
+// crashed the API in Cloudflare's runtime, which reads this list for the wallet's rules
+// (src/economy/, 2026-12-20; there import.meta.url is undefined). A build leaves the city out with
+// AUTORUSH_HIDE_CITIES (cities.js), and its tracks go with it (the filter below).
 
 /**
  * Every race track. A race picks one of its city's (see Game.pickTrack). An event's

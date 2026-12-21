@@ -393,3 +393,14 @@ body:has(#account[open]) :is(.notify, .sound-hint) {
     font-size: 16px;
   }
 }
+
+/* ---- the notice after the admin reset a player's progress (notice.js) */
+.notice-dialog .sheet-title {
+  color: var(--pink);
+}
+.notice-dialog .notice-what {
+  color: var(--yellow);
+}
+.notice-dialog .notice-row {
+  grid-template-columns: 1fr;
+}

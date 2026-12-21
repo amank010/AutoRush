@@ -1,5 +1,6 @@
 import { dayNumber } from './Profile.js';
 import { mulberry32 } from '../world/textures.js';
+import { emitOp } from '../economy/bus.js';
 
 /** Points for today's easy, medium and hard challenge. */
 export const CHALLENGE_REWARD = [200, 400, 750];
@@ -92,9 +93,14 @@ export function resetText(now = new Date()) {
  * that race's rewards, and all three in a day pay a sweep bonus on top.
  */
 export class Challenges {
-  /** store(key) reads, store(key, value) writes (core/storage.js). */
-  constructor(store) {
+  /**
+   * store(key) reads, store(key, value) writes (core/storage.js). today(): the
+   * player's calendar day; this device's unless told (the API passes the
+   * player's own, as its clock runs on UTC: src/economy/).
+   */
+  constructor(store, today = dayNumber) {
     this.store = store;
+    this.today = today;
     this.load();
   }
 
@@ -103,7 +109,7 @@ export class Challenges {
     const d = this.store(SAVE_KEY) || {};
     // Only today's saved set can still count. Do not generate thousands of
     // days (or loop forever) from a corrupt date in a saved profile.
-    this.day = d.day === dayNumber() ? d.day : null;
+    this.day = d.day === this.today() ? d.day : null;
     this.list = this.day == null ? [] : challengesFor(this.day);
     // progress belongs to the day's list: if the list differs (a new build
     // changed the pool), the day starts over rather than mixing them up
@@ -124,6 +130,7 @@ export class Challenges {
     if (this.seen === this.day) return;
     this.seen = this.day;
     this.save();
+    emitOp('seen'); // (where the API keeps them: economy/bus.js)
   }
 
   get unseen() {
@@ -131,7 +138,7 @@ export class Challenges {
   }
 
   /** Start the day's set if the calendar has moved on. True when it did. */
-  refresh(today = dayNumber()) {
+  refresh(today = this.today()) {
     if (this.day === today) return false;
     this.day = today;
     this.list = challengesFor(today);

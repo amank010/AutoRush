@@ -15,6 +15,9 @@ export const SIGN_IN_BONUS = 500;
  */
 export const APP_ORIGIN = 'https://app.autorush.autos';
 
+/** Who keeps the coins: config.js ECONOMY below. */
+export const ECONOMY_MODES = ['off', 'shadow', 'on'];
+
 /** A session secret shorter than this is treated as not set. */
 export const MIN_SECRET_LENGTH = 32;
 
@@ -43,6 +46,16 @@ export const MIN_SECRET_LENGTH = 32;
  *                     one) /api/prizes answers 503 and the game asks again later.
  *   TEST_NOW          local tests only: the time (ms) the prize addresses take
  *                     as now, honoured only for requests made to this machine.
+ *   ECONOMY           optional: who keeps the coins (routes/wallet.js, src/economy/).
+ *                     'off' (the default): the game, as before, and the wallet
+ *                     addresses don't exist. 'shadow': the game still does,
+ *                     and also tells the API every op, which keeps its own
+ *                     wallet beside it and notes where the two differ.
+ *                     'on': the API's wallet is the truth; cloud saves no
+ *                     longer carry the coins or what is owned.
+ *   ECONOMY_IMPORT_UNTIL optional: a time (ms) after which a guest's new wallet
+ *                     starts empty instead of from the progress on their
+ *                     device (the one-time move of guests' progress).
  *   APP_ORIGINS       optional: the pages allowed to call the API from another
  *                     address (CORS), comma-separated. Default: the Android
  *                     app's, https://app.autorush.autos (APP_ORIGIN).
@@ -68,6 +81,8 @@ export function readConfig(env) {
     testNow: env.TEST_NOW != null && Number.isFinite(Number(env.TEST_NOW)) ? Number(env.TEST_NOW) : null,
     appOrigins: env.APP_ORIGINS ? String(env.APP_ORIGINS).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean) : [APP_ORIGIN],
     testJwks: env.TEST_JWKS ? String(env.TEST_JWKS) : null,
+    economy: ECONOMY_MODES.includes(String(env.ECONOMY ?? '').trim()) ? String(env.ECONOMY).trim() : 'off',
+    importUntil: env.ECONOMY_IMPORT_UNTIL != null && Number.isFinite(Number(env.ECONOMY_IMPORT_UNTIL)) ? Number(env.ECONOMY_IMPORT_UNTIL) : null,
     missing,
     ready: missing.length === 0,
   };

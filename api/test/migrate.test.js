@@ -9,7 +9,7 @@ const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE t
 test('a new database gets every table, and the migrations are recorded', async () => {
   const db = createD1();
   assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
-  assert.deepEqual(tables(db), ['laps', 'players', 'prizes', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence']);
+  assert.deepEqual(tables(db), ['laps', 'players', 'prizes', 'race_tickets', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence', 'wallet_ops', 'wallets']);
 });
 
 test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
@@ -43,13 +43,35 @@ test('event prizes come with 0005, on top of a live database (players, saves and
   await migrate(db, MIGRATIONS.slice(0, 4));
   db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
   db.sqlite.exec("INSERT INTO laps (week, track, who, nick, ms, at) VALUES (1, 'cyber', 'd:x', 'n', 70000, 1)");
-  assert.deepEqual(await migrate(db), ['0005_prizes']);
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 5)), ['0005_prizes']);
   assert.ok(tables(db).includes('prizes'));
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM laps').get().n, 1);
   // (one win of a prize per device)
   db.sqlite.exec("INSERT INTO prizes (id, reward, event, device, won_at) VALUES ('a', 'drd', 'doomsday', 'dev1', 1)");
   assert.throws(() => db.sqlite.exec("INSERT INTO prizes (id, reward, event, device, won_at) VALUES ('b', 'drd', 'doomsday', 'dev1', 2)"));
+});
+
+test('wallets come with 0006, on top of a live database (players, saves and prizes kept)', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 5));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  db.sqlite.exec("INSERT INTO prizes (id, reward, event, device, won_at) VALUES ('a', 'drd', 'doomsday', 'dev1', 1)");
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 6)), ['0006_wallets']);
+  for (const t of ['wallets', 'wallet_ops', 'race_tickets']) assert.ok(tables(db).includes(t), t);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM prizes').get().n, 1);
+  // (an op is kept once per wallet: a retry can't apply it twice)
+  db.sqlite.exec("INSERT INTO wallet_ops (wallet_id, op_id, kind, delta, balance, result, at) VALUES ('p:early', 'op1', 'daily', 200, 200, '{}', 1)");
+  assert.throws(() => db.sqlite.exec("INSERT INTO wallet_ops (wallet_id, op_id, kind, delta, balance, result, at) VALUES ('p:early', 'op1', 'daily', 200, 400, '{}', 2)"));
+});
+
+test('notices come with 0007, on top of a live database (its players kept, none with a notice)', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 6));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  assert.deepEqual(await migrate(db), ['0007_notices']);
+  assert.deepEqual({ ...db.sqlite.prepare('SELECT id, notice FROM players').get() }, { id: 'early', notice: null });
 });
 
 test('migrating again changes nothing', async () => {

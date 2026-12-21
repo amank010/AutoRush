@@ -1,6 +1,7 @@
 import { LIVERIES } from '../vehicles/liveries.js';
 import { CAMERA_MODES, CAMERA_DEFAULT } from './ChaseCamera.js';
 import { TALK_LANGS } from '../progress/talkLang.js';
+import { EASE_MAX } from '../progress/ease.js';
 
 const pick = (value, choices, fallback) => choices.includes(value) ? value : fallback;
 const volume = value => Number.isFinite(value) ? Math.max(0, Math.min(10, Math.round(value))) : 8;
@@ -33,6 +34,8 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     diffPicked: s.diffPicked === true || (legacy && ['easy', 'hard'].includes(s.difficulty)),
     // the "FULL ACTION!" banner has been shown (the starter route is over: progress/starter.js)
     fullActionSeen: s.fullActionSeen === true,
+    // notches of help for a player who keeps losing on Easy or Normal (progress/ease.js)
+    ease: Number.isInteger(s.ease) ? Math.max(0, Math.min(EASE_MAX, s.ease)) : 0,
     time: pick(params.get('time'), ['morning', 'sunset', 'night'], pick(s.time, ['morning', 'sunset', 'night'], 'sunset')),
     musicVol: volume(s.musicVol),
     musicVolMp: Number.isFinite(s.musicVolMp) ? volume(s.musicVolMp) : MP_MUSIC_DEFAULT,

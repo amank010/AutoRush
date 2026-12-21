@@ -18,8 +18,12 @@
  *   rev      the account's revision `base` was
  *   base     the last copy the device and the account agreed on
  *   pending  a write sent but not answered: { id, rev, data }
+ *
+ * Once the API keeps the wallet (`wallet` true: account/WalletSync.js, ECONOMY
+ * on), the coins and what is owned (saveData WALLET_KEYS) are the wallet's
+ * alone: a save leaves them out, both ways, and carries the rest as before.
  */
-import { apply, collect, hasProgress, mergeSaves, sameSave, SYNCED_KEYS, withPoints } from './saveData.js';
+import { apply, collect, hasProgress, mergeSaves, sameSave, saveView, SYNCED_KEYS, WALLET_KEYS, withPoints } from './saveData.js';
 
 const STATE_KEY = 'autorush.cloud';
 /** Changes are copied up this long after the last one (a race's results write several at once). */
@@ -54,6 +58,17 @@ export class CloudSave {
     this.timer = null;
     this.failures = 0;
     this.status = 'synced';
+    this.wallet = false; // (true: the wallet keeps the coins, not the save)
+  }
+
+  /** This device's save, as a cloud save carries it. */
+  _collect() {
+    return collect(this.store, { wallet: this.wallet });
+  }
+
+  /** A cloud save as this device carries it (without what the wallet keeps, if it keeps it). */
+  _view(data) {
+    return saveView(data, { wallet: this.wallet });
   }
 
   // ---------------------------------------------------------------- state
@@ -92,7 +107,7 @@ export class CloudSave {
   /** Progress on this device the account doesn't have yet. */
   get unsaved() {
     const st = this.state;
-    return !!st.pid && (!!st.pending || !sameSave(collect(this.store), st.base));
+    return !!st.pid && (!!st.pending || !sameSave(this._collect(), this._view(st.base)));
   }
 
   // ---------------------------------------------------------------- starting
@@ -117,12 +132,13 @@ export class CloudSave {
       await savesReady;
       if (err.status === 401) this.onSignedOut();
       else this._status('offline');
-      return { token: null };
+      return { token: null, notice: null };
     }
     this._reconcile(answer.save);
     if (this.unsaved) this.schedule(0);
     else this._status('synced', Date.now());
-    return { token: answer.token ?? null };
+    // (notice: something to tell the player, routes/save.js: the admin reset their progress)
+    return { token: answer.token ?? null, notice: answer.notice ?? null };
   }
 
   /**
@@ -141,7 +157,7 @@ export class CloudSave {
    */
   async link(playerId, save, { bonus = 0 } = {}) {
     const st = this.state;
-    const before = collect(this.store);
+    const before = this._collect();
     if (st.pid === playerId) {
       this._reconcile(save);
     } else if (!save) {
@@ -149,13 +165,14 @@ export class CloudSave {
       if (st.pid) this._apply(null); // (another account's progress)
     } else if (!hasProgress(before) || st.pid) {
       this._apply(save.data);
-      this._setState({ ...EMPTY, pid: playerId, rev: save.rev, base: save.data });
+      this._setState({ ...EMPTY, pid: playerId, rev: save.rev, base: this._view(save.data) });
     } else {
       this._apply(mergeSaves(null, before, save.data, { prefer: 'theirs' }));
-      this._setState({ ...EMPTY, pid: playerId, rev: save.rev, base: save.data });
+      this._setState({ ...EMPTY, pid: playerId, rev: save.rev, base: this._view(save.data) });
     }
-    const changed = !sameSave(before, collect(this.store));
-    if (bonus > 0) {
+    const changed = !sameSave(before, this._collect());
+    // (the wallet: the API paid the bonus into it, and WalletSync brings it down)
+    if (bonus > 0 && !this.wallet) {
       // (as if earned here since the copy the device and the account agree on: a merge keeps it)
       this.applying = true;
       try {
@@ -166,7 +183,7 @@ export class CloudSave {
     }
     // (the running game re-reads them at once: a save it made before the
     // restart that shows them must not put its old numbers back)
-    if (changed || bonus > 0) this.onMerged();
+    if (changed || (bonus > 0 && !this.wallet)) this.onMerged();
     if (this.unsaved || !this.state.rev) await this.push();
     return { changed };
   }
@@ -175,7 +192,7 @@ export class CloudSave {
 
   /** core/storage.js heard a write: copy progress up shortly. */
   noteWrite(key) {
-    if (this.applying || !SYNCED_KEYS.has(key) || !this.canSync() || !this.state.pid) return;
+    if (this.applying || !SYNCED_KEYS.has(key) || (this.wallet && WALLET_KEYS.includes(key)) || !this.canSync() || !this.state.pid) return;
     this.schedule();
   }
 
@@ -222,8 +239,8 @@ export class CloudSave {
         }
         st = this.state;
       }
-      let data = collect(this.store);
-      if (!hasProgress(data) && hasProgress(st.base)) {
+      let data = this._collect();
+      if (!this.wallet && !hasProgress(data) && hasProgress(st.base)) {
         // never send a save with no progress over one with progress: this
         // device lost its saves (cleared, another browser profile…), not the
         // player their progress. The account's copy comes back instead.
@@ -233,9 +250,9 @@ export class CloudSave {
           return this._failed(err);
         }
         st = this.state;
-        data = collect(this.store);
+        data = this._collect();
       }
-      if (st.rev > 0 && sameSave(data, st.base)) {
+      if (st.rev > 0 && sameSave(data, this._view(st.base))) {
         this.failures = 0;
         return this._status('synced', Date.now());
       }
@@ -246,7 +263,7 @@ export class CloudSave {
         const { rev } = await this.api.put('/api/save', { rev: st.rev, data, pushId: pending.id }, { keepalive: true });
         this._setState({ rev, base: data, pending: null, savedAt: Date.now() });
         this.failures = 0;
-        if (sameSave(collect(this.store), data)) return this._status('synced', Date.now());
+        if (sameSave(this._collect(), data)) return this._status('synced', Date.now());
         // (more progress came in while it was on its way: send that too)
       } catch (err) {
         if (err.code === 'conflict') {
@@ -289,8 +306,8 @@ export class CloudSave {
       if (save?.pushIds?.includes(st.pending.id)) st = this._setState({ base: st.pending.data, rev: st.pending.rev + 1, pending: null });
       else st = this._setState({ pending: null });
     }
-    const local = collect(this.store);
-    if (save && !hasProgress(local) && hasProgress(save.data)) {
+    const local = this._collect();
+    if (!this.wallet && save && !hasProgress(local) && hasProgress(save.data)) {
       // this device has lost its saves but the account hasn't: bring them back
       this._apply(save.data);
       this._setState({ rev: save.rev, base: save.data });
@@ -304,19 +321,20 @@ export class CloudSave {
       this._setState({ rev: 0, base: null });
       return;
     }
-    if (sameSave(local, st.base)) {
-      this._apply(save.data); // (nothing new here: take the account's)
+    const theirs = this._view(save.data);
+    if (sameSave(local, this._view(st.base))) {
+      this._apply(theirs); // (nothing new here: take the account's)
     } else {
-      this._apply(mergeSaves(st.base, local, save.data, { prefer: 'mine' }));
+      this._apply(this._view(mergeSaves(this._view(st.base), local, theirs, { prefer: 'mine' })));
     }
-    this._setState({ rev: save.rev, base: save.data });
-    if (during && !sameSave(local, collect(this.store))) this.onMerged();
+    this._setState({ rev: save.rev, base: theirs });
+    if (during && !sameSave(local, this._collect())) this.onMerged();
   }
 
   _apply(data) {
     this.applying = true;
     try {
-      apply(this.store, data);
+      apply(this.store, data, { wallet: this.wallet });
     } finally {
       this.applying = false;
     }

@@ -31,6 +31,10 @@
   "vars": {
     // The "Auto Rush web" OAuth client (Google Cloud project "Auto Rush").
     // Public: the game's sign-in button sends it to Google.
-    "GOOGLE_CLIENT_ID": "376270346783-ke6up9qaf6dq1j9j4263oscmi4g38dpg.apps.googleusercontent.com"
+    "GOOGLE_CLIENT_ID": "376270346783-ke6up9qaf6dq1j9j4263oscmi4g38dpg.apps.googleusercontent.com",
+    // Who keeps the coins: off | shadow | on (api/README.md, "Wallets"). Change it
+    // here and push, never in the dashboard: every deploy replaces the dashboard's
+    // plain variables with these (no keep_vars), so a value set there would be lost.
+    "ECONOMY": "shadow"
   }
 }

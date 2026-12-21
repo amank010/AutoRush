@@ -45,6 +45,11 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
   button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .primary { background: var(--accent); border-color: transparent; color: #24091a; font-weight: 650; }
   [hidden] { display: none !important; }
+  .mini { padding: 3px 9px; font-size: 13px; border-radius: 8px; margin-left: 6px; }
+  .mini:first-child { margin-left: 0; }
+  .danger { color: var(--bad); }
+  td.act { white-space: nowrap; }
+  td.flag { color: var(--bad); white-space: nowrap; }
 
   /* the password */
   .lock { max-width: 380px; margin: 14vh auto 0; display: grid; gap: 14px; }
@@ -131,6 +136,7 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       </div>
     </header>
     <p class="err" id="dashErr" role="alert" hidden></p>
+    <p class="when" id="dashNote" role="status" hidden></p>
 
     <div class="tiles">
       <div class="tile"><b id="tPlayers">–</b><span>players signed in</span></div>
@@ -152,7 +158,7 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
     </section>
 
     <section class="card" aria-labelledby="topTitle">
-      <div class="card-head"><h2 id="topTitle">Top players</h2><small>by points earned all-time</small></div>
+      <div class="card-head"><h2 id="topTitle">Top players</h2><small>by points earned all-time; “looks edited”: more coins than ever earned, or more earned than their races could pay</small></div>
       <div class="scroll"><table id="top"></table></div>
     </section>
 
@@ -284,13 +290,13 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
     $('when').textContent = 'Updated ' + whenFmt.format(new Date());
     drawChart();
     table($('dailyTable'), ['Day', { label: 'Sign-ups', num: true }], data.daily.slice().reverse().map(function (d) { return [dayName(d.day), { text: num(d.signups), num: true }]; }), 'No days yet.');
-    table($('latest'), ['Email', 'Online name', 'Joined', 'Last played', { label: 'Points', num: true }, { label: 'Races', num: true }],
+    table($('latest'), ['Email', 'Online name', 'Joined', 'Last played', { label: 'Points', num: true }, { label: 'Races', num: true }, 'Check', 'Reset'],
       data.latest.map(function (p) {
-        return [p.email || '–', { text: p.name || '–', dim: !p.name }, whenFmt.format(new Date(p.joined)), ago(p.lastSeen), { text: num(p.points), num: true }, { text: num(p.races), num: true }];
+        return [p.email || '–', { text: p.name || '–', dim: !p.name }, whenFmt.format(new Date(p.joined)), ago(p.lastSeen), { text: num(p.points), num: true }, { text: num(p.races), num: true }, check(p), resets(p)];
       }), 'Nobody has signed in yet.');
-    table($('top'), [{ label: '#', num: true }, 'Email', 'Online name', { label: 'Earned', num: true }, { label: 'Points now', num: true }, { label: 'Races', num: true }, { label: 'Wins', num: true }],
+    table($('top'), [{ label: '#', num: true }, 'Email', 'Online name', { label: 'Earned', num: true }, { label: 'Points now', num: true }, { label: 'Races', num: true }, { label: 'Wins', num: true }, 'Check', 'Reset'],
       data.top.map(function (p, i) {
-        return [{ text: String(i + 1), num: true }, p.email || '–', { text: p.name || '–', dim: !p.name }, { text: num(p.earned), num: true }, { text: num(p.points), num: true }, { text: num(p.races), num: true }, { text: num(p.wins), num: true }];
+        return [{ text: String(i + 1), num: true }, p.email || '–', { text: p.name || '–', dim: !p.name }, { text: num(p.earned), num: true }, { text: num(p.points), num: true }, { text: num(p.races), num: true }, { text: num(p.wins), num: true }, check(p), resets(p)];
       }), 'No saved progress yet.');
     table($('prizes'), ['Auto', { label: 'Winners', num: true }, { label: 'Signed in', num: true }, 'Latest win'],
       (data.prizes || []).map(function (p) {
@@ -299,7 +305,63 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
     renderReports();
   }
 
-  /** A table from header cells and rows; a cell is text or { text, num, dim }. */
+  /**
+   * Numbers no honest game makes (the same limits as the move to wallets, api/src/routes/wallet.js
+   * importState): more coins than ever earned (every coin is added to both; spending takes from the
+   * coins only), or more earned than their races could pay.
+   */
+  function looksEdited(p) {
+    var points = Number(p.points) || 0, earned = Number(p.earned) || 0, races = Number(p.races) || 0;
+    return points > earned + 50000 || earned > 5000 + races * 6000;
+  }
+
+  function check(p) {
+    if (p.reset) return { text: p.reset === 'all' ? 'reset: all' : 'reset: coins', dim: true };
+    return looksEdited(p) ? { text: 'looks edited', flag: true } : { text: '–', dim: true };
+  }
+
+  /** The reset buttons for a player (POST /api/admin/reset): coins to 0, or everything. */
+  function resets(p) {
+    var box = document.createElement('span');
+    [['coins', 'Zero coins'], ['all', 'Reset all']].forEach(function (b) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini danger';
+      btn.textContent = b[1];
+      btn.addEventListener('click', function () { doReset(p, b[0]); });
+      box.append(btn);
+    });
+    return { node: box, act: true };
+  }
+
+  function note(text) {
+    $('dashNote').hidden = !text;
+    $('dashNote').textContent = text || '';
+  }
+
+  function doReset(p, what) {
+    var who = p.name || p.email || 'this player';
+    var ask = what === 'all'
+      ? 'Reset ' + who + ' (' + (p.email || 'no email') + ') to a new player: coins and earned to 0, and every auto, city, track and upgrade they unlocked gone. Their game will tell them their account was found cheating. This can’t be undone.\n\nType RESET to go on.'
+      : 'Set the coins and earned of ' + who + ' (' + (p.email || 'no email') + ') to 0. What they unlocked stays. Their game will tell them their account was found cheating. This can’t be undone.\n\nType RESET to go on.';
+    var typed = window.prompt(ask, '');
+    if (!typed || typed.trim().toUpperCase() !== 'RESET') return;
+    note('Resetting ' + who + '…');
+    fetch('/api/admin/reset', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ player: p.id, what: what }), cache: 'no-store' })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          if (!res.ok) throw new Error((j.error && j.error.message) || 'The server answered ' + res.status + '.');
+          return j;
+        });
+      })
+      .then(function (j) {
+        note(who + ': ' + num(j.before.points) + ' coins and ' + num(j.before.earned) + ' earned set to 0' + (what === 'all' ? ', the rest back to a new player’s.' : '.'));
+        return load();
+      })
+      .catch(function (err) { note('Couldn’t reset ' + who + ': ' + err.message); });
+  }
+
+  /** A table from header cells and rows; a cell is text or { text, num, dim, flag }, or { node } (an element). */
   function table(el, heads, rows, empty) {
     el.replaceChildren();
     if (!rows.length) {
@@ -322,9 +384,12 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       var tr = body.insertRow();
       row.forEach(function (cell) {
         var td = tr.insertCell();
-        td.textContent = cell && typeof cell === 'object' ? cell.text : cell;
+        if (cell && cell.node) td.append(cell.node);
+        else td.textContent = cell && typeof cell === 'object' ? cell.text : cell;
         if (cell && cell.num) td.className = 'num';
         if (cell && cell.dim) td.className = 'dim';
+        if (cell && cell.flag) td.className = 'flag';
+        if (cell && cell.act) td.className = 'act';
       });
     });
   }

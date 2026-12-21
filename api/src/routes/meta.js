@@ -10,11 +10,15 @@ export function health() {
 /**
  * GET /api/config: what the game needs before it shows a sign-in button.
  * `signIn` is false until the one-time setup is done (config.js);
- * `signInBonus` is the points a first sign-in brings (0 while it's off).
+ * `signInBonus` is the points a first sign-in brings (0 while it's off);
+ * `economy`, once ECONOMY is 'shadow' or 'on', says so (routes/wallet.js).
  */
 export function config(request, { config }) {
+  const body = { signIn: config.ready, googleClientId: config.ready ? config.googleClientId : null, signInBonus: config.ready ? SIGN_IN_BONUS : 0 };
+  // who keeps the coins (config.js ECONOMY): only said once it isn't the game alone
+  if (config.ready && config.economy !== 'off') body.economy = config.economy;
   return json(
-    { signIn: config.ready, googleClientId: config.ready ? config.googleClientId : null, signInBonus: config.ready ? SIGN_IN_BONUS : 0 },
+    body,
     // (the same for everyone: a browser may keep it for a few minutes)
     { headers: { 'cache-control': 'public, max-age=300' } }
   );

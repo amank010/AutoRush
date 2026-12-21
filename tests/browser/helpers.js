@@ -29,8 +29,9 @@ export const test = base.extend({
  */
 export async function boot(page, query = '', { renderContinuously = false, daily = false, starter = false } = {}) {
   // (home=1: a new player's first visit would go straight into race 1: Game, firstGo;
-  // guide=off: no comic panels stopping a fresh profile's race at its first drift (guide.spec.js has them))
-  const params = new URLSearchParams('home=1&nodaily=1&starter=off&guide=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
+  // guide=off: no comic panels stopping a fresh profile's race at its first drift (guide.spec.js has them);
+  // ease=off: a lost race doesn't make the next one gentler (progress/ease.js), so a test's races are alike)
+  const params = new URLSearchParams('home=1&nodaily=1&starter=off&guide=off&ease=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
   new URLSearchParams(query).forEach((v, k) => params.set(k, v));
   if (daily) params.delete('nodaily');
   if (starter) params.delete('starter');

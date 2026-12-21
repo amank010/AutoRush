@@ -1,6 +1,7 @@
 import { capture, recordGeometry, stopRecording } from '../core/GeoBuilder.js';
 import { openWall, surfaceAt } from './corridor.js';
 import { knock, hitShare } from '../vehicles/Vehicle.js';
+import { wrapAngle } from '../track/Track.js';
 
 /**
  * Everything an auto can run into beside the road: the city's builders
@@ -43,6 +44,13 @@ const POLE_CELL = 8; // m: the grid of what trees keep clear of
  */
 export const SLAM_SPEED = 20;
 export const SLAM_HEAD = 0.75; // (nose first: cos of the angle between its heading and the hit)
+/**
+ * m: half a solid's longer side (a round one's radius) from which it is a wall, not a thing (a face longer
+ * than an auto): a building's front, a long wall's box. An auto hitting one slides
+ * along it as off the road's own walls, no spin (a player's email, 15 Dec 2026);
+ * posts, trunks, piers and anything smaller still knock it round.
+ */
+export const WALL_FACE = 2;
 const KEY = (ix, iz) => (ix + 4096) * 8192 + (iz + 4096);
 const REACH = 0.95; // the biggest collision circle a vehicle has (a police jeep's; an auto's is 0.74)
 const BODY_Y0 = 0.15; // an auto's body, above the ground under it
@@ -259,9 +267,9 @@ export class Solids {
   // --------------------------------------------------------------- racing
   /**
    * After an auto's physics step: push it out of anything solid, knock
-   * down whatever it hit hard enough. v: a Vehicle.
+   * down whatever it hit hard enough. v: a Vehicle; dt: its step, s.
    */
-  collide(v) {
+  collide(v, dt = 1 / 120) {
     const R = v.radius;
     const off = v.circleOffset;
     const fx = Math.sin(v.heading);
@@ -299,17 +307,29 @@ export class Solids {
           const j = -vn * (1 + M.bounce);
           v.vx += nx * j;
           v.vz += nz * j;
-          // the sliding part scrubs against it
           const tx = -nz;
           const tz = nx;
-          const vt = v.vx * tx + v.vz * tz;
-          const rub = Math.min(Math.abs(vt), j * M.rub) * Math.sign(vt);
-          v.vx -= tx * rub;
-          v.vz -= tz * rub;
-          // struck where it met it (the front or back circle, on the side facing it): off its
-          // middle it slews round, a hard one breaks its tyres loose so it slides (Vehicle.knock:
-          // the user's call, 2026-12-06, it only ever bounced straight back); a brush only rubs
-          knock(v, fx * off * ca - nx * R, fz * off * ca - nz * R, nx, nz, j, hit);
+          if (Math.max(col.hx, col.hz) >= WALL_FACE) {
+            // a wall's face (WALL_FACE): as off the road's own walls (Vehicle.step), however hard it
+            // went in, no knock; it scrapes along it, the nose turned back along it, and drives on
+            // (a scrub each frame it touched ground an auto pressed along it to a stop)
+            const fric = Math.min(1, (1.6 - vn * 0.35) * dt);
+            v.vx *= 1 - fric;
+            v.vz *= 1 - fric;
+            const way = Math.sign(fx * tx + fz * tz) || 1;
+            const along = Math.atan2(tx * way, tz * way);
+            v.heading = wrapAngle(v.heading + wrapAngle(along - v.heading) * Math.min(1, 4 * dt));
+          } else {
+            // the sliding part scrubs against it
+            const vt = v.vx * tx + v.vz * tz;
+            const rub = Math.min(Math.abs(vt), j * M.rub) * Math.sign(vt);
+            v.vx -= tx * rub;
+            v.vz -= tz * rub;
+            // struck where it met it (the front or back circle, on the side facing it): off its
+            // middle it slews round, a hard one breaks its tyres loose so it slides (Vehicle.knock:
+            // the user's call, 2026-12-06, it only ever bounced straight back); a brush only rubs
+            knock(v, fx * off * ca - nx * R, fz * off * ca - nz * R, nx, nz, j, hit);
+          }
           if (-vn > v.solidImpact) {
             v.solidImpact = -vn;
             v.solidMat = col.mat;

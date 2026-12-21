@@ -108,6 +108,10 @@ export const THUNDER = [[0.35, 11.3], [12.0, 6.2], [18.55, 7.0], [25.9, 12.3], [
 const RAIN_GAIN = 0.75; // the recording as loud as the synthesised bed it replaced (K-weighted, +0.5 dB)
 const RAIN_WRAP = 1.5; // s of its end crossfaded into its start once decoded (no codec padding can open a gap)
 const THUNDER_GAIN = 0.85; // a full-strength roll about as loud as the old synthesised one at its peak
+/** Recorded sounds fetched as soon as sound is allowed: drifts, nitro, coins, crashes. */
+const FIRST_SAMPLES = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts'];
+/** And these at a race's green light (AudioEngine.loadMore): gunfire, metal, glass. */
+const LATER_SAMPLES = ['metal-hits', 'guns', 'glass'];
 
 /**
  * Auto-rickshaw engines, horn and city ambience are synthesised. Recorded
@@ -458,13 +462,40 @@ export class AudioEngine {
 
   /**
    * The recorded sounds in public/sfx (see sfx/CREDITS.txt): the tyre
-   * squeal loop for drifts, the nitro flame, and coins for points. Fetched once sound is allowed;
-   * until they arrive (or if they can't) those sounds just stay quiet.
+   * squeal loop for drifts, the nitro flame, coins for points and the crash
+   * sprite, fetched once sound is allowed; gunfire, metal and glass
+   * (LATER_SAMPLES) at a race's green light (loadMore).
+   * Until they arrive (or if they can't) those sounds stay quiet or fall
+   * back on the crash sprite.
    */
   _loadSamples() {
-    const names = ['tyre-loop', 'nitro-loop', 'coins', 'coins-big', 'impacts', 'metal-hits', 'guns', 'glass'];
     this.samples = {};
-    this.samplesReady = Promise.all(
+    this.samplesReady = this._fetchSamples(FIRST_SAMPLES).then(() => {
+      this.firstDone = true;
+      if (this.samples['tyre-loop']) this.squeal = this._loopVoice(this.samples['tyre-loop']);
+      if (this.samples['nitro-loop']) this.flame = this._loopVoice(this.samples['nitro-loop']);
+      if (this.wantMore) this.loadMore();
+    });
+  }
+
+  /**
+   * The rest of the recorded sounds (LATER_SAMPLES): 2.8 MB of WAV a new
+   * player's race 1 doesn't need before its lights (its rivals hold their
+   * fire), kept out of the first download (CrazyGames counts it; a slow
+   * phone waits on it). The game calls this at the green light (the rivals
+   * hold their fire a few seconds more: RIVAL_GUNS.calm; not on the home, which
+   * a first visit passes through on its way to race 1); before sound is
+   * allowed it just remembers to.
+   */
+  loadMore() {
+    this.wantMore = true;
+    // (before sound is allowed, or with the first batch still on its way: _loadSamples comes back here)
+    if (!this.firstDone || this.moreReady) return;
+    this.moreReady = this._fetchSamples(LATER_SAMPLES);
+  }
+
+  _fetchSamples(names) {
+    return Promise.all(
       names.map(async (n) => {
         try {
           const res = await fetch(`sfx/${n}.wav`);
@@ -474,10 +505,7 @@ export class AudioEngine {
           console.warn('sound', n, e);
         }
       })
-    ).then(() => {
-      if (this.samples['tyre-loop']) this.squeal = this._loopVoice(this.samples['tyre-loop']);
-      if (this.samples['nitro-loop']) this.flame = this._loopVoice(this.samples['nitro-loop']);
-    });
+    );
   }
 
   /** A recorded loop, running silently from a random point: gain and filter to play it. */

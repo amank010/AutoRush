@@ -9,8 +9,10 @@
  *   GET    /api/save         the player's save
  *   PUT    /api/save         save, if nothing newer was saved meanwhile
  *   DELETE /api/account      delete the account and its save
+ *   POST   /api/account/notice  the player closed the notice the game showed
  *   GET    /api/admin        the admin page (its password: ADMIN_TOKEN)
  *   GET    /api/admin/stats  its numbers and lists (players' reports too)
+ *   POST   /api/admin/reset  a player caught editing their progress set back
  *   POST   /api/reports      a player's report, from the race server (REPORTS_KEY)
  *   GET    /api/laps         a weekly leaderboard (any page may ask: CORS *)
  *   GET    /api/where        the player's country and state (any page may ask: CORS *)
@@ -18,6 +20,11 @@
  *   POST   /api/prizes       an event's auto won: recorded, and its pass (any page may ask: CORS *)
  *   GET    /api/prizes       the event autos this device or account has won, with their passes
  *   GET    /api/time         the API's clock (the event's, for a copy of the game without one)
+ *   POST   /api/wallet/guest a guest's wallet and its token (only while ECONOMY is on or shadow)
+ *   GET    /api/wallet       the player's coins and what they own, as the API keeps them
+ *   POST   /api/wallet/race  a race starting: its ticket
+ *   POST   /api/wallet/ops   buy, upgrade, claim, a race finished: applied by the game's rules
+ *   POST   /api/wallet/join  a guest's wallet joining the account signed in
  *
  * The Android app's pages come from another address (config.js APP_ORIGIN),
  * so the game's own addresses answer it with CORS headers; the admin ones and
@@ -36,6 +43,7 @@ import * as admin from './routes/admin.js';
 import * as reports from './routes/reports.js';
 import * as laps from './routes/laps.js';
 import * as prizes from './routes/prizes.js';
+import * as wallet from './routes/wallet.js';
 
 const router = new Router()
   .on('GET', '/api/health', meta.health)
@@ -45,17 +53,24 @@ const router = new Router()
   .on('GET', '/api/save', save.read)
   .on('PUT', '/api/save', save.write)
   .on('DELETE', '/api/account', account.remove)
+  .on('POST', '/api/account/notice', account.noticeSeen)
   .on('GET', '/api/admin', admin.page)
   .on('GET', '/api/admin/stats', admin.stats)
+  .on('POST', '/api/admin/reset', admin.reset)
   .on('POST', '/api/reports', reports.create)
   .on('GET', '/api/laps', laps.get)
   .on('POST', '/api/laps', laps.post)
   .on('POST', '/api/prizes', prizes.claim)
   .on('GET', '/api/prizes', prizes.list)
-  .on('GET', '/api/time', prizes.time);
+  .on('GET', '/api/time', prizes.time)
+  .on('POST', '/api/wallet/guest', wallet.guest)
+  .on('GET', '/api/wallet', wallet.read)
+  .on('POST', '/api/wallet/race', wallet.race)
+  .on('POST', '/api/wallet/ops', wallet.ops)
+  .on('POST', '/api/wallet/join', wallet.join);
 
 /** What the Android app calls (from APP_ORIGIN): the game's addresses only. */
-const APP_PATHS = new Set(['/api/health', '/api/config', '/api/auth/google', '/api/save', '/api/account']);
+const APP_PATHS = new Set(['/api/health', '/api/config', '/api/auth/google', '/api/save', '/api/account', '/api/account/notice', '/api/wallet', '/api/wallet/guest', '/api/wallet/race', '/api/wallet/ops', '/api/wallet/join']);
 
 /** Addresses any page may call (the portals' copies of the game too): public data, no cookies. */
 const OPEN_PATHS = new Set(['/api/laps', '/api/where', '/api/prizes', '/api/time']);

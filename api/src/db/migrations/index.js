@@ -7,5 +7,7 @@ import signInBonus from './0002_signin_bonus.js';
 import reports from './0003_reports.js';
 import laps from './0004_laps.js';
 import prizes from './0005_prizes.js';
+import wallets from './0006_wallets.js';
+import notices from './0007_notices.js';
 
-export const MIGRATIONS = [playersAndSaves, signInBonus, reports, laps, prizes];
+export const MIGRATIONS = [playersAndSaves, signInBonus, reports, laps, prizes, wallets, notices];

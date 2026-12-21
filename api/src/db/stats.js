@@ -17,11 +17,19 @@ const dayLabel = (n) => new Date(n * DAY).toISOString().slice(0, 10);
  *   today: 'YYYY-MM-DD',
  *   totals: { players, newToday, newWeek, activeToday, activeWeek },
  *   daily: [{ day, signups }] for the last `days` days, oldest first, no gaps,
- *   latest: the newest sign-ups, top: the most points ever earned,
+ *   latest: the newest sign-ups, top: the most points ever earned (each
+ *   with its player id, and `reset`: 'coins' or 'all' if the admin reset them),
  * }
  * "Week" is today and the six days before it. A player is active on a day
  * they opened the game signed in (last_seen moves at most once an hour).
  */
+/**
+ * A number from the player's progress: their wallet's where they have one (routes/wallet.js:
+ * with ECONOMY on a save no longer carries it; a reset player's is 0 there), else their save's.
+ * (key: one of a few fixed names, never a player's input)
+ */
+const WALLET_OR_SAVE = (key) => `COALESCE(json_extract(w.profile, '$.${key}'), json_extract(s.data, '$.profile.${key}'))`;
+
 export async function overview(db, now = Date.now(), { days = 30, latest = 25, top = 20 } = {}) {
   const today = istMidnight(now);
   const week = today - 6 * DAY;
@@ -41,23 +49,26 @@ export async function overview(db, now = Date.now(), { days = 30, latest = 25, t
     db.prepare(`SELECT CAST((created_at + ?2) / ?3 AS INTEGER) AS day, COUNT(*) AS n FROM players WHERE created_at >= ?1 GROUP BY day`).bind(since, IST, DAY),
     db
       .prepare(
-        `SELECT p.email, p.created_at AS joined, p.last_seen AS lastSeen,
+        `SELECT p.id, p.email, p.created_at AS joined, p.last_seen AS lastSeen,
                 json_extract(s.data, '$.name') AS name,
-                json_extract(s.data, '$.profile.points') AS points,
-                json_extract(s.data, '$.profile.races') AS races
-         FROM players p LEFT JOIN saves s ON s.player_id = p.id
+                ${WALLET_OR_SAVE('points')} AS points,
+                ${WALLET_OR_SAVE('earned')} AS earned,
+                ${WALLET_OR_SAVE('races')} AS races,
+                json_extract(w.meta, '$.reset.what') AS reset
+         FROM players p LEFT JOIN saves s ON s.player_id = p.id LEFT JOIN wallets w ON w.id = 'p:' || p.id
          ORDER BY p.created_at DESC LIMIT ?1`
       )
       .bind(latest),
     db
       .prepare(
-        `SELECT p.email,
+        `SELECT p.id, p.email,
                 json_extract(s.data, '$.name') AS name,
-                json_extract(s.data, '$.profile.points') AS points,
-                json_extract(s.data, '$.profile.earned') AS earned,
-                json_extract(s.data, '$.profile.races') AS races,
-                json_extract(s.data, '$.profile.wins') AS wins
-         FROM saves s JOIN players p ON p.id = s.player_id
+                ${WALLET_OR_SAVE('points')} AS points,
+                ${WALLET_OR_SAVE('earned')} AS earned,
+                ${WALLET_OR_SAVE('races')} AS races,
+                ${WALLET_OR_SAVE('wins')} AS wins,
+                json_extract(w.meta, '$.reset.what') AS reset
+         FROM saves s JOIN players p ON p.id = s.player_id LEFT JOIN wallets w ON w.id = 'p:' || p.id
          ORDER BY earned DESC LIMIT ?1`
       )
       .bind(top),

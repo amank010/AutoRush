@@ -215,8 +215,8 @@ test('on a shortcut\'s verge what stands there is solid (the auto can reach it),
 });
 
 /** An auto on `tr` near its left edge, `deg` degrees into it at `speed` m/s, foot down, wheel straight. */
-function into(tr, deg, speed, s = 600) {
-  const v = auto(tr, s, -(tr.halfWidth - 1.6), 0);
+function into(tr, deg, speed, s = 600, d = -(tr.halfWidth - 1.6)) {
+  const v = auto(tr, s, d, 0);
   const fr = tr.frameAt(s);
   const a = (deg * Math.PI) / 180;
   const dx = fr.tx * Math.cos(a) - fr.rx * Math.sin(a);
@@ -229,65 +229,91 @@ function into(tr, deg, speed, s = 600) {
   return v;
 }
 
-test('a brush with a wall or a post on a turn slides along it, the steering still answers; a hard square hit still slews (a player\'s email, 10 Dec)', async () => {
+/** The middle of the straightest stretch of `tr` (a straight box laid along a bend cuts into the road at its ends). */
+function straightest(tr, half = 60) {
+  let best = 0;
+  let bestK = Infinity;
+  for (let s = 100; s < tr.length - 200; s += 5) {
+    let k = 0;
+    for (let q = -half; q <= half; q += 2) k = Math.max(k, Math.abs(tr.curv[tr.indexAt(s + q)]));
+    if (k < bestK) [best, bestK] = [s, k];
+  }
+  return best;
+}
+
+/** Steps v with the solids for `secs`: the most it was slewed at, its grip lost, the hardest it met anything. */
+function hit(w, v, secs = 0.5) {
+  const out = { kick: 0, upset: 0, met: 0 };
+  for (let i = 0; i < secs * 120; i++) {
+    v.step(1 / 120);
+    out.kick = Math.max(out.kick, Math.abs(v.yawKick));
+    out.upset = Math.max(out.upset, v.upset);
+    out.met = Math.max(out.met, v.wallImpact, v.solidImpact);
+    v.solidImpact = 0;
+  }
+  return out;
+}
+
+test('off a wall the auto slides along it and drives on, however hard it went in: no spin, no grip lost; a post or a kiosk still slews it (players\' emails, 10 and 15 Dec)', async () => {
   const { hitShare } = await import('../vehicles/Vehicle.js');
-  // the gate: small or glancing gets none of the knock, hard and square all of it
+  // the gate for posts, small things and other autos: small or glancing gets none of the knock, hard and square all of it
   assert.equal(hitShare(4, 25), 0, 'a scrape');
   assert.equal(hitShare(25 * Math.sin(0.26), 25), 0, 'flat out, 15° into it');
   assert.equal(hitShare(15, 18), 1, 'hard, near square');
   assert.ok(hitShare(9, 15) > 0 && hitShare(9, 15) < hitShare(11, 15), 'in between, more for harder');
 
-  // 90 km/h, turned in late: 15° into the wall
-  const { tr } = world();
-  for (const deg of [10, 15]) {
-    const v = into(tr, deg, 25);
-    let touched = 0;
-    let kick = 0;
-    for (let i = 0; i < 60; i++) {
-      v.step(1 / 120);
-      touched = Math.max(touched, v.wallImpact);
-      kick = Math.max(kick, Math.abs(v.yawKick));
+  // the road's wall: brushed on a turn (10°, 15° at 90 km/h), and hit (30° at 100, 50° at 110: these
+  // slewed it ~70° and took half its grip for a second before 21 Dec)
+  const w = world();
+  const { tr } = w;
+  for (const [deg, kmh] of [[10, 90], [15, 90], [30, 100], [50, 110]]) {
+    const v = into(tr, deg, kmh / 3.6);
+    const h = hit(w, v);
+    assert.ok(h.met > 1, `${deg}°: it met the wall (${h.met.toFixed(1)} m/s into it)`);
+    assert.equal(h.kick, 0, `${deg}° at ${kmh} km/h: no spin`);
+    assert.equal(h.upset, 0, `${deg}° at ${kmh} km/h: grip all there`);
+    if (deg <= 15) {
+      const fr = tr.frameAt(v.proj.s);
+      const off = Math.abs(Math.atan2(Math.sin(v.heading - fr.heading), Math.cos(v.heading - fr.heading)));
+      assert.ok(off < 0.2, `${deg}°: turned along it, not off it (${((off * 180) / Math.PI).toFixed(1)}° off)`);
+      assert.ok(v.speedAbs > 18, `${deg}°: and still going (${v.speedAbs.toFixed(1)} m/s)`);
     }
-    assert.ok(touched > 1, `${deg}°: it met the wall (${touched.toFixed(1)} m/s into it)`);
-    assert.equal(kick, 0, `${deg}°: no spin off a brush`);
-    assert.equal(v.upset, 0, `${deg}°: grip all there`);
-    const fr = tr.frameAt(v.proj.s);
-    const off = Math.abs(Math.atan2(Math.sin(v.heading - fr.heading), Math.cos(v.heading - fr.heading)));
-    assert.ok(off < 0.2, `${deg}°: turned along it, not off it (${((off * 180) / Math.PI).toFixed(1)}° off)`);
-    assert.ok(v.speedAbs > 18, `${deg}°: and still going (${v.speedAbs.toFixed(1)} m/s)`);
-    // steer away: it turns away at once
+    // steer away: it turns away at once (off a hard hit, still nosed in, within a second: it turns
+    // ~50° a second at the speed it's left with, all its grip there)
     const d0 = v.proj.d;
     v.controls.steer = d0 < 0 ? 1 : -1;
-    for (let i = 0; i < 48; i++) v.step(1 / 120);
+    for (let i = 0; i < (deg <= 15 ? 48 : 120); i++) v.step(1 / 120);
     v.controls.steer = 0;
     for (let i = 0; i < 24; i++) v.step(1 / 120);
-    assert.ok(Math.abs(v.proj.d) < Math.abs(d0) - 0.5, `${deg}°: steered off the wall (${d0.toFixed(2)} → ${v.proj.d.toFixed(2)} m)`);
+    assert.ok(Math.abs(v.proj.d) < Math.abs(d0) - 0.5, `${deg}° at ${kmh} km/h: steered off the wall (${d0.toFixed(2)} → ${v.proj.d.toFixed(2)} m)`);
   }
 
-  // square into it at 70 km/h: still a crash that slews it round (the user, 6 Dec)
-  const hard = into(tr, 50, 20);
-  let kick = 0;
-  for (let i = 0; i < 60; i++) {
-    hard.step(1 / 120);
-    kick = Math.max(kick, Math.abs(hard.yawKick));
+  // a solid's long face along the road (a building's front, a wall's box), at the road's edge on a
+  // straight: brushed at 12° and hit at 40°, as off the road's wall: no spin, and it drives on
+  // (a scrub each frame it touched once ground an auto pressed along one nearly to a stop)
+  for (const [deg, kmh] of [[12, 90], [40, 100]]) {
+    const f = world();
+    const s = straightest(f.tr);
+    const [x, z, h] = at(f.tr, s, -(f.tr.halfWidth - 0.3));
+    f.solids.box(x, z, 0.2, 30, h, 0, 2, 'concrete');
+    const v = into(f.tr, deg, kmh / 3.6, s - 12 - 3.2 / Math.tan((deg * Math.PI) / 180), -(f.tr.halfWidth - 3.5));
+    const r = hit(f, v, 1);
+    assert.ok(r.met > 2, `${deg}°: it met the face (${r.met.toFixed(1)} m/s)`);
+    assert.equal(r.kick, 0, `${deg}°: no spin off a wall's face`);
+    assert.equal(r.upset, 0, `${deg}°: grip all there`);
+    assert.ok(v.speedAbs > (kmh / 3.6) * 0.45, `${deg}°: still going a second on (${(v.speedAbs * 3.6).toFixed(0)} of ${kmh} km/h)`);
   }
-  assert.ok(kick > 1.5, `a hard hit slews it (${kick.toFixed(2)} rad/s)`);
 
-  // a solid face alongside the road (a long wall's box), brushed at 12°: rubs along it, no spin
-  const w = world();
-  const [x, z, h] = at(w.tr, 640, -(w.tr.halfWidth - 1.0));
-  w.solids.box(x, z, 0.2, 30, h, 0, 2, 'concrete');
-  const b = into(w.tr, 12, 25, 610);
-  let met = 0;
-  let bk = 0;
-  for (let i = 0; i < 180; i++) {
-    b.step(1 / 120);
-    w.solids.collide(b);
-    met = Math.max(met, b.solidImpact);
-    bk = Math.max(bk, Math.abs(b.yawKick));
+  // a post, and a kiosk a metre across, struck off-centre at 70 km/h: still a crash that slews it round (the user, 6 Dec)
+  for (const kind of ['post', 'kiosk']) {
+    const k = world();
+    const [x, z, h] = at(k.tr, 400, 0.5);
+    if (kind === 'post') k.solids.circle(x, z, 0.3, 0, 3, 'concrete');
+    else k.solids.box(x, z, 0.5, 0.5, h, 0, 2, 'concrete');
+    const r = hit(k, into(k.tr, 0, 70 / 3.6, 385, 0), 1);
+    assert.ok(r.kick > 1, `a ${kind} slews it (${r.kick.toFixed(2)} rad/s)`);
+    assert.ok(r.upset > 0.3, `and its tyres break loose (${r.upset.toFixed(2)})`);
   }
-  assert.ok(met > 2, `it met the wall's face (${met.toFixed(1)} m/s)`);
-  assert.equal(bk, 0, 'and slid along it');
 });
 
 test('a near miss counts only what stands inside the drivable width, never the posts along the edge (the user, 11 Dec)', () => {

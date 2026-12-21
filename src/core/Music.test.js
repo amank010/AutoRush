@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Jukebox, SONGS, MENU_SONG, credit } from './music.js';
+import { Jukebox, SONGS, MENU_SONG, credit, HUSH } from './music.js';
 
 function setup(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -75,9 +75,13 @@ test('next(): on to the next race song, in the round; nothing for the menu song 
 
 test('the menu song loops, and comes back where it was left after a race', t => {
   const j = setup(t);
-  j.prime(); // (the first tap: the menu song goes in)
-  assert.equal(j.loaded, MENU_SONG);
+  j.prime(); // (the first tap: a moment of silence goes in, no song fetched yet)
+  assert.equal(j.loaded, null);
+  assert.equal(j.el.src, HUSH);
+  assert.match(HUSH, /^data:audio\/wav;base64,UklGR/);
+  assert.ok(HUSH.length < 800, 'a few hundred bytes');
   j.play(j.pick('menu'));
+  assert.equal(j.loaded, MENU_SONG);
   assert.equal(j.el.loop, true);
   j.el.currentTime = 42.5;
   j.play(j.pick('race'));

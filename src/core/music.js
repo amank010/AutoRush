@@ -49,6 +49,28 @@ function shuffle(a) {
  * itself once it has played inside a tap (see prime()). Streaming it rather
  * than decoding whole songs keeps ~60 MB of PCM per song out of memory.
  */
+/** A twentieth of a second of silence (8 kHz, 8-bit WAV): what prime() plays when no song is in yet. */
+export const HUSH = (() => {
+  const n = 400;
+  const b = new Uint8Array(44 + n);
+  const v = new DataView(b.buffer);
+  const str = (o, t) => [...t].forEach((c, i) => (b[o + i] = c.charCodeAt(0)));
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + n, true);
+  str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  str(36, 'data');
+  v.setUint32(40, n, true);
+  b.fill(128, 44);
+  return 'data:audio/wav;base64,' + btoa(String.fromCharCode(...b));
+})();
+
 export class Jukebox {
   constructor(ctx) {
     this.ctx = ctx;
@@ -86,7 +108,10 @@ export class Jukebox {
    */
   prime() {
     if (this.want) return;
-    if (!this.loaded) this._load(MENU_SONG);
+    // (nothing in it yet: a moment of silence, not the menu song. A new player's first tap is
+    // nearly always on race 1, and the menu song (2.7 MB) was then fetched for nothing in the
+    // first download; any source unlocks the element, and play() loads the song it's given)
+    if (!this.loaded && !this.el.src) this.el.src = HUSH;
     this.el.play().catch(noop);
     this.el.pause();
   }
