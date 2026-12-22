@@ -10,6 +10,7 @@ import { MARINE } from './marine.js';
 import { INDIRANAGAR } from './indiranagar.js';
 import { ATAL } from './atal.js';
 import { ASIAAFRIKA } from './asiaafrika.js';
+import { PARK_STREET } from './parkStreet.js';
 import { DOOM } from './doom.js';
 import { SKY } from './sky.js';
 import { RIFT } from './rift.js';
@@ -23,10 +24,12 @@ import { CITIES, isFreeCity } from '../cities.js';
 
 /**
  * Every race track. A race picks one of its city's (see Game.pickTrack). An event's
- * track (layout.event: Doomsday's Doom City, race/doomsday.js) comes last: its
- * city is none of the home screen's, so no city's list, ladder or cup has it.
+ * track (layout.event: Doomsday's Doom City, race/doomsday.js; Christmas's Park Street,
+ * race/christmas.js) comes last: its city is none of the home screen's, so no city's
+ * list, ladder or cup has it. (New tracks go before them or after: a track's index is
+ * only ever looked up by its id.)
  */
-export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE, INDIRANAGAR, ATAL, ASIAAFRIKA, DOOM, SKY, RIFT].filter((t) => t && (t.event || CITIES.some((c) => c.id === t.city))); // (a city this build leaves out: its tracks too)
+export const TRACKS = [CYBER_CITY, NH48, MAHIPALPUR, SANSAD, CP, KARTAVYA, REDFORT, CPC, MARINE, INDIRANAGAR, ATAL, ASIAAFRIKA, DOOM, SKY, RIFT, PARK_STREET].filter((t) => t && (t.event || CITIES.some((c) => c.id === t.city))); // (a city this build leaves out: its tracks too)
 /** The race tracks of the home screen's cities (TRACKS without an event's). */
 export const CITY_TRACKS = TRACKS.filter((t) => !t.event);
 

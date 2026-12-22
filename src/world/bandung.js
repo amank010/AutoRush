@@ -51,7 +51,7 @@ export function buildBandung(world) {
     world.buildMask = new Occupancy(o.minX, o.minZ, o.minX + o.w * o.cell, o.minZ + o.h * o.cell, 1);
   }
   world.treeRequests ||= [];
-  const ctx = { world, track, geo, cb, rnd, group, lite: world.lite, atlas: world.atlas, near: {}, acs: [], cables: [], pots: [], shutters: [], barriers: [], barriers2: [], things: null };
+  const ctx = { world, track, geo, cb, rnd, group, lite: world.lite, atlas: world.atlas, near: {}, acs: [], cables: [], pots: [], shutters: [], barriers: [], barriers2: [], things: null, style: BANDUNG_STYLE };
 
   const taken = landmarks(ctx);
   streetBuildings(ctx, taken);
@@ -131,12 +131,26 @@ const SHUTTERS = ['#c3cbcf', '#d4ccb6', '#a9c1ba', '#aebbd0', '#c9a596'].map(C);
 /** What the street at track sample i is (its zone's kind). */
 const streetAt = (track, i) => track.zones[track.zoneIndex[i]]?.kind || 'braga';
 
-/** A building's dress by the street it fronts. */
-function dressFor(kind) {
-  if (kind === 'braga') return 'braga';
-  if (kind === 'asiaafrika') return 'office';
-  return 'ruko';
-}
+/**
+ * How a city built this way dresses (Bandung's own here; Park Street's, world/parkStreet.js,
+ * through buildFronts): which of the three dresses a street's buildings wear ('braga': the
+ * shopping street's fronts, awnings and boards; 'office': colonial offices; 'ruko':
+ * shophouses), each dress's wall colours, the shops' boards in the sign atlas, the years
+ * on the Deco parapets.
+ */
+const BANDUNG_STYLE = {
+  name: 'bandung',
+  dress(kind) {
+    if (kind === 'braga') return 'braga';
+    if (kind === 'asiaafrika') return 'office';
+    return 'ruko';
+  },
+  walls: { braga: BRAGA, office: WHITES, ruko: RUKO },
+  shopKey: 'bdg_shop_',
+  shops: BDG_SHOPS.length,
+  yearKey: 'bdg_year_',
+  years: BDG_YEARS,
+};
 
 // ---------------------------------------------------------------- outlines
 
@@ -299,8 +313,8 @@ function streetBuildings(ctx, taken) {
     for (let k = 0; k < s0.m && !blocked; k++) if (occ.get(P[k * 2], P[k * 2 + 1]) >= 3) blocked = true;
     if (blocked) continue;
     const kind = nr ? streetAt(track, nr.i) : 'lanes';
-    const dress = dressFor(kind);
-    const floors = b.levels > 0 ? Math.min(b.levels, 24) : guessFloors(dress, s0.area, nr?.dist ?? 999, rnd);
+    const dress = ctx.style.dress(kind);
+    const floors = b.levels > 0 ? Math.min(b.levels, 24) : (ctx.style.floors || guessFloors)(dress, s0.area, nr?.dist ?? 999, rnd);
     const near = nr && nr.dist < 60;
     building(ctx, P, s0, floors, dress, near, b);
     markBuilding(world, ring(P));
@@ -321,9 +335,12 @@ const STOREY = 3.6;
 
 /** One building: its fronts (relief) on the faces the road sees, plain walls elsewhere, the roof. */
 function building(ctx, P, sh, floors, dress, near, b) {
+  // (a city with its own architecture builds its own here: Kolkata's, world/kolkataFronts.js)
+  if (ctx.style.build?.(ctx, P, sh, floors, dress, near, b, KIT)) return;
   const { cb, rnd } = ctx;
   const H = GROUND + (floors - 1) * STOREY;
-  const wall = dress === 'braga' ? pick(BRAGA, rnd) : dress === 'office' ? pick(WHITES, rnd) : pick(RUKO, rnd);
+  const S = ctx.style;
+  const wall = pick(S.walls[dress] || S.walls.ruko, rnd);
   const style = {
     dress,
     wall,
@@ -332,8 +349,8 @@ function building(ctx, P, sh, floors, dress, near, b) {
     // (Braga: Deco or the older colonial; the offices colonial; the shophouses plain concrete)
     key: dress === 'braga' ? (rnd() < 0.6 ? 'deco' : 'colonial') : dress === 'office' ? 'colonial' : 'concrete',
     parapet: dress === 'ruko' ? 'flat' : rnd() < 0.55 ? 'deco' : 'colonial',
-    shop: Math.floor(rnd() * BDG_SHOPS.length),
-    year: BDG_YEARS[Math.floor(rnd() * BDG_YEARS.length)],
+    shop: Math.floor(rnd() * S.shops),
+    year: S.years[Math.floor(rnd() * S.years.length)],
     awning: dress === 'braga' ? rnd() < 0.55 : false,
     awningCol: pick(['#b8322c', '#2e6b4a', '#1f4f8a', '#c79a3a', '#6b3a2a'].map(C), rnd),
     // (a few centimetres up or down for its canopy and bands: neighbours' never share a face)
@@ -460,7 +477,8 @@ function front(ctx, [ax, az, bx, bz, nx, nz, L], H, floors, st, nth) {
   }
 
   // ---- the shop storey: a canopy (offices, shophouses) or awnings (Braga's cafes), boards
-  const shopItem = (k) => atlas?.items.has('bdg_shop_' + k) ? atlas.get('bdg_shop_' + k) : null;
+  const shopKey = ctx.style.shopKey;
+  const shopItem = (k) => atlas?.items.has(shopKey + k) ? atlas.get(shopKey + k) : null;
   if (st.dress === 'braga') {
     for (let k = 0; k < n; k++) {
       const [cx, cz] = at((k + 0.5) * bw, 0);
@@ -471,7 +489,7 @@ function front(ctx, [ax, az, bx, bz, nx, nz, L], H, floors, st, nth) {
       // a blade sign standing off the pilaster every other bay, up on the first floor
       // (clear of the awnings, the fascia and the band: nothing crosses it)
       if (k % 2 === 1 && atlas && upper > 0) {
-        const item = shopItem((st.shop + k) % BDG_SHOPS.length);
+        const item = shopItem((st.shop + k) % ctx.style.shops);
         if (item) {
           const [sx, sz] = at(k * bw, 0.95);
           const { w, h } = fitBoard(item, 1.6, 0.34);
@@ -493,7 +511,7 @@ function front(ctx, [ax, az, bx, bz, nx, nz, L], H, floors, st, nth) {
       // one board per shophouse unit (two bays), standing on the canopy's front edge, as
       // the shophouses' are: nothing in front of it, so no canopy edge hides its foot
       for (let k = 0; k < n; k += 2) {
-        const item = shopItem((st.shop + k * 3 + nth) % BDG_SHOPS.length);
+        const item = shopItem((st.shop + k * 3 + nth) % ctx.style.shops);
         if (!item) continue;
         const span = bw * Math.min(2, n - k);
         fascia(cb, P, at, k * bw + span / 2, Math.min(span - 0.5, 7.5), 3.55, 4.4, depth + 0.16, ry, item, st.deep, depth - 0.06);
@@ -578,7 +596,7 @@ function decoParapet(ctx, P, at, L, H, ry, st, n, bw) {
     }
   }
   // the year, cut in the parapet's middle
-  const key = 'bdg_year_' + st.year;
+  const key = ctx.style.yearKey + st.year;
   if (atlas?.items.has(key)) {
     const item = atlas.get(key);
     const [lx, lz] = at(L / 2, 0.42);
@@ -1403,8 +1421,20 @@ function infill(ctx) {
       const P = new Float32Array([a.fx, a.fz, b.fx, b.fz, b.bx, b.bz, a.bx, a.bz]);
       const sh = shapeOf(P);
       if (occ.get(sh.x, sh.z) >= 2) return;
-      const dress = a.kind === 'braga' ? 'braga' : a.kind === 'asiaafrika' ? 'office' : 'ruko';
-      const floors = dress === 'braga' ? 2 + (rnd() < 0.4 ? 1 : 0) : 2 + Math.floor(rnd() * 2);
+      // (every corner and every edge's middle off the lap's footpaths and the map's streets: at a
+      // tight corner the samples' normals fan out, and a lot laid square to one leg reached into
+      // the other's road, Park Street's start, 2026-12-21: a wall across the grid)
+      for (let k = 0; k < 4; k++) {
+        const x0 = P[k * 2], z0 = P[k * 2 + 1], x1 = P[((k + 1) % 4) * 2], z1 = P[((k + 1) % 4) * 2 + 1];
+        for (const t of [0, 0.5]) {
+          const x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
+          const q = world.trackGrid.nearest(x, z, {});
+          if (q && q.dist < Math.abs(track.warpD(q.i, CROSS.walkEnd)) + 0.15) return;
+          if (onStreet(ctx, x, z)) return;
+        }
+      }
+      const dress = ctx.style.dress(a.kind);
+      const floors = ctx.style.floors ? ctx.style.floors(dress, sh.area, 0, rnd) : dress === 'braga' ? 2 + (rnd() < 0.4 ? 1 : 0) : 2 + Math.floor(rnd() * 2);
       building(ctx, P, sh, floors, dress, true, null);
       markBuilding(world, ring(P));
     };
@@ -1415,7 +1445,7 @@ function infill(ctx) {
       const d0 = track.warpD(i, side * (CROSS.walkEnd + 0.2));
       const fx = fr.x + fr.rx * d0, fz = fr.z + fr.rz * d0;
       const bx = fx + fr.rx * side * DEPTH, bz = fz + fr.rz * side * DEPTH;
-      let free = !(track.mouth?.[i] & (side < 0 ? 1 : 2)) && !track.elevated[i];
+      let free = !(track.mouth?.[i] & (side < 0 ? 1 : 2)) && !track.elevated[i] && !ctx.style.noInfill?.(kind, side, s);
       for (let t = 1; free && t <= 4; t++) {
         const x = fx + fr.rx * side * (DEPTH * t) / 4, z = fz + fr.rz * side * (DEPTH * t) / 4;
         if (occ.get(x, z) >= 2 || world.buildMask.get(x, z) === 1 || inGreen(x, z)) free = false;
@@ -2252,3 +2282,62 @@ function shutterMaterial() {
   SHUTTER_MAT ||= paintWorld(new THREE.MeshToonMaterial({ map: shutterTexture(), normalMap: shutterNormal(), normalScale: new THREE.Vector2(1, 1), vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.25, grime: 0.7 });
   return SHUTTER_MAT;
 }
+
+// ---------------------------------------------------------------- another city, built this way
+
+/**
+ * Another city's streets built the way Bandung's are (world/parkStreet.js: Park Street,
+ * Kolkata): every building on the map near the lap on its real outline, the fronts the road
+ * sees in full relief in the dress its street wears (style: as BANDUNG_STYLE), the lots
+ * between filled, the AC units, cables and pots on the fronts. own(ctx): the city's own,
+ * built into the same chunks first (returns the outlines it took, a Set, or nothing).
+ * Returns the group.
+ */
+export function buildFronts(world, style, seed, own = null) {
+  const { track } = world;
+  const geo = track.geo;
+  if (!geo) return null;
+  const cb = new ChunkedBuilder(320);
+  const rnd = mulberry32(seed);
+  world.trackGrid ||= new TrackGrid(track);
+  const group = new THREE.Group();
+  group.name = style.name;
+  {
+    const o = world.occ;
+    world.buildMask = new Occupancy(o.minX, o.minZ, o.minX + o.w * o.cell, o.minZ + o.h * o.cell, 1);
+  }
+  world.treeRequests ||= [];
+  const ctx = { world, track, geo, cb, rnd, group, lite: world.lite, atlas: world.atlas, near: {}, acs: [], cables: [], pots: [], shutters: [], barriers: [], barriers2: [], things: null, style };
+  const taken = own?.(ctx) || new Set();
+  streetBuildings(ctx, taken);
+  infill(ctx);
+  for (const m of dressing(ctx)) group.add(m);
+  cb.build(
+    group,
+    {
+      plain: world.mats.hqPlain || world.mats.plain,
+      stucco: world.mats.stucco,
+      concrete: world.mats.concrete,
+      glass: world.mats.glass,
+      deco: world.mats.deco,
+      colonial: world.mats.colonial,
+      brick: world.mats.brick,
+      shop: world.mats.shop,
+      paver: world.mats.paver,
+      grass: world.mats.grass,
+      lamp: world.mats.lamp || world.mats.emissiveVC,
+      signBoard: world.signMats.board,
+      signToon: world.signMats.toon,
+      signCut: world.signMats.cut,
+      shutter: shutterMaterial(),
+    },
+    new Set(['plain', 'stucco', 'concrete', 'glass', 'deco', 'colonial', 'brick', 'shop', 'shutter'])
+  );
+  const pots = pottedPalms(ctx);
+  if (pots) group.add(pots);
+  for (const m of modelInstances(ctx)) group.add(m);
+  return group;
+}
+
+/** What a city's own style.build gets to build with (Kolkata's, world/kolkataFronts.js). */
+const KIT = { edgesOf, facesRoad, facesStreet, plainWall, wallQuad, roof, fascia, fitBoard, awning };

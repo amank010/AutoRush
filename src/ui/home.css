@@ -633,18 +633,3 @@ body:has(#menu.home:not(.hidden)) #soundHint.sound-hint {
 /* (the scene behind takes the touches the home leaves: only its pieces catch them) */
 #menu.home .home-stage { pointer-events: none; }
 #menu.home .home-stage > *, #menu.home > .auto-plate, #menu.home > .wallet-bar { pointer-events: auto; }
-
-/* the update card's GO TO INDONESIA (Game._goIndonesia): START glows a moment, the next tap */
-#startBtn.nudge {
-  animation: startNudge 0.8s ease-in-out 3;
-}
-@keyframes startNudge {
-  50% {
-    filter: brightness(1.15) drop-shadow(0 0 14px rgba(255, 210, 63, 0.95));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  #startBtn.nudge {
-    animation: none;
-  }
-}

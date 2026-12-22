@@ -7,12 +7,14 @@ import { itchUrl, SEEN_KEY } from '../core/siteLinks.js';
  * stops, and stops for good on a date, so nothing has to be taken down later:
  * a new announcement is a new NEWS entry (a new id shows again to everyone).
  * One with `always` has no limit but its date: it comes on every visit, also
- * after its button or × (the Android app's test).
+ * after its button or × (the Android app on Google Play).
  *
  * NEWS is the one written in index.html, and only for computers (the user's
- * rule, 3 Dec 2026): on a phone or tablet the card is for joining the Android
- * app's test and nothing else (ui/androidTest.js; none on an iPhone or iPad,
- * which can't). A part of the game can offer() one
+ * rule, 3 Dec 2026): on a phone or tablet the card is for the Android app on
+ * Google Play and nothing else (ui/androidTest.js; none on an iPhone or iPad,
+ * which can't). On our own site a computer gets the app's card too (from
+ * 22 Dec 2026), so NEWS shows only where that isn't offered: a computer on
+ * itch.io or a portal. A part of the game can offer() one
  * of its own for where it applies (sign-in had one until 25 Nov 2026, when its
  * own box took over: ui/account/prompt.js, which the card waits for); an
  * offered one that is due goes first. Each announcement keeps its own count

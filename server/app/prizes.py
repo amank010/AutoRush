@@ -18,8 +18,8 @@ import os
 import re
 from typing import Any
 
-# (the next event's auto goes here as well as in src/progress/prizes.js PRIZES)
-PRIZE_LIVERIES = ("drd",)
+# (an event's autos go here as well as in src/progress/prizes.js PRIZES: Doomsday's, then Christmas's three)
+PRIZE_LIVERIES = ("drd", "barasingha", "taara", "christmas-baba")
 MIN_KEY = 16
 PASS = re.compile(r"^([a-z0-9-]{1,24})\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{43})$")
 

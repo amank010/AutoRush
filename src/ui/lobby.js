@@ -3,6 +3,10 @@ import { TRACKS, CITIES } from '../track/layouts/index.js';
 import { Multiplayer, MpError } from '../net/Multiplayer.js';
 import { HIDDEN_CITIES } from '../track/cities.js';
 import { colorFor } from '../net/chatlog.js';
+import { christmasOpen } from '../race/christmas.js';
+
+/** An event's city or track (Christmas's Kolkata, Park Street): anyone may host it while it's on, nobody buys it. */
+const isEvent = (id) => TRACKS.some((t) => t.event && (t.id === id || t.city === id));
 
 const $ = (id) => document.getElementById(id);
 const LIVERY = new Map(LIVERIES.map((lv) => [lv.id, lv]));
@@ -217,7 +221,7 @@ export class LobbyUI {
       if (!b || !seg || !this.mp.isHost || this.mp.room.phase !== 'lobby') return;
       const key = seg.dataset.mp;
       const value = key === 'laps' ? +b.dataset.v : b.dataset.v;
-      if (key === 'city' && this.o.ownsCity && !this.o.ownsCity(value)) return this.o.onLockedCity(value);
+      if (key === 'city' && !isEvent(value) && this.o.ownsCity && !this.o.ownsCity(value)) return this.o.onLockedCity(value);
       if (key === 'track' && this._trackLocked(value)) return this.o.onLockedTrack(value, b);
       const st = this.mp.room.settings;
       st[key] = value; // show it now; the server echoes it to everyone
@@ -291,7 +295,7 @@ export class LobbyUI {
 
   /** A track (not Random) this player doesn't own: they can't host it. */
   _trackLocked(id) {
-    return !!id && id !== 'random' && !!this.o.ownsTrack && !this.o.ownsTrack(id);
+    return !!id && id !== 'random' && !isEvent(id) && !!this.o.ownsTrack && !this.o.ownsTrack(id);
   }
 
   /** The tracks of a city this server can race (a track newer than the server waits: layout.needs). */
@@ -593,7 +597,7 @@ export class LobbyUI {
     $('mpCityOpt').classList.toggle('hidden', !cities);
     // (a city newer than the server is offered once the server lists it: data-needs; a city this build
     // leaves out (track/cities.js HIDDEN_CITIES, Bandung for now) never, whatever the server lists)
-    for (const b of $('mpCityOpt').querySelectorAll('button[data-needs]')) b.classList.toggle('hidden', !mp.supports(b.dataset.needs) || HIDDEN_CITIES.includes(b.dataset.v));
+    for (const b of $('mpCityOpt').querySelectorAll('button[data-needs]')) b.classList.toggle('hidden', !mp.supports(b.dataset.needs) || HIDDEN_CITIES.includes(b.dataset.v) || (b.dataset.event === 'christmas' && !christmasOpen()));
     // (morning came with the same server update as the cities)
     document.querySelector('#roomOpts .mp-morning').classList.toggle('hidden', !cities);
     const city = (cities && room.settings.city) || 'gurugram';
@@ -612,7 +616,7 @@ export class LobbyUI {
       for (const b of seg.querySelectorAll('button')) {
         b.classList.toggle('on', b.dataset.v === v);
         if (seg.dataset.mp === 'city') {
-          const locked = this.o.ownsCity && !this.o.ownsCity(b.dataset.v);
+          const locked = !isEvent(b.dataset.v) && this.o.ownsCity && !this.o.ownsCity(b.dataset.v);
           b.classList.toggle('city-locked', !!locked);
           b.title = locked ? 'Unlock this city to host races here' : '';
           b.setAttribute('aria-label', `${b.dataset.name || b.textContent.trim()}${locked ? ', locked for hosting' : ''}`);

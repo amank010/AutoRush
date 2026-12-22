@@ -23,6 +23,7 @@ export const GEO_FRAMES = {
   bengaluru: { lat0: 12.97, lon0: 77.64 }, // (Indiranagar, between 100 Feet Road and Double Road)
   manali: { lat0: 32.36, lon0: 77.13 }, // (Dhundi, below the Atal Tunnel's South Portal)
   bandung: { lat0: -6.919, lon0: 107.61 }, // (central Bandung, between Braga, Asia-Afrika and Veteran)
+  kolkata: { lat0: 22.549, lon0: 88.355 }, // (inside the Park Street lap: Park Street, Camac Street, Shakespeare Sarani, Chowringhee)
 };
 
 /** Real metres for a latitude / longitude in a frame (used by the map extract script). */

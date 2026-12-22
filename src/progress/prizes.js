@@ -21,7 +21,12 @@ const DAY = 86_400_000;
  * Each prize: its livery's id, its event, and when wins count (the event's
  * days, midnight in India both ends: race/doomsday.js DOOMSDAY.opens / ends).
  */
-export const PRIZES = [{ id: 'drd', event: 'doomsday', from: Date.UTC(2026, 11, 16, 18, 30), until: Date.UTC(2026, 11, 22, 18, 30) }];
+export const PRIZES = [
+  { id: 'drd', event: 'doomsday', from: Date.UTC(2026, 11, 16, 18, 30), until: Date.UTC(2026, 11, 22, 18, 30) },
+  // the Christmas event's three (race/christmas.js CHRISTMAS: 24 Dec to the end of 3 Jan, India's
+  // midnights; written out here, not imported: the API reads this file and nothing else of the game's)
+  ...['barasingha', 'taara', 'christmas-baba'].map((id) => ({ id, event: 'christmas', from: Date.UTC(2026, 11, 23, 18, 30), until: Date.UTC(2027, 0, 3, 18, 30) })),
+];
 
 /** A win is still recorded this long after its event ends (one won in the last minute, or offline, sent later). */
 export const CLAIM_GRACE_MS = 3 * DAY;

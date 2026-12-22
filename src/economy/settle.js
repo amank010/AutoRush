@@ -137,7 +137,7 @@ export function settleRace({ profile, challenges, meta }, report, ctx = {}) {
   const first = r.first && !r.online && profile.races === 0; // (Game: a player's very first race)
   if (r.starter && !starter) flags.push('starter');
   const mult = starter ? 1 : DIFFICULTY_MULT[r.difficulty] ?? 1;
-  const bounded = boundTally(r.tally, raceLimits({ laps: r.laps, mult, seconds }));
+  const bounded = boundTally(r.tally, raceLimits({ laps: r.laps, mult, seconds, gifts: trackById.get(r.track)?.gifts?.gold || 0 }));
   const most = Math.min(IN_RACE_RATE * seconds, ctx.loose ? LOOSE_IN_RACE : Infinity) * mult + Object.keys(bounded.tally).length;
   const { tally, flags: capped } = capTally(bounded.tally, Math.floor(most));
   flags.push(...bounded.flags, ...capped);
@@ -153,7 +153,8 @@ export function settleRace({ profile, challenges, meta }, report, ctx = {}) {
   // ---- Game._showResults: the fine, the cup, the best place
   const taken = busted ? profile.fine(r.online || starter ? 0 : r.fine) : 0;
   let cup = null;
-  if (!r.online && !r.boss && !out) {
+  // (an event's track, the Christmas event's Park Street: no cup, Game._showResults)
+  if (!r.online && !r.boss && !r.event && !out) {
     meta.cupRaces = (meta.cupRaces || 0) + 1;
     meta.cupLaps = Math.max(meta.cupLaps || 0, r.laps);
     if (r.cup) {

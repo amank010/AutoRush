@@ -36,16 +36,17 @@ const HEAT_MAX = 6;
 const COMBO_MAX = MAX_RIVALS + 1;
 
 /** The awards a race tally may hold (RaceRewards._award kinds and the canister count). */
-export const RACE_KINDS = ['overtake', 'throttleKm', 'drift', 'air', 'perfectStart', 'bestLap', 'lapLeader', 'escape', 'wreck', 'copDown', 'nitro'];
+export const RACE_KINDS = ['overtake', 'throttleKm', 'drift', 'air', 'perfectStart', 'bestLap', 'lapLeader', 'escape', 'wreck', 'copDown', 'nitro', 'gift', 'sack'];
 
 /**
  * The limits for one race. laps: the race's laps; mult: its difficulty
- * multiplier (RaceRewards.mult); seconds: how long it lasted. Each kind:
+ * multiplier (RaceRewards.mult); seconds: how long it lasted; gifts: the gold
+ * gifts on a lap of its track (layout.gifts.gold; 0 on every other). Each kind:
  * { count: the most times it can happen, points(n): the most n of them pay }.
  * Points are after the multiplier and rounded per award, as RaceRewards
  * keeps them: hence the + n.
  */
-export function raceLimits({ laps, mult, seconds }) {
+export function raceLimits({ laps, mult, seconds, gifts = 0 }) {
   const t = Math.max(0, Math.min(MAX_RACE_S, seconds));
   const lapsN = Math.max(1, Math.floor(laps) || 1);
   const each = (pts) => (n) => n * pts * mult + n;
@@ -69,6 +70,10 @@ export function raceLimits({ laps, mult, seconds }) {
     wreck: { count: Math.floor(t / 3) + 1, points: each(REWARD.wreck) },
     copDown: { count: Math.floor(t / 3) + 1, points: each(REWARD.copDown) },
     nitro: { count: Math.floor(t) + 1, points: () => 0 }, // (a canister pays nothing: the user's call)
+    // (the Christmas event's Park Street only: `gifts` gold gifts a lap, layout.gifts.gold; the
+    // sack once, on the last lap. Anywhere else none: a report claiming one is cut to nothing)
+    gift: { count: gifts * lapsN, points: each(REWARD.gift) },
+    sack: { count: gifts ? 1 : 0, points: each(REWARD.sack) },
   };
 }
 

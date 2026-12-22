@@ -1,3 +1,5 @@
+import { PRESETS } from './palette.js';
+
 /**
  * Every city drawn for realism (2026-12-04: the user asked for Bandung's
  * GraphicUpgrade pass on every track and auto): the same art direction as
@@ -42,6 +44,9 @@ const CITY_LOOK = {
   manali: { asphalt: [1.7, 1.66, 1.4], puddles: 0.15, cracks: 0.6, grime: 1.2 },
   // (Marine Drive's sea air: the walls salt-stained, the promenade often damp)
   mumbai: { puddles: 0.25 },
+  // (Park Street's Christmas night: the road wet and glossy, every lamp, light net and shop in it,
+  // water standing along the gutters; the user's snowy-night reference, 22 Dec)
+  kolkata: { wet: 0.62, puddles: 0.4, grime: 1.4 },
 };
 
 /**
@@ -119,8 +124,28 @@ const NCR_EVENING = {
 // sky's fill away by day for depth, and at night that left the unlit road black)
 const NIGHT = { hemiIntensity: 2.15 };
 
+// (Park Street's Christmas night, the user's snowy-night reference, 22 Dec: warm lamplight down
+// both kerbs, a haze that the lights glow in, the shop windows bright, the wet road full of them;
+// the city's glow a warm brown low down, not the default night's cold navy)
+const KOLKATA_NIGHT = {
+  hemiIntensity: 2.3,
+  hemiGround: '#2c2420',
+  skyHorizon: '#3a2f2c',
+  fogColor: '#1b1716',
+  fogDensity: 0.0038,
+  windowGlow: 1.8,
+  lampGlow: 1.3,
+  lampPool: 13,
+  neon: 1.25,
+  skyReflect: '#3a3030',
+  glowSize: 0.7,
+  grade: { ...PRESETS.night.grade, warm: 0.1, saturation: 1.06 },
+  post: { ...PRESETS.night.post, warm: 0.08, exposure: 1.32, bloomStrength: 0.42, threshold: 1.2, saturation: 1.06 },
+};
+
 export const CITY_PRESETS = {
   gurugram: { sunset: NCR_EVENING, night: NIGHT },
+  kolkata: { night: KOLKATA_NIGHT },
   delhi: {
     night: NIGHT,
     sunset: {

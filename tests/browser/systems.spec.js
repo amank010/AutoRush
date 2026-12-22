@@ -137,6 +137,9 @@ test('sound assets decode, platform mute works and all four cameras render', asy
   await page.locator('#startBtn').click();
   await page.waitForFunction(() => window.__game.state === 'race');
   await page.evaluate(async () => { await window.__game.audio.samplesReady; });
+  // (gunfire, metal and glass come in a second batch, fetched at the green light: AudioEngine.loadMore;
+  // on a slow load it lands after the first, so wait for it rather than race it)
+  await page.waitForFunction(() => Object.keys(window.__game.audio.samples).length >= 8, null, { timeout: 30_000 }).catch(() => {});
   expect(await page.evaluate(() => Object.keys(window.__game.audio.samples).sort())).toEqual(['coins', 'coins-big', 'glass', 'guns', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']);
   await page.evaluate(() => window.__game.audio.setPlatformMuted(true));
   expect(await page.evaluate(() => window.__game.audio.silent)).toBe(true);

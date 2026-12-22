@@ -10,6 +10,7 @@
 /** Screens and pop-ups, topmost first, each with the button A defaults to. */
 const LAYERS = [
   ['updateDialog', ['updateNow']], // ("new update incoming": in front of everything)
+  ['screenHelp', ['screenHelpReload', 'screenHelpBack']], // (an ad blocker hid the Online screen: ui/screenHelp.js)
   ['cityUnlock', ['cityUnlockBuy', 'cityUnlockBack']],
   ['accountNotice', ['noticeOk']], // (after the admin reset a player's progress: ui/account/notice.js)
   ['account', ['acctDone', 'acctKeep', 'acctStay', 'acctLater']], // (ui/account/: our own site only)

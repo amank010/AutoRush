@@ -53,7 +53,7 @@ const SITE_ONLY = [
   'tracks.html',
   'tracks', // the track guides, their screenshots and maps
   'changelog.html',
-  'android.html', // joining the Android app's test on Google Play: our own site's business
+  'android.html', // the Android app on Google Play: our own site's business
   'support.html', // UPI payments to the developer: never inside a portal's copy
   'support.js',
   'upi-qr.jpg',

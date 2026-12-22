@@ -35,9 +35,18 @@ export class PointsHUD {
     this._meter(0);
   }
 
-  /** A reward from RaceRewards: { points, label, kind }. */
-  add({ points, label, kind }) {
+  /**
+   * A reward from RaceRewards: { points, label, kind }. withChip: false when a call-out already
+   * says what paid (getting away: ESCAPED! +300), so it's only counted.
+   */
+  add({ points, label, kind }, withChip = true) {
     this.target += points;
+    if (!withChip) {
+      this.main.classList.remove('bump');
+      void this.main.offsetWidth;
+      this.main.classList.add('bump');
+      return;
+    }
     const chip = document.createElement('div');
     chip.className = `pts-chip ${kind}${points >= 100 ? ' big' : ''}`;
     const b = document.createElement('b');

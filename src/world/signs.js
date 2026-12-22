@@ -739,6 +739,7 @@ export function registerSigns(atlas, city = 'gurugram') {
   else if (city === 'bengaluru') registerBengaluruSigns(atlas);
   else if (city === 'manali') registerManaliSigns(atlas);
   else if (city === 'bandung') registerBandungSigns(atlas);
+  else if (city === 'kolkata') registerKolkataSigns(atlas);
   else registerDelhiSigns(atlas);
   registerBillboards(atlas, gurugram, city);
 }
@@ -859,7 +860,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : city === 'bandung' ? 'BANDUNG' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : city === 'bandung' ? 'BANDUNG' : city === 'kolkata' ? 'KOLKATA' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';
@@ -2666,6 +2667,167 @@ function registerBandungSigns(atlas) {
     });
   }
 }
+
+// ------------------------------------------------------------- Kolkata (the Christmas event)
+
+/**
+ * Park Street's signs (the Christmas event's track, world/parkStreet.js): the start banner,
+ * the shops' boards (invented names, no real brands), the year plaques on the Deco parapets,
+ * the Christmas banners strung across the street, the fair's gate at Allen Park, Santa's
+ * signpost, the barricades' boards and the eight reindeer's names (Clement Clarke Moore's
+ * 1823 poem: public domain) on the shutters.
+ */
+function registerKolkataSigns(atlas) {
+  atlas.add('banner_start_kolkata', 1536, 200, startBanner('JINGLE RUSH  ·  PARK STREET', ['#a50f27', '#e0a91c']));
+  KOL_SHOPS.forEach(([name, bg, fg], k) => {
+    atlas.add('kol_shop_' + k, 1024, 200, (ctx, w, h) => {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = fg;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(10, 10, w - 20, h - 20);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const sz = fitFont(ctx, name, w * 0.86, h * 0.58, 800, SANS);
+      ctx.font = `800 ${sz}px ${SANS}`;
+      ctx.fillText(name, w / 2, h * 0.54);
+    });
+  });
+  for (const y of KOL_YEARS) {
+    atlas.add('kol_year_' + y, 512, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${h * 0.72}px ${SERIF}`;
+      ctx.fillStyle = 'rgba(60,50,40,0.75)';
+      ctx.fillText(String(y), w / 2, h * 0.56);
+    });
+  }
+  // the banners across Park Street, lit: gold letters on red velvet
+  atlas.add('kol_xmas_banner', 1536, 200, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#b3122c');
+    g.addColorStop(1, '#7a0a1d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffd23f';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+    ctx.fillStyle = '#ffe27a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const text = 'MERRY CHRISTMAS  ★  SHUBHO BORODIN';
+    const sz = fitFont(ctx, text, w * 0.9, h * 0.5, 800, SERIF);
+    ctx.font = `800 ${sz}px ${SERIF}`;
+    ctx.fillText(text, w / 2, h * 0.54);
+  });
+  // the oval on Park Street's light gates (the festival's own sign, its words ours): a green
+  // ring lettered round, the blue oval across it with CHRISTMAS in white, cut out
+  atlas.add('kol_gate_logo', 1024, 512, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const cx = w / 2, cy = h / 2;
+    // the ring
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, h * 0.47, h * 0.47, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#0c7a3e';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#9dffb8';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, h * 0.33, h * 0.33, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#9dffb8';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    // its words round the ring, top and bottom
+    const arc = (text, r, top) => {
+      ctx.save();
+      ctx.font = `800 ${h * 0.085}px ${SANS}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const span = Math.PI * 0.62;
+      const n = text.length;
+      for (let k = 0; k < n; k++) {
+        const a = (top ? -Math.PI / 2 : Math.PI / 2) + (top ? 1 : -1) * (k / (n - 1) - 0.5) * span;
+        ctx.save();
+        ctx.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        ctx.rotate(a + (top ? Math.PI / 2 : -Math.PI / 2));
+        ctx.fillText(text[k], 0, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+    };
+    arc('BORO DIN', h * 0.4, true);
+    arc('PARK STREET', h * 0.4, false);
+    // the oval across it
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, w * 0.47, h * 0.19, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#123a9c';
+    ctx.fill();
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#7fd0ff';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const sz = fitFont(ctx, 'CHRISTMAS', w * 0.78, h * 0.26, 800, SERIF);
+    ctx.font = `800 ${sz}px ${SERIF}`;
+    ctx.shadowColor = '#bfe6ff';
+    ctx.shadowBlur = 18;
+    ctx.fillText('CHRISTMAS', cx, cy + h * 0.015);
+    ctx.shadowBlur = 0;
+  });
+  // the fair's gate at Allen Park
+  atlas.add('kol_fair_gate', 1536, 260, (ctx, w, h) => {
+    ctx.fillStyle = '#0f5a3a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#e0b13c';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(14, 14, w - 28, h - 28);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe9a8';
+    let sz = fitFont(ctx, 'CHRISTMAS FAIR', w * 0.86, h * 0.42, 800, SERIF);
+    ctx.font = `800 ${sz}px ${SERIF}`;
+    ctx.fillText('CHRISTMAS FAIR', w / 2, h * 0.4);
+    ctx.fillStyle = '#ffffff';
+    sz = fitFont(ctx, 'ALLEN PARK  ·  ALL WELCOME', w * 0.8, h * 0.22, 700, SANS);
+    ctx.font = `700 ${sz}px ${SANS}`;
+    ctx.fillText('ALLEN PARK  ·  ALL WELCOME', w / 2, h * 0.74);
+  });
+  // Santa's signpost: the North Pole, as far as it is from Park Street (about 7,500 km)
+  atlas.add('kol_santa_sign', 768, 200, boardText([{ text: 'NORTH POLE', scale: 0.8 }, { text: '7,500 KM  →', scale: 0.62 }], { bg: '#f4f1ea', fg: '#a50f27', border: '#a50f27', radius: 10 }));
+  atlas.add('kol_barricade', 768, 140, boardText([{ text: 'CROWD CONTROL', scale: 0.8 }], { bg: '#ffffff', fg: '#c8202b', border: '#c8202b', radius: 6 }));
+  KOL_REINDEER.forEach((name, k) => atlas.add('kol_deer_' + k, 512, 128, boardText([{ text: name, scale: 0.8 }], { bg: '#7b4a2a', fg: '#efe0c2', border: '#efe0c2', radius: 8 })));
+  atlas.add('kol_since', 768, 160, boardText([{ text: 'BAKERS & CONFECTIONERS', scale: 0.55 }, { text: 'SINCE 1883', scale: 0.75 }], { bg: '#2b1a12', fg: '#f1d9a8', border: '#c9a23a', radius: 8 }));
+}
+
+/** Park Street's shops (invented: no real brand): [name, ground, letters]. */
+export const KOL_SHOPS = [
+  ['ESPRESSO ROW', '#2b1a12', '#f1d9a8'],
+  ['PLUM & CO. BAKERS', '#6d0f1c', '#fff3d6'],
+  ['THE JAZZ CELLAR', '#14233f', '#ffd23f'],
+  ['BOOKS & PRINTS', '#1f3d5a', '#ffffff'],
+  ['CHELO KEBAB HOUSE', '#7a2e12', '#fff8e0'],
+  ['MISHTI · SWEETS', '#e8a21a', '#3a1a0a'],
+  ['TAILORS & OUTFITTERS', '#222222', '#f3c64a'],
+  ['CAMERA HOUSE', '#3a3a3a', '#ffffff'],
+  ['TANGRA NOODLES', '#c8202b', '#fff3d6'],
+  ['THE OLD MANSION BAR', '#0f3b2a', '#e8d9a0'],
+  ['RECORD ROOM', '#5a2a6b', '#ffffff'],
+  ['CHEMIST', '#0f6b3a', '#ffffff'],
+  ['BIRYANI HOUSE', '#1d3f8f', '#ffd27a'],
+  ['TRAVELS & TOURS', '#14478a', '#ffffff'],
+  ['ROSOGOLLA CORNER', '#f0e2c0', '#7a2e12'],
+  ['CHRISTMAS CAKES', '#a50f27', '#ffe27a'],
+];
+export const KOL_YEARS = [1910, 1922, 1928, 1934, 1936, 1940];
+/** The eight reindeer, as Moore's poem names them (1823). */
+export const KOL_REINDEER = ['DASHER', 'DANCER', 'PRANCER', 'VIXEN', 'COMET', 'CUPID', 'DONDER', 'BLITZEN'];
 
 /** Bandung's street names: [key, name as the boards letter it]. */
 export const BDG_STREETS = [

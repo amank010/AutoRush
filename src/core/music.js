@@ -18,6 +18,23 @@ export const SONGS = [
   { title: 'Neon Underworld', artist: 'Punch Deck', file: 'music/punch-deck-neon-underworld.m4a', gain: 0.374, licence: 'CC BY 3.0' },
 ];
 
+/**
+ * Jingle Rush's carols (the Christmas event, race/christmas.js): the old carols played as
+ * racing metal, Alexander Nakarada's (creatorchords.com, CC BY 4.0; the user wanted
+ * "aggressive racing music" for the event, 22 Dec, in place of Kevin MacLeod's gentle ones).
+ * Each one loud within 20 s of its start. Park Street plays only these; while the event is
+ * on, every other race has them in its round too (Jukebox.setFestive). Gains measured as
+ * above (95th-percentile short-term loudness to -17.6 LUFS).
+ */
+export const XMAS_SONGS = [
+  { title: 'Carol of the Bells (Metal Version)', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-carol-of-the-bells-metal.m4a', gain: 0.482, licence: 'CC BY 4.0' },
+  { title: 'Jingle Bells', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-jingle-bells.m4a', gain: 0.343, licence: 'CC BY 4.0' },
+  { title: 'God Rest Ye Merry Metalmen', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-god-rest-ye-merry-metalmen.m4a', gain: 0.338, licence: 'CC BY 4.0' },
+  { title: 'We Wish You a Merry Christmas', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-we-wish-you-a-merry-christmas.m4a', gain: 0.371, licence: 'CC BY 4.0' },
+  { title: 'Deck the Halls', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-deck-the-halls.m4a', gain: 0.356, licence: 'CC BY 4.0' },
+  { title: 'Twelve Days of Christmas', artist: 'Alexander Nakarada', file: 'music/alexander-nakarada-twelve-days-of-christmas.m4a', gain: 0.347, licence: 'CC BY 4.0' },
+];
+
 /** Outside a race: one song, looped, carrying on where it was after each race. */
 export const MENU_SONG = {
   title: 'Overlove (feat. Tellingbass)',
@@ -86,6 +103,7 @@ export class Jukebox {
     this.onSong = null; // a race song started by itself (the last one ended)
     this.fails = 0;
     this.bag = []; // what is left of this round of race songs
+    this.festive = null; // (Christmas: 'only' the carols, Park Street; 'mix' them in, the event's other races: setFestive)
     this.lastRace = null; // (so a new round never opens with the song just heard)
     this.at = new Map(); // song -> s: where a looped song was left
     this.el.addEventListener('ended', () => {
@@ -93,7 +111,7 @@ export class Jukebox {
     });
     // a file that won't load: move on, but give up once every song has failed
     this.el.addEventListener('error', () => {
-      if (this.want && ++this.fails < SONGS.length) this._advance();
+      if (this.want && ++this.fails < this._list().length) this._advance();
     });
     this.el.addEventListener('playing', () => (this.fails = 0));
   }
@@ -129,9 +147,21 @@ export class Jukebox {
    * a row, across rounds either.
    */
   _round() {
-    const round = shuffle([...SONGS]);
+    const round = shuffle([...this._list()]);
     if (round[0] === this.lastRace && round.length > 1) [round[0], round[1]] = [round[1], round[0]];
     return round;
+  }
+
+  /** The race songs to deal from: the soundtrack, the carols, or both (setFestive). */
+  _list() {
+    return this.festive === 'only' ? XMAS_SONGS : this.festive === 'mix' ? [...SONGS, ...XMAS_SONGS] : SONGS;
+  }
+
+  /** Christmas on or off for the races to come: null, 'mix' or 'only'. A change deals a fresh round. */
+  setFestive(mode = null) {
+    if (mode === this.festive) return;
+    this.festive = mode;
+    this.bag = [];
   }
 
   /** The player's "next song" in a race: fades across to the next one. */

@@ -1928,8 +1928,8 @@ export class Combat {
 
   // ------------------------------------------------------------- pickups
   /** `v` drove through a pickup (WeaponPickups): a weapon, and its shots. */
-  /** mul: x its rounds (by the taker's place in the race, arsenal.itemScale). */
-  pickup(v, kind, mul = 1) {
+  /** mul: x its rounds (by the taker's place in the race, arsenal.itemScale); quiet: no call-out (the caller says it). */
+  pickup(v, kind, mul = 1, quiet = false) {
     const g = this.game;
     const a = v.arms;
     if (g.net && ONLINE_PICKUP[kind]) kind = ONLINE_PICKUP[kind]; // (no mines online)
@@ -1942,7 +1942,7 @@ export class Combat {
       a.ammo = n;
     }
     a.cool = Math.min(a.cool, 0.15);
-    if (v === g.player) g.hud?.toast(`${w.label} ×${a.ammo}`, 'gun');
+    if (v === g.player && !quiet) g.hud?.toast(`${w.label} ×${a.ammo}`, 'gun');
   }
 
   _miss(at) {

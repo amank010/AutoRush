@@ -30,7 +30,7 @@ export const PROTOCOL = 1;
 // (guns: autos and police shoot; a build without them can't race one with them, see the server's BUILD_CAPS)
 // (lean: poses come packed together, `S`, fewer of them from autos far off; it doesn't change the race)
 // (a city this build leaves out, track/cities.js HIDDEN_CITIES: not offered, so the server never races it here)
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean', 'bengaluru', 'manali', 'bandung'].filter((c) => !HIDDEN_CITIES.includes(c));
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean', 'bengaluru', 'manali', 'bandung', 'parkstreet'].filter((c) => !HIDDEN_CITIES.includes(c));
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;

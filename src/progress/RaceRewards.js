@@ -17,6 +17,9 @@ export const REWARD = {
   wreck: 120, // a rival shot to pieces (weapons/Combat.js)
   copDown: 250, // a police unit shot out of the chase
   firstRace: 300, // a new player's very first race, finished (progress/starter.js): the first unlock in sight
+  // (the Christmas event's Park Street, race/christmas.js GIFT_PAY: a gold gift opened, Santa's sack)
+  gift: 150,
+  sack: 500,
 };
 /**
  * Coins for the finishing place, by laps (2026-12-09: every place pays, each a
@@ -184,6 +187,16 @@ export class RaceRewards {
     this.onStat?.();
   }
 
+  /** A gold gift opened (the Christmas event's Park Street: race/gifts.js). */
+  gift() {
+    this._award('gift', REWARD.gift, 'GOLD GIFT');
+  }
+
+  /** Santa's sack opened (the last lap on Park Street: race/gifts.js). */
+  sack() {
+    this._award('sack', REWARD.sack, "SANTA'S SACK");
+  }
+
   /** Back down after `secs` in the air (short hops pay nothing). */
   air(secs) {
     if (secs < 0.55 || this.player.finished) return;
@@ -265,7 +278,8 @@ export class RaceRewards {
     const place = placePay(position, this.laps);
     this._award('place', place, `${position}${ordinal(position).toUpperCase()} PLACE`);
     if (week) this._award('week', place, 'TRACK OF THE WEEK ×2'); // (the place's coins once more)
-    if (!this.scratched) this._award('noScratch', Math.round(REWARD.noScratch * lapScale), 'NO SCRATCH');
+    // (on the Christmas event's track the same award is the nice list: Nast's "record of behaviour", 1866)
+    if (!this.scratched) this._award('noScratch', Math.round(REWARD.noScratch * lapScale), this.niceList ? 'NICE LIST!' : 'NO SCRATCH');
     if (first) this._award('firstRace', REWARD.firstRace, 'FIRST RACE BONUS');
     if (streak?.streakBonus) this._award('streak', REWARD.streak, 'WIN STREAK');
     if (cup) this._award('cup', cup.points, 'CUP BONUS');
@@ -289,6 +303,8 @@ export class RaceRewards {
     add('challenge', challenges?.sweep ? 'Daily challenges + sweep' : 'Daily challenges');
     add('stars', `New star${stars?.fresh > 1 ? 's' : ''}`);
     add('overtake', 'Overtakes');
+    add('gift', 'Gold gifts');
+    add('sack', "Santa's sack");
     add('throttleKm', 'Full-throttle kilometres');
     add('lapLeader', 'Laps led');
     add('bestLap', 'Lap records');
@@ -298,7 +314,7 @@ export class RaceRewards {
     add('escape', 'Police escapes');
     add('wreck', 'Rivals wrecked');
     add('copDown', 'Police units shot down');
-    add('noScratch', 'No scratch');
+    add('noScratch', this.niceList ? 'Nice list (no scratch)' : 'No scratch');
     return { lines, total: this.total, mult: this.mult, difficulty: this.difficulty, starter: this.starter };
   }
 
@@ -313,6 +329,8 @@ export class RaceRewards {
     const lines = [];
     const add = (k, label) => t(k) && lines.push({ kind: k, label, count: t(k).count, points: t(k).points });
     add('overtake', 'Overtakes');
+    add('gift', 'Gold gifts');
+    add('sack', "Santa's sack");
     add('wreck', 'Rivals wrecked');
     add('copDown', 'Police units shot down');
     add('throttleKm', 'Full-throttle kilometres');

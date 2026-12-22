@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import secrets
 import time
@@ -38,10 +39,31 @@ CITIES = {
     "bengaluru": ("indiranagar",),
     "manali": ("atal",),
     "bandung": ("asiaafrika",),
+    # the Christmas event's (Jingle Rush): rooms pick it only while it's on (EVENT_CITIES), and
+    # Play Online never does (its pool leaves event tracks out)
+    "kolkata": ("parkstreet",),
 }
 TRACKS = tuple(t for tracks in CITIES.values() for t in tracks)
+# an event's city: open from, until (ms since the epoch: 00:00 on 24 Dec to 00:00 on 4 Jan, India's
+# time; the game's race/christmas.js has the same dates), then put away till next year
+EVENT_CITIES = {"kolkata": (1_798_050_600_000, 1_799_001_000_000)}
+EVENT_TRACKS = frozenset(t for c in EVENT_CITIES for t in CITIES[c])
+
+
+def event_open(city: str, at_ms: float | None = None) -> bool:
+    """Whether a city a room may race in is open now (every city that isn't an event's always is)."""
+    span = EVENT_CITIES.get(city)
+    if span is None:
+        return True
+    # (a race server on your own computer, to try an event before its day: EVENTS_OPEN=1. Never
+    # on Render: it would open the event early for everyone)
+    if at_ms is None and os.environ.get("EVENTS_OPEN") == "1":
+        return True
+    now = at_ms if at_ms is not None else time.time() * 1000
+    return span[0] <= now < span[1]
+
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
-CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali", "bandung": "bandung"}
+CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali", "bandung": "bandung", "kolkata": "parkstreet"}
 # builds that changed what a race is: roads2 (road widths, underpasses,
 # jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
 # one with a change and one without would race different roads; police
@@ -100,7 +122,7 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # next race now (Lobby.next_race) rather than waiting for them all to finish
 # "report": players can block and report each other (moderation.py; the game
 # shows its ⋯ menu only on a server that lists it)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung", "parkstreet")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state
@@ -680,6 +702,8 @@ class Room:
         s = self.settings
         city = msg.get("city")
         if isinstance(city, str) and city in CITIES and city != s["city"]:
+            if not event_open(city):
+                raise GameError("closed", "That event isn't on right now")
             self._check_city(city, [p for p in self.players.values()])
             s["city"] = city
             if s["track"] not in CITIES[city]:
@@ -782,6 +806,12 @@ class Room:
         racers = [p for p in self.players.values() if p.online]
         if len(racers) < MIN_PLAYERS:
             raise GameError("alone", "You need at least one friend in the room to race")
+        if not event_open(self.settings["city"]):
+            # (a room set to an event's city when the event ended: back to Gurugram)
+            self.settings.update(city="gurugram", track="random")
+            self.track_bag = []
+            self.broadcast_room()
+            raise GameError("closed", "That event is over: the room is back in Gurugram")
         self._check_city(self.settings["city"], racers)
         self._check_build(racers)
         self._check_track(self.settings["track"], racers)
@@ -903,7 +933,8 @@ class Room:
             cap = CITY_CAP[next(c for c, ts in CITIES.items() if track in ts)]
             return (not cap or all(cap in p.caps for p in humans)) and self._can_race(track, humans)
 
-        pool = [t for t in TRACKS if buildable(t)] or [CITIES["gurugram"][0]]
+        # (never an event's track: Play Online stays as it is, the user's pick for Christmas 2026)
+        pool = [t for t in TRACKS if t not in EVENT_TRACKS and buildable(t)] or [CITIES["gurugram"][0]]
         if frozenset(pool) != self.bag_pool:
             self.track_bag, self.bag_pool = [], frozenset(pool)
         if not self.track_bag:

@@ -67,9 +67,12 @@ export class PoliceHUD {
     this._bump();
   }
 
-  /** Got away: a call-out the size of the others (the user, 2026-12-06: the big centre pop covered the road). */
-  escaped() {
-    this.hud.toast('ESCAPED!', 'cop escaped');
+  /**
+   * Got away: a call-out the size of the others (the user, 2026-12-06: the big centre pop covered
+   * the road), with the points it paid (the points ticker counts them without a chip of its own).
+   */
+  escaped(points = 0) {
+    this.hud.toast(points > 0 ? `ESCAPED! +${points.toLocaleString('en-IN')}` : 'ESCAPED!', 'cop escaped');
   }
 
   busted() {

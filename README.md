@@ -894,6 +894,10 @@ In races:
 - "Sound Architect" by [Glitch](https://soundcloud.com/glitch), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/BlOa7tVJE0I)
 - "Neon Underworld" by [Punch Deck](https://www.youtube.com/channel/UC3M9CX5HWSw25k5QL3FkDEA), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/kbx2guA73N8)
 
+In races during the Christmas event (Jingle Rush, 24 Dec – 3 Jan), and on Park Street:
+
+- "Carol of the Bells (Metal Version)", "Jingle Bells", "God Rest Ye Merry Metalmen", "We Wish You a Merry Christmas", "Deck the Halls" and "Twelve Days of Christmas" by [Alexander Nakarada](https://creatorchords.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 Outside races:
 
 - "Overlove (feat. Tellingbass)" by [John Tasoulas](https://soundcloud.com/john-tasoulas), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Music powered by [BreakingCopyright](https://youtu.be/Sy6UPrGHGJg)

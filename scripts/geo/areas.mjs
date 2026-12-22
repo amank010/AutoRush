@@ -25,4 +25,9 @@ export const AREAS = {
   // Conference monument, Lembong, Veteran, Banceuy and ABC; Bank Indonesia
   // and the railway to the north, Dalem Kaum and Pungkur to the south
   bandung: [-6.9275, 107.5985, -6.9095, 107.6235],
+  // central Kolkata (the Christmas event's track parkstreet, race/christmas.js):
+  // Park Street from Chowringhee to Park Circus' side, Camac Street, Shakespeare
+  // Sarani, Chowringhee (Jawaharlal Nehru Road) and the Park Street flyover; the
+  // Maidan, Victoria Memorial, St Paul's Cathedral and the Birla Planetarium
+  kolkata: [22.536, 88.338, 22.562, 88.372],
 };

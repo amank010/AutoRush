@@ -219,6 +219,80 @@ export const LIVERIES = [
     price: 0,
     upgrade: { topSpeed: 1560, accel: 1440, handling: 1320, growth: 1.6 },
   },
+  // ---- the Christmas event's three (race/christmas.js): won on Park Street, kept for good, never
+  // sold (reward); dressed by vehicles/xmasKits.js (`xmas`). Barasingha and Taara drive as the
+  // Dilli Classic (a look, not an edge); Christmas Baba as Dr. D, without his pipes (the user's
+  // pick, 21 Dec 2026)
+  {
+    id: 'barasingha',
+    tag: 'हिरन की रफ़्तार',
+    // (the rear panel's words in the player's language, Settings → Language / where they are: tagText)
+    tags: { en: 'FAST AS A DEER', ta: 'மான் வேகம்', te: 'జింక వేగం', kn: 'ಜಿಂಕೆ ವೇಗ', mr: 'हरणाचा वेग', id: 'SECEPAT RUSA' },
+    xmas: 'deer',
+    reward: 'christmas',
+    name: 'Barasingha',
+    tagline: "The reindeer auto, named after India's own antlered deer",
+    body: '#7b4a2a',
+    roof: '#5b3620',
+    trim: '#efe0c2',
+    stripe: '#efe0c2',
+    seat: '#4a2c1a',
+    rim: '#3b2416',
+    shirt: '#2f6b3a',
+    slogan: 'DASHER',
+    plate: 'WB 25 RD 0008',
+    stats: { topSpeed: 1.0, accel: 1.0, handling: 1.0 },
+    maxStats: { topSpeed: 1.08, accel: 1.12, handling: 1.1 },
+    tier: 'CHRISTMAS',
+    price: 0,
+    upgrade: { topSpeed: 720, accel: 600, handling: 480, growth: 1.45 },
+  },
+  {
+    id: 'taara',
+    tag: 'शुभ बड़ा दिन',
+    tags: { en: "SEASON'S GREETINGS", ta: 'கிறிஸ்துமஸ் வாழ்த்துகள்', te: 'క్రిస్మస్ శుభాకాంక్షలు', kn: 'ಕ್ರಿಸ್ಮಸ್ ಶುಭಾಶಯಗಳು', mr: 'नाताळच्या शुभेच्छा', id: 'SALAM NATAL' },
+    xmas: 'star',
+    reward: 'christmas',
+    name: 'Taara',
+    tagline: 'A Christmas tree on three wheels, its star lantern lit',
+    body: '#0f5a3a',
+    roof: '#0f5a3a',
+    trim: '#e0b13c',
+    stripe: '#d4102a',
+    seat: '#5a1220',
+    rim: '#e0b13c',
+    shirt: '#f4f1ea',
+    slogan: 'MERRY CHRISTMAS',
+    plate: 'WB 25 XM 2412',
+    stats: { topSpeed: 1.0, accel: 1.0, handling: 1.0 },
+    maxStats: { topSpeed: 1.08, accel: 1.12, handling: 1.1 },
+    tier: 'CHRISTMAS',
+    price: 0,
+    upgrade: { topSpeed: 720, accel: 600, handling: 480, growth: 1.45 },
+  },
+  {
+    id: 'christmas-baba',
+    tag: 'बड़ा दिन मुबारक',
+    tags: { en: 'HAPPY CHRISTMAS', ta: 'இனிய கிறிஸ்துமஸ்', te: 'శుభ క్రిస్మస్', kn: 'ಶುಭ ಕ್ರಿಸ್ಮಸ್', mr: 'शुभ नाताळ', id: 'SELAMAT NATAL' },
+    xmas: 'santa',
+    reward: 'christmas',
+    name: 'Christmas Baba',
+    tagline: "Santa's auto: his hat for a canopy, sleigh rails, a sack of presents",
+    body: '#c4122f',
+    roof: '#c4122f',
+    trim: '#e0b13c',
+    stripe: '#ffffff',
+    seat: '#6d0f1c',
+    rim: '#e0b13c',
+    shirt: '#c4122f',
+    slogan: 'HO HO HO',
+    plate: 'WB 25 XM 2512',
+    stats: { topSpeed: 1.07, accel: 1.07, handling: 1.04 },
+    maxStats: { topSpeed: 1.2, accel: 1.24, handling: 1.17 },
+    tier: 'CHRISTMAS',
+    price: 0,
+    upgrade: { topSpeed: 1560, accel: 1440, handling: 1320, growth: 1.6 },
+  },
 ];
 
 /** Which country's cities each kit auto is from (CITIES country). */
@@ -236,6 +310,14 @@ export const liveryOffered = (lv, owns = null) => {
   if (lv?.reward) return typeof owns === 'function' && !!owns(lv.id);
   return !lv?.kit || CITIES.some((c) => c.country === KIT_COUNTRY[lv.kit]);
 };
+
+/**
+ * The words on an auto's rear panel for a player talking `lang` (progress/talkLang.js: Settings →
+ * Language, else where they are): the Christmas autos' own in Hinglish's Hindi, Tamil, Telugu,
+ * Kannada, Marathi, Bahasa and English (outside India: never Hindi, the user's rule of 11 Dec;
+ * the user, 22 Dec). Every other auto keeps its one tag, as it's painted.
+ */
+export const tagText = (lv, lang = 'hi') => (lv?.tags ? (lang === 'hi' ? lv.tag : lv.tags[lang] || lv.tags.en) : lv?.tag);
 
 export const CPU_NAMES = ['Raju', 'Pappu', 'Bunty', 'Chintu', 'Guddu', 'Sonu', 'Tinku', 'Babloo', 'Munna', 'Pinky'];
 /** The rivals' names in Indonesia (Bandung's are Sundanese names, Asep, Ujang, Cecep, with the country's commonest). */

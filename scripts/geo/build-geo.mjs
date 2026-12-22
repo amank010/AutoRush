@@ -24,17 +24,17 @@ const OUT = join(HERE, '../../src/track/geo');
 
 // which cached area each track is in, and how far round it the map reaches
 // (game metres past the track and the city bounds)
-const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' };
+const TRACK_AREA = { cyber: 'gurugram', nh48: 'gurugram', mahipalpur: 'mahipalpur', sansad: 'delhi', cp: 'delhi', kartavya: 'delhi', redfort: 'delhi', cpc: 'delhi', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung', parkstreet: 'kolkata' };
 // the real-metre frame each area's map is in (src/track/route.js)
-const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru, manali: GEO_FRAMES.manali, bandung: GEO_FRAMES.bandung };
+const AREA_FRAME = { mumbai: GEO_FRAMES.mumbai, bengaluru: GEO_FRAMES.bengaluru, manali: GEO_FRAMES.manali, bandung: GEO_FRAMES.bandung, kolkata: GEO_FRAMES.kolkata };
 const frameOf = (area) => AREA_FRAME[area] || GEO_FRAMES.north;
 // tracks built from a neighbourhood in detail (fetch-osm's `detail` layer):
 // every building's outline, the petrol pumps, the metro's entrances, trees
-const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' };
+const TRACK_DETAIL = { cpc: 'cp', marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung', parkstreet: 'kolkata' };
 const DETAIL_REACH = 560; // m from the lap's centre the detail goes out to
 // (a long thin lap, Marine Drive: the detail runs this far either side of the
 // lap itself instead; and the towers on the skyline, across the bay, further)
-const DETAIL_BAND = { marine: 330, indiranagar: 300, atal: 600, asiaafrika: 360 };
+const DETAIL_BAND = { marine: 330, indiranagar: 300, atal: 600, asiaafrika: 360, parkstreet: 300 };
 const SKYLINE_REACH = { marine: 3300 };
 const REACH = 320;
 

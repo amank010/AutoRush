@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight, setWallDetail, paintWorld } from './materials.js';
-import { roadTexture, curbTexture } from './textures.js';
+import { roadTexture, curbTexture, laneCount } from './textures.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
 import { PRESETS, RAIN, SNOW } from './palette.js';
@@ -19,6 +19,7 @@ import { buildLandmarks } from './landmarks.js';
 import { buildDelhi } from './delhi.js';
 import { buildMumbai, landFor } from './mumbai.js';
 import { buildBengaluru, loadKannada } from './bengaluru.js';
+import { buildParkStreet } from './parkStreet.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
@@ -67,7 +68,7 @@ const PARK_EMPTY = { animated: () => [], statics: () => [], people: () => [], cr
  * settings and the weather now (sky lighting, the panorama: lookOf sets that world's own), and
  * what a city's own textures are (set from its own sky and shade map instead).
  */
-const LOOK_KEEP = new Set(['uEnv', 'uWet', 'uSnow', 'uEnvHdri', 'uEnvHdriOn', 'uEnvHdriK', 'uEnvHdriRot', 'uSkyTex', 'uEnvIrr', 'uEnvMean', 'uCityAO', 'uCityBox', 'uCrackTex']);
+const LOOK_KEEP = new Set(['uEnv', 'uWet', 'uSnow', 'uRoadSnow', 'uEnvHdri', 'uEnvHdriOn', 'uEnvHdriK', 'uEnvHdriRot', 'uSkyTex', 'uEnvIrr', 'uEnvMean', 'uCityAO', 'uCityBox', 'uCrackTex']);
 
 const TUNNEL_LAMPS = new THREE.Color('#fff1d8');
 const TUNNEL_FLOOR = new THREE.Color('#5a5650');
@@ -271,6 +272,7 @@ export class World {
     // (env.medianLine 'none': no yellow line along the median's kerb, Marine Drive's)
     const medianLine = env.medianLine !== 'none';
     const roadKey = medianLine ? (laneN ? `${roadW}/${laneN}` : roadW) : `${roadW}/${laneN}/bare`;
+    WORLD_FX.uRoadLanes.value = laneCount(roadW, laneN);
     this.roadTex ||= new Map([[14, this.mats.road.map]]);
     if (!this.roadTex.has(roadKey)) {
       const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN, medianLine });
@@ -318,8 +320,9 @@ export class World {
     if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock');
     // (the Doomsday event's own road and pavements, once loaded: _eventSurfaces)
     if (this.hq && (env.doom || env.rift) && this.eventSurf) this._eventRoad(this.eventSurf, env);
-    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift'].includes(track.layout.city) ? track.layout.city : 'gurugram';
-    this.sky.setSkyline(city);
+    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift', 'kolkata'].includes(track.layout.city) ? track.layout.city : 'gurugram';
+    // (Kolkata, the Christmas event's Park Street: Bengaluru's skyline, low roofs under the trees and the odd tower)
+    this.sky.setSkyline(city === 'kolkata' ? 'bengaluru' : city);
     // (the crowds dress for the country: no Indian dress abroad)
     setCrowdStyle(isIndonesia(track.layout.city) ? 'id' : 'in');
     // (the Doomsday event's three worlds share one atlas, every one's signs in it: a portal's
@@ -766,6 +769,8 @@ export class World {
       ...(L.manali ? [['Raising the Pir Panjal', () => (solids().material('concrete'), add(buildManali(this)))]] : []),
       // Bandung: Braga's fronts, Asia-Afrika's landmarks (Gedung Merdeka, the Preanger, the Savoy Homann, the Masjid Raya), the Alun-alun
       ...(L.bandung ? [['Strolling down Braga', () => (solids().material('concrete'), add(buildBandung(this)))]] : []),
+      // Park Street, Kolkata (the Christmas event's): every building from the map, the lights, Allen Park's fair
+      ...(L.kolkata ? [['Stringing the lights on Park Street', () => (solids().material('concrete'), add(buildParkStreet(this)))]] : []),
       ...(doom ? [['Raising Doom City', () => (solids().material('stone'), add(buildDoomCity(this)))]] : []),
       ...(skyC ? [['Raising Sky City', () => (solids().material('concrete'), add(buildSkyCity(this)))]] : []),
       ...(riftW ? [['Tearing the worlds apart', () => (solids().material('stone'), add(buildRiftWorld(this)))]] : []),
@@ -826,6 +831,7 @@ export class World {
     // (the weather as this track has it: a set-to-rain race is snow on a snowy track, rain elsewhere)
     if (this.raining !== undefined && this.snowing !== (this.raining && !!this.env?.snow)) this.setRain(this.raining, true);
     else if (this.presetName) this.applyPreset(this.presetName);
+    if (this.magicSnow) this.setMagicSnow(false, true); // (Park Street's midnight snow stays on Park Street)
     // (a new city as wet as it stands, not drying or soaking through its first seconds)
     if (!this.raining) WORLD_FX.uWet.value = this.standingWet || 0;
   }
@@ -1065,6 +1071,7 @@ export class World {
     this.raining = on;
     this.snowing = on && !!this.env?.snow;
     this.rainFx.setRaining(on && !this.snowing, instant);
+    if (this.snowing) this.snowFx.setStyle('mountain');
     this.snowFx.setSnowing(this.snowing, instant);
     if (instant) {
       WORLD_FX.uWet.value = on && !this.snowing ? 1 : 0;
@@ -1075,6 +1082,21 @@ export class World {
     this.boltMisses = 0;
     if (!on || this.snowing) this.bolts.stop();
     this.applyPreset(this.presetName || 'sunset');
+  }
+
+  /**
+   * Snow on a city that never sees it: Park Street at midnight in the Christmas race
+   * (Game._xmasMidnight). The flakes and a light dusting on what faces up, nothing else:
+   * the sky, the grip and the weather setting stay as they are.
+   */
+  setMagicSnow(on, instant = false) {
+    this.magicSnow = !!on;
+    // (and it lies on the road, building up over the last lap: World.update eases uRoadSnow to it)
+    if (instant || !on) WORLD_FX.uRoadSnow.value = 0;
+    if (this.snowing) return; // (a mountain's own snowfall has the flakes already)
+    this.snowFx.setStyle(this.magicSnow ? 'gentle' : 'mountain'); // (Snow.js: a light fall, no blots at the lens)
+    this.snowFx.setSnowing(this.magicSnow, instant);
+    if (instant) WORLD_FX.uSnow.value = this.magicSnow ? 0.35 : 0;
   }
 
   /**
@@ -1287,7 +1309,9 @@ export class World {
     // (snowing: the fresh snow settles slowly, a few seconds to whiten)
     const wet = this.raining && !this.snowing ? 1 : this.snowing ? 0 : this.standingWet || 0;
     WORLD_FX.uWet.value += (wet - WORLD_FX.uWet.value) * Math.min(1, dt * 0.5);
-    WORLD_FX.uSnow.value += ((this.snowing ? 1 : 0) - WORLD_FX.uSnow.value) * Math.min(1, dt * 0.25);
+    WORLD_FX.uSnow.value += ((this.snowing ? 1 : this.magicSnow ? 0.35 : 0) - WORLD_FX.uSnow.value) * Math.min(1, dt * 0.25);
+    // (Park Street's midnight: the road whitens over about half a minute, the tracks left dark)
+    if (this.magicSnow) WORLD_FX.uRoadSnow.value += (1 - WORLD_FX.uRoadSnow.value) * Math.min(1, dt * 0.08);
     if (this.rainFx.amount > 0.01 || this.snowFx.amount > 0.01) this.cover.update(this.renderer, camera, this.content);
     this.rainFx.update(dt, camera, focus);
     this.snowFx.update(dt, camera);

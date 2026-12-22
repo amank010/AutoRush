@@ -361,7 +361,7 @@ export class Police {
     // every racer's build has them: the server keeps older builds out)
     this.online = !!g.net && !!g.mp?.supports?.('police');
     // (?police=off: testing; none in an event's race, the Doomsday boss fight's: race/doomsday.js)
-    this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off' && !g.track?.layout?.event;
+    this.enabled = (this.online || !g.net) && g.params?.get('police') !== 'off' && g.track?.layout?.event !== 'doomsday'; // (Park Street, the Christmas event's, has its police)
     this._fresh();
     this.traffic = this.main ? this.main.traffic : g.vehicles ? [...g.vehicles] : [];
     if (!this.main) g.audio?.stopSirens?.();
@@ -1810,9 +1810,9 @@ export class Police {
       return;
     }
     this._report('police_escape');
+    // (said once: the call-out, with what it paid, ESCAPED! +300; no points chip saying it again, nor a GOT AWAY! after it)
     const points = g.rewards?.escape(level) ?? 0;
-    g.policeHud.escaped();
-    if (!points) g.hud.toast('GOT AWAY!', 'cop');
+    g.policeHud.escaped(points);
     g.audio.escaped();
     g.haptics?.pulse(0.2, 0.5, 220);
     this._end();

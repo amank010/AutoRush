@@ -83,6 +83,10 @@ export const WORLD_FX = {
   uWet: { value: 0 },
   // fresh snow falling (a snowy track, set to rain: World.setRain): it settles on what faces up
   uSnow: { value: 0 },
+  // snow lying on the road itself, 0..1 (Park Street's midnight snow: World.setMagicSnow, building
+  // up over the last lap): a white crust, the tyre tracks packed dark in it, the footpaths white
+  uRoadSnow: { value: 0 },
+  uRoadLanes: { value: 3 }, // (the lanes painted across the carriageway: the snow's tyre tracks, two to each)
   uSea: { value: 0 }, // 1 where the city has a sea (world/mumbai.js): PostFX mirrors it
   uSkyRefl: { value: new THREE.Color('#f7a879') },
   uSkyTex: { value: null }, // the painted dome (world/sky.js), for what reflects it
@@ -582,7 +586,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         varying vec3 vWPos;
         varying vec3 vWNorm;
         uniform sampler2D uBrush;
-        uniform float uWet, uPaint, uGrime, uRim, uPaintMul, uSnow, uPuddle, uCracks, uGrimeMul, uDetail;
+        uniform float uWet, uPaint, uGrime, uRim, uPaintMul, uSnow, uPuddle, uCracks, uGrimeMul, uDetail, uRoadSnow, uRoadLanes;
         ${detail ? `uniform sampler2D uDetailMap;
         uniform sampler2D uDetailNrm;
         uniform float uDetailK;
@@ -605,6 +609,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         // envMicro: a road's or a footpath's grain, tilting its glare and sheen spot to spot)
         float envGlare = 0.0;
         float envGlarePow = 10.0;
+        float snowLie = 0.0; // (how deep the road's snow lies here, uRoadSnow: the cracks under it out of sight)
         vec3 envMicroW = vec3(0.0);
         vec3 envMicroV = vec3(0.0);
         ${CITY_AO}
@@ -678,6 +683,31 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         }` : ''}
         ${asphalt ? `// the asphalt's cracks, patches and stains (a darker, polished line where the tyres run is in its own map)
         if (uCracks > 0.001) diffuseColor.rgb *= mix(1.0, texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0)).r * 1.3, uCracks);` : ''}
+        ${road ? `// snow lying on the road (uRoadSnow, Park Street's midnight): first in patches, then a crust
+        // over the lane lines, the kerbs, the footpaths and the bare ground; on the asphalt the tyre
+        // tracks, two to a lane, stay dark and wet in it
+        if (uRoadSnow > 0.001) {
+          float rs = texture2D(uBrush, vWPos.xz * 0.11 + 0.71).r * 0.7 + texture2D(uBrush, vWPos.xz * 0.53 + 0.29).r * 0.3;
+          float cover = smoothstep(0.2, 0.55, rs + uRoadSnow * 0.75 - 0.45) * min(1.0, uRoadSnow * 1.6);
+          ${asphalt ? `#ifdef USE_MAP
+          // (across the carriageway its uv runs 0..1; a junction's fill is mapped by the metre: no tracks there)
+          // (wandering a little, as wheels do; a second, fainter pair where others went a bit wide;
+          // slush in them, not bare black)
+          float wob = (texture2D(uBrush, vWPos.xz * 0.035).r - 0.5) * 0.09 + (texture2D(uBrush, vWPos.xz * 0.13 + 0.4).r - 0.5) * 0.025;
+          float ru = vMapUv.x + wob / uRoadLanes;
+          if (ru > 0.0 && ru < 1.0) {
+            float f = fract(ru * uRoadLanes);
+            float rut = 1.0 - smoothstep(0.018, 0.05, min(abs(f - 0.3), abs(f - 0.7)));
+            rut = max(rut, (1.0 - smoothstep(0.012, 0.035, min(abs(f - 0.36), abs(f - 0.76)))) * 0.55);
+            float slush = texture2D(uBrush, vWPos.xz * 0.9 + 0.2).r;
+            cover *= 1.0 - rut * (0.62 + 0.3 * slush);
+            diffuseColor.rgb *= 1.0 - rut * min(1.0, uRoadSnow * 1.6) * 0.2;
+          }
+          #endif` : ''}
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.87, 0.9), cover * 0.92 * flatG);
+          wetK *= 1.0 - cover * 0.9;
+          snowLie = cover * flatG;
+        }` : ''}
         diffuseColor.rgb *= 1.0 - wetK * (0.16 + 0.3 * flatG);
         // (sky lighting: the road's sheen goes glassy when it's wet)
         envGlare = uEnv * ${road && !grass ? 'mix(0.32, 1.1, wetK * flatG)' : grass || leaf ? '0.0' : '0.07'};
@@ -774,7 +804,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
       // the cracks catch the light: a groove's sides tilted (from the detail map's normal), smoothed over under standing water
       shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (uCracks > 0.001) {
-          vec2 cn = (texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0)).gb - 0.5) * 2.0 * uCracks * (1.0 - wetK);
+          vec2 cn = (texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0)).gb - 0.5) * 2.0 * uCracks * (1.0 - wetK) * (1.0 - snowLie);
           normal = normalize(normal + (viewMatrix * vec4(cn.x, 0.0, cn.y, 0.0)).xyz * 0.5);
         }`);
     }

@@ -115,11 +115,16 @@ export class DoomsdayUI {
     this.shown = { sec: -1, pct: -1, power: null, world: 0 };
     // the date by the server's clock (race/doomsday.js eventNow), then the card and the sheet
     // kept to it: the countdown ticking down, open by itself when the day comes, gone after
-    this.clockReady = syncEventClock().then(() => this.game.state === 'menu' && this.refresh());
+    this.clockReady = syncEventClock().then(() => {
+      this._atEdge(); // (the server's day known: an edge in the next seconds, on the dot)
+      return this.game.state === 'menu' && this.refresh();
+    });
     this.phase = doomsdayPhase();
     setInterval(() => {
       if (this.game.state === 'menu' || this.isOpen || doomsdayPhase() !== this.phase) this.refresh();
+      this._atEdge();
     }, 15000);
+    this._atEdge();
     // through a portal: the last frame before it held on the screen and pushed in while the
     // next world builds under it (Game._riftTo; the user, 11 Dec: no green flood over the
     // screen, the portal joins one city to the next)
@@ -251,6 +256,10 @@ export class DoomsdayUI {
     this.refresh();
     this._showPrize(g.profile?.owns(DOOMSDAY.reward));
     this.sheet.classList.remove('hidden');
+    // (the keys' focus off the home behind it: on FIGHT when it's open, else on nothing)
+    const go = this.sheet.querySelector('#doomGo');
+    if (go && !go.disabled) go.focus({ preventScroll: true });
+    else document.activeElement?.blur?.();
     if (!clockHeard() && doomsdayOpen(eventNow(), g.params)) this.resync();
   }
 
@@ -260,6 +269,23 @@ export class DoomsdayUI {
 
   get isOpen() {
     return !this.sheet.classList.contains('hidden');
+  }
+
+  /** On the dot when it opens and when it ends, not up to 15 s after (the Christmas card takes its place then: ui/christmas.js). */
+  _atEdge() {
+    const now = eventNow();
+    const next = [DOOMSDAY.opens, DOOMSDAY.ends].find((t) => t > now);
+    if (next == null || next - now > 16000 || this.edgeT) return;
+    this.edgeT = setTimeout(() => {
+      this.edgeT = 0;
+      this.refresh();
+    }, next - now + 30);
+  }
+
+  /** Enter on the open sheet: its own FIGHT DR. D, when that's open (never the home's race behind it). */
+  go() {
+    const b = this.sheet.querySelector('#doomGo');
+    if (b && !b.disabled) b.click();
   }
 
   /** The race HUD for the fight, on or off (the laps and the place hidden meanwhile: doomsday.css). */

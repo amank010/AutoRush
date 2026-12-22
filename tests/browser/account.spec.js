@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, boot, capture, reachable, routeOutOfReach, answerDrive, SCREEN_SIZES, INDONESIA } from './helpers.js';
+import { test, expect, boot, capture, reachable, routeOutOfReach, answerDrive, SCREEN_SIZES } from './helpers.js';
 import { signIdToken } from '../../api/test/helpers/google.js';
 
 // Google sign-in and cloud saves (src/account/, src/ui/account/, api/).
@@ -412,9 +412,9 @@ test('a player who isn’t signed in finishes a race: the results bring the sign
   await expect(page.locator('#upPop')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#account')).toBeHidden();
   // (and the "update" card no longer announces sign-in: it has its own box; the
-  // only announcements offered now are the Android test's, to Android visitors: ui/androidTest.js, and
-  // Indonesia, to computers: ui/countryNews.js)
-  expect(await page.evaluate(() => (window.__game.news?.offers ?? []).map((o) => o.news.id))).toEqual(['android-test-2026-12', ...(INDONESIA ? ['indonesia-2026-12'] : [])]);
+  // only announcements offered now are the Android app's on Google Play, one for Android visitors
+  // and one for computers: ui/androidTest.js)
+  expect(await page.evaluate(() => (window.__game.news?.offers ?? []).map((o) => o.news.id))).toEqual(['android-play-2026-12', 'android-play-pc-2026-12']);
 });
 
 test('a new player’s very first race, the one-lap starter race: the sign-in box comes after it all the same', async ({ page }, info) => {
@@ -470,7 +470,7 @@ test('a player back for another visit who isn’t signed in: the sign-in box at 
   await page.locator('#acctClose').click();
   await expect(page.locator('#account')).toBeHidden();
   await expect(page.locator('#news')).toBeVisible();
-  await expect(page.locator('#newsTitle')).toHaveText(INDONESIA ? 'INDONESIA' : 'HDRI LIGHTING'); // (a computer's: Indonesia since 10 Dec)
+  await expect(page.locator('#newsTitle')).toHaveText('OUT NOW'); // (a computer's: the Android app since 22 Dec)
   await expect(page.locator('#newsSupport')).toBeVisible();
   await capture(page, info, 'signin-prompt-home-then-card');
   // the next visit the same day: no box, the card straight away

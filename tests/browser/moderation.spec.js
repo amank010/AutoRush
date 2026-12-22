@@ -1,5 +1,5 @@
 import { devices } from '@playwright/test';
-import { test, expect, boot, reachable, INDONESIA } from './helpers.js';
+import { test, expect, boot, reachable } from './helpers.js';
 
 // (TEST_RELAY: a run whose relay isn't on the default port, e.g. when 8765 is taken)
 const RELAY_ADMIN = `${process.env.TEST_RELAY || 'http://127.0.0.1:8765'}/admin/chat`;
@@ -169,7 +169,7 @@ test('block and report another racer: from their ⋯ or a message, hidden now an
   }
 });
 
-test('Android visitors are asked to join the app test; nobody else is', async ({ browser }, info) => {
+test('Android visitors and computers are offered the app on Google Play; iPhones and iPads are not', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'one engine is enough for a card');
   const android = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36';
   const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 915, height: 412 }, hasTouch: true, isMobile: true, userAgent: android });
@@ -178,30 +178,42 @@ test('Android visitors are asked to join the app test; nobody else is', async ({
     await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
     await boot(page, 'news=1');
     await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('#newsTitle')).toHaveText('JOIN THE TEST');
+    await expect(page.locator('#newsTitle')).toHaveText('OUT NOW');
     await expect(page.locator('#news .news-kicker')).toContainText('ANDROID APP');
     expect(await reachable(page, '#news')).toEqual([]);
+    // GET IT: the app's page on Google Play (not fetched here), with Play's campaign tag for the home card
+    await context.route(/^https:\/\/play\.google\.com\//, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Google Play</title>' }));
     const [tab] = await Promise.all([context.waitForEvent('page'), page.locator('#news .news-act').click()]);
     await tab.waitForLoadState('domcontentloaded');
-    expect(new URL(tab.url()).pathname).toBe('/android.html');
-    expect(new URL(tab.url()).searchParams.get('utm_campaign')).toBe('android_test');
-    await expect(tab.locator('.step-btn')).toHaveCount(3);
-    await expect(tab.locator('.step-btn').nth(1)).toHaveAttribute('href', 'https://play.google.com/apps/testing/autos.autorush.game');
-    await expect(tab.locator('.desk-hint')).toBeHidden(); // (on the phone itself: no "On a computer?")
-    // it comes back on every refresh, for the same 9 seconds: after JOIN, after ×, and however often
-    // (also where the older card, which stopped after three times or a ×, had been closed for good)
-    await page.evaluate(() => localStorage.setItem('autorush.news', JSON.stringify({ 'android-test-2026-12': { seen: 3, closed: true } })));
-    for (const last of ['JOIN', '×', 'left alone']) {
+    const play = new URL(tab.url());
+    expect(play.origin + play.pathname).toBe('https://play.google.com/store/apps/details');
+    expect(play.searchParams.get('id')).toBe('autos.autorush.game');
+    expect(new URLSearchParams(play.searchParams.get('referrer')).get('utm_medium')).toBe('home_card');
+    await tab.close();
+    // android.html: one button to Google Play, and on the phone itself no "On a computer?"
+    const pagePlay = await context.newPage();
+    await pagePlay.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+    await pagePlay.goto('/android.html');
+    await expect(pagePlay.locator('.get-app .step-btn')).toHaveText('Get it on Google Play');
+    const pageLink = new URL(await pagePlay.locator('.get-app .step-btn').getAttribute('href'));
+    expect(pageLink.searchParams.get('id')).toBe('autos.autorush.game');
+    expect(new URLSearchParams(pageLink.searchParams.get('referrer')).get('utm_medium')).toBe('android_page');
+    await expect(pagePlay.locator('.desk-hint')).toBeHidden();
+    await pagePlay.close();
+    // it comes back on every refresh, for the same 9 seconds: after GET IT, after ×, and however often
+    // (also where an older card, which stopped after three times or a ×, had been closed for good)
+    await page.evaluate(() => localStorage.setItem('autorush.news', JSON.stringify({ 'android-test-2026-12': { seen: 3, closed: true }, 'android-play-2026-12': { seen: 3, closed: true } })));
+    for (const last of ['GET IT', '×', 'left alone']) {
       await page.goto('/?starter=off&track=cyber&weather=clear&quality=lite&dpr=0.5'); // (as a visitor opens it: not forced)
       await expect(page.locator('#news'), `after ${last}`).toBeVisible({ timeout: 60_000 });
-      await expect(page.locator('#newsTitle')).toHaveText('JOIN THE TEST');
-      if (last === 'JOIN') await page.locator('#newsClose').click();
+      await expect(page.locator('#newsTitle')).toHaveText('OUT NOW');
+      if (last === 'GET IT') await page.locator('#newsClose').click();
       else if (last === '×') {
         expect(await page.locator('#newsTimer').evaluate((el) => getComputedStyle(el).animationDuration)).toBe('9s');
         await expect(page.locator('#news')).toBeHidden({ timeout: 14_000 }); // (the bar ran out)
       }
     }
-    // a visit from the app never gets it, nor the city news, which is for computers
+    // a visit from the app never gets it, nor the computers' card
     const fromApp = await context.newPage();
     await boot(fromApp, 'news=1&utm_source=android_app');
     await fromApp.waitForTimeout(2000);
@@ -209,7 +221,7 @@ test('Android visitors are asked to join the app test; nobody else is', async ({
   } finally {
     await context.close();
   }
-  // an iPhone or iPad can't join, and gets no city news either
+  // an iPhone or iPad can't install it, and gets no computer's card either
   for (const device of ['iPhone 13', 'iPad (gen 7)']) {
     const { defaultBrowserType, ...apple } = devices[device];
     const ios = await browser.newContext({ ...apple, baseURL: 'http://127.0.0.1:4175' });
@@ -223,20 +235,37 @@ test('Android visitors are asked to join the app test; nobody else is', async ({
       await ios.close();
     }
   }
-  // a computer gets the usual news
+  // a computer gets its own card (since 22 Dec): install it on an Android phone, GET IT to Google Play's
+  // web page (which sends it to one), tagged as the computers' card; and android.html says how
   const desk = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 720 } });
   try {
     const page = await desk.newPage();
     await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
     await boot(page, 'news=1');
     await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('#newsTitle')).toHaveText(INDONESIA ? 'INDONESIA' : 'HDRI LIGHTING'); // (Indonesia since 10 Dec)
+    await expect(page.locator('#newsTitle')).toHaveText('OUT NOW');
+    await expect(page.locator('#news .news-kicker')).toContainText('ANDROID APP');
+    await expect(page.locator('#news .news-text')).toContainText('Android phone');
+    expect(await reachable(page, '#news')).toEqual([]);
+    await desk.route(/^https:\/\/play\.google\.com\//, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Google Play</title>' }));
+    const [tab] = await Promise.all([desk.waitForEvent('page'), page.locator('#news .news-act').click()]);
+    await tab.waitForLoadState('domcontentloaded');
+    const play = new URL(tab.url());
+    expect(play.origin + play.pathname).toBe('https://play.google.com/store/apps/details');
+    expect(play.searchParams.get('id')).toBe('autos.autorush.game');
+    expect(new URLSearchParams(play.searchParams.get('referrer')).get('utm_medium')).toBe('home_card_pc');
+    await tab.close();
+    const pagePlay = await desk.newPage();
+    await pagePlay.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+    await pagePlay.goto('/android.html');
+    await expect(pagePlay.locator('.desk-hint')).toBeVisible();
+    await pagePlay.close();
   } finally {
     await desk.close();
   }
 });
 
-test('the Android test card fits every screen, and covers no control on any', async ({ browser }, info) => {
+test('the Android app card fits every screen, and covers no control on any', async ({ browser }, info) => {
   test.skip(info.project.name !== 'chromium', 'one engine is enough for a card');
   const android = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36';
   const context = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true, userAgent: android });
@@ -246,7 +275,7 @@ test('the Android test card fits every screen, and covers no control on any', as
     await boot(page, 'news=1');
     await expect(page.locator('#news')).toBeVisible({ timeout: 15_000 });
     // (its arrow is drawn: the title font's own › is thin and sits high)
-    await expect(page.locator('#news .news-act')).toHaveText('JOIN');
+    await expect(page.locator('#news .news-act')).toHaveText('GET IT');
     await expect(page.locator('#news .news-act svg')).toBeVisible();
     /** Show it afresh at this size: what is wrong with it there, or null if it stayed away. */
     const look = () =>
@@ -276,7 +305,7 @@ test('the Android test card fits every screen, and covers no control on any', as
         if (new Set([...words('#newsTitle').getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push('title on two lines');
         const x = document.getElementById('newsClose').getBoundingClientRect();
         for (const sel of ['.news-kicker', '#newsTitle', '.news-text']) if (hit(words(`#news ${sel}`).getBoundingClientRect(), x)) out.push(`${sel} under the ×`);
-        if (hit(news.root.querySelector('.news-act').getBoundingClientRect(), document.getElementById('newsSupport').getBoundingClientRect())) out.push('JOIN on the Support link');
+        if (hit(news.root.querySelector('.news-act').getBoundingClientRect(), document.getElementById('newsSupport').getBoundingClientRect())) out.push('GET IT on the Support link');
         return out;
       });
     // phones upright (the browser's bars on and off), on their side, foldables shut and open, nearly square windows, tablets

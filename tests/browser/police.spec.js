@@ -65,7 +65,8 @@ test('a chase: the siren pill, the police on the road and the minimap, then a ge
   expect(away.mid.time).toMatch(/^\d\.\d$/);
   expect(away).toMatchObject({ active: false, heat: 0, counts: 1 });
   // (a call-out the size of the others, never the big word in the middle over the road)
-  expect(away.said).toContain('ESCAPED!');
+  // (said once, with what it paid: ESCAPED! +300; no GOT AWAY! after it, Police._escaped)
+  expect(away.said.filter((t) => /ESCAPED|GOT AWAY/.test(t))).toEqual([`ESCAPED! +${away.paid.toLocaleString('en-IN')}`]);
   expect(away.pop).not.toBe('ESCAPED!');
   expect(away.paid).toBeGreaterThanOrEqual(300);
   await expect(page.locator('#police')).toBeHidden();

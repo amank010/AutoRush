@@ -62,7 +62,10 @@
  * Particles' shared `tongue` / `halo` dice: the won auto's two pipes flame alike with them.
  */
 
-import { ranksBase } from '../net/ranks.js';
+import { clockHeard, eventNow, syncEventClock } from '../core/eventClock.js';
+
+// (the clock moved to core/eventClock.js on 21 Dec, when Christmas came: here for whatever imported it from here)
+export { clockHeard, eventNow, syncEventClock };
 
 export const DOOMSDAY = {
   id: 'doomsday',
@@ -86,62 +89,11 @@ export const DOOMSDAY = {
 /** The game on the dev server (npm run dev, the user's localhost): the fight open whatever the date, to try it. */
 const DEV = !!import.meta.env?.DEV;
 
-// ---- the clock: the server's, where one answers (a phone's own can be set forward to open it early)
-let skew = 0;
-let heard = false;
-
-/**
- * Whether a server has told the time this visit. Till one has, FIGHT stays shut on every build
- * players get (fightOpen): the Android app's own files carry no Date, and its phone's clock
- * could be set forward to the 17th (the user, 12 Dec: nobody plays it before the day).
- */
-export const clockHeard = () => heard;
-
-/** Now (ms), by the server's clock once syncEventClock has heard it, else the device's. */
-export const eventNow = () => Date.now() + skew;
-
-/**
- * Ask the server the time: any answer's Date header (version.json on our own site; a
- * portal's 404 says it as well), half the round trip allowed for; with no Date (the Android
- * app's own files), the API's clock (/api/time on autorush.autos, net/ranks.js ranksBase).
- * Offline, the device's clock stands, and FIGHT waits (clockHeard). Settles within `wait` ms.
- */
-export function syncEventClock(fetcher = globalThis.fetch?.bind(globalThis), wait = 3000, timeUrl = `${ranksBase()}/api/time`) {
-  if (!fetcher) return Promise.resolve(skew);
-  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
-  const t0 = Date.now();
-  let timer = 0;
-  const late = new Promise((done) => (timer = setTimeout(() => (ctl?.abort(), done()), wait)));
-  const ask = Promise.resolve()
-    .then(() => fetcher(`version.json?clock=${t0}`, { method: 'HEAD', cache: 'no-store', signal: ctl?.signal }))
-    .then((r) => {
-      const at = Date.parse(r?.headers?.get?.('date') || '');
-      // (the header is whole seconds: half of one on, on average)
-      if (!Number.isFinite(at)) return false;
-      skew = at + 500 - (t0 + Date.now()) / 2;
-      return (heard = true);
-    })
-    .catch(() => false)
-    .then((ok) => {
-      if (ok || !timeUrl) return;
-      const t1 = Date.now();
-      return Promise.resolve(fetcher(timeUrl, { cache: 'no-store', credentials: 'omit', signal: ctl?.signal }))
-        .then((r) => r.json())
-        .then((d) => {
-          if (!Number.isFinite(d?.now)) return;
-          skew = d.now - (t1 + Date.now()) / 2;
-          heard = true;
-        });
-    })
-    .catch(() => {});
-  return Promise.race([ask, late]).then(() => (clearTimeout(timer), skew));
-}
-
 /**
  * Whether FIGHT works: open (doomsdayOpen) and, on every build players get, by a server's clock
  * heard this visit (clockHeard; `sure`). The dev server: as doomsdayOpen says.
  */
-export function fightOpen(now = eventNow(), params = null, dev = DEV, sure = heard) {
+export function fightOpen(now = eventNow(), params = null, dev = DEV, sure = clockHeard()) {
   return doomsdayOpen(now, params, dev) && (dev || sure);
 }
 

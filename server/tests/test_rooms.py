@@ -577,8 +577,62 @@ def test_a_track_must_belong_to_the_room_city():
     assert room.settings["track"] == "sansad"
     room.handle(players[0], {"t": "settings", "city": "gurugram"}, 0)  # a Delhi track can't stay picked
     assert room.settings == {**room.settings, "city": "gurugram", "track": "random"}
-    room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)  # (no such city)
+    room.handle(players[0], {"t": "settings", "city": "chennai"}, 0)  # (no such city)
     assert room.settings["city"] == "gurugram"
+
+
+ALL_CAPS = ["delhi", "mumbai", "bengaluru", "manali", "bandung", "parkstreet", "cpc"]
+XMAS = 1_798_050_600_000  # 00:00 on 24 Dec 2026, India
+
+
+def test_park_street_only_while_the_christmas_event_is_on(monkeypatch):
+    import app.rooms as rooms
+
+    assert rooms.event_open("kolkata", XMAS - 1) is False
+    assert rooms.event_open("kolkata", XMAS) is True
+    assert rooms.event_open("kolkata", 1_799_001_000_000) is False  # 00:00 on 4 Jan: put away
+    assert rooms.event_open("delhi", 0) is True
+    # (EVENTS_OPEN=1: a race server on a developer's own computer, open any day; a given time never is)
+    monkeypatch.setenv("EVENTS_OPEN", "1")
+    assert rooms.event_open("kolkata") is True
+    assert rooms.event_open("kolkata", XMAS - 1) is False
+    monkeypatch.delenv("EVENTS_OPEN")
+    # before it: a room can't pick it
+    monkeypatch.setattr(rooms.time, "time", lambda: (XMAS - 60_000) / 1000)
+    lobby, room, players, conns = make_city_room([ALL_CAPS, ALL_CAPS])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)
+    assert e.value.code == "closed"
+    assert room.settings["city"] == "gurugram"
+    # on Christmas Eve it can, and its one track is the race
+    monkeypatch.setattr(rooms.time, "time", lambda: (XMAS + 3_600_000) / 1000)
+    room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)
+    assert room.settings["city"] == "kolkata" and room.settings["track"] == "parkstreet"
+    # a build without it can't race it
+    lobby, room, players, conns = make_city_room([ALL_CAPS, ["delhi"]])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)
+    assert e.value.code == "update"
+
+
+def test_a_room_left_on_park_street_goes_back_to_gurugram_when_the_event_ends(monkeypatch):
+    import app.rooms as rooms
+
+    monkeypatch.setattr(rooms.time, "time", lambda: (XMAS + 3_600_000) / 1000)
+    lobby, room, players, conns = make_city_room([ALL_CAPS, ALL_CAPS])
+    room.handle(players[0], {"t": "settings", "city": "kolkata"}, 0)
+    monkeypatch.setattr(rooms.time, "time", lambda: 1_799_001_000_000 / 1000 + 60)
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "start"}, 0)
+    assert e.value.code == "closed"
+    assert room.settings["city"] == "gurugram" and room.settings["track"] == "random"
+
+
+def test_play_online_never_races_park_street():
+    import app.rooms as rooms
+
+    assert "parkstreet" in rooms.TRACKS and "parkstreet" in rooms.EVENT_TRACKS
+    assert "parkstreet" in rooms.FEATURES
 
 
 def test_mumbai_needs_every_racer_on_a_build_that_has_it():

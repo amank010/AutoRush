@@ -324,6 +324,15 @@ ol.lap > li {
   display: block;
   min-height: 100px;
 }
+/* (the line and the label only once an ad is in it, as the game's own slots: an ad blocker
+   leaves no "Advertisement" over nothing. visibility, so nothing moves and the unit is
+   measured as ever) */
+.ad:not(:has(ins[data-ad-status='filled'])) {
+  border-top-color: transparent;
+}
+.ad:not(:has(ins[data-ad-status='filled'])) > span {
+  visibility: hidden;
+}
 
 /* ---- footer */
 footer.site {
@@ -599,49 +608,15 @@ nav.site a.support-link {
   display: none !important;
 }
 
-/* ---- android.html: joining the app's test, step by step */
-.steps {
-  counter-reset: step;
-  list-style: none;
-  padding: 0;
-  display: grid;
-  gap: 14px;
-  margin: 18px 0;
-}
-.step {
-  counter-increment: step;
-  position: relative;
-  margin: 0;
-  padding: 16px 18px 18px 64px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-}
-.step::before {
-  content: counter(step);
-  position: absolute;
-  left: 16px;
-  top: 16px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--gold);
-  color: #2a1000;
-  font-weight: 800;
-  font-size: 18px;
-}
-.step h3 {
-  margin: 4px 0 6px;
-}
-.step p {
-  margin: 0;
+/* ---- android.html: the app on Google Play (its button keeps the name from
+   the test's three steps) */
+.get-app {
+  margin: 20px 0 10px;
 }
 .step-btn {
   display: inline-block;
-  margin-top: 12px;
-  padding: 11px 20px;
+  padding: 14px 26px;
+  font-size: 19px;
   border-radius: 12px;
   background: linear-gradient(180deg, #ffb03a, var(--orange));
   box-shadow: 0 4px 0 #9c4410;
@@ -665,12 +640,6 @@ nav.site a.support-link {
   display: none;
 }
 @media (max-width: 480px) {
-  .step {
-    padding: 14px 14px 16px 56px;
-  }
-  .step::before {
-    left: 12px;
-  }
   .step-btn {
     display: block;
     text-align: center;

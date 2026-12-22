@@ -11,6 +11,7 @@ import { crackFalls } from './rearPane.js';
 import { lamps, TAIL } from './lamps.js';
 import autoUrl from './models/auto-rickshaw.glb?url';
 import { buildDrdKit, animateCape } from './drdKit.js';
+import { xmasParts, xmasMaterials } from './xmasKits.js';
 
 // (the Indonesian auto's kit: optional, a checkout may leave Indonesia's files out: layouts/index.js)
 const buildBajajKit = Object.values(import.meta.glob('./bajajKit.js', { eager: true }))[0]?.buildBajajKit || null;
@@ -1252,7 +1253,22 @@ function prepareTemplate(gltf) {
 // ---------------------------------------------------------------------------
 const luminance = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
-function decalTexture(livery) {
+/**
+ * The lettering for words in their own script: an Indian script in its own Baloo (the ones
+ * main.js loads: Devanagari for Hindi and Marathi, Tamil, Telugu, Kannada), else the Latin
+ * sign-painter's. indic: whether it's one of the Indian scripts (set a little lower, a little smaller).
+ */
+export function scriptFace(text = '') {
+  const t = String(text);
+  if (/[\u0B80-\u0BFF]/.test(t)) return { face: '"Baloo Thambi 2", sans-serif', indic: true };
+  if (/[\u0C00-\u0C7F]/.test(t)) return { face: '"Baloo Tammudu 2", sans-serif', indic: true };
+  if (/[\u0C80-\u0CFF]/.test(t)) return { face: '"Baloo Tamma 2", sans-serif', indic: true };
+  if (/[\u0900-\u097F]/.test(t)) return { face: '"Baloo 2", sans-serif', indic: true };
+  return { face: '"Bangers", "Teko", "Impact", sans-serif', indic: false };
+}
+
+/** tag: the rear panel's words (the livery's own, or a Christmas auto's in the player's language: liveries.js tagText). */
+function decalTexture(livery, tag = livery.tag) {
   const c = makeCanvas(ATLAS.w, ATLAS.h);
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, ATLAS.w, ATLAS.h);
@@ -1352,20 +1368,39 @@ function decalTexture(livery) {
   }
 
   // ---- the tag on the rear panel: the auto's own words, hand-lettered in its colours
-  if (livery.tag) {
+  if (tag) {
     const [x0, y0, x1, y1] = R_TAG;
-    const hindi = /[ऀ-ॿ]/.test(livery.tag);
-    const face = hindi ? '"Baloo 2", sans-serif' : '"Bangers", "Teko", "Impact", sans-serif';
-    fitFont(livery.tag, x1 - x0 - 30, hindi ? 78 : 84, face);
+    const { face, indic: hindi } = scriptFace(tag);
+    const size = hindi ? 78 : 84;
+    fitFont(tag, x1 - x0 - 30, size, face);
+    // (words that would shrink to a thin line, a long greeting in Tamil, Telugu or Kannada: two
+    // lines, split at the space nearest the middle, each as big as the panel lets it be)
+    let lines = [tag];
+    let got = parseFloat(ctx.font.match(/(\d+)px/)[1]);
+    if (got < size * 0.66 && tag.includes(' ')) {
+      const gaps = [...tag.matchAll(/ /g)].map((m) => m.index);
+      const at = gaps.reduce((a, b) => (Math.abs(b - tag.length / 2) < Math.abs(a - tag.length / 2) ? b : a));
+      lines = [tag.slice(0, at), tag.slice(at + 1)];
+      const wide = lines.reduce((a, b) => (b.length > a.length ? b : a));
+      fitFont(wide, x1 - x0 - 30, Math.round(size * 0.62), face);
+      for (const l of lines) {
+        if (ctx.measureText(l).width > x1 - x0 - 30) fitFont(l, x1 - x0 - 30, parseFloat(ctx.font.match(/(\d+)px/)[1]), face);
+      }
+      got = parseFloat(ctx.font.match(/(\d+)px/)[1]);
+    }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2 + (hindi ? 8 : 4);
+    const step = lines.length > 1 ? got * (hindi ? 0.98 : 0.92) : 0;
     // (white on the deep colours, dark on the pale: a fat outline either way, so it reads from the car behind)
     const pale = luminance(col(livery.body)) > 0.5;
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 16;
-    ctx.strokeStyle = pale ? '#ffffff' : '#141018';
-    ctx.strokeText(livery.tag, cx, cy);
-    ctx.fillStyle = pale ? '#141018' : '#ffffff';
-    ctx.fillText(livery.tag, cx, cy);
+    ctx.lineWidth = lines.length > 1 ? 12 : 16;
+    lines.forEach((l, k) => {
+      const y = cy + (k - (lines.length - 1) / 2) * step;
+      ctx.strokeStyle = pale ? '#ffffff' : '#141018';
+      ctx.strokeText(l, cx, y);
+      ctx.fillStyle = pale ? '#141018' : '#ffffff';
+      ctx.fillText(l, cx, y);
+    });
   }
   if (livery.kit === 'bajaj') kitDecals(ctx, livery, fitFont);
   return canvasTexture(c, { repeat: false, aniso: 4 });
@@ -1617,6 +1652,37 @@ function torsoFront(y) {
     if (y <= y1) return (r0 + ((y - y0) / (y1 - y0)) * (r1 - r0)) * TORSO_SZ;
   }
   return 0;
+}
+
+/** The driver's head (seated people's geometry, y up): the middle of what's over 1.45 m, and its top. */
+function headTop(geo) {
+  const pos = geo.attributes.position;
+  let sx = 0;
+  let sz = 0;
+  let n = 0;
+  let top = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y > 1.45) {
+      sx += pos.getX(i);
+      sz += pos.getZ(i);
+      n++;
+    }
+    top = Math.max(top, y);
+  }
+  return n ? { x: sx / n, z: sz / n, top } : { x: 0, z: 0.17, top: 1.61 };
+}
+
+let cowlZ = null;
+/** How far forward the cowl's face is, 60 cm up its middle (a ray along -z at the model). */
+function cowlFace(T) {
+  if (cowlZ !== null) return cowlZ;
+  const mesh = new THREE.Mesh(T.chassis, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  mesh.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 0.6, 4), new THREE.Vector3(0, 0, -1));
+  cowlZ = ray.intersectObject(mesh)[0]?.point.z ?? 1.2;
+  mesh.material.dispose();
+  return cowlZ;
 }
 
 /** Where the auto's driver sits (buildPeopleAt; Dr. D's armour fits him: drdKit.js, kitArgs.driver). */
@@ -1920,7 +1986,8 @@ export function setLensInk(model, at) {
 /**
  * Build an auto-rickshaw (loadAutoModel() must have resolved). Returns handles
  * to the animated parts.
- * opts.passengers: 0..2, opts.cap: driver wears a cap, opts.lite: fewer shadow draws
+ * opts.passengers: 0..2, opts.cap: driver wears a cap, opts.lite: fewer shadow draws,
+ * opts.tag: the rear panel's words when not the livery's own (setTag changes them later)
  */
 export function buildAuto(livery, opts = {}) {
   if (!template) throw new Error('buildAuto: call loadAutoModel() first');
@@ -1976,7 +2043,11 @@ export function buildAuto(livery, opts = {}) {
   chassis.add(new THREE.Mesh(T.tail, tailMat));
 
   // livery decals
-  const decalTex = decalTexture(livery);
+  let tagNow = opts.tag || livery.tag;
+  // (whether the tag's font was there when it was painted: a canvas letters with what's loaded then)
+  const fontIn = (t) => !t || typeof document === 'undefined' || !document.fonts?.check || document.fonts.check(`700 78px ${scriptFace(t).face.split(',')[0]}`, t);
+  let tagReady = fontIn(tagNow);
+  let decalTex = decalTexture(livery, tagNow);
   const decalMat = withSelfLight(
     new THREE.MeshToonMaterial({
       map: decalTex,
@@ -2035,6 +2106,15 @@ export function buildAuto(livery, opts = {}) {
 
   // driver + passengers
   const people = buildPeople(livery, opts);
+  // (the Christmas event's autos: antlers, Santa's hat, the star lantern, fitted to this driver's
+  // head and this cowl's face: vehicles/xmasKits.js)
+  if (livery.xmas) {
+    const X = xmasParts(livery.xmas, { head: headTop(people.geo), frontZ: cowlFace(T), outline: outlineGeometry });
+    const xm = xmasMaterials(RAMP_HARD, withSelfLight);
+    if (X.toon) chassis.add(caster(new THREE.Mesh(X.toon, xm.toon)));
+    if (X.lit) chassis.add(new THREE.Mesh(X.lit, xm.lit));
+    if (X.ink) chassis.add(ink(new THREE.Mesh(X.ink, mats.outlineThin)));
+  }
   const peopleMesh = caster(new THREE.Mesh(people.geo, mats.people));
   chassis.add(peopleMesh);
   const peopleFar = new THREE.Mesh(people.far, mats.people);
@@ -2175,6 +2255,19 @@ export function buildAuto(livery, opts = {}) {
     detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
     setCrew,
     rearPane,
+    /** The rear panel's words repainted (a Christmas auto's in the player's language): only when they change, or their font came late. */
+    setTag(text) {
+      if (!text || (text === tagNow && tagReady)) return;
+      tagNow = text;
+      tagReady = fontIn(text);
+      const old = decalTex;
+      decalTex = decalTexture(livery, text);
+      decalMat.map = decalTex;
+      old.dispose();
+    },
+    get tag() {
+      return tagNow;
+    },
     dispose() {
       rearPane?.mat.dispose();
       decalTex.dispose();

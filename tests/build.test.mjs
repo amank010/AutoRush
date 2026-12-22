@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { CITIES } from '../src/track/cities.js';
-import { SONGS, MENU_SONG } from '../src/core/music.js';
+import { SONGS, XMAS_SONGS, MENU_SONG } from '../src/core/music.js';
 
 for (const dir of ['dist', 'dist-portal']) {
   test(`${dir}: every shipped HTML/CSS local resource resolves`, () => {
@@ -36,12 +36,12 @@ for (const dir of ['dist', 'dist-portal']) {
   test(`${dir}: vehicle, all map chunks, music and sampled sounds are packaged`, () => {
     const assets = readdirSync(join(dir, 'assets'));
     assert.ok(assets.some(f => f.endsWith('.glb')));
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(existsSync('src/track/layouts/asiaafrika.js') ? ['asiaafrika'] : [])]) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', 'parkstreet', ...(existsSync('src/track/layouts/asiaafrika.js') ? ['asiaafrika'] : [])]) assert.ok(assets.some(f => f.startsWith(track + '-') && f.endsWith('.js')), track);
     for (const sfx of ['coins', 'coins-big', 'glass', 'impacts', 'metal-hits', 'nitro-loop', 'tyre-loop']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.wav')).subarray(0, 4).toString(), 'RIFF');
     // (the rain and the thunder: AAC in MP4, loaded when it first rains)
     for (const sfx of ['rain-loop', 'thunder']) assert.equal(readFileSync(join(dir, 'sfx', sfx + '.m4a')).subarray(4, 8).toString(), 'ftyp');
-    // every song the game plays, and nothing it doesn't
-    assert.deepEqual(readdirSync(join(dir, 'music')).filter(f => f.endsWith('.m4a')).sort(), [...SONGS, MENU_SONG].map(s => s.file.replace('music/', '')).sort());
+    // every song the game plays, and nothing it doesn't (the event's carols too: Jukebox.setFestive)
+    assert.deepEqual(readdirSync(join(dir, 'music')).filter(f => f.endsWith('.m4a')).sort(), [...SONGS, ...XMAS_SONGS, MENU_SONG].map(s => s.file.replace('music/', '')).sort());
     assert.ok(existsSync(join(dir, 'map-data-credits.txt')));
     assert.ok(existsSync(join(dir, 'model-credits.txt')));
   });

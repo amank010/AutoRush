@@ -5637,11 +5637,14 @@ body.touch .pin-actions .pill-btn:last-child::after {
 }
 
 /* The Online screen's banner (the user's call, 2026-12-06): only on our own
-   site (#lobby.has-ad, Game._initMultiplayer), only on its first screen (the
+   site (#lobby.has-foot, Game._initMultiplayer), only on its first screen (the
    bottom one is inside #lobbyEntry; the corner one goes with .in-room), and
-   only where it fits at full size. ui/fit.js picks the panel's data-ad: 'big',
+   only where it fits at full size. ui/fit.js picks the panel's data-foot: 'big',
    else 'small', else 'off' rather than shrink a button for it. Each is a fixed
-   size, so its room is kept before the ad arrives and nothing jumps when it does. */
+   size, so its room is kept before the ad arrives and nothing jumps when it does.
+   No ad words in the names of anything holding the game's own UI: ad blockers
+   hide them (EasyList's generic ##.has-ad hid this whole screen, 22 Dec 2026);
+   only the slots themselves (.ad-slot, .ad-label) may go. */
 .lobby-ad,
 .lobby-ad-top {
   display: none;
@@ -5668,44 +5671,44 @@ body.touch .pin-actions .pill-btn:last-child::after {
 .lobby-ad-top:not(:has(ins[data-ad-status='filled'])) {
   visibility: hidden;
 }
-#lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+#lobby.has-foot .lobby-panel:not([data-foot='off']) .lobby-ad {
   display: block;
   align-self: center;
   margin-top: 10px;
 }
-body.touch #lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+body.touch #lobby.has-foot .lobby-panel:not([data-foot='off']) .lobby-ad {
   margin-top: 14px; /* clear of the privacy link's bigger touch area */
 }
 /* one column (big desktops, phones held upright, tablets): 320x100, else 320x50 */
-.lobby-panel[data-ad='big'] .lobby-ad ins {
+.lobby-panel[data-foot='big'] .lobby-ad ins {
   height: 100px;
 }
 /* the two cards side by side (laptops, desktops not very tall): across both, 728x90 where it's wide enough, else 468x60 */
 @media (max-height: 880px) and (min-height: 521px) and (min-width: 801px) {
-  #lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
+  #lobby.has-foot .lobby-panel:not([data-foot='off']) .lobby-ad {
     grid-column: 1 / -1;
     justify-self: center;
     margin-top: 10px;
   }
-  .lobby-panel[data-ad] .lobby-ad ins {
+  .lobby-panel[data-foot] .lobby-ad ins {
     width: 468px;
     height: 60px;
   }
 }
 @media (max-height: 880px) and (min-height: 521px) and (min-width: 860px) {
-  .lobby-panel[data-ad='big'] .lobby-ad ins {
+  .lobby-panel[data-foot='big'] .lobby-ad ins {
     width: 728px;
     height: 90px;
   }
 }
 /* phones held sideways: no room under the cards, so the empty corner right of the title (wide phones only: on a narrower one it would crowd the name box) */
 @media (max-height: 520px) {
-  #lobby.has-ad .lobby-ad {
+  #lobby.has-foot .lobby-ad {
     display: none !important;
   }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) and (min-width: 740px) {
-  #lobby.has-ad:not(.in-room) .lobby-ad-top {
+  #lobby.has-foot:not(.in-room) .lobby-ad-top {
     display: block;
     position: absolute;
     top: 6px;
@@ -5715,7 +5718,7 @@ body.touch #lobby.has-ad .lobby-panel:not([data-ad='off']) .lobby-ad {
   }
 }
 @media (max-width: 343px) {
-  #lobby.has-ad .lobby-ad {
+  #lobby.has-foot .lobby-ad {
     display: none !important; /* (a 320 px banner doesn't fit inside the panel's padding) */
   }
 }
@@ -7668,6 +7671,10 @@ body:has(:is(#settings, #daily, #chalPop, #loading):not(.hidden)) .notify { disp
 .update-dialog.restarting :is(.update-count, #updateNow) {
   display: none;
 }
+/* "Turn off your ad blocker" (ui/screenHelp.js): the update box's look, its title centred */
+#screenHelp .sheet-title {
+  text-align: center;
+}
 .update-note {
   margin: 0;
   font: 500 15px/1.2 var(--hud);
@@ -9423,10 +9430,7 @@ body.news-on-hint #soundHint {
   background: var(--grad);
 }
 .news-ico.ni-phone {
-  background: var(--grad); /* (the Android app's test: ui/androidTest.js) */
-}
-.news-ico.ni-id {
-  background: linear-gradient(180deg, #ff4a4a, #c8102e); /* (Indonesia's red: ui/countryNews.js) */
+  background: var(--grad); /* (the Android app on Google Play: ui/androidTest.js) */
 }
 .news-ico svg {
   width: 23px;

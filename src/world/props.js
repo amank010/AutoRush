@@ -12,6 +12,10 @@ const CONCRETE = C('#cdbfb2');
 const WHITE = C('#ffffff');
 const IRON = C('#1e2024'); // Delhi's heritage lamp posts: black cast iron, gilt collars
 const GILT = C('#b8913a');
+// Kolkata's trident lamps: white posts, the city's blue in bands, a blue-and-white chain of lights
+const TRI_WHITE = C('#eef0f0');
+const TRI_BLUE = C('#2c63c4');
+const TRI_CHAIN_B = C('#5aa2ff');
 const CURB_TOP = 0.22;
 /** A street lamp as a breakable (Solids.begin): steel, it takes a real hit to fold one. */
 // the banners on Marine Drive's lamp posts (signs.js registerMumbaiSigns)
@@ -264,6 +268,9 @@ export function buildPropsPhase2(world) {
   const bdg = world.env?.lamps === 'bandung';
   let globe = false;
   let heritage = world.env?.lamps === 'heritage' || bdg;
+  // (Kolkata's, env.lamps 'trident': the city's trident lamps, a white post with three lanterns
+  // on a crossbar, blue bands and a blue-and-white light chain coiled up it; both footpaths)
+  const trident = world.env?.lamps === 'trident';
   // (or in the zones the layout names: Mumbai's Fort has the black posts, the rest of the lap ordinary poles)
   const heritageZones = new Set(world.env?.heritageZones || []);
   // (Bandung's high-quality build: the real Victorian post lamp, world.hq, in place of the iron
@@ -288,6 +295,10 @@ export function buildPropsPhase2(world) {
       addGlow(px, baseY + 3.5 * LAMP_SCALE, pz);
       addPool(px, pz, lampHint);
       return true;
+    }
+    if (trident && baseY < 0.5) {
+      if (knock) return breakable({ ...LAMP_SPEC(px, baseY, pz, Math.atan2(armDir[0], armDir[1])), strength: 6.5, colors: [TRI_WHITE, TRI_BLUE] }, () => tridentBody(px, pz, baseY, armDir));
+      return tridentBody(px, pz, baseY, armDir);
     }
     if (heritage && baseY < 0.5 && globe) {
       if (knock) breakable({ ...LAMP_SPEC(px, baseY, pz, Math.atan2(armDir[0], armDir[1])), strength: 7, colors: [IRON, GILT] }, () => globeBody(px, pz, baseY, ry));
@@ -315,6 +326,47 @@ export function buildPropsPhase2(world) {
     addPool(lx, lz, lampHint);
     return true;
   };
+  /**
+   * Kolkata's trident lamp (the city has put them up on every main street since 2011): a
+   * white post on a plinth, banded blue, a crossbar near the top and three lanterns on it,
+   * the middle one higher, the outer two on uprights curling out like a trident's tines; a
+   * blue-and-white chain of little lights coiled round the post. 5.6 m to the middle lantern.
+   */
+  function tridentBody(px, pz, baseY, dir) {
+    const b = cb.get(px, pz, 'plain');
+    const ry = Math.atan2(dir[0], dir[1]); // (local z out over the road, local x along it)
+    const along = [Math.cos(ry), -Math.sin(ry)];
+    const H = 4.9;
+    b.box(px, baseY + 0.32, pz, 0.42, 0.64, 0.42, ry, TRI_WHITE);
+    b.box(px, baseY + 0.66, pz, 0.3, 0.06, 0.3, ry, TRI_BLUE);
+    b.box(px, baseY + 0.66 + (H - 0.66) / 2, pz, 0.15, H - 0.66, 0.15, ry + Math.PI / 4, TRI_WHITE);
+    for (const y of [1.5, 2.7, 3.9]) b.box(px, baseY + y, pz, 0.2, 0.09, 0.2, ry + Math.PI / 4, TRI_BLUE);
+    // the chain coiled up the post: little lit beads every 0.25 m round a helix
+    for (let k = 0; k < 14; k++) {
+      const y = 1.0 + k * 0.25, a = k * 1.25;
+      const bx = px + Math.cos(a) * 0.11, bz = pz + Math.sin(a) * 0.11;
+      cb.get(px, pz, 'lamp').box(bx, baseY + y, bz, 0.05, 0.05, 0.05, 0, k % 2 ? TRI_CHAIN_B : WHITE);
+    }
+    // the crossbar, the three lanterns' uprights (the outer two splayed: the tines)
+    b.box(px, baseY + H, pz, 1.34, 0.08, 0.08, ry, TRI_WHITE);
+    b.box(px, baseY + H + 0.45, pz, 0.08, 0.9, 0.08, ry, TRI_WHITE);
+    for (const sgn of [-1, 1]) {
+      const ox = px + along[0] * sgn * 0.62, oz = pz + along[1] * sgn * 0.62;
+      b.box(ox, baseY + H + 0.22, oz, 0.07, 0.46, 0.07, ry, TRI_WHITE);
+      b.box(px + along[0] * sgn * 0.5, baseY + H - 0.18, pz + along[1] * sgn * 0.5, 0.05, 0.36, 0.05, ry - sgn * 0.5, TRI_WHITE);
+    }
+    const heads = [[0, H + 1.08], [-0.62, H + 0.62], [0.62, H + 0.62]];
+    for (const [u, y] of heads) {
+      const hx = px + along[0] * u, hz = pz + along[1] * u;
+      cb.get(hx, hz, 'lamp').box(hx, baseY + y, hz, 0.24, 0.34, 0.24, ry + Math.PI / 4, WHITE);
+      b.box(hx, baseY + y + 0.22, hz, 0.32, 0.08, 0.32, ry + Math.PI / 4, TRI_WHITE);
+      b.box(hx, baseY + y + 0.34, hz, 0.05, 0.18, 0.05, ry, TRI_BLUE); // (the finial: a tine's point)
+      b.box(hx, baseY + y - 0.21, hz, 0.18, 0.06, 0.18, ry + Math.PI / 4, TRI_WHITE);
+      addGlow(hx, baseY + y, hz);
+    }
+    addPool(px, pz, lampHint);
+    return true;
+  }
   /**
    * Lutyens' Delhi post: a fluted iron base, a slim shaft with gilt collars,
    * a scroll bracket and a glass lantern under a black cap (lower than a
@@ -480,7 +532,8 @@ export function buildPropsPhase2(world) {
   const blr = world.env?.lamps === 'bengaluru';
   // (env.lamps 'none': a road with no street lights, the Manali track's mountain highway)
   const noLamps = world.env?.lamps === 'none';
-  for (let s = 4; !noLamps && s < track.length; s += heritage ? 26 : blr ? 36 : 32) {
+  let tridentN = 0;
+  for (let s = 4; !noLamps && s < track.length; s += trident ? 22 : heritage ? 26 : blr ? 36 : 32) {
     const i = track.indexAt(s);
     if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
     if (bdg) globe = track.zones[track.zoneIndex[i]].kind === 'asiaafrika';
@@ -502,8 +555,15 @@ export function buildPropsPhase2(world) {
       continue;
     }
     if (zone === 'bazaar') continue; // handled by electric poles below
-    const [lx, lz] = P(blr ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
-    if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : 3.2, 9, fr.heading);
+    // (Kolkata's tridents: both footpaths in turn, every 22 m one side or the other)
+    const right = trident && tridentN++ % 2 === 1;
+    if (right) {
+      const [gx, gz] = P(CROSS.walkEnd - 0.6);
+      if (occ.get(gx, gz) < 3) lamp(gx, gz, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
+    } else {
+      const [lx, lz] = P(blr ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
+      if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : 3.2, 9, fr.heading);
+    }
     // (Asia-Afrika's globes stand on both footpaths, facing pairs)
     if (globe) {
       const [gx, gz] = P(CROSS.walkEnd - 0.6);
@@ -565,22 +625,36 @@ export function buildPropsPhase2(world) {
   // (the Collision's ring: round every bend, a near-unbroken line of them on the wall, the
   // user's reference, 12 Dec; elsewhere only the sharp bends)
   const rift = !!track.layout.env?.rift;
+  // (env.turnBoards 'across', Park Street's street race: at a corner the boards start a little
+  // before the bend, stand closer, and run on across the mouth of the street that carries
+  // straight on: the closure a city race puts up, so the way round is plain from far off)
+  const across = track.layout.env?.turnBoards === 'across';
   const sharp = rift ? 1 / 240 : 1 / 70;
-  const every = rift ? 4 : 5;
+  const every = rift ? 4 : across ? 3 : 5;
+  const LEAD = across ? 7 : 0; // m: boards this far before and after the bend
+  const bendK = (s) => {
+    const k = track.curv[track.indexAt(s)];
+    if (Math.abs(k) >= sharp || !LEAD) return Math.abs(k) >= sharp ? k : 0;
+    for (const o of [3, -3, LEAD, -LEAD]) {
+      const k2 = track.curv[track.indexAt(s + o)];
+      if (Math.abs(k2) >= sharp) return k2;
+    }
+    return 0;
+  };
   let acc = 0;
   for (let s = 0; track.layout.road !== 'mountain' && s < track.length; s += 1) {
     const i = track.indexAt(s);
-    const k = track.curv[i];
-    if (Math.abs(k) < sharp) {
+    const k = bendK(s);
+    if (!k) {
       acc = 0;
       continue;
     }
     acc += 1;
-    if (acc % every !== 1) continue; // one board every 5 m (4 on the ring)
+    if (acc % every !== 1) continue; // one board every 5 m (4 on the ring, 3 at a city race's corner)
     if (track.sunk?.[i]) continue; // (in an underpass: the walls guide you)
     if (track.void && (track.void[i] || track.void[track.indexAt(s + 4)] || track.void[track.indexAt(s - 4)])) continue; // (never over the Collision's broken slabs)
     const outer = k > 0 ? 1 : -1; // left bend -> boards on the right edge
-    if (track.mouth?.[i] & (outer < 0 ? 1 : 2)) continue; // (not across a side street's mouth)
+    if (!across && track.mouth?.[i] & (outer < 0 ? 1 : 2)) continue; // (not across a side street's mouth)
     track.frameAt(s, fr);
     const y = track.y[i];
     const elev = track.elevated[i];

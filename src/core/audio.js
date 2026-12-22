@@ -914,6 +914,100 @@ export class AudioEngine {
   }
 
   /**
+   * A gift opened on Park Street (the Christmas event, race/gifts.js): a shake of sleigh
+   * bells, a dozen small pellet bells each a little off the others in pitch and time,
+   * shaken twice, with the jingle's hiss over them. Made here, no recording.
+   */
+  jingle() {
+    if (!this.live) return;
+    const t = this.now;
+    const out = this._out(0, 0.3);
+    for (const [at, n, v] of [[0, 9, 0.05], [0.16, 7, 0.04]]) {
+      this._noiseBurst(t + at, 0.16, v * 1.6, 'highpass', 6500, 0.8, out);
+      for (let i = 0; i < n; i++) {
+        const k = t + at + Math.random() * 0.09;
+        const f = 2900 + Math.random() * 1700;
+        this._tone(f, 'sine', k, 0.1 + Math.random() * 0.08, v, out);
+        this._tone(f * 2.37, 'sine', k, 0.05, v * 0.4, out);
+      }
+    }
+  }
+
+  /**
+   * Church bells (midnight on Park Street: twelve strikes; Santa's sack: two). A big bell's
+   * partials, not whole-number multiples (hum, prime, tierce, quint, nominal), its long
+   * ring dying away, each strike `gap` s after the last, from a little way off.
+   */
+  churchBells(n = 12, vol = 1, gap = 0.62) {
+    if (!this.live) return;
+    const t0 = this.now + 0.05;
+    const out = this._out(0, 0.55);
+    const base = 196; // (G3: a big tower bell)
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i * gap;
+      const v = 0.11 * vol;
+      for (const [m, a, d] of [[0.5, 0.55, 3.2], [1, 0.8, 2.4], [1.19, 0.45, 1.8], [1.5, 0.3, 1.4], [2, 0.5, 1.2], [2.51, 0.22, 0.8], [3.01, 0.14, 0.5]]) {
+        this._tone(base * m * (1 + (Math.random() - 0.5) * 0.002), 'sine', t, d, v * a, out);
+      }
+      this._noiseBurst(t, 0.03, v * 0.8, 'bandpass', 2400, 2, out); // (the clapper)
+    }
+  }
+
+  /**
+   * A rooster, crowing at midnight (the Christmas race's joke): four calls, the last long,
+   * a buzzy voice through two formants, the pitch climbing and falling.
+   */
+  rooster() {
+    if (!this.live) return;
+    const ctx = this.ctx;
+    const t0 = this.now + 0.05;
+    const out = this._out(0.35, 0.4);
+    const voice = ctx.createGain();
+    voice.gain.value = 0;
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.value = 1300;
+    f1.Q.value = 3;
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.frequency.value = 2700;
+    f2.Q.value = 4;
+    const mix = ctx.createGain();
+    mix.gain.value = 1.4;
+    f1.connect(mix);
+    f2.connect(mix);
+    mix.connect(out);
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 28;
+    const vg = ctx.createGain();
+    vg.gain.value = 18;
+    vib.connect(vg).connect(o.frequency);
+    o.connect(voice);
+    voice.connect(f1);
+    voice.connect(f2);
+    // (cock - a - doodle - doooo: start, length, the pitch from and to)
+    const calls = [[0, 0.16, 520, 640], [0.2, 0.12, 600, 680], [0.36, 0.2, 640, 760], [0.62, 0.62, 760, 520]];
+    o.frequency.setValueAtTime(calls[0][2], t0);
+    for (const [at, len, from, to] of calls) {
+      const t = t0 + at;
+      o.frequency.setValueAtTime(from, t);
+      o.frequency.linearRampToValueAtTime((from + to) / 2 + 60, t + len * 0.4);
+      o.frequency.linearRampToValueAtTime(to, t + len);
+      voice.gain.setValueAtTime(0, t);
+      voice.gain.linearRampToValueAtTime(0.09, t + 0.02);
+      voice.gain.setValueAtTime(0.09, t + len - 0.04);
+      voice.gain.linearRampToValueAtTime(0, t + len);
+    }
+    const end = t0 + 1.3;
+    o.start(t0);
+    vib.start(t0);
+    o.stop(end);
+    vib.stop(end);
+  }
+
+  /**
    * A knock: an auto's tin body against another (wall: against concrete).
    * Layers, each a little different every time so a run of bumps never
    * sounds like one sample: a low thump dropping in pitch, a crunch that

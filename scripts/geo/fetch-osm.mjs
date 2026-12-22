@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { AREAS } from './areas.mjs';
 
 const CACHE = join(dirname(fileURLToPath(import.meta.url)), 'cache');
-// (overpass-api.de is often overloaded: 502/504; kumi.systems serves the same data)
-const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// (overpass-api.de is often overloaded: 502/504; kumi.systems and openstreetmap.fr serve the same
+// data: on 21 Dec 2026 only openstreetmap.fr answered, kumi.systems' database was down)
+const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.openstreetmap.fr/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
 const LAYERS = {
   major: 'way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link)$"];',
@@ -40,7 +41,7 @@ const LAYERS = {
   mountain: '(way["highway"~"^(service|track)$"];way["waterway"~"^(river|stream)$"];way["natural"~"^(glacier|scree|bare_rock)$"];)',
   places: '(nwr["shop"];nwr["amenity"~"^(pub|bar|biergarten|nightclub|restaurant|cafe|fast_food|ice_cream|bank|atm|pharmacy|clinic|doctors|dentist|hospital|cinema|theatre|school|college|post_office|police|fuel|bureau_de_change|marketplace|place_of_worship|community_centre|library|events_venue)$"];nwr["office"];nwr["craft"~"^(brewery|bakery|tailor)$"];nwr["tourism"~"^(hotel|guest_house|hostel|attraction|artwork)$"];nwr["leisure"~"^(fitness_centre|sports_centre)$"];);',
 };
-const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'], manali: ['major', 'minor', 'green', 'mountain', 'detail'], bandung: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail'] };
+const AREA_LAYERS = { delhi: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights'], cp: ['detail'], mumbai: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'coast', 'detail'], bengaluru: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'], manali: ['major', 'minor', 'green', 'mountain', 'detail'], bandung: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail'], kolkata: ['major', 'minor', 'rail', 'green', 'pois', 'signals', 'sights', 'detail', 'places'] };
 // (detail is `out geom;`, not `out geom tags;`: without the body a relation
 // comes with no members, and a building mapped as a multipolygon, such as
 // Statesman House, would have no outline)

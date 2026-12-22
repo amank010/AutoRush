@@ -13,13 +13,13 @@ import { Particles } from './fx/Particles.js';
 import { SkidMarks } from './fx/SkidMarks.js';
 import { HeadlightPool } from './fx/HeadlightPool.js';
 import { SpeedRing } from './fx/SpeedRing.js';
-import { buildAuto, loadAutoModel, setAutoDetail, setLensInk } from './vehicles/autoModel.js';
+import { buildAuto, loadAutoModel, setAutoDetail, setLensInk, scriptFace } from './vehicles/autoModel.js';
 import { loadPeople } from './people/People.js';
 import { loadProps } from './world/propModels.js';
 import { METALS } from './world/solids.js';
 import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
-import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered } from './vehicles/liveries.js';
+import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered, tagText } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
 import { IGNITIONS, pickIgnition, ignitionEvents, liftPops } from './vehicles/nitroIgnite.js';
 import { FinishCine } from './race/FinishCine.js';
@@ -80,7 +80,6 @@ import { CoachUI, COACH_KEYS } from './ui/coach.js';
 import { watchPanel, watchPanels, fitPanel } from './ui/fit.js';
 import { RESULT_LEVELS, resultsLevel } from './ui/resultsFit.js';
 import { offerAndroidTest } from './ui/androidTest.js';
-import { offerIndonesia } from './ui/countryNews.js';
 import { departureNote, nameList } from './ui/departures.js';
 import { linkMode } from './core/siteLinks.js';
 import { RemoteDriver, FLAG } from './net/RemoteDriver.js';
@@ -102,11 +101,15 @@ import { deviceId } from './net/device.js';
 import { makeNick } from './progress/nick.js';
 import { Reminders } from './app/reminders.js';
 import { RaceRewards } from './progress/RaceRewards.js';
+import { Gifts } from './race/gifts.js';
+import { CHRISTMAS, christmasLaps, christmasPhase, lapName, recordGift, recordRace, goalsMet } from './race/christmas.js';
+import { ChristmasUI, loadGoals, saveGoals } from './ui/christmas.js';
 import { RACE_KINDS } from './economy/limits.js';
 import { starterSetup, isStarterRace, isFullActionRace, onRoute, ROUTE, ROUTE_GOAL } from './progress/starter.js';
 import { homeCountry } from './core/homeCountry.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
 import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
+import { ScreenHelp } from './ui/screenHelp.js';
 import { goalEta, tomorrowText } from './progress/goals.js';
 import { easeFor, easeAfter } from './progress/ease.js';
 import { mulberry32 } from './world/textures.js';
@@ -202,7 +205,7 @@ const FRAME_REAR = new THREE.Vector3(0, 0.1, -1.15);
 const SLIP_EVERY = 8; // s at least between two SLIPSTREAM! calls
 const SLIP_QUIET = 4; // s off the grid with no SLIPSTREAM! call (the whole pack is nose to tail there: noise, and it held up the red light's)
 const LEFTOVER_HOT = 6; // s the rivals go for what the player left at a station, or drove past
-const RESULT_KEEP = new Set(['place', 'week', 'firstRace', 'cup', 'streak', 'challenge', 'fine', 'lost']); // (reward lines never folded away: ui/resultsFit.js)
+const RESULT_KEEP = new Set(['place', 'week', 'firstRace', 'cup', 'streak', 'challenge', 'fine', 'lost', 'sack']); // (reward lines never folded away: ui/resultsFit.js)
 const RACING = new Set(['countdown', 'race', 'finished', 'busted', 'wrecked']); // (a race on screen)
 // Sliding sideways (Game._slide): past SIDESLIP.from of the speed going sideways (the sine of
 // the angle between the nose and the way it's going), the tyres scrub, all of it SIDESLIP.span
@@ -516,7 +519,14 @@ export class Game {
     });
     // (a mouse wheel over the home's rows of countries, cities and tracks scrolls them along)
     for (const row of [$('countryTabs'), document.querySelector('#menu .city-stops'), $('trackTabs')]) wheelSideways(row);
-    setTimeout(() => findPlace({ store, base: ranksBase(), override: this.params.get('where') }).then((p) => (this.talkPlace = p)), this.params.get('where') ? 0 : 2500);
+    setTimeout(
+      () =>
+        findPlace({ store, base: ranksBase(), override: this.params.get('where') }).then((p) => {
+          this.talkPlace = p;
+          this._applyTags(); // (where they are known: the Christmas autos' tags in their state's language)
+        }),
+      this.params.get('where') ? 0 : 2500
+    );
     this.reminders = new Reminders({ store, boxReadyAt: () => Date.now() + this.profile.boxLeft() }); // (the app's: app/reminders.js)
     this.reminders.plan();
     const savedLivery = Math.min(LIVERIES.length - 1, saved.livery ?? 0);
@@ -555,6 +565,7 @@ export class Game {
       talk: saved.talk, // Settings → Language: what Rani and Ustaad talk in ('auto': the player's state's)
       host: saved.host, // Settings → Guide: 'rani', or 'ustaad' in all her places too
     };
+    this._applyTags();
     this._applyEnv();
     this._applyFps();
     this._applyBlur();
@@ -604,10 +615,13 @@ export class Game {
     });
     // guns: who shoots whom, health, wrecks (weapons/Combat.js), and the weapons lying in the road
     const meshes = (name, o = {}) => weaponMesh(name, { lite: this.lite, ...o });
-    this.combat = new Combat(this, { fx: new GunFx(this.scene), meshes });
+    // (on the Christmas event's Park Street a laid mine is a fake gift, its lamp in the bow: race/gifts.js)
+    this.combat = new Combat(this, { fx: new GunFx(this.scene), meshes: (name, o = {}) => (name === 'mine' && this.gifts?.on ? this.gifts.fakeMesh() : meshes(name, o)) });
     this.weaponPickups = new WeaponPickups(this.scene, this.track, meshes, mats.tex.glow);
     pairStations(this.pickups.items, this.weaponPickups.items); // (a can and the weapon beside it)
     this.repairs = new RepairPickups(this.scene, this.track, meshes, mats.tex.glow); // (repair kits, between stations)
+    // (the Christmas event's Park Street: all of them gift-wrapped, gold gifts and Santa's sack: race/gifts.js)
+    this.gifts = new Gifts(this.scene, mats.tex.glow);
     this.speedRing = new SpeedRing();
     this.chase = new ChaseCamera(this.camera);
     this.chase.setMode(this.settings.camera);
@@ -673,7 +687,7 @@ export class Game {
     watchPanel(this.resultsPanel, { levels: RESULT_LEVELS, onLevel: (n) => resultsLevel(this.resultsPanel, n) });
     // (the Online screen: its banner big, else small, only where everything fits at full size; else none)
     const lobbyPanel = $('lobby').querySelector('.lobby-panel');
-    watchPanel(lobbyPanel, { levels: 2, roomy: 1, onLevel: (n) => (lobbyPanel.dataset.ad = ['big', 'small', 'off'][n]) });
+    watchPanel(lobbyPanel, { levels: 2, roomy: 1, onLevel: (n) => (lobbyPanel.dataset.foot = ['big', 'small', 'off'][n]) }); // (never an ad word on game UI: blockers hide [data-ad] on some sites already)
     watchPanels();
     if (this.params.get('view')) $('menu').classList.add('hidden'); // clean debug shots
     loadText.textContent = 'Warming up the engine…';
@@ -711,17 +725,38 @@ export class Game {
       ...extra,
       glowTexture: this.world.mats.tex.glow,
       shadowMaterial: this.world.mats.shadowBlob,
-      passengers: lv.kit === 'drd' ? 0 : [0, 1, 2, 0, 1, 2, 1, 0][seed % 8], // (Dr. D rides alone)
+      // (Dr. D rides alone; Christmas Baba's and Taara's back seats hold the sack, the presents, the tree)
+      passengers: lv.kit === 'drd' || lv.xmas === 'santa' || lv.xmas === 'star' ? 0 : [0, 1, 2, 0, 1, 2, 1, 0][seed % 8],
       seed,
       cap: seed % 3 === 1,
       lite: this.lite,
       garland: this.festival === 'diwali',
+      // (a Christmas auto's rear panel in the player's language: _applyTags)
+      tag: lv.tags ? tagText(lv, this._talkLang()) : undefined,
     };
     const model = buildAuto(lv, opts);
     this.scene.add(model.root);
     const v = new Vehicle({ track: this.track, model, livery: lv, name: lv.name });
     v.guns = mountGuns(model, 'auto', { lite: this.lite }); // (one each side of the cab, pointing forward)
     return v;
+  }
+
+  /**
+   * The Christmas autos' rear panels in the player's language (liveries.js tagText): Settings →
+   * Language, else where they are (Hindi in the Hindi belt, Tamil in Tamil Nadu… English outside
+   * India). The script's font first: a canvas letters with whatever is loaded when it paints.
+   */
+  async _applyTags() {
+    const autos = this._allAutos().filter((v) => v.livery.tags && v.model?.setTag);
+    if (!autos.length) return;
+    const lang = this._talkLang();
+    const words = autos.map((v) => tagText(v.livery, lang));
+    if (document.fonts?.load) {
+      const load = Promise.all(words.map((t) => document.fonts.load(`700 78px ${scriptFace(t).face.split(',')[0]}`, t).catch(() => null)));
+      await Promise.race([load, new Promise((r) => setTimeout(r, 4000))]);
+    }
+    if (lang !== this._talkLang()) return; // (changed again while the font came: that call paints)
+    autos.forEach((v, i) => v.model.setTag(words[i]));
   }
 
   /** The race buttons' "let's go" in the city's language: Hindi's चलो!, Indonesia's AYO! */
@@ -744,10 +779,14 @@ export class Game {
    * The single-player grid: the player and seven rivals. In an Indonesian
    * city the rivals drive the Indonesian auto, in its city colours (built the
    * first time); elsewhere the Indian autos (a kit auto races there only as
-   * the player's own). The crews dress for the country.
+   * the player's own). The crews dress for the country. An event's own prize
+   * autos race on its track, first on the grid's list (Park Street's three
+   * Christmas autos: seen out on the road, the card's prizes; the user, 22 Dec),
+   * and nowhere else.
    */
   _gridAutos(player) {
     const indo = isIndonesia(this.track.layout.city);
+    const event = this.track.layout.event;
     let rivals;
     if (indo) {
       this.indoAutos ||= INDO_RIVALS.map((lv, i) => {
@@ -756,7 +795,11 @@ export class Game {
         return v;
       });
       rivals = this.indoAutos;
-    } else rivals = this.fleet.filter((v) => v !== player && !v.livery.kit);
+    } else {
+      // (an event's prize only on that event's track: the Christmas autos have no kit; Dr. D's has, the boss's)
+      const prize = this.fleet.filter((v) => v !== player && !v.livery.kit && event && v.livery.reward === event);
+      rivals = [...prize, ...this.fleet.filter((v) => v !== player && !v.livery.kit && !v.livery.reward)];
+    }
     const grid = [player, ...rivals.filter((v) => v !== player).slice(0, 7)];
     for (const v of grid) v.model.setCrew?.(indo);
     return grid;
@@ -918,6 +961,7 @@ export class Game {
       onTalk: (v) => {
         s.talk = v;
         this._saveSettings();
+        this._applyTags(); // (the Christmas autos' tags too)
       },
       // Settings → Guide: Rani (with Ustaad on his own lines), or Ustaad everywhere
       host: () => s.host,
@@ -1001,6 +1045,8 @@ export class Game {
     $('againBtn').addEventListener('click', () => (this.boss ? this.startDoomsday() : this.startRace()));
     // the Doomsday event: its card on the home, its sheet, the fight's HUD (ui/doomsday.js)
     this.doomUI = new DoomsdayUI(this);
+    // the Christmas event, Jingle Rush: its card and sheet, Park Street's race (ui/christmas.js)
+    this.xmasUI = new ChristmasUI(this);
     $('rrBuy').addEventListener('click', () => this._routeBuy());
     $('menuBtn').addEventListener('click', () => this.enterMenu());
     // garage, unlocks and rewards
@@ -1034,14 +1080,7 @@ export class Game {
         this.audio.coins(9);
         this._flyCoins(from, $('walletPts').parentElement, () => this._refreshWallet(true));
       },
-      onPick: (i) => {
-        // (the auto picked in the book, out on the home)
-        this.settings.livery = i;
-        if (this.profile.owns(LIVERIES[i].id)) this._saveSettings();
-        this._showLivery();
-        this._bestText();
-        this._arrangeShowroom();
-      },
+      onPick: (i) => this.pickLivery(i), // (the auto picked in the book, out on the home)
     });
     setInterval(() => { if (this.state === 'menu') this._boxTick(); }, 1000);
     // daily challenges and the next goal (menu card, phone pop-up, results)
@@ -1183,7 +1222,7 @@ export class Game {
   _easeRace(outcome, pos) {
     const race = this.race;
     const s = this.settings;
-    if (this.net || !race || race.boss || this.track?.layout?.event || s.difficulty === 'hard' || this.params.get('ease') === 'off') return;
+    if (this.net || !race || race.boss || this.track?.layout?.event === 'doomsday' || s.difficulty === 'hard' || this.params.get('ease') === 'off') return;
     const next = easeAfter(s.ease, { outcome, pos, field: race.standings.length, secs: race.time });
     if (next === s.ease) return;
     s.ease = next;
@@ -1311,14 +1350,14 @@ export class Game {
     this.state = 'loading'; // nothing simulates while the city is rebuilt
     loadFill.style.width = '0%';
     loadText.textContent = `Heading to ${layout.short}…`;
-    el.querySelector('.logo-sub').textContent = layout.event ? DOOMSDAY.name : cityOf(layout.city).grandPrix;
+    el.querySelector('.logo-sub').textContent = layout.event === 'christmas' ? CHRISTMAS.name : layout.event ? DOOMSDAY.name : cityOf(layout.city).grandPrix;
     await new Promise((r) => requestAnimationFrame(() => r()));
     this.trackIdx = idx;
     // (the Doomsday event's next worlds, built first and put by: a portal swaps one in within a
     // frame, _riftSwap; the user, 11 Dec: "there is some pause or few seconds of stop from one
     // city to another. make this smooth". Out of the event, let go)
     const ahead = layout.id === 'doom' ? Object.values(PORTALS).map((pt) => pt.to).filter((id) => !this.world.parkedFor(id)) : [];
-    if (!layout.event) this.world.disposeParked();
+    if (layout.event !== 'doomsday') this.world.disposeParked();
     const parts = ahead.length + 1;
     const bar = (k) => (p) => (loadFill.style.width = `${Math.round(((k + p) / parts) * 100)}%`);
     for (let k = 0; k < ahead.length; k++) await this.world.buildParked(new Track(TRACKS[trackIndex(ahead[k])]), bar(k), () => {
@@ -1362,6 +1401,12 @@ export class Game {
     pairStations(this.pickups.items, this.weaponPickups.items);
     this.repairs.setTrack(this.track);
     this.repairs.setOnline(false); // (online too since 10 Dec: each browser mends its own auto and its bots, and tells the room their health)
+    // (gifts where the layout has them, the Christmas event's: else the paper comes off)
+    this.gifts.setTrack(this.track);
+    this.gifts.dress(this.pickups, this.weaponPickups, this.repairs);
+    // (a mine laid before, pooled, is a fake gift on one track and a mine on the next: none kept across)
+    for (const m of this.combat.pool?.mine || []) m.parent?.remove(m);
+    if (this.combat.pool?.mine) this.combat.pool.mine.length = 0;
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
     // (and their cars, bikes and uniforms: India's or Indonesia's)
@@ -1470,19 +1515,6 @@ export class Game {
 
   _closeSetup() {
     this.raceSetupUI.close();
-  }
-
-  /** The update card's button (ui/countryNews.js): the home to Indonesia, Bandung's track picked, START lit a moment. */
-  async _goIndonesia() {
-    if (this.state !== 'menu') return;
-    this._pickCountry('id');
-    await null;
-    const b = $('startBtn');
-    if (countryOf(this.settings.city) !== 'id' || !b || b.classList.contains('hidden')) return;
-    b.classList.remove('nudge');
-    void b.offsetWidth;
-    b.classList.add('nudge');
-    setTimeout(() => b.classList.remove('nudge'), 2400);
   }
 
   /** A country tab: its first city the player owns (a country's first city is free). */
@@ -1713,6 +1745,7 @@ export class Game {
   /** Time of day and rain (rain also takes grip off the road). */
   _applyLook(time, rain) {
     if (this.track?.layout?.env?.dry) rain = false; // (its own weather: Doom City's green storm, never the rain look)
+    if (this.track?.layout?.env?.time) time = this.track.layout.env.time; // (its own hour: Park Street's Christmas night)
     if (this.world.raining !== rain) {
       this.world.setRain(rain);
       PHYS.surfaceGrip = rain ? PHYS.wetGrip : 1;
@@ -1961,6 +1994,16 @@ export class Game {
     this.showroomHop = 1;
   }
 
+  /** The home's auto is LIVERIES[i] now (picked in the book, or on the Christmas event's card), saved if owned. */
+  pickLivery(i) {
+    if (!LIVERIES[i]) return;
+    this.settings.livery = i;
+    if (this.profile.owns(LIVERIES[i].id)) this._saveSettings();
+    this._showLivery();
+    this._bestText();
+    this._arrangeShowroom();
+  }
+
   cycleLivery(dir) {
     const n = LIVERIES.length;
     let i = this.settings.livery;
@@ -1982,6 +2025,7 @@ export class Game {
     const fromRace = RACING.has(this.state) || this.state === 'results';
     this._endBoss();
     this.doomUI?.close();
+    this.xmasUI?.close();
     if (fromRace) this.clearNotes();
     this.cityUnlockUI?.close();
     if (this.mp?.inRoom) this.mp.leave(); // the main menu is outside any room
@@ -1998,6 +2042,7 @@ export class Game {
     this._showCity();
     this._bestText();
     this.doomUI?.refresh();
+    this.xmasUI?.refresh();
     if (this.booted) this._maybeDaily();
     // (the card held back over Rani's tour: this visit's, once the tour's over; with the daily
     // gift up, its claim brings the card on as at the start)
@@ -2116,8 +2161,10 @@ export class Game {
    * the natural transition the SDK docs ask for. The ad itself is a no-op off
    * the CrazyGames platform, and a missing ad never blocks the race.
    */
-  async startRace() {
+  async startRace({ fresh = false } = {}) {
     if (this.adPending) return;
+    // (Park Street, the Christmas event's: its restart, RACE AGAIN and Enter on its results race it again)
+    if (!fresh && this._xmasRace() && (RACING.has(this.state) || this.state === 'pause' || this.state === 'results')) return this.startChristmas();
     // (the Doomsday fight's own restart: the fight again; anything else leaves it)
     if (this.boss) {
       if (RACING.has(this.state) || this.state === 'pause') return this.startDoomsday();
@@ -2174,9 +2221,12 @@ export class Game {
     }
   }
 
-  _beginRace() {
+  /** laps: this race's, when not the setup's (Park Street's, the Christmas event's: three at least). */
+  _beginRace({ laps = null } = {}) {
     const rnd = mulberry32((Date.now() & 0xffff) + 7);
     const s = this.settings;
+    const event = !!this.track?.layout?.event; // (an event's race: no starter race, no controls card)
+    laps ??= s.laps;
     this.player = this.fleet[s.livery];
     this.vehicles = this._gridAutos(this.player);
     for (const v of this._allAutos()) v.model.root.visible = false;
@@ -2187,7 +2237,8 @@ export class Game {
     // the cup's rivals keep their names from race to race; the grid is shuffled
     const names = this._cup().names;
     const others = this.vehicles.filter((v) => v !== this.player);
-    others.forEach((v, i) => (v.name = names[i]));
+    // (an event's prize auto races under its own name, the card's: Barasingha, Taara, Christmas Baba)
+    others.forEach((v, i) => (v.name = v.livery.reward ? v.livery.name : names[i]));
     others.sort(() => rnd() - 0.5);
     this.ai = new Map();
     // (a player who keeps losing: gentler rivals, guns and police, progress/ease.js)
@@ -2197,7 +2248,7 @@ export class Game {
       v.stats = v.livery.stats; // rivals always race the stock auto
       const drv = new AIDriver(v, this.track, this.racing, rnd, s.difficulty);
       drv.ease(ease);
-      drv.laps = this.track.sprint ? 1 : s.laps; // (a sprint is one run, whatever the setup's laps)
+      drv.laps = this.track.sprint ? 1 : laps; // (a sprint is one run, whatever the setup's laps)
       this.ai.set(v, drv);
     });
     this.autopilot = null;
@@ -2213,9 +2264,9 @@ export class Game {
     const order = [...others];
     order.splice(GRID_SLOT_PLAYER, 0, this.player);
     // (a new player's first races: gentle, and the very first one shows the controls: progress/starter.js)
-    const starter = this._starterRace();
-    const first = this.params.get('starter') !== 'off' && this.profile.races === 0;
-    this._startGrid(order, s.laps, s.difficulty, { starter, first, ease });
+    const starter = !event && this._starterRace();
+    const first = !event && this.params.get('starter') !== 'off' && this.profile.races === 0;
+    this._startGrid(order, laps, s.difficulty, { starter, first, ease });
   }
 
   /**
@@ -2248,6 +2299,9 @@ export class Game {
     this.weaponPickups.reset();
     this.repairs.setOnline(false); // (online too: Combat.repair, the health sent round the room)
     this.repairs.reset();
+    this.gifts.dress(this.pickups, this.weaponPickups, this.repairs); // (setOnline may have rebuilt a station)
+    this.gifts.reset();
+    this.world.setMagicSnow?.(false, true); // (Park Street's midnight snow: none till the clock strikes, _xmasMidnight)
     this.crashes.reset();
     this.police.reset(); // (after this.vehicles is set: the police steer round them)
     // (who fills a tank by driving here: not a friend's auto, whose tank is their own browser's)
@@ -2308,7 +2362,8 @@ export class Game {
       difficulty,
       starter, // (pays in full: Easy's x0.8 doesn't apply to a new player's first races)
       onReward: (r) => {
-        this.pointsHud.add(r);
+        // (getting away: its call-out says ESCAPED! +n, Police._escaped; the ticker counts it, no chip saying it twice)
+        this.pointsHud.add(r, r.kind !== 'escape');
         if (r.kind === 'air' && !this.net) this.guide.say('jump');
         this.audio.reward(r.points >= 100 || r.kind === 'overtake' && r.label !== 'OVERTAKE');
       },
@@ -2322,18 +2377,22 @@ export class Game {
       if (!this.net && e.metres >= 12) this.guide.say('drift');
     };
     this.chalCalled = new Set(); // challenges already announced this race
+    this.rewards.niceList = this.track?.layout?.event === 'christmas'; // (Park Street: NO SCRATCH is NICE LIST!)
     this.rewards.start(this.vehicles, this.player);
     this.chase.snap(this.player);
     this.introT = 0;
     this._soundHint(); // the garage hint has no place over the race
+    // (Christmas: Park Street plays the carols; while the event's on, every race has them too)
+    this.audio.jukebox?.setFestive(TRACKS[this.trackIdx]?.event === 'christmas' ? 'only' : christmasPhase() === 'live' ? 'mix' : null);
     const song = this.audio.startMusic('race');
     const layout = TRACKS[this.trackIdx];
     this.clearNotes();
     const others = this.mp?.room?.public ? 'racer' : 'friend';
     const friends = this.net ? ` — vs ${order.length - 1} ${others}${order.length > 2 ? 's' : ''}` : '';
     // (the Doomsday fight isn't a race of a cup: what it's for instead, _bossIntro)
-    const cupRace = !this.net && this.cup && !this.boss ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
+    const cupRace = !this.net && this.cup && !this.boss && !layout.event ? `RACE ${this.cup.race + 1}/${this.cup.length} · ` : '';
     if (this.boss) this._bossIntro(difficulty);
+    else if (layout.event === 'christmas') this._xmasIntro(friends);
     else this.notify({ icon: 'road', title: cupRace + layout.name, text: layout.tagline + friends, duration: 3.4 });
     // the race after a new player's starter races: the game is Normal from here, and says so
     if (!this.net && this.params.get('starter') !== 'off' && isFullActionRace(this.settings, this.profile.races, this.profile.ownsTrack(ROUTE_GOAL))) {
@@ -2444,6 +2503,14 @@ export class Game {
     }
     if (this.comms && this.mp?.inRoom && this._commsKey(a)) return;
     if (this.state === 'menu') {
+      // an event's sheet open over the home (Christmas, Doomsday): Esc closes it, Enter is the
+      // sheet's own race when that's open, never the home's single-player race behind it (the user, 22 Dec)
+      for (const ui of [this.xmasUI, this.doomUI]) {
+        if (!ui?.isOpen) continue;
+        if (a === 'pause') ui.close();
+        else if (a === 'enter') ui.go();
+        return;
+      }
       if (!$('setup').classList.contains('hidden')) {
         if (a === 'pause' || a === 'enter') this._closeSetup();
         return;
@@ -2958,10 +3025,12 @@ export class Game {
       this.pickups.focusS = null;
       this.weaponPickups.focusS = null;
       this.repairs.focusS = null;
+      this.gifts.focusS = null;
       const focus = this.debugCamera(this.time);
       this.pickups.hideNear(this.camera);
       this.weaponPickups.hideNear(this.camera);
       this.repairs.hideNear(this.camera);
+      this.gifts.hideNear(this.camera);
       this.world.update(dt, this.camera, focus);
       this.vehicles.forEach((v) => v.syncModel(dt));
       this._cityFires(dt);
@@ -3190,6 +3259,7 @@ export class Game {
         if (v === p) this._onPlayerLap(lapTime);
       }
     }
+    if (this.track.layout.event === 'christmas') this._xmasTick(); // (midnight, and Santa's sack on the last lap)
     race.standings = [...this.vehicles].sort((a, b) => {
       if (a.gone !== b.gone) return a.gone ? 1 : -1;
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
@@ -3229,19 +3299,22 @@ export class Game {
     this.lessons.update(dt); // (a rival playing along with the last talk: race/Lessons.js)
 
     // ---- pickups
+    const wrapped = this.gifts.on; // (the Christmas event's Park Street: each one a gift, opened: race/gifts.js)
     for (const ev of this.pickups.update(dt, this.vehicles, this.time, null, (v) => CAN * this._itemScale(v, 'nitro'))) {
+      if (wrapped) this._giftOpened(ev, 'nitro');
       if (ev.vehicle === p) {
         this._leftOver(ev.item);
         if (this.state === 'race' && !p.finished) this.rewards.nitro();
         this.audio.pickup();
         this.haptics.pulse(0, 0.4, 70);
-        this.hud.toast('+ N₂O', 'nitro');
+        this.hud.toast(wrapped ? 'GIFT: N₂O!' : '+ N₂O', 'nitro');
         this.post.params.flashColor.setRGB(1, 1, 1);
         this.post.params.flash = 0.2;
         this.particles.burst(ev.pos, new THREE.Color(0.3, 1.6, 2.2), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.4, 2.0), 14);
     }
     for (const ev of this.weaponPickups.update(dt, this.vehicles, this.time)) {
+      if (wrapped) this._giftOpened(ev, 'weapon');
       if (ev.vehicle.remote) continue; // (a friend's: their game hands it over)
       this.combat.pickup(ev.vehicle, ev.kind, this._itemScale(ev.vehicle, ev.kind));
       if (ev.vehicle === p) {
@@ -3256,14 +3329,21 @@ export class Game {
     // (a repair kit: only whoever has something to mend takes one)
     for (const ev of this.repairs.update(dt, this.vehicles, this.time, (v) => this.combat.hurt(v))) {
       const mended = this.combat.repair(ev.vehicle, REPAIR.hp);
+      if (wrapped) this._giftOpened(ev, 'repair');
       if (ev.vehicle === p) {
         this.audio.pickup();
         this.haptics.pulse(0, 0.45, 90);
-        this.hud.toast(`+${Math.round(mended)} REPAIRED`, 'repair');
+        this.hud.toast(wrapped ? `PLUM CAKE! +${Math.round(mended)} HP` : `+${Math.round(mended)} REPAIRED`, 'repair');
         this.post.params.flashColor.setRGB(0.4, 1, 0.55);
         this.post.params.flash = 0.18;
         this.particles.burst(ev.pos, new THREE.Color(0.4, 2.2, 0.8), 36);
       } else this.particles.burst(ev.pos, new THREE.Color(0.3, 1.8, 0.6), 14);
+    }
+
+    // (the gold gifts and Santa's sack: the Christmas event's own, race/gifts.js)
+    if (wrapped) {
+      for (const ev of this.gifts.update(dt, this.vehicles, this.time, p)) this._giftOpened(ev, ev.kind);
+      this.gifts.stepOpen(dt);
     }
 
     this._leftBehind();
@@ -3525,6 +3605,8 @@ export class Game {
     this.weaponPickups.hideNear(this.camera);
     this.repairs.focusS = p.proj.s;
     this.repairs.hideNear(this.camera);
+    this.gifts.focusS = p.proj.s;
+    this.gifts.hideNear(this.camera);
     // nothing on the road ever vanishes just because it is coming past (or is the
     // star of a takedown): right at the lens it dissolves (LENS_FADE), and only
     // one the lens has ended up inside isn't drawn
@@ -4323,7 +4405,17 @@ export class Game {
     // leading the pack over the line (the finish itself pays more)
     if (p.lapsDone < this.laps && this.race.standings[0] === p) this.rewards.lapLeader();
     if (p.lapsDone === this.laps - 1) msg = 'FINAL LAP!';
-    if (p.lapsDone < this.laps) this.hud.toast(msg);
+    // (Park Street: a call-out while the midnight 12:00 is up waits for it to fade, _xmasMidnight)
+    const xmas = this.track.layout.event === 'christmas';
+    if (xmas) this.race.xmasLapAt = this.race.time;
+    const wait = xmas && this.race.midnightAt != null ? 3.2 - (this.race.time - this.race.midnightAt) : 0;
+    if (p.lapsDone < this.laps) {
+      if (wait > 0) setTimeout(() => this.state === 'race' && this.hud.toast(msg), wait * 1000);
+      else this.hud.toast(msg);
+    }
+    // (Park Street's laps after Dickens' three spirits: race/christmas.js lapName)
+    const named = this.track.layout.event === 'christmas' && p.lapsDone < this.laps && lapName(p.lapsDone + 1, this.laps);
+    if (named) this.notify({ icon: 'road', title: `LAP ${p.lapsDone + 1} · ${named}`, text: p.lapsDone + 1 === this.laps ? "Santa's sack is out past Allen Park — the gold one, yours alone" : 'Gifts on the road: blue N₂O, red a weapon, green plum cake, gold coins', duration: 3.2 });
     // a shuttle (the Atal Tunnel): the road ends here, round the turning bay and back the way you came
     if (this.track.shuttle && p.lapsDone < this.laps) {
       const top = p.lapsDone % 2 === 1;
@@ -4558,6 +4650,7 @@ export class Game {
       this.updates.raceOver();
       return;
     }
+    if (this._xmasRace()) return this._xmasResults(rows, pos, { busted, wrecked, timeUp, caught, shot });
     // the cup: this race's points, and after the last race the final standings.
     // Caught by the police, the race doesn't count: no next race until this one is finished
     const cup = this._cup();
@@ -4879,7 +4972,7 @@ export class Game {
     this.routeOffer = null;
     const busted = this.race?.busted;
     // (not after the Doomsday fight: REMATCH is its way on, race/doomsday.js)
-    if (this.net || !this.profile || this.race?.boss) {
+    if (this.net || !this.profile || this.race?.boss || this._xmasRace()) {
       card.classList.add('hidden');
       return null;
     }
@@ -4939,7 +5032,7 @@ export class Game {
     this.clearNotes();
     this.notify({ icon: 'unlock', title: 'TRACK UNLOCKED!', text: offer.name, duration: 2.6 });
     this.trackTalk = true; // (Ustaad's word on a new track: on the grid, ui/guide.js)
-    this.startRace();
+    this.startRace({ fresh: true });
   }
 
   /**
@@ -5230,7 +5323,7 @@ export class Game {
   /** Mid-race: say so when this race completes a challenge (it pays at the finish). */
   /** A rival wrecked by the player: the star goals card back a moment, its bar moved on (till the goal is met). */
   _starCheck() {
-    if (!STARS_ON || this.net || this.state !== 'race' || !this.rewards || !this.track?.layout?.id) return;
+    if (!STARS_ON || this.net || this.state !== 'race' || !this.rewards || !this.track?.layout?.id || this.track.layout.event) return; // (an event's race has no stars)
     const n = this.rewards.counts.autos;
     if (n === this.starWrecks) return;
     this.starWrecks = n;
@@ -5633,14 +5726,14 @@ export class Game {
     mp.passFor = (id) => this.profile?.passFor(id) || null;
     mp.ownedTracks = () => this.profile.allOwnedTracks(); // (a host's Random race is on one of them)
     $('mpBtn').classList.remove('hidden');
-    // the Online screen's banner keeps its room only where one can be shown (styles.css .lobby-ad)
-    $('lobby').classList.toggle('has-ad', !!SLOTS.lobby && ownSite());
+    // the Online screen's banner keeps its room only where one can be shown (styles.css .lobby-ad).
+    // Never an ad-sounding class on a screen: ad blockers' generic rules (EasyList ##.has-ad)
+    // hid the whole Online screen when this was 'has-ad' (a player's email, 22 Dec 2026)
+    $('lobby').classList.toggle('has-foot', !!SLOTS.lobby && ownSite());
     // the "new update" card (chat and voice chat): only where there is multiplayer to try
     this.news = new NewsCard({ mode: linkMode(ownSite() || localSite(), location.hostname), onClose: () => this._newsGone() });
-    // (Android phones on our own site: join the app's test on Google Play, first)
+    // (our own site: the Android app on Google Play, on Android phones and on computers; Indonesia's card had computers until 22 Dec)
     offerAndroidTest(this.news, { mode: linkMode(ownSite() || localSite(), location.hostname), fromApp: () => document.documentElement.classList.contains('from-app') });
-    // (a computer: Indonesia, Bandung free to race, and a button there)
-    offerIndonesia(this.news, { go: () => this._goIndonesia(), there: () => countryOf(this.settings.city) === 'id' });
     this.chat = new ChatLog();
     this.voice = new VoiceChat(mp, { onChange: (what) => this._onVoice(what), audioCtx: () => this.audio.ctx });
     // blocking and reporting other racers (the ⋯ menu): whoever is blocked is silent too
@@ -5675,9 +5768,19 @@ export class Game {
       // the first screen showing: its banner (our own site only; none where the panel had no room for it)
       onEntry: () => {
         this.prizeNet?.sync();
-        if ($('lobby').querySelector('.lobby-panel').dataset.ad !== 'off') showAd($('lobbyAd'), SLOTS.lobby);
+        if ($('lobby').querySelector('.lobby-panel').dataset.foot !== 'off') showAd($('lobbyAd'), SLOTS.lobby);
         showAd($('lobbyAdTop'), SLOTS.lobby);
       },
+    });
+    // the Online screen up but not drawn (an ad blocker's rule hid it, as ##.has-ad did on 22 Dec):
+    // a box says so, and how to fix it (ui/screenHelp.js)
+    this.screenHelp = new ScreenHelp({
+      shown: () => this.state === 'lobby' && this.lobby.visible,
+      parts: () => {
+        const view = ['lobbyEntry', 'lobbyRoom'].map((id) => $(id)).find((el) => !el.classList.contains('hidden'));
+        return [$('lobby'), $('lobby').querySelector('.lobby-panel'), view].filter(Boolean);
+      },
+      onBack: () => this.enterMenu(),
     });
     this.comms = new CommsUI({
       mp,
@@ -5792,6 +5895,7 @@ export class Game {
     // not once everyone still in this one is over the line (the user's rule)
     if (room?.public && room.phase !== 'lobby' && this.mp.supports('next')) this._moveOn();
     this.lobby.show(true);
+    this.screenHelp?.watch();
     this.updates?.raceOver();
   }
 
@@ -6443,6 +6547,228 @@ export class Game {
 
   // ------------------------------------------------------------- the Doomsday event
   /** The fight with Dr. D (race/doomsday.js): from the event's sheet, REMATCH, or a restart. */
+  // ------------------------------------------------------------- Jingle Rush (race/christmas.js)
+  /** This race is the Christmas event's own (single player, on Park Street): not a friend's room on it. */
+  _xmasRace() {
+    return !this.net && this.track?.layout?.event === 'christmas';
+  }
+
+  /**
+   * RACE PARK STREET (ui/christmas.js): the Christmas event's race, single player, while it's
+   * on by a server's clock. Park Street at night, three laps at least, at the player's own
+   * difficulty and in their own auto, every pickup a gift (race/gifts.js), and at midnight,
+   * as the leader starts the last lap, snow (_xmasMidnight). No cup: it's a race of its own.
+   */
+  async startChristmas() {
+    if (this.adPending || this.net || this.xmasWait) return;
+    this.audio.init();
+    this.xmasWait = true;
+    await this.xmasUI.clockReady;
+    if (!this.xmasUI.canRace && !clockHeard()) await this.xmasUI.resync(); // (offline at the start: once more)
+    this.xmasWait = false;
+    if (!this.xmasUI.canRace) {
+      // (over while the player was on it: RACE AGAIN takes them home, where the card has gone)
+      if (this.state !== 'menu') this.enterMenu();
+      else this.xmasUI.refresh();
+      return;
+    }
+    if (this.boss) this._endBoss();
+    if (!this.profile.owns(LIVERIES[this.settings.livery].id)) {
+      this.xmasUI.close();
+      if (this.state !== 'menu') this.enterMenu();
+      this.unlockSelected();
+      return;
+    }
+    this.audio.click();
+    this.adPending = true;
+    if (this.racesPlayed) {
+      CG.gameplayStop();
+      await CG.midgameAd({
+        onStart: () => this.audio.setHidden(true),
+        onEnd: () => this.audio.setHidden(document.hidden),
+      });
+    }
+    this.xmasUI.close();
+    ['menu', 'pause', 'results', 'upPop', 'chalPop'].forEach((id) => $(id).classList.add('hidden'));
+    if (!$('daily').classList.contains('hidden')) {
+      $('daily').classList.add('hidden');
+      this.guide.hideNote();
+    }
+    this.garage.close();
+    const idx = trackIndex(CHRISTMAS.track);
+    this.raceLoading = true;
+    try {
+      await this.loadTrack(idx);
+    } finally {
+      this.raceLoading = false;
+    }
+    this.lastRaceTrack = idx;
+    this.adPending = false;
+    this._applyLook(this.settings.time, false); // (night, dry: its layout's env.time and env.dry)
+    const laps = christmasLaps(this.settings.laps);
+    conversion('raceStart', { laps, difficulty: this.settings.difficulty, ease: this._easeLevel() });
+    track('xmas_start', { difficulty: this.settings.difficulty, laps, won: CHRISTMAS.autos.filter((a) => this.profile.owns(a.id)).length });
+    this._beginRace({ laps });
+  }
+
+  /** The grid's banner on Park Street (a friend's room on it too): the race, and the first lap's name. */
+  _xmasIntro(friends = '') {
+    const first = lapName(1, this.laps);
+    this.notify({ icon: 'road', title: first ? `LAP 1 · ${first}` : CHRISTMAS.name, text: `Park Street under the Christmas lights${friends}`, duration: 3.4 });
+  }
+
+  /**
+   * Each frame on Park Street, after the laps are counted: the clock strikes twelve when the
+   * leader starts the last lap (online too: friends' laps come from their own browsers), and
+   * the player's own last lap brings out Santa's sack.
+   */
+  _xmasTick() {
+    const race = this.race;
+    if (!race || this.boss || this.laps < 2) return;
+    if (!race.midnight) {
+      let lead = 0;
+      for (const v of this.vehicles) if (!v.absent && !v.police) lead = Math.max(lead, v.lapsDone || 0);
+      // (a moment after the player's own crossing: never over their FINAL LAP! call-out, which sits where 12:00 does)
+      if (lead >= this.laps - 1 && !(race.time - (race.xmasLapAt ?? -9) < 2.4)) this._xmasMidnight();
+    }
+    const p = this.player;
+    if (!race.sackOut && p && !p.finished && p.lapsDone === this.laps - 1) {
+      race.sackOut = true;
+      this.gifts.showSack();
+    }
+  }
+
+  /** Midnight on Park Street: the bells strike twelve, 12:00 over the road, and it snows till the flag. */
+  _xmasMidnight() {
+    this.race.midnight = true;
+    this.race.midnightAt = this.race.time;
+    this.world.setMagicSnow?.(true);
+    this.audio.churchBells?.(12);
+    setTimeout(() => this.state === 'race' && this.track?.layout?.event === 'christmas' && this.audio.rooster?.(), 5600); // (Kolkata's roosters never did know the time)
+    let el = this.midnightEl;
+    if (!el) {
+      el = this.midnightEl = document.createElement('div');
+      el.className = 'xmas-midnight';
+      el.innerHTML = '12:00<small>MIDNIGHT · MERRY CHRISTMAS</small>';
+      document.getElementById('hud')?.append(el);
+    }
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+    this.haptics.pulse(0.2, 0.3, 160);
+    track('xmas_midnight', { lap: (this.player?.lapsDone ?? 0) + 1, laps: this.laps });
+  }
+
+  /**
+   * A gift opened (race/gifts.js): its paper torn open (the pickup itself is given by its own
+   * loop: the nitro, the weapon, the repair). paper: its colour ('nitro' | 'weapon' | 'repair' |
+   * 'gold' | 'sack'). Gold and the sack are the event's own: coins, and the sack's N₂O and
+   * rocket. What was inside is said ONCE: the pickup's call-out, or for gold and the sack the
+   * points pop (+ the sack's card), never a second line saying the same. Each day the player
+   * opens one counts for Taara (single player only).
+   */
+  _giftOpened(ev, paper) {
+    const v = ev.vehicle;
+    const me = v === this.player;
+    this.gifts.open(ev.pos, paper, me ? null : this.particles);
+    if (!me) return;
+    this.audio.jingle?.();
+    if (!this.net && this.race && !this.race.giftDay) {
+      this.race.giftDay = true; // (once a race is enough: the day is what counts)
+      const { goals, fresh } = recordGift(loadGoals());
+      if (fresh) saveGoals(goals);
+    }
+    const racing = this.state === 'race' && !v.finished;
+    if (paper === 'gold') {
+      if (racing) this.rewards.gift();
+      this.audio.pickup();
+      this.haptics.pulse(0, 0.4, 70);
+      if (!racing) this.hud.toast('GOLD GIFT!', 'gift'); // (racing, the points pop says GOLD GIFT)
+      this.particles.burst(ev.pos, new THREE.Color(2.2, 1.7, 0.4), 40);
+    } else if (paper === 'sack') {
+      if (racing) this.rewards.sack();
+      v.nitro = 1;
+      if (!v.remote) this.combat.pickup(v, 'rocket', 1, true); // (quiet: the card below says it)
+      this.audio.pickup();
+      this.audio.churchBells?.(2, 0.5);
+      this.haptics.pulse(0.3, 0.6, 180);
+      this.notify({ icon: 'unlock', title: 'FULL N₂O + A ROCKET', text: 'Ho ho ho! Straight out of the sack', duration: 2.8 }); // (the points pop names the sack)
+      this.post.params.flashColor.setRGB(1, 0.85, 0.4);
+      this.post.params.flash = 0.25;
+      this.particles.burst(ev.pos, new THREE.Color(2.4, 1.8, 0.5), 60);
+      track('xmas_sack', { lap: this.laps });
+    }
+  }
+
+  /**
+   * The results of the event's race: the times (no cup), what the race did for the three
+   * autos' goals, and any won. RACE AGAIN races Park Street again. Busted, it's a lump of coal.
+   */
+  _xmasResults(rows, pos, { busted, wrecked, timeUp, caught, shot }) {
+    const out = !!(busted || wrecked);
+    const finished = !out && !timeUp;
+    const before = loadGoals();
+    const { goals } = recordRace(before, { finished, position: pos, difficulty: this.settings.difficulty });
+    saveGoals(goals);
+    const won = this._xmasAward(goals, { ms: (this.player.finishTime || this.race?.time || 0) * 1000, diff: this.settings.difficulty });
+    const names = won.map((id) => CHRISTMAS.autos.find((a) => a.id === id)?.name).filter(Boolean);
+    $('resultKicker').textContent = `${CHRISTMAS.name} · PARK STREET`;
+    if (busted) $('resultSub').textContent = `${caught} · a lump of coal`;
+    else if (wrecked) $('resultSub').textContent = shot;
+    else if (names.length) $('resultSub').textContent = `${names.join(' and ')} — yours! Find ${names.length > 1 ? 'them' : 'it'} in the garage`;
+    else if (pos === 1) $('resultSub').textContent = 'Park Street ka asli Auto Raja — Merry Christmas!';
+    else $('resultSub').textContent = pos <= 3 ? 'Shabaash — Merry Christmas!' : 'Merry Christmas!';
+    if (won.length) CG.happytime();
+    const nameOf = (v) => (v === this.player ? 'You' : v.name);
+    const me = rows.findIndex((r) => r.v === this.player) + 1;
+    const table = $('resultsTable');
+    table.classList.remove('cup-on');
+    table.innerHTML =
+      '<tr class="head"><td></td><td>RACER</td><td>TIME</td></tr>' +
+      rows
+        .map(
+          ({ v, t }, i) =>
+            (i === me - 1 && me > 4 ? '<tr class="gap"><td></td><td>⋯</td><td></td></tr>' : '') +
+            `<tr class="${v === this.player ? 'me' : i >= 3 ? 'extra' : ''}"><td>${i + 1}</td><td><span class="swatch" style="background:${v.livery.body}"></span>${nameOf(v)}</td><td>${out && v === this.player ? `<b class="busted-tag">${busted ? 'BUSTED' : 'WRECKED'}</b>` : fmtTime(t)}</td></tr>`
+        )
+        .join('') +
+      names.map((n) => `<tr class="me"><td>★</td><td>${n}</td><td>YOURS</td></tr>`).join('');
+    const again = $('againBtn');
+    again.textContent = 'RACE AGAIN';
+    const where = document.createElement('small');
+    where.className = 'again-track';
+    where.textContent = 'Park Street';
+    again.append(where);
+    track('xmas_finish', { outcome: busted ? 'busted' : wrecked ? 'wrecked' : timeUp ? 'timeUp' : 'finish', position: pos, difficulty: this.settings.difficulty, laps: this.laps, won: won.join(',') || 'none' });
+    this._showRewards(pos);
+    this.updates.raceOver();
+  }
+
+  /**
+   * Every auto whose goal `goals` has met and the player hasn't got yet: theirs now
+   * (Profile.award), and the win sent to the API for its pass (net/prizes.js). fight: the
+   * race it was won in ({ ms, diff }; the API takes 10 s to 15 min). Returns the ids given.
+   */
+  _xmasAward(goals, { ms = 60_000, diff = this.settings.difficulty } = {}) {
+    if (!this.xmasUI?.canRace) return []; // (only while it's on: the prizes' window, progress/prizes.js)
+    const given = [];
+    for (const id of goalsMet(goals)) {
+      if (!this.profile.award(id)) continue;
+      given.push(id);
+      this.prizeNet?.claim(id, { ms: Math.min(900_000, Math.max(10_000, Math.round(ms))), diff });
+    }
+    return given;
+  }
+
+  /** The sheet opened: a goal met in a race left early (Taara's third day, say) gives its auto now. */
+  _xmasCatchUp() {
+    const won = this._xmasAward(loadGoals());
+    if (!won.length) return;
+    const names = won.map((id) => CHRISTMAS.autos.find((a) => a.id === id)?.name).filter(Boolean);
+    this.audio.unlockFanfare?.();
+    this.notify({ icon: 'unlock', title: 'CHRISTMAS AUTO WON!', text: `${names.join(' and ')} — find ${names.length > 1 ? 'them' : 'it'} in the garage`, duration: 3.6 });
+  }
+
   async startDoomsday() {
     if (this.adPending || this.net || this.doomWait) return;
     this.audio.init();

@@ -24,7 +24,7 @@ export { ENV_PARS, ENV_AMBIENT, envUniforms };
  * since 2026-12-04, each with its own panoramas: world/looks.js). One uniform
  * switches it, so turning it on or off never recompiles a shader.
  */
-export const ENV_CITIES = new Set(['gurugram', 'delhi', 'mumbai', 'bengaluru', 'manali', 'bandung']);
+export const ENV_CITIES = new Set(['gurugram', 'delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'kolkata']); // (Kolkata: Gurugram's panoramas, looks.js hdriFor)
 
 /** 0 off, 1 on: the shaders skip the work when it's 0 (the world's own uniform, materials.js). */
 export const ENV = { uEnv: WORLD_FX.uEnv };
