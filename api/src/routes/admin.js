@@ -7,6 +7,10 @@ import { database } from '../db/index.js';
 import { overview } from '../db/stats.js';
 import { latestReports } from '../db/reports.js';
 import { counts as prizeCounts } from '../db/prizes.js';
+import * as crews from '../db/crews.js';
+import { hasBad, keyOf, tidy } from '../text.js';
+import { NAME_MAX, NAME_MIN } from '../../../src/progress/crewRules.js';
+import { weekNumber } from '../../../src/progress/comeback.js';
 import { ADMIN_PAGE } from '../admin/page.js';
 
 const PAGE_HEADERS = {
@@ -29,8 +33,8 @@ export function page(request, { config }) {
 export async function stats(request, context) {
   await requireAdmin(request, context);
   const db = await database(context.config);
-  const [numbers, reports, prizes] = await Promise.all([overview(db), latestReports(db), prizeCounts(db)]);
-  return json({ ...numbers, reports, prizes, at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
+  const [numbers, reports, prizes, crewList] = await Promise.all([overview(db), latestReports(db), prizeCounts(db), crews.forAdmin(db, weekNumber())]);
+  return json({ ...numbers, reports, prizes, crews: crewList, at: Date.now() }, { headers: { 'x-robots-tag': 'noindex' } });
 }
 
 /** What a reset can take: the coins (and all ever earned), or the whole progress. */
@@ -52,4 +56,25 @@ export async function reset(request, context) {
   if (!player) throw new HttpError(404, 'no_player', 'There is no such player.');
   const { before, after } = await resetPlayer(db, player, body.what, request);
   return json({ ok: true, what: body.what, before, after }, { headers: { 'x-robots-tag': 'noindex' } });
+}
+
+/**
+ * POST /api/admin/crew { id, do: 'close' } or { id, do: 'rename', name } (Authorization: Bearer
+ * ADMIN_TOKEN): a crew whose name a company wants back, or a rude one. Closing puts everyone out
+ * of it; a new name also clears its about line and settles its reports.
+ */
+export async function crew(request, context) {
+  await requireAdmin(request, context);
+  const body = await readJson(request, 1024);
+  if (!isPlainObject(body) || typeof body.id !== 'string') throw new HttpError(400, 'bad_request', 'Which crew?');
+  const db = await database(context.config);
+  let done = false;
+  if (body.do === 'close') done = await crews.close(db, body.id, Date.now());
+  else if (body.do === 'rename') {
+    const name = tidy(body.name, NAME_MAX);
+    if ([...name].length < NAME_MIN || hasBad(name)) throw new HttpError(400, 'bad_crew_name', `A name of ${NAME_MIN} to ${NAME_MAX} letters, please.`);
+    done = await crews.rename(db, body.id, name, keyOf(name));
+  } else throw new HttpError(400, 'bad_request', 'close or rename?');
+  if (!done) throw new HttpError(404, 'no_such_crew', 'That crew isn’t there any more.');
+  return json({ ok: true }, { headers: { 'x-robots-tag': 'noindex' } });
 }

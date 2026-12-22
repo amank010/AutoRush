@@ -27,7 +27,9 @@ from . import bots, chatfilter, moderation, prizes
 
 PROTOCOL = 1
 PIN_DIGITS = 4
-MAX_PLAYERS = 8  # the game's grid has eight slots
+MAX_PLAYERS = 12  # a friends' room: six rows of two on the grid (22 Dec; eight before)
+OLD_MAX_PLAYERS = 8  # …while anyone in it has a build whose grid stops at eight (WIRE_CAPS "room12")
+VOICE_SEATS = 8  # in voice at once: each hears every other over a connection of their own (a mesh)
 MIN_PLAYERS = 2
 MAX_ROOMS = 4000
 
@@ -122,11 +124,12 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # next race now (Lobby.next_race) rather than waiting for them all to finish
 # "report": players can block and report each other (moderation.py; the game
 # shows its ⋯ menu only on a server that lists it)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung", "parkstreet")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung", "parkstreet", "room12")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
-# packed into one message (`S`) and thinned out by distance, see _relay_state
-WIRE_CAPS = frozenset({"lean"})
+# packed into one message (`S`) and thinned out by distance, see _relay_state;
+# "room12", a grid, a lobby and a name colour for up to twelve in a friends' room
+WIRE_CAPS = frozenset({"lean", "room12"})
 # lean: how often an auto's poses go to someone, by how far apart they are
 # (every pose within NEAR_M: bumps and drafting need them all; every other one
 # out to FAR_M; one in six beyond, a dot on the minimap), and for an auto that
@@ -146,7 +149,7 @@ POSE_HOLD_S = 0.03
 # (the operator's rules, 23 Nov: one queue for everyone, up to eight people a race;
 # one clock per room, never more than 10 s, that nobody joining puts back up;
 # two rooms waiting at once become one, on the sooner clock; bots only for someone alone)
-PUBLIC_SEATS = MAX_PLAYERS  # people in one public race, at most
+PUBLIC_SEATS = 8  # people in one public race, at most (a friends' room takes MAX_PLAYERS)
 PUBLIC_WAIT_MS = 10_000  # a room's clock: from the first person in (or the last race's end) to the race
 PUBLIC_PAUSE_MS = 5_000  # …and never sooner than this after a race (its final results)
 PUBLIC_FULL_MS = 1_500  # eight people in, or the wait over: a moment to see who is in, then the race
@@ -439,7 +442,7 @@ class Room:
         # by then bots top it up to PUBLIC_RACERS (one by one, the next at
         # `next_bot`); `start_at`: the moment it is prepared
         self.public = False
-        self.size = MAX_PLAYERS
+        self.size = PUBLIC_SEATS
         self.key: frozenset[str] = frozenset()
         self.opened = now
         self.deadline = 0.0
@@ -449,7 +452,11 @@ class Room:
 
     @property
     def seats(self) -> int:
-        return self.size if self.public else MAX_PLAYERS
+        if self.public:
+            return self.size
+        # (one old build in it, the Android app before its update or a page not reloaded, and the room
+        # stays at the eight that build can show and put on its grid)
+        return MAX_PLAYERS if all("room12" in p.caps for p in self.humans()) else OLD_MAX_PLAYERS
 
     def humans(self) -> list[Player]:
         return [p for p in self.players.values() if not p.bot]
@@ -482,6 +489,9 @@ class Room:
             snap["goBy"] = round(self.race["load_deadline"], 1)
             if not self.public:
                 snap["loading"] = [p.pid for p in self.players.values() if p.in_race and p.online and not p.loaded]
+        elif self.phase == "racing" and self.race:
+            # (when the lights go, or went: a browser cut off as `go` was said reads it here)
+            snap["goAt"] = round(self.race["go_at"], 1)
         return snap
 
     def broadcast(self, msg: dict, *, exclude: Player | None = None, racers_only: bool = False) -> None:
@@ -503,6 +513,8 @@ class Room:
             self.remove(spare, now)
         if len(self.players) >= self.seats:
             raise GameError("full", f"Room {self.pin} is full ({self.seats}/{self.seats})")
+        if not self.public and not bot and "room12" not in caps and len(self.players) >= OLD_MAX_PLAYERS:
+            raise GameError("update", f"Refresh the game to join: room {self.pin} has more than {OLD_MAX_PLAYERS} racers")
         taken = {p.name.lower() for p in self.players.values()}
         base, n = name, 2
         while name.lower() in taken:
@@ -576,7 +588,9 @@ class Room:
         self.broadcast_room()
         self._check_grid(now)  # (the one still building the city, gone: no need to wait for them)
 
-    def resume(self, player: Player, conn: Conn, now: float) -> None:
+    def resume(self, player: Player, conn: Conn, now: float, prepared: int | None = None) -> None:
+        """Back in their seat. `prepared`: the last race this browser was told to get
+        ready for (None: a reloaded page, which has lost its race, or an older build)."""
         old = player.conn
         player.conn = conn
         player.online = True
@@ -585,6 +599,14 @@ class Room:
             old.close(4000)  # the half-dead socket this one replaces
         self.touched = now
         self.welcome(player)
+        if self.race and player.in_race:
+            # what was said once, while their connection was down or its messages lost with
+            # it: the race to get ready for, and the lights. (Without them the browser sat on
+            # the grid, "Waiting for the others…", for good: the operator's report, 22 Dec 2026)
+            if prepared is not None and prepared != self.race_id and player.status == "racing":
+                player.send(self.race["prepare"])
+            if self.phase == "racing":
+                player.send(self._go_msg())
         if self.public and self.race and player.in_race:
             # (its bots went to someone else while it was away: it must stop driving them)
             self._own_bots(now)
@@ -844,19 +866,18 @@ class Room:
         for p in racers:
             if p.bot:
                 p.loaded = True  # (nothing to build: its driver's browser does that)
-        self.broadcast(
-            {
-                "t": "prepare",
-                "race": self.race_id,
-                "track": track,
-                "laps": s["laps"],
-                "time": s["time"],
-                "weather": s["weather"],
-                "grid": [p.pid for p in racers],
-                "players": [{"pid": p.pid, "name": p.name, "livery": p.livery} for p in racers],
-            },
-            racers_only=True,
-        )
+        prepare = {
+            "t": "prepare",
+            "race": self.race_id,
+            "track": track,
+            "laps": s["laps"],
+            "time": s["time"],
+            "weather": s["weather"],
+            "grid": [p.pid for p in racers],
+            "players": [{"pid": p.pid, "name": p.name, "livery": p.livery} for p in racers],
+        }
+        self.race["prepare"] = dumps(prepare)  # (kept for someone who comes back having missed it: resume)
+        self.broadcast(prepare, racers_only=True)
         if any(p.bot for p in racers):
             self._own_bots(now)
         self.broadcast_room()
@@ -1033,10 +1054,15 @@ class Room:
         self._go(now)
         return True
 
+    def _go_msg(self) -> str:
+        return dumps({"t": "go", "race": self.race_id, "at": round(self.race["go_at"], 1)})
+
     def _go(self, now: float) -> None:
         self.phase = "racing"
         self.race["go_at"] = now + COUNTDOWN_MS
-        self.broadcast({"t": "go", "race": self.race_id, "at": round(self.race["go_at"], 1)}, racers_only=True)
+        for p in self.players.values():
+            if p.in_race:
+                p.send(self._go_msg())
         for b in self.bots():
             if b.in_race:
                 self.bot_says(b, "start", self.race["go_at"] + random.uniform(-2500.0, 4000.0))
@@ -1267,6 +1293,10 @@ class Room:
         # (joining and unmuting are limited; leaving and muting always go through)
         if ((on and not player.voice) or (mic and not player.mic)) and not player.voice_limit.take(now):
             return  # the client sees its state in the room and asks again
+        if on and not player.voice and sum(p.voice for p in self.players.values()) >= VOICE_SEATS:
+            player.send(dumps({"t": "err", "code": "voice_full", "msg": f"Voice chat is full: {VOICE_SEATS} at a time"}))
+            self.broadcast_room()  # (its button back to "off")
+            return
         player.voice = on
         player.mic = mic
         self.broadcast_room()
@@ -1856,7 +1886,8 @@ class Lobby:
         # one back from a dropped connection says whether it still is
         player.voice = msg.get("voice") is True
         player.mic = player.voice and msg.get("mic") is True
-        room.resume(player, conn, now)
+        prepared = msg.get("race")
+        room.resume(player, conn, now, prepared if type(prepared) is int else None)
         return room, player
 
     def tick(self, now: float) -> None:

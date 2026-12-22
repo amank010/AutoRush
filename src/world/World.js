@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight, setWallDetail, paintWorld } from './materials.js';
 import { roadTexture, curbTexture, laneCount } from './textures.js';
+import { LAMPS, VEHICLES } from './roadLight.js';
 import { Occupancy } from './occupancy.js';
 import { Sky } from './sky.js';
 import { PRESETS, RAIN, SNOW } from './palette.js';
 import { Rain } from '../fx/Rain.js';
 import { Snow } from '../fx/Snow.js';
+import { AirDust } from '../fx/AirDust.js';
 import { Lightning } from '../fx/Lightning.js';
 import { RainCover } from '../fx/RainCover.js';
 import { registerMetal, METAL_SPLIT } from '../core/GeoBuilder.js';
@@ -23,6 +25,7 @@ import { buildParkStreet } from './parkStreet.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
+import { buildLeafLitter, leafWake } from './leafLitter.js';
 import { CityAmbient } from './cityAmbient.js';
 import { buildHighway } from './highway.js';
 import { buildStreets } from './streets.js';
@@ -464,6 +467,7 @@ export class World {
     st.fogK = this.scene.fog.density;
     st.lampGlow = this.lampGlow;
     st.lampStreak = this.lampStreak;
+    st.lampLight = this.lampLight;
     st.ground = this.ground?.material;
     st.groundShown = !!this.ground?.visible;
     // (the world-wide uniforms: numbers and colours copied, textures by reference)
@@ -527,6 +531,7 @@ export class World {
     this.scene.fog.density = st.fogK;
     this.lampGlow = st.lampGlow;
     this.lampStreak = st.lampStreak;
+    this.lampLight = st.lampLight;
     if (this.ground && st.ground) {
       this.ground.material = st.ground;
       this.ground.visible = st.groundShown;
@@ -584,7 +589,6 @@ export class World {
     // (its road's lamps, those nearest the camera seeing it)
     const spots = this.lampSpots;
     this.lampSpots = snap.state.lampSpots;
-    this._envLampTick = 2;
     this._envLamps(camera);
     this.lampSpots = spots;
   }
@@ -794,7 +798,7 @@ export class World {
         ? []
         : [
             ['Planting neem trees', () => (solids().material('wood'), add(buildVegetation(this)))],
-            ['Letting the grass grow', () => add(buildGrassTufts(this))],
+            ['Letting the grass grow', () => (add(buildGrassTufts(this)), add(buildLeafLitter(this)))],
           ]),
       ['Raising the flags', () => add(this.flags.build(this))],
       ...(this.festival === 'diwali' ? [['Lighting the diyas', () => add(solids().quiet(() => buildDiwali(this)))]] : []),
@@ -979,6 +983,7 @@ export class World {
     this.cover = new RainCover();
     this.rainFx = new Rain(scene, { cover: this.cover.uniforms });
     this.snowFx = new Snow(scene, { cover: this.cover.uniforms });
+    this.airFx = new AirDust(scene, { lite: this.lite }); // (dust in the air, and the lamps' light in it)
     // lightning in the rain (fx/Lightning.js): its thunder at the return stroke, the further off the later
     this.bolts = new Lightning(scene);
     this.bolts.onStroke = (s, pan) => {
@@ -1073,6 +1078,7 @@ export class World {
     this.rainFx.setRaining(on && !this.snowing, instant);
     if (this.snowing) this.snowFx.setStyle('mountain');
     this.snowFx.setSnowing(this.snowing, instant);
+    this.airFx.setRain(on, instant);
     if (instant) {
       WORLD_FX.uWet.value = on && !this.snowing ? 1 : 0;
       WORLD_FX.uSnow.value = this.snowing ? 1 : 0;
@@ -1141,6 +1147,7 @@ export class World {
     if (p.ambientK || p.sunK) p = { ...p, hemiIntensity: p.hemiIntensity * (p.ambientK ?? 1), sunIntensity: p.sunIntensity * (p.sunK ?? 1) };
     this.rainFx.setNight(name === 'night');
     this.snowFx.setNight(name === 'night');
+    this.airFx.setLook(p, { night: name === 'night', snow: !!this.env?.snow });
     this.bolts.setLook(this.env?.bolts || name);
     this._unlit = null; // (the lightning's flash goes on from the new sky's lights: _flashLight)
     this.preset = p;
@@ -1165,6 +1172,11 @@ export class World {
     this.lampGlow = p.lampGlow ?? 0; // (the sky lighting's lamps in the road: World._envLamps)
     // (dimmer while there's still sun: a dry road's lamp streaks read as wet; a preset's lampStreak)
     this.lampStreak = this.raining ? 1 : p.lampStreak ?? 1;
+    // (the lamps' light on the road, the walls and the autos, and the autos' own on the road: roadLight.js)
+    this.lampLight = p.lampLight ?? 0;
+    this.vehLight = p.vehLight ?? 0;
+    WORLD_FX.uTyres.value = p.tyres ?? 0;
+    WORLD_FX.uCityGlow.value.setRGB(...(p.cityGlow || [0, 0, 0]));
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
     if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass
@@ -1203,7 +1215,11 @@ export class World {
     WORLD_FX.uPuddle.value = p.puddles ?? 0;
     // (a look's `wet`: a road still wet with no rain falling, the Doomsday worlds' mirror of their
     // lights (the user's reference, 12 Dec: "wet, reflective racing asphalt"); update eases to it)
-    this.standingWet = p.wet ?? 0;
+    // (`damp`: a night's dew on it, enough to carry the lamps' and the tail lamps' light, too little to
+    // spray or slip: under what the tyres hear as wet. A phone keeps its own cheap streaks but doesn't
+    // trace the mirror for it: screenWet)
+    this.standingWet = Math.max(p.wet ?? 0, p.damp ?? 0);
+    this.mirrored = !this.lite || !!p.wet;
     // (phones: no cracks, two texture reads a road pixel saved: the lite paint's budget, PAINT.lite)
     WORLD_FX.uCracks.value = this.lite ? 0 : p.cracks ?? 0;
     WORLD_FX.uCrackGlow.value.setRGB(...(!this.lite && p.crackGlow ? p.crackGlow : [0, 0, 0]));
@@ -1261,31 +1277,66 @@ export class World {
    */
   _envLamps(camera) {
     const L = WORLD_FX.uEnvLamps.value;
-    const on = WORLD_FX.uEnv.value > 0 && this.lampGlow >= 0.1 && this.lampSpots?.length;
+    const on = this.lampGlow >= 0.1 && this.lampSpots?.length > 0;
     WORLD_FX.uEnvLampCol.value.setRGB(1, 0.8, 0.55).multiplyScalar(on ? Math.min(1.3, this.lampGlow) * (this.lampStreak ?? 1) : 0);
-    if (!on || (this._envLampTick = (this._envLampTick || 0) + 1) % 3) return;
+    WORLD_FX.uLampLight.value.setRGB(1, 0.76, 0.47).multiplyScalar(on ? this.lampLight ?? 0 : 0);
+    if (!on) {
+      for (const l of L) l.w = 0; // (the air's glow has none either: PostFX)
+      return;
+    }
     const S = this.lampSpots;
     const cx = camera.position.x, cz = camera.position.z;
     camera.getWorldDirection(_envFwd);
     const best = (this._envBest ||= []);
     best.length = 0;
+    // (one more than are lit: a lamp fades in and out by how near it is to that one, so none ever pops)
+    const n = this.lite ? LAMPS.lite : LAMPS.full;
     for (let i = 0; i < S.length; i += 3) {
       const dx = S[i] - cx, dz = S[i + 2] - cz;
       const d2 = dx * dx + dz * dz;
       if (d2 > 6400) continue;
       // (behind the camera counts four times as far: what's ahead is what the road shows)
       const score = d2 * (dx * _envFwd.x + dz * _envFwd.z < 0 ? 4 : 1);
-      if (best.length < 8 || score < best[best.length - 1][0]) {
-        best.push([score, i, d2]);
+      if (best.length <= n || score < best[best.length - 1][0]) {
+        best.push([score, i]);
         best.sort((a, b) => a[0] - b[0]);
-        if (best.length > 8) best.pop();
+        if (best.length > n + 1) best.pop();
       }
     }
+    const cut = best.length > n ? Math.sqrt(best[n][0]) : 80;
     for (let k = 0; k < 8; k++) {
-      const b = best[k];
+      const b = k < n ? best[k] : null;
       if (!b) { L[k].set(0, 0, 0, 0); continue; }
       const i = b[1];
-      L[k].set(S[i], S[i + 1], S[i + 2], 1 - Math.max(0, (Math.sqrt(b[2]) - 50) / 30));
+      L[k].set(S[i], S[i + 1], S[i + 2], Math.max(0, Math.min(1, (Math.min(80, cut) - Math.sqrt(b[0])) / 16)));
+    }
+  }
+
+  /** How wet the picture's mirror of the road is (PostFX wetReflection): none for a phone's damp road. */
+  get screenWet() {
+    return this.mirrored || this.raining ? WORLD_FX.uWet.value : 0;
+  }
+
+  /**
+   * The vehicles' lamps on the road (world/roadLight.js). list, nearest the camera first:
+   * { x, y, z: between its tail lamps; h: heading; tail: how bright they are, 0..1; head: its
+   * headlamps, 0..1 (the player's beam is fx/HeadlightPool's); len: m from tail to nose }.
+   */
+  setVehicleLights(list) {
+    const V = WORLD_FX.uVeh.value;
+    const D = WORLD_FX.uVehDir.value;
+    const n = this.lite ? VEHICLES.lite : VEHICLES.full;
+    const k = this.vehLight ?? 0; // (how much they show in this hour's light)
+    for (let i = 0; i < V.length; i++) {
+      const o = i < n && k > 0 ? list[i] : null;
+      // (fallen leaves lift behind whatever goes past at speed; wet ones stick: world/leafLitter.js)
+      leafWake.value[i] = o ? Math.max(0, Math.min(1, (o.v - 5) / 14)) * (this.raining ? 0.25 : 1) : 0;
+      if (!o) {
+        V[i].w = D[i].z = 0;
+        continue;
+      }
+      V[i].set(o.x, o.y, o.z, o.tail * k);
+      D[i].set(Math.sin(o.h), Math.cos(o.h), o.head * k, o.len);
     }
   }
 
@@ -1315,6 +1366,7 @@ export class World {
     if (this.rainFx.amount > 0.01 || this.snowFx.amount > 0.01) this.cover.update(this.renderer, camera, this.content);
     this.rainFx.update(dt, camera, focus);
     this.snowFx.update(dt, camera);
+    this.airFx.update(dt, camera, this.renderer?.domElement.height);
     // lightning, in the rain (not the snow): now and then somewhere over the city (a crash's
     // slow-motion shot calls its own down: Crashes, WreckCine; none other meanwhile)
     const lt = this.bolts;

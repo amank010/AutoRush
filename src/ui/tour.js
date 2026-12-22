@@ -3,7 +3,7 @@
  * over, she says who she is and goes through the results with them, then has
  * them tap MENU and takes them round the home: the coins, the free box, the
  * day streak, signing in, the countries, cities and tracks, their auto; then
- * into each section (Online, Garage, Missions, Ranks, Settings, Race setup),
+ * into each section (Online, Garage, Missions, Ranks, Crew, Settings, Race setup),
  * the player tapping the real button she lights up, a line or two about what's
  * there, and back out the same way; and last, START RACE.
  *
@@ -72,6 +72,10 @@ export const STEPS = [
   { id: 'ranksTap', at: 'home', focus: ['#navRanks'], tap: true, group: 'ranks', face: 'whoa' },
   { id: 'ranksList', at: 'ranks', focus: ['#ranksTracks'], group: 'ranks', face: 'point' },
   { id: 'ranksClose', line: 'back', name: 'CLOSE', at: 'ranks', focus: ['#ranksClose'], tap: true, group: 'ranks', face: 'point' },
+  // (the user, 23 Dec: "is crew option got included in the tutorial"; left out where there are no crews)
+  { id: 'crewTap', at: 'home', focus: ['#navCrew'], tap: true, group: 'crew', face: 'cheer' },
+  { id: 'crewLook', at: 'crew', focus: ['#crewPanel .cw-search', '#crewPanel .cw-goal'], group: 'crew', face: 'point' },
+  { id: 'crewClose', line: 'back', name: 'CLOSE', at: 'crew', focus: ['#crewPanel .cw-foot [data-do="close"]', '#crewPanel .setup-close'], tap: true, group: 'crew', face: 'point' },
   { id: 'settingsTap', at: 'home', focus: ['#settingsBtn'], tap: true, group: 'settings', face: 'think' },
   { id: 'settingsTalk', at: 'settings', focus: ['.talk-opts', '.talk-opt'], group: 'settings', face: 'cheer' },
   { id: 'settingsDone', line: 'back', name: 'DONE', at: 'settings', focus: ['#setDone'], tap: true, group: 'settings', face: 'point' },

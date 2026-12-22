@@ -32,7 +32,7 @@ async function room(browser, touch, [w, h]) {
   await friend.locator('#mpBtn').click();
   await friend.locator('#mpName').fill('Rapid Rani');
   await friend.locator('#mpPin').fill(pin);
-  await expect(me.locator('#roomCount'), await friend.locator('#mpMsg').textContent().catch(() => '')).toHaveText('2/8');
+  await expect(me.locator('#roomCount'), await friend.locator('#mpMsg').textContent().catch(() => '')).toHaveText('2/12');
   return { me, friend, errors, close: () => Promise.all([meCtx.close(), friendCtx.close()]) };
 }
 
@@ -77,7 +77,7 @@ async function clashes(me, friend) {
     const g = window.__game;
     // (straight on, not queued behind the last size's: measured once it has popped in)
     g.hud.callouts.reset();
-    g.hud.toast('HEAT 3! BACKUP COMING', 'cop');
+    g.hud.toast('HEAT 3! BACKUP COMING', 'cop'); while (g.rewards.chain.n < 12) g.rewards.chain.link('overtake'); // (a long stunt chain under the coins too)
     g.pointsHud.add({ points: 50, label: 'OVERTAKE', kind: 'overtake' });
     g.pointsHud.add({ points: 10, label: 'N₂O', kind: 'nitro' });
     g.hud.restack();
@@ -86,6 +86,9 @@ async function clashes(me, friend) {
   await me.waitForTimeout(350);
   await me.evaluate(() => window.__game.hud.restack());
   await me.waitForTimeout(250);
+  // (a call-out drifts up and fades as it goes: on a busy computer it was measured on its way
+  // out, over the banner. Held where it stands for most of its time)
+  await me.evaluate(() => document.getElementById('toast').getAnimations().forEach((a) => { a.pause(); a.currentTime = 640; }));
   return me.evaluate(([fixed, coming]) => {
     const vis = (el) => el && el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) && el.getBoundingClientRect().width > 2;
     const boxes = [...fixed, ...coming].map((sel) => {

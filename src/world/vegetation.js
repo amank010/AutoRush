@@ -1502,6 +1502,8 @@ export function buildVegetation(world) {
     groves.push(new Grove(items, geos[type], geosLo[type], material, type !== 'bush', group, far));
   }
   world.groves = groves;
+  // (what leaves fall from: world/leafLitter.js; none from a conifer, a palm or a bush)
+  world.leafTrees = Object.entries(lists).flatMap(([type, l]) => (/ashoka|palm|deodar|fir|bare|bush/.test(type) ? [] : l.map((it) => ({ x: it.x, z: it.z, s: it.s }))));
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
   const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34, trembesi: 0.56, trembesiLean: 0.56 };

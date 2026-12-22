@@ -154,7 +154,7 @@ test('a host offers only their own tracks; Random races one of them, and a frien
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Friend');
     await guest.locator('#mpPin').fill(pin);
-    await expect(page.locator('#roomCount'), await guest.locator('#mpMsg').textContent().catch(() => '')).toHaveText('2/8');
+    await expect(page.locator('#roomCount'), await guest.locator('#mpMsg').textContent().catch(() => '')).toHaveText('2/12');
     // the host owns Cyber City only: the others carry a lock, and tapping one shows its price
     const seg = page.locator('#mpTrackSeg');
     await expect(seg.locator('[data-v=nh48]')).toHaveClass(/track-locked/);
@@ -211,7 +211,7 @@ test('Mumbai online: the room races Marine Drive, with no Random to pick from on
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Friend');
     await guest.locator('#mpPin').fill(pin);
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     // (this server has Mumbai: the city is offered)
     const city = page.locator('[data-mp="city"] [data-v="mumbai"]');
     await expect(city).toBeVisible();

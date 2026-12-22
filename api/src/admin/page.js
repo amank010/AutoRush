@@ -167,6 +167,12 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       <div class="scroll"><table id="prizes"></table></div>
     </section>
 
+    <section class="card" aria-labelledby="crewsTitle">
+      <div class="card-head"><h2 id="crewsTitle">Crews</h2><small id="crewsSub">players’ groups</small></div>
+      <div class="scroll"><table id="crewsBad"></table></div>
+      <div class="scroll"><table id="crews"></table></div>
+    </section>
+
     <section class="card" aria-labelledby="reportsTitle">
       <div class="card-head"><h2 id="reportsTitle">Reports</h2><small id="reportsSub">from players in online rooms, kept 90 days</small></div>
       <div id="reports"></div>
@@ -302,7 +308,54 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
       (data.prizes || []).map(function (p) {
         return [p.reward, { text: num(p.wins), num: true }, { text: num(p.accounts), num: true }, p.latest ? whenFmt.format(new Date(p.latest)) : '–'];
       }), 'Nobody has won an event auto yet.');
+    renderCrews();
     renderReports();
+  }
+
+  /** The crews: reported ones first, then the biggest; each can be renamed or closed. */
+  function renderCrews() {
+    var c = data.crews || { crews: 0, members: 0, reported: [], biggest: [] };
+    var heads = ['Crew', 'Badge', 'Kind', 'About', { label: 'Players', num: true }, { label: 'This week', num: true }, 'Made', 'Reports', 'Fix'];
+    var row = function (k) {
+      return [k.name, k.tag, k.kind + ' · ' + k.joinBy, { text: k.about || '–', dim: !k.about }, { text: num(k.size), num: true }, { text: num(k.points), num: true }, whenFmt.format(new Date(k.createdAt)), k.reports ? { text: num(k.reports) + ' (' + k.reasons + ')', flag: true } : { text: '–', dim: true }, crewFix(k)];
+    };
+    $('crewsSub').textContent = num(c.crews) + ' crews, ' + num(c.members) + ' players in them';
+    $('crewsBad').hidden = !c.reported.length;
+    if (c.reported.length) table($('crewsBad'), heads, c.reported.map(row), '');
+    table($('crews'), heads, c.biggest.map(row), 'No crews yet.');
+  }
+
+  function crewFix(k) {
+    var box = document.createElement('span');
+    [['rename', 'Rename'], ['close', 'Close']].forEach(function (b) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini danger';
+      btn.textContent = b[1];
+      btn.addEventListener('click', function () { doCrew(k, b[0]); });
+      box.append(btn);
+    });
+    return { node: box, act: true };
+  }
+
+  function doCrew(k, what) {
+    var body = { id: k.id, do: what };
+    if (what === 'rename') {
+      body.name = window.prompt('A new name for “' + k.name + '” (its about line goes, and its reports are settled):', 'Crew ' + k.tag);
+      if (!body.name) return;
+    } else if ((window.prompt('Close “' + k.name + '”? Its ' + num(k.size) + ' players are put out of it. This can’t be undone.\n\nType CLOSE to go on.', '') || '').trim().toUpperCase() !== 'CLOSE') return;
+    note('Working on ' + k.name + '…');
+    fetch('/api/admin/crew', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (j) {
+          if (!res.ok) throw new Error((j.error && j.error.message) || 'The server answered ' + res.status + '.');
+        });
+      })
+      .then(function () {
+        note(k.name + (what === 'close' ? ' is closed.' : ' is now ' + body.name + '.'));
+        return load();
+      })
+      .catch(function (err) { note('Couldn’t change ' + k.name + ': ' + err.message); });
   }
 
   /**

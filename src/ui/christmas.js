@@ -2,6 +2,7 @@ import { CHRISTMAS, christmasPhase, christmasOpen, christmasShown, christmasCoun
 import { clockHeard, eventNow, syncEventClock } from '../core/eventClock.js';
 import { store } from '../core/storage.js';
 import { LIVERIES } from '../vehicles/liveries.js';
+import { fitStageCard, watchStageCard } from './stageCard.js';
 import './christmas.css';
 import PIC_DEER from '../race/xmas/barasingha.webp';
 import PIC_STAR from '../race/xmas/taara.webp';
@@ -42,11 +43,12 @@ export class ChristmasUI {
       `<span class="xc-title">${CHRISTMAS.name}</span>` +
       '<span class="xc-sub">Park Street · win 3 autos</span>';
     card.addEventListener('click', () => this.open());
-    this.homeFit = { layout: '' };
+    this.homeFit = { layout: '', scale: 1 };
     document.getElementById('menu')?.addEventListener('homefit', (e) => {
       this.homeFit = e.detail;
-      this._place(e.detail.layout);
+      this._fit(e.detail.layout, e.detail.scale);
     });
+    watchStageCard(card, () => this._fit(this.homeFit.layout, this.homeFit.scale));
     this._place('wide');
     const sheet = (this.sheet = document.createElement('div'));
     sheet.id = 'xmasSheet';
@@ -120,6 +122,12 @@ export class ChristmasUI {
     if (b && !b.disabled) b.click();
   }
 
+  /** In its place for this layout, clear of the sound prompt and the auto's row on an upright phone (ui/stageCard.js). */
+  _fit(layout, s) {
+    this._place(layout);
+    fitStageCard(this.card, layout, s);
+  }
+
   /** In the side menu under Settings (wide, short), or on the stage beside the auto (tall), as Doomsday's was. */
   _place(layout) {
     const at = layout === 'tall' ? document.querySelector('#menu .home-stage') : document.getElementById('homeNav');
@@ -190,6 +198,7 @@ export class ChristmasUI {
         : phase !== 'live'
           ? `Localhost test · players wait till ${CHRISTMAS.dates.opens}`
           : `${laps} laps · ${driving ? `in ${driving.name}` : 'any auto'} · free to enter`;
+    this._fit(this.homeFit.layout, this.homeFit.scale);
   }
 
   /** A won auto picked on the card: the home's auto (Game.pickLivery), so it's the one RACE takes. */

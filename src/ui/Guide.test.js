@@ -161,7 +161,7 @@ test("Rani's tour: every step's line in every language, with the same blanks; ea
   }
   // a section: its button on the home tapped first, then its own screen's steps, the last of them tapped back out
   const groups = [...new Set(STEPS.filter((s) => s.group).map((s) => s.group))];
-  assert.deepEqual(groups, ['online', 'garage', 'missions', 'ranks', 'settings', 'setup']);
+  assert.deepEqual(groups, ['online', 'garage', 'missions', 'ranks', 'crew', 'settings', 'setup']);
   for (const g of groups) {
     const run = STEPS.filter((s) => s.group === g);
     const at = STEPS.findIndex((s) => s.group === g);

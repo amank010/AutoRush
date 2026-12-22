@@ -158,6 +158,9 @@ export const ASIAAFRIKA = {
         hazeSun: '#ffc88a',
         hazeDensity: 0.0026,
         headlight: { intensity: 14 },
+        lampLight: 0.36, // (world/roadLight.js, as every city's evening: world/looks.js GOLDEN)
+        damp: 0.14,
+        mist: 0.0014,
         post: { vignette: 0.18, saturation: 1.07, contrast: 1.1, warm: 0.07, exposure: 1.08, bloomStrength: 0.26, threshold: 1.45, dof: 0.55, ao: 0.9, shafts: 0.55 },
       },
     },

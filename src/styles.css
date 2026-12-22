@@ -9429,13 +9429,16 @@ body.news-on-hint #soundHint {
   margin: 16px 0 0 -14px;
   background: var(--grad);
 }
-.news-ico.ni-phone {
-  background: var(--grad); /* (the Android app on Google Play: ui/androidTest.js) */
+.news-ico.ni-play {
+  background: #fff; /* (the Android app on Google Play, its mark in colour: ui/androidTest.js) */
 }
 .news-ico svg {
   width: 23px;
   height: 23px;
   color: #fff;
+}
+.news-ico.ni-play svg {
+  margin-left: 3px; /* (a triangle looks centred a little to the right) */
 }
 .news-head {
   min-width: 0;
@@ -10678,4 +10681,76 @@ body.touch.coach-steer .hud-btn.brake {
 #hud.finish-cine > :not(#countdown):not(.pause-btn) {
   visibility: hidden; /* (not opacity: the speed label over the auto sets its own, inline) */
   pointer-events: none;
+}
+
+/* nine to twelve friends in a room (22 Dec 2026): two columns even where the list has one, so the
+   last rows never need a scroll to be seen */
+.players.players.crowd {
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 6px;
+}
+.players.players.crowd .pl-auto {
+  display: none;
+}
+.players.players.crowd li {
+  padding-top: 4px;
+  padding-bottom: 2px;
+}
+@media (max-width: 420px) {
+  .players.players.crowd .swatch {
+    display: none;
+  }
+  .players.players.crowd li {
+    font-size: 17px;
+    padding-left: 7px;
+    padding-right: 5px;
+    gap: 5px;
+  }
+}
+
+/* ---- the stunt chain (race/StuntChain.js): while one is on it takes the throttle meter's place
+   under the coins, so it costs the HUD no room on any screen */
+.chain-row {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+.pts-box.chaining .chain-row { display: flex; }
+.pts-box.chaining .clean-meter { display: none; }
+.chain-row b {
+  font: 400 21px/1 var(--display);
+  letter-spacing: 0.03em;
+  color: var(--yellow, #ffc93c);
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  padding-top: 2px;
+}
+.chain-word {
+  font: 600 13px/1 var(--hud);
+  letter-spacing: 0.1em;
+  padding-top: 2px;
+}
+.chain-row .cm-bar i { background: var(--yellow, #ffc93c); }
+.chain-row.t2 b, .chain-row.t3 b { color: #ff8a2b; }
+.chain-row.t2 .cm-bar i, .chain-row.t3 .cm-bar i { background: var(--grad); }
+.chain-row.t3 b { color: #ff4f8b; }
+.chain-row.up b { animation: bump 0.35s ease-out; }
+.chain-row.lost b { color: #ff3b4f; }
+.chain-row.lost { animation: chainLost 0.4s ease-out; }
+.chain-row.lost .cm-bar { visibility: hidden; }
+@keyframes chainLost {
+  25% { transform: translateX(-5px); }
+  60% { transform: translateX(4px); }
+}
+.pts-chip.chain b { color: #ff8a2b; }
+@media (max-aspect-ratio: 4/5), (max-height: 520px) {
+  .chain-row { gap: 4px; margin-top: 2px; }
+  .chain-row b { font-size: 15px; -webkit-text-stroke-width: 1.5px; padding-top: 0; }
+  .chain-word { display: none; }
+  .chain-row.lost .chain-word { display: inline; }
+  .chain-row .cm-bar { height: 5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chain-row.lost, .chain-row.up b { animation: none; }
 }

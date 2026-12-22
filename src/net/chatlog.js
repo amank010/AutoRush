@@ -19,12 +19,12 @@ export const PHRASES = ['GG', 'Nice drift!', 'Wait for me!', 'Let’s go!', 'Rem
 export const EMOJI = ['😂', '🔥', '👍', '😮', '😎', '🙏', '👏', '🏁'];
 export const CHAT_MAX = 120; // characters (the server cuts longer ones)
 /**
- * One colour per player in a room (max 8), from the game's palette, for
+ * One colour per player in a room (max 12), from the game's palette, for
  * names in the chat and the racers list. The server gives each player a
  * slot no one else in the room has; the order puts the most different
  * colours first, so two or three friends never look alike.
  */
-export const NAME_COLORS = ['#ffd23f', '#4fc3ff', '#ff6fa8', '#8ee05a', '#b98cff', '#ff9a3d', '#2fe0c8', '#ff6161'];
+export const NAME_COLORS = ['#ffd23f', '#4fc3ff', '#ff6fa8', '#8ee05a', '#b98cff', '#ff9a3d', '#2fe0c8', '#ff6161', '#f2f0e6', '#c9a27a', '#8fa6ff', '#d8f04a'];
 
 /** A player's colour: their slot from the server, or (an older server) one from their number. */
 export function colorFor(slot, pid) {

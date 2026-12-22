@@ -280,8 +280,8 @@ test('an upright phone keeps its tab bar in every section, the one it is on lit,
   const bar = () => page.evaluate(() => {
     const b = document.getElementById('tabBar');
     const r = b.getBoundingClientRect();
-    // (each tab on top where it is: nothing over it)
-    const free = [...b.querySelectorAll('.nav-item')].every((t) => { const q = t.getBoundingClientRect(); return t.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); });
+    // (each tab on top where it is: nothing over it; Crew is hidden where the server has none)
+    const free = [...b.querySelectorAll('.nav-item')].filter((t) => t.checkVisibility()).every((t) => { const q = t.getBoundingClientRect(); return t.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); });
     return { shown: b.checkVisibility(), bottom: Math.round(r.bottom), free, on: b.querySelector('.nav-item.on')?.id, state: window.__game.state };
   });
   const h = page.viewportSize().height;

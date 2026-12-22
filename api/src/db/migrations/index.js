@@ -9,5 +9,6 @@ import laps from './0004_laps.js';
 import prizes from './0005_prizes.js';
 import wallets from './0006_wallets.js';
 import notices from './0007_notices.js';
+import crews from './0008_crews.js';
 
-export const MIGRATIONS = [playersAndSaves, signInBonus, reports, laps, prizes, wallets, notices];
+export const MIGRATIONS = [playersAndSaves, signInBonus, reports, laps, prizes, wallets, notices, crews];

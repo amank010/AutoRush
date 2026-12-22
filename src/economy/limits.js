@@ -10,6 +10,7 @@
  * paid once (a ticket from its start: src/economy/settle.js, api/).
  */
 import { REWARD } from '../progress/RaceRewards.js';
+import { CHAIN } from '../race/StuntChain.js';
 
 /** The most other autos in a race (an online room of 12; single player has 7 rivals). */
 export const MAX_RIVALS = 11;
@@ -36,7 +37,7 @@ const HEAT_MAX = 6;
 const COMBO_MAX = MAX_RIVALS + 1;
 
 /** The awards a race tally may hold (RaceRewards._award kinds and the canister count). */
-export const RACE_KINDS = ['overtake', 'throttleKm', 'drift', 'air', 'perfectStart', 'bestLap', 'lapLeader', 'escape', 'wreck', 'copDown', 'nitro', 'gift', 'sack'];
+export const RACE_KINDS = ['overtake', 'throttleKm', 'drift', 'air', 'perfectStart', 'bestLap', 'lapLeader', 'escape', 'wreck', 'copDown', 'nitro', 'gift', 'sack', 'chain'];
 
 /**
  * The limits for one race. laps: the race's laps; mult: its difficulty
@@ -69,6 +70,8 @@ export function raceLimits({ laps, mult, seconds, gifts = 0 }) {
     escape: { count: Math.floor(t / 10) + 1, points: each(REWARD.escape * (1 + HEAT_MAX)) },
     wreck: { count: Math.floor(t / 3) + 1, points: each(REWARD.wreck) },
     copDown: { count: Math.floor(t / 3) + 1, points: each(REWARD.copDown) },
+    // (a chain ends CHAIN.window s after its last link, or at the finish)
+    chain: { count: Math.floor(t / CHAIN.window) + 1, points: each(CHAIN.cap) },
     nitro: { count: Math.floor(t) + 1, points: () => 0 }, // (a canister pays nothing: the user's call)
     // (the Christmas event's Park Street only: `gifts` gold gifts a lap, layout.gifts.gold; the
     // sack once, on the last lap. Anywhere else none: a report claiming one is cut to nothing)

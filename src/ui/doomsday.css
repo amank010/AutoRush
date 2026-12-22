@@ -23,7 +23,7 @@
   animation: doomPulse 2.4s ease-in-out infinite;
 }
 #menu.home .doom-card.hidden { display: none; }
-#menu.home .doom-card.away { display: none; } /* (no room under the sound prompt yet: ui/doomsday.js _fit) */
+#menu.home .doom-card.away { visibility: hidden; } /* (no room under the sound prompt yet: ui/stageCard.js) */
 #menu.home .doom-card:hover { border-color: #9dffc3; }
 #menu.home .doom-card .dc-kicker { font: 700 11px/1 var(--f-text); letter-spacing: 0.12em; color: #8dffb9; }
 #menu.home .doom-card .dc-kicker { white-space: nowrap; }

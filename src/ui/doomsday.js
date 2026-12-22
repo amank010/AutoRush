@@ -1,4 +1,5 @@
 import { DOOMSDAY, doomsdayPhase, doomsdayOpen, fightOpen, clockHeard, doomsdayShown, doomsdayCountdown, doomsdayDaysLeft, eventNow, syncEventClock } from '../race/doomsday.js';
+import { fitStageCard, watchStageCard } from './stageCard.js';
 import './doomsday.css';
 import AUTO_PIC from '../race/doom/drd-auto.webp';
 
@@ -42,6 +43,7 @@ export class DoomsdayUI {
       this.homeFit = e.detail;
       this._fit(e.detail.layout, e.detail.scale);
     });
+    watchStageCard(card, () => this._fit(this.homeFit.layout, this.homeFit.scale));
     // the sheet
     const sheet = (this.sheet = document.createElement('div'));
     sheet.id = 'doomSheet';
@@ -134,26 +136,10 @@ export class DoomsdayUI {
     document.getElementById('hud')?.before(cross);
   }
 
-  /**
-   * An upright phone's card, while the sound prompt is up (until the first tap or key):
-   * under the prompt's real foot (a mouse's prompt wraps to two lines on a narrow window),
-   * or out of sight till the prompt goes if that would put it on the auto's plate (390 x 664,
-   * 320 x 568: it sat under the plate's buttons). Without the prompt it has the room.
-   */
+  /** In its place for this layout, clear of the sound prompt and the auto's row on an upright phone (ui/stageCard.js). */
   _fit(layout, s) {
-    const c = this.card;
     this._place(layout);
-    c.classList.remove('away');
-    c.style.translate = '';
-    if (layout !== 'tall' || c.classList.contains('hidden')) return;
-    const hint = document.getElementById('soundHint');
-    const plate = document.getElementById('autoCard')?.getBoundingClientRect();
-    if (!plate?.height || !hint || hint.classList.contains('hidden') || !hint.offsetWidth) return;
-    const h = hint.getBoundingClientRect();
-    const box = c.getBoundingClientRect();
-    const down = h.left < box.right && h.right > box.left ? Math.max(0, h.bottom + 6 - box.top) : 0;
-    if (box.bottom + down > plate.top - 6) c.classList.add('away');
-    else if (down) c.style.translate = `0 ${(down / (s || 1)).toFixed(1)}px`;
+    fitStageCard(this.card, layout, s);
   }
 
   /**

@@ -9,7 +9,7 @@ const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE t
 test('a new database gets every table, and the migrations are recorded', async () => {
   const db = createD1();
   assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
-  assert.deepEqual(tables(db), ['laps', 'players', 'prizes', 'race_tickets', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence', 'wallet_ops', 'wallets']);
+  assert.deepEqual(tables(db), ['crew_feed', 'crew_members', 'crew_player_weeks', 'crew_removed', 'crew_reports', 'crew_requests', 'crew_weeks', 'crews', 'laps', 'players', 'prizes', 'race_tickets', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence', 'wallet_ops', 'wallets']);
 });
 
 test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
@@ -70,7 +70,7 @@ test('notices come with 0007, on top of a live database (its players kept, none 
   const db = createD1();
   await migrate(db, MIGRATIONS.slice(0, 6));
   db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
-  assert.deepEqual(await migrate(db), ['0007_notices']);
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 7)), ['0007_notices']);
   assert.deepEqual({ ...db.sqlite.prepare('SELECT id, notice FROM players').get() }, { id: 'early', notice: null });
 });
 
@@ -104,4 +104,15 @@ test('deleting a player deletes their save (foreign key)', async () => {
   db.sqlite.exec("INSERT INTO saves (player_id, rev, data, updated_at) VALUES ('p', 1, '{}', 1)");
   db.sqlite.exec("DELETE FROM players WHERE id = 'p'");
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM saves').get().n, 0);
+});
+
+test('crews come with 0008, on top of a live database (players and wallets kept)', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 7));
+  db.sqlite.exec("INSERT INTO players (id, google_sub, created_at, last_seen) VALUES ('early', 's', 1, 1)");
+  db.sqlite.exec("INSERT INTO wallets (id, rev, profile, challenges, created_at, updated_at) VALUES ('p:early', 1, '{}', '{}', 1, 1)");
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 8)), ['0008_crews']);
+  assert.ok(tables(db).includes('crews'));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM wallets').get().n, 1);
 });

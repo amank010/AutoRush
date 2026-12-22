@@ -10,6 +10,7 @@ from app.rooms import (
     LOAD_TIMEOUT_MS,
     MAX_PLAYERS,
     OFFLINE_GRACE_MS,
+    OLD_MAX_PLAYERS,
     PROTOCOL,
     GameError,
     Lobby,
@@ -81,11 +82,69 @@ def test_wrong_pin_and_version_and_full_room():
     with pytest.raises(GameError) as e:
         lobby.join({"t": "join", "pin": room.pin, "name": "x", "v": PROTOCOL + 1}, FakeConn(), "9.9.9.9", 0)
     assert e.value.code == "version"
-    for i in range(MAX_PLAYERS - 1):
+    # (this host's build is from before twelve-player rooms: eight, as it always was)
+    assert conns[0].last("welcome")["room"]["max"] == OLD_MAX_PLAYERS == 8
+    for i in range(OLD_MAX_PLAYERS - 1):
         lobby.join({"t": "join", "pin": room.pin, "name": f"n{i}", "v": PROTOCOL}, FakeConn(), "9.9.9.9", 0)
     with pytest.raises(GameError) as e:
-        lobby.join({"t": "join", "pin": room.pin, "name": "late", "v": PROTOCOL}, FakeConn(), "9.9.9.9", 0)
+        lobby.join({"t": "join", "pin": room.pin, "name": "late", "v": PROTOCOL, "caps": ["room12"]}, FakeConn(), "9.9.9.9", 0)
     assert e.value.code == "full"
+
+
+def room_of(n, caps=("room12",)):
+    lobby = Lobby()
+    conns = [FakeConn() for _ in range(n)]
+    room, host = lobby.create({"t": "create", "name": "Aman", "v": PROTOCOL, "caps": list(caps)}, conns[0], "9.9.9.9", 0)
+    players = [host]
+    for i in range(1, n):
+        players.append(lobby.join({"t": "join", "pin": room.pin, "name": f"P{i}", "v": PROTOCOL, "caps": list(caps)}, conns[i], "1.2.3.4", 0)[1])
+    return lobby, room, players, conns
+
+
+def test_twelve_friends_race_in_one_room():
+    lobby, room, players, conns = room_of(12)
+    assert MAX_PLAYERS == 12
+    assert conns[0].last("room")["room"]["max"] == 12
+    assert len({p.color for p in players}) == 12
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": room.pin, "name": "late", "v": PROTOCOL, "caps": ["room12"]}, FakeConn(), "9.9.9.9", 0)
+    assert e.value.code == "full" and "12/12" in str(e.value)
+    race_id, go_at = start_race(room, players, conns)
+    prepare = conns[11].last("prepare")
+    assert len(prepare["grid"]) == 12 and len(set(prepare["grid"])) == 12
+    room.tick(go_at)
+    # a pose from the last one reaches the other eleven
+    room.handle(players[11], {"t": "s", "d": [go_at + 50] + [1.0] * 15}, go_at + 50)
+    assert all(c.of("s") for c in conns[:11]) and not conns[11].of("s")
+
+
+def test_a_build_from_before_twelve_keeps_the_room_at_eight():
+    lobby, room, players, conns = room_of(7)
+    old, _ = lobby.join({"t": "join", "pin": room.pin, "name": "Old app", "v": PROTOCOL}, FakeConn(), "3.3.3.3", 0)[1], None
+    assert room.seats == 8
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": room.pin, "name": "Ninth", "v": PROTOCOL, "caps": ["room12"]}, FakeConn(), "9.9.9.9", 0)
+    assert e.value.code == "full"
+    # it leaves: twelve again; and once there are more than eight, an old build is told to refresh, not shown a broken room
+    room.remove(old, 10)
+    assert room.seats == 12
+    for i in range(2):
+        lobby.join({"t": "join", "pin": room.pin, "name": f"More{i}", "v": PROTOCOL, "caps": ["room12"]}, FakeConn(), "9.9.9.9", 0)
+    assert len(room.players) == 9
+    with pytest.raises(GameError) as e:
+        lobby.join({"t": "join", "pin": room.pin, "name": "Old app", "v": PROTOCOL}, FakeConn(), "3.3.3.3", 0)
+    assert e.value.code == "update"
+
+
+def test_voice_holds_eight_at_once():
+    _, room, players, conns = room_of(10)
+    for p in players[:8]:
+        room.handle(p, {"t": "voice", "on": True}, 10)
+    room.handle(players[8], {"t": "voice", "on": True}, 10)
+    assert not players[8].voice and conns[8].last("err")["code"] == "voice_full"
+    room.handle(players[0], {"t": "voice", "on": False}, 20)
+    room.handle(players[8], {"t": "voice", "on": True}, 30)
+    assert players[8].voice and sum(p.voice for p in players) == 8
 
 
 def test_pin_guessing_is_throttled_per_address():
@@ -257,6 +316,58 @@ def test_resuming_replaces_the_old_socket():
     new = FakeConn()
     lobby.resume({"t": "resume", "pin": room.pin, "pid": players[1].pid, "token": players[1].token, "v": PROTOCOL}, new, "1.1.1.1", 5)
     assert old.closed == 4000 and players[1].conn is new
+
+
+def seat(room, p, **more):
+    return {"t": "resume", "pin": room.pin, "pid": p.pid, "token": p.token, "v": PROTOCOL, **more}
+
+
+def test_someone_cut_off_as_the_lights_go_hears_of_them_when_they_are_back():
+    # (the operator, 22 Dec 2026: two laptops in one race, one of them left on the grid for good)
+    lobby, room, players, conns = make_room(2)
+    room.handle(players[0], {"t": "start"}, 1000)
+    room.handle(players[0], {"t": "loaded", "race": 1}, 2000)
+    room.disconnect(players[1], 2500)  # still building the city: the others don't wait for them
+    go = conns[0].last("go")
+    assert room.phase == "racing" and go and not conns[1].of("go")
+    assert conns[0].last("room")["room"]["goAt"] == go["at"]
+    back = FakeConn()
+    lobby.resume(seat(room, players[1], race=1), back, "1.1.1.1", 3500)
+    assert back.last("welcome")["room"]["goAt"] == go["at"]
+    assert back.of("go") == [go]
+    assert not back.of("prepare")  # (they have it: said again, their race would start over)
+    # a build from before (the Android app) says nothing of its race: the lights are what it needs
+    older = FakeConn()
+    lobby.resume(seat(room, players[1]), older, "1.1.1.1", 4000)
+    assert older.of("go") == [go] and not older.of("prepare")
+    # between races there are no lights to tell of
+    room.handle(players[0], {"t": "retire"}, 5000)
+    room.handle(players[1], {"t": "retire"}, 5000)
+    assert room.phase == "lobby" and "goAt" not in conns[0].last("room")["room"]
+    after = FakeConn()
+    lobby.resume(seat(room, players[1], race=1), after, "1.1.1.1", 6000)
+    assert not after.of("go") and not after.of("prepare")
+
+
+def test_someone_who_never_heard_the_race_start_is_told_when_they_are_back():
+    lobby, room, players, conns = make_room(2)
+    room.handle(players[0], {"t": "start"}, 1000)
+    # its connection was dead, unnoticed on either side: `prepare` went nowhere
+    back = FakeConn()
+    lobby.resume(seat(room, players[1], race=0), back, "1.1.1.1", 4000)
+    assert back.of("prepare") == conns[0].of("prepare") and not back.of("go")
+    room.handle(players[0], {"t": "loaded", "race": 1}, 5000)
+    assert room.phase == "loading"
+    room.handle(players[1], {"t": "loaded", "race": 1}, 6000)
+    assert room.phase == "racing" and back.last("go") == conns[0].last("go")
+    # with the race on: the start and the lights; done with it: neither start again
+    late = FakeConn()
+    lobby.resume(seat(room, players[1], race=0), late, "1.1.1.1", 7000)
+    assert [m["t"] for m in late.sent if m["t"] in ("welcome", "prepare", "go")] == ["welcome", "prepare", "go"]
+    room.handle(players[1], {"t": "retire"}, 8000)
+    done = FakeConn()
+    lobby.resume(seat(room, players[1], race=0), done, "1.1.1.1", 9000)
+    assert not done.of("prepare") and not done.of("go")
 
 
 def test_kick():

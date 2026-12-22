@@ -71,6 +71,30 @@ function farGlowPoints(positions, color, texture) {
  * Phase 1 (before buildings): structures that must reserve space —
  * flyover piers and roadside hoardings.
  */
+/** Street lamps' heads (x, y, z in turn) closer together than `near` metres as one, at their middle. */
+export function mergeLamps(pos, near = 3.2) {
+  const out = [];
+  const count = [];
+  for (let i = 0; i < pos.length; i += 3) {
+    let k = -1;
+    // (one post's heads are built one after another: only the last few can be its)
+    for (let j = out.length - 3; j >= Math.max(0, out.length - 9); j -= 3) {
+      if (Math.hypot(out[j] - pos[i], out[j + 2] - pos[i + 2]) < near && Math.abs(out[j + 1] - pos[i + 1]) < near) {
+        k = j;
+        break;
+      }
+    }
+    if (k < 0) {
+      out.push(pos[i], pos[i + 1], pos[i + 2]);
+      count.push(1);
+      continue;
+    }
+    const n = ++count[k / 3];
+    for (let c = 0; c < 3; c++) out[k + c] += (pos[i + c] - out[k + c]) / n;
+  }
+  return new Float32Array(out);
+}
+
 export function buildPropsPhase1(world) {
   const { track, occ, atlas } = world;
   const cb = new ChunkedBuilder(200);
@@ -935,7 +959,9 @@ export function buildPropsPhase2(world) {
   pools.chunks.clear();
   const glows = makeGlowPoints(glowPos, glowCol, 2.6, mats.tex.glow);
   // (where the street lamps' heads are: the sky lighting puts the nearest in the road at night)
-  world.lampSpots = new Float32Array(glowPos);
+  // (a post's two or three heads as one light: three to a post took the nearest eight's places, and
+  // burnt the footpath under them white: Park Street's trident lamps)
+  world.lampSpots = mergeLamps(glowPos);
   group.add(glows);
   if (necklace.length) group.add(farGlowPoints(necklace, lampCol, mats.tex.glow));
   solids?.setGlows(glows);

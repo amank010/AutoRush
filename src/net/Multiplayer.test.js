@@ -132,3 +132,51 @@ test("an event's auto goes online with its winner's pass, and only then (server/
   await mp.find('Aman', 'drd');
   assert.deepEqual(asked.map((m) => [m.t, m.livery, !!m.pass]), [['create', 'drd', true], ['join', 'drd', true], ['find', 'drd', true]]);
 });
+
+test('a page that stood still (a city being built) reads what came meanwhile before giving its connection up; one gone silent is given up', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const mp = client();
+  globalThis.WebSocket = { OPEN: 1 };
+  const sent = [];
+  const ws = { readyState: 1, send: (s) => sent.push(JSON.parse(s)), close() {} };
+  mp.ws = ws;
+  mp._opened();
+  const beat = (ms = 2000) => {
+    now += ms;
+    t.mock.timers.tick(2000);
+  };
+  const pong = () => mp._pong({ c: now, s: now });
+  beat();
+  pong();
+  // 13 s with nothing running on the page: the timer comes round before the messages do
+  beat(13_000);
+  assert.equal(mp.ws, ws, 'the socket, and the unread lights in it, kept');
+  assert.equal(sent.at(-1).t, 'ping');
+  pong();
+  beat();
+  assert.equal(mp.ws, ws);
+  // the page runs on, and nothing comes: gone
+  for (let i = 0; i < 3; i++) beat();
+  assert.equal(mp.ws, null);
+  clearInterval(mp.pingTimer);
+});
+
+test('a reconnect says which race it was last told to get ready for, counted afresh in another room', async () => {
+  const mp = client();
+  const welcome = (pin) => mp._message(JSON.stringify({ t: 'welcome', pid: 'p2', token: 'tok', room: { pin, players: [] }, features: [] }));
+  welcome('1234');
+  mp._message(JSON.stringify({ t: 'prepare', race: 3 }));
+  assert.equal(mp.prepared, 3);
+  welcome('1234'); // (back in the same seat)
+  assert.equal(mp.prepared, 3);
+  const asked = [];
+  mp._open = async () => {};
+  mp._request = async (m) => asked.push(m);
+  await mp._reconnect();
+  assert.equal(asked[0].t, 'resume');
+  assert.equal(asked[0].race, 3);
+  welcome('Q9');
+  assert.equal(mp.prepared, 0);
+});

@@ -13,6 +13,7 @@ import { Particles } from './fx/Particles.js';
 import { SkidMarks } from './fx/SkidMarks.js';
 import { HeadlightPool } from './fx/HeadlightPool.js';
 import { SpeedRing } from './fx/SpeedRing.js';
+import { lamps, TAIL } from './vehicles/lamps.js';
 import { buildAuto, loadAutoModel, setAutoDetail, setLensInk, scriptFace } from './vehicles/autoModel.js';
 import { loadPeople } from './people/People.js';
 import { loadProps } from './world/propModels.js';
@@ -46,6 +47,7 @@ import { Cup, cupLength, suggestTrack } from './race/Cup.js';
 import { Input } from './core/input.js';
 import { AutoGas, TILT_FULL } from './core/touchDrive.js';
 import { NitroEarn } from './race/NitroEarn.js';
+import { CHAIN } from './race/StuntChain.js';
 import { normalizeSettings, renderRatio, SETTINGS_VERSION } from './core/settingsData.js';
 import { detectDeviceTier } from './core/deviceTier.js';
 import { FrameGovernor, startRatio } from './core/frameGovernor.js';
@@ -94,6 +96,7 @@ import { Lessons, PRE_REACH, STAGE_WAIT, talkFor } from './race/Lessons.js';
 import { wheelSideways } from './ui/wheelRows.js';
 import { talkLang, findPlace } from './progress/talkLang.js';
 import { RanksUI } from './ui/ranks.js';
+import { takeCrewLink } from './core/crewLink.js';
 import { TabBar } from './ui/tabBar.js';
 import { Ranks, ranksBase } from './net/ranks.js';
 import { PrizeClient } from './net/prizes.js';
@@ -105,6 +108,8 @@ import { Gifts } from './race/gifts.js';
 import { CHRISTMAS, christmasLaps, christmasPhase, lapName, recordGift, recordRace, goalsMet } from './race/christmas.js';
 import { ChristmasUI, loadGoals, saveGoals } from './ui/christmas.js';
 import { RACE_KINDS } from './economy/limits.js';
+import { CornerGuide, guideOn } from './fx/CornerGuide.js';
+import { LightTrails } from './fx/LightTrails.js';
 import { starterSetup, isStarterRace, isFullActionRace, onRoute, ROUTE, ROUTE_GOAL } from './progress/starter.js';
 import { homeCountry } from './core/homeCountry.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
@@ -366,13 +371,22 @@ export class Game {
       o.hazeColor = new THREE.Color(p.hazeColor || p.fogColor);
       o.hazeSun = new THREE.Color(p.hazeSun || p.sunColor);
       o.hazeDensity = (p.hazeDensity ?? 0) * (env?.fogScale ?? 1);
+      // the air by the ground: the glow round the street lamps, the mist on the road (thicker in the rain)
+      const damp = this.world.raining ? 1.7 : 1;
+      o.lampAir = (p.lampAir ?? 0) * damp;
+      o.mist = (p.mist ?? 0) * (env?.mistScale ?? 1) * damp;
+      o.mistTop = p.mistTop ?? 6;
+      o.mistColor = new THREE.Color(p.mistColor || p.hazeColor || p.fogColor);
+      o.sharpen = this.lite ? 0 : p.sharpen ?? 0.3;
+      o.gradeShadow = new THREE.Vector3(...(p.shadeTint || [0, 0, 0]));
+      o.gradeLight = new THREE.Vector3(...(p.lightTint || [0, 0, 0]));
       return o;
     };
     this.world.onPreset = (p) => {
       const o = this.postLookOf(p);
       const pp = this.post.params;
-      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity']) pp[k] = o[k];
-      for (const k of ['sunDir', 'sunColor', 'hazeColor', 'hazeSun']) pp[k].copy(o[k]);
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity', 'lampAir', 'mist', 'mistTop', 'sharpen']) pp[k] = o[k];
+      for (const k of ['sunDir', 'sunColor', 'hazeColor', 'hazeSun', 'mistColor', 'gradeShadow', 'gradeLight']) pp[k].copy(o[k]);
       // the player's headlight: a broad soft beam at night, off by day
       if (this.headlight) Object.assign(this.headlight, o.head);
       // (what an underpass's gloom eases away from, see frame())
@@ -491,6 +505,7 @@ export class Game {
         garage: () => this.state === 'garage' && shown('garage') && this._quiet(),
         missions: () => shown('chalPop'),
         ranks: () => shown('ranksPop'),
+        crew: () => shown('crewPop'),
         settings: () => this.settingsUI.isOpen,
         setup: () => shown('setup'),
       },
@@ -574,6 +589,7 @@ export class Game {
     this.audio.setVolume('music', this.settings.musicVol, { unmute: false });
     this.audio.setVolume('sfx', this.settings.sfxVol, { unmute: false });
     this.post.noiseTexture = WORLD_FX.uBrush.value;
+    this.post.params.lamps = WORLD_FX.uEnvLamps.value; // (their glow in the air: the same few the road is lit by)
     this.world.applyPreset(this.settings.time);
     this.world.setRain(this.settings.weather === 'rain', true);
     PHYS.surfaceGrip = this.world.raining ? PHYS.wetGrip : 1;
@@ -588,6 +604,8 @@ export class Game {
     this.particles = new Particles(this.scene);
     this.skids = new SkidMarks(this.scene);
     this.beam = new HeadlightPool(this.scene, this.world.mats.lightPool);
+    this.cornerGuide = new CornerGuide(this.scene); // (arrows into a bend, for players learning the road)
+    this.trails = new LightTrails(this.scene); // (the tail lamps' red lines at speed)
     this.crashes = new Crashes(this); // takedowns: flips, debris, the slow-motion cut scene
     this.finishCine = new FinishCine(this); // over the line: the auto drifts to a stop by itself, a camera by the road
     this.throneCine = new ThroneCine(this); // (the Doomsday fight's last shot: his wreck onto the throne, race/ThroneCine.js)
@@ -672,6 +690,8 @@ export class Game {
     // an invite link (?room=1234, or the CrazyGames invite parameter)
     const invite = this.params.get('room') || CG.inviteParam('room') || CG.inviteParam('roomName');
     this.pendingRoom = this.mp && invite ? invite.trim() : null;
+    // a crew's invite link (?crew=CODE): its page first, before race 1, gifts and Rani's tour (ui/crew/)
+    this.crewLink = !!this.accountsReady && takeCrewLink(this.params);
     // CrazyGames "play with friends": open straight into a new room
     this.instantRoom = !!this.mp && !this.pendingRoom && CG.isInstantMultiplayer;
     window.addEventListener('resize', () => this.resize());
@@ -705,7 +725,7 @@ export class Game {
     // a first visit: straight into race 1, no home screen to read first (the user's pick,
     // 9 Dec 2026). Once per device; never on the way into a friend's room. (?home=1: the
     // browser tests, which start from the home)
-    if (!this.profile.races && !store('firstGo') && !this.params.get('home') && !this.params.get('view') && !this.pendingRoom && !this.instantRoom && this._starterRace()) {
+    if (!this.profile.races && !store('firstGo') && !this.params.get('home') && !this.params.get('view') && !this.pendingRoom && !this.instantRoom && !this.crewLink && this._starterRace()) {
       store('firstGo', 1);
       track('first_auto_start');
       this.startRace();
@@ -2077,7 +2097,7 @@ export class Game {
   _raniHome() {
     clearTimeout(this.raniT);
     this.raniT = setTimeout(() => {
-      const quiet = () => this.state === 'menu' && !this.guide.talking && !this.settingsUI.isOpen && !this.news?.visible && !this.newsTimer && ['daily', 'chalPop', 'upPop'].every((id) => $(id)?.classList.contains('hidden'));
+      const quiet = () => this.state === 'menu' && !this.guide.talking && !this.settingsUI.isOpen && !this.crewUI?.shown && !this.news?.visible && !this.newsTimer && ['daily', 'chalPop', 'upPop'].every((id) => $(id)?.classList.contains('hidden'));
       if (!quiet() || this.tour.active || this._tourDue()) return; // (Rani's tour has the home to itself)
       const ch = this.challenges;
       const lv = LIVERIES[this.settings.livery];
@@ -2118,6 +2138,8 @@ export class Game {
     this.hud.signalCue(null);
     this.particles.clear();
     this.skids.clear();
+    this.trails.clear();
+    this.cornerGuide.clear();
     this.beam.mesh.visible = false;
     this.speedRing.mesh.visible = false;
     this._arrangeShowroom();
@@ -2321,6 +2343,8 @@ export class Game {
     this.wreckage.clear();
     this.particles.clear();
     this.skids.clear();
+    this.trails.clear();
+    this.cornerGuide.clear();
     // (a sprint, the Atal Tunnel's: one run start to finish, whatever the setup or the room says)
     this.laps = this.track.sprint ? 1 : laps;
     // (the first race ever: a few seconds more on the grid to read the controls card first)
@@ -2372,6 +2396,8 @@ export class Game {
         this._starCheck();
       },
     });
+    this._applyGuide();
+    this.rewards.onChain = (e) => this._chain(e);
     this.rewards.onDrift = (e) => {
       this.hud.driftEnd(e);
       if (!this.net && e.metres >= 12) this.guide.say('drift');
@@ -2525,6 +2551,10 @@ export class Game {
       }
       if (this.ranksUI?.shown) {
         if (a === 'pause') this.ranksUI.close();
+        return;
+      }
+      if (this.crewUI?.shown) {
+        if (a === 'pause') this.crewUI.close();
         return;
       }
       if (a === 'enter' && $('daily').classList.contains('hidden')) this.startRace();
@@ -2705,7 +2735,7 @@ export class Game {
     if (!this.paused) this.update(dt);
     this.haptics.update();
     this._autoDetail();
-    this.post.params.wet = WORLD_FX.uWet.value;
+    this.post.params.wet = this.world.screenWet;
     this.post.params.sea = WORLD_FX.uSea.value;
     this.post.params.lightning = this.world.lightning;
     // (smoke and dust are unlit sprites: a lightning flash lights them as it does the rest)
@@ -2715,6 +2745,7 @@ export class Game {
       this.particles?.setLight((this.particleLight ?? 1) * (1 + 1.6 * bolt));
     }
     this._cameraWork();
+    this._streetLights(dt);
     this._followHeadlight();
     // (Dr. D's portal open: the next world drawn live through its window first, race/PortalView.js)
     this.post.setPortal(this.boss?.gate ? (this.portalView ||= new PortalView(this)).render(dt) : null);
@@ -2962,6 +2993,59 @@ export class Game {
     p.focusFar = show ? 20 : 150;
     p.focusRange = show ? 220 : 650;
     p.dofScale = show ? 1 : 0.27;
+  }
+
+  /**
+   * The vehicles' lamps on the road (World.setVehicleLights): the nearest few's, the player's own
+   * always among them; and the height the mist lies at, the player's road.
+   */
+  _streetLights(dt) {
+    const w = this.world;
+    const list = (this._vehLights ||= []);
+    list.length = 0;
+    const c = this.camera.position;
+    const racing = this.state === 'race' || this.state === 'countdown' || this.state === 'results';
+    const push = (v) => {
+      const m = v?.model;
+      if (!m?.root?.visible || v.absent || v.wrecked) return;
+      const p = v.renderPos || v.pos;
+      const d = (p.x - c.x) ** 2 + (p.z - c.z) ** 2;
+      if (d > 8100) return;
+      const h = v.renderHeading ?? v.heading;
+      const side = m.tailSide?.value;
+      const at = m.tailGlows?.[0]?.position;
+      const level = side ? (side.x + side.y) / 2 : m.tailGlows?.[0]?.material.opacity > 0.6 ? TAIL.bright : lamps.on ? TAIL.run : TAIL.dark;
+      const back = at?.z ?? -1.2;
+      const sn = Math.sin(h);
+      const cs = Math.cos(h);
+      list.push({
+        of: v,
+        d: v === this.player ? 0 : d,
+        half: Math.abs(at?.x ?? 0),
+        speed: v.crash ? 0 : Math.abs(v.speed || 0),
+        nitro: !!v.nitroActive,
+        x: p.x + sn * back,
+        y: p.y + (at?.y ?? 0.7),
+        z: p.z + cs * back,
+        h,
+        tail: Math.max(0, level - TAIL.dark) / (TAIL.bright - TAIL.dark),
+        head: lamps.on && v !== this.player ? 1 : 0,
+        len: (v.circleOffset + v.radius || 1.4) - back,
+        v: Math.abs(v.speed || 0),
+      });
+    };
+    if (racing && w.vehLight > 0) {
+      for (const v of this.vehicles) push(v);
+      for (const u of this.police?.units || []) push(u);
+      list.sort((a, b) => a.d - b.d);
+    }
+    w.setVehicleLights(list);
+    // (none in daylight: a lamp leaves a line on the eye only in the dark, the user, 23 Dec)
+    const dusk = THREE.MathUtils.smoothstep(w.vehLight ?? 0, 0.2, 0.45);
+    this.trails.update(list, this.settings.blur === false ? 0 : dusk * Math.min(1, w.vehLight ?? 0));
+    const pp = this.post.params;
+    const y = (this.player?.renderPos || this.player?.pos)?.y ?? 0;
+    pp.mistBase += (y - pp.mistBase) * (Math.abs(y - pp.mistBase) > 12 ? 1 : Math.min(1, dt * 0.8));
   }
 
   /** Distant autos drop outlines, shadows and passengers (setAutoDetail). */
@@ -3293,6 +3377,7 @@ export class Game {
     if (this.state === 'race') {
       this.rewards.update(dt, p.controls.throttle > 0 || p.nitroActive, p.controls.brake > 0 && p.speed > 1);
       this.pointsHud.update(dt, this.rewards.throttleFrac);
+      this.pointsHud.chain(this.rewards.chain.n, this.rewards.chain.frac);
     }
     this.hud.drift(this.state === 'race' ? this.rewards.driftDist : 0);
 
@@ -3369,7 +3454,10 @@ export class Game {
       }
     }
     if (p.wallImpact > 3) {
-      if (p.wallImpact > 4.5) this.rewards.scratch();
+      if (p.wallImpact > 4.5) {
+        this.rewards.scratch();
+        this.rewards.chain.lose();
+      }
       // (it sounds like what is there: a barricade across a side street, a chevron board, or just the kerb)
       const sd = Math.sign(p.proj.d) || 1;
       const k = p.proj.index;
@@ -3388,7 +3476,10 @@ export class Game {
       if (METALS.has(v.solidMat) || v.solidMat === 'concrete' || v.solidMat === 'stone') this.particles.sparks(v.solidAt, Math.min(16, Math.round(imp * 1.2)));
       if (!METALS.has(v.solidMat)) this.particles.dustCloud(v.solidAt, Math.round(4 + Math.min(8, imp)), 0.4);
       if (v !== p) continue;
-      if (imp > 4.5) this.rewards.scratch();
+      if (imp > 4.5) {
+        this.rewards.scratch();
+        this.rewards.chain.lose();
+      }
       this.chase.addShake(Math.min(0.9, imp * 0.07));
       this.chase.wiggle(Math.min(1, imp / 11), this._sideOf(p, v.solidAt));
       if (feel) this.haptics.pulse(Math.min(1, imp / 10), 0.6, Math.min(340, 120 + imp * 18));
@@ -3660,9 +3751,19 @@ export class Game {
     if (this.headlight) this.headlight.intensity = Math.max(this.headBase || 0, 34 * this.tunnelK);
     this.audio.setTunnel(this.tunnelK);
     this.world.setTunnelLight(this.tunnelK);
+    this.world.airFx?.setDark(this.tunnelK);
     // the headlight's beam on the road ahead (at night, and in an underpass)
     const beam = (this.world.preset?.beam ?? 0) + this.tunnelK * 2.4;
     this.beam.update(p, this.track, this.state === 'results' ? 0 : beam);
+    // (and in the dust ahead of it: fx/AirDust.js)
+    const nose = (p.circleOffset ?? 0.75) + (p.radius ?? 0.65);
+    const sn = Math.sin(p.renderHeading), cs = Math.cos(p.renderHeading);
+    this.world.airFx?.setBeam(p.renderPos.x + sn * nose, p.renderPos.y + 0.72, p.renderPos.z + cs * nose, p.renderHeading, this.state === 'results' || p.crash || p.sc ? 0 : Math.min(1, beam / 3));
+    this.cornerGuide.update(realDt, p, this.track, this.racing, {
+      on: this.guideArrows && (this.state === 'race' || this.state === 'countdown') && this.crashes?.cine == null,
+      top: PHYS.topSpeed * (p.stats?.topSpeed ?? 1),
+      gain: beam > 0.5 ? 0.85 : 1.15, // (dimmer after dark, or it would glow)
+    });
     this.speedRing.update(realDt, Math.abs(p.speed) / (PHYS.nitroTop * 0.92), p.nitroActive);
     this.speedRing.mesh.visible = (this.state === 'race' || this.state === 'countdown') && !p.crash;
     this.crashes.afterPost();
@@ -4012,11 +4113,31 @@ export class Game {
     this.chase.landShot(0.6 + 0.4 * Math.min(1, (imp - LAND_SHOT.imp) / (LAND_SHOT.full - LAND_SHOT.imp)));
   }
 
+  /** The stunt chain grew, paid or was lost (race/StuntChain.js; a paid one's coins come through the rewards). */
+  _chain(e) {
+    this.pointsHud.chainEvent(e);
+    if (e.type === 'link' && e.n >= CHAIN.show) this.audio.chainUp(e.n);
+    else if (e.type === 'lost' && e.n >= CHAIN.min) this.audio.chainLost();
+    if (e.type === 'link' && e.n >= 5) this.haptics.pulse(0.12, 0.3, 60);
+  }
+
+  /** Whether the arrows into the corners lie on the road in this race (fx/CornerGuide.js); ?guides=on|off for tests. */
+  _applyGuide() {
+    this.guideArrows = guideOn(this.params.get('guides'), {
+      races: this.profile.races,
+      difficulty: this.settings.difficulty,
+      online: !!this.net,
+      event: !!this.track?.layout?.event,
+    });
+  }
+
   /**
    * The player's tank filled by driving (race/NitroEarn.js): N₂O glows a moment;
    * a near miss, which pays no coins, gets a line in the feed of its own.
    */
   _nitroGain(kind, label, amount) {
+    // (these two are links of the stunt chain as well: race/StuntChain.js; the rest reach it through the rewards)
+    if (this.state === 'race' && (kind === 'miss' || (kind === 'slip' && amount >= CHAIN.slip))) this.rewards?.chain.link(kind);
     const btn = $('nitroBtn');
     btn.classList.remove('gain');
     void btn.offsetWidth;
@@ -4101,7 +4222,7 @@ export class Game {
    */
   _tourDue() {
     const pr = this.profile;
-    if (this.tour.done || !this.booted || this.net || this.autopilot || this.params.get('guide') === 'off' || this.pendingRoom || this.instantRoom || pr.races < 1) return false;
+    if (this.tour.done || !this.booted || this.net || this.autopilot || this.params.get('guide') === 'off' || this.pendingRoom || this.instantRoom || this.crewLink || pr.races < 1) return false;
     return pr.races <= TOUR_UNTIL || !this.racedThisVisit;
   }
 
@@ -4153,7 +4274,7 @@ export class Game {
     const free = !this.mp?.inRoom && !this.mp?.isPublic;
     const show = this.booted && (st === 'menu' || ((st === 'garage' || st === 'lobby') && free));
     const up = (id) => !!$(id) && !$(id).classList.contains('hidden');
-    const on = st === 'garage' ? 'navGarage' : st === 'lobby' ? 'mpBtn' : this.settingsUI.isOpen ? 'settingsBtn' : up('ranksPop') ? 'navRanks' : up('chalPop') ? 'chalChip' : 'navRace';
+    const on = st === 'garage' ? 'navGarage' : st === 'lobby' ? 'mpBtn' : this.settingsUI.isOpen ? 'settingsBtn' : up('ranksPop') ? 'navRanks' : up('crewPop') ? 'navCrew' : up('chalPop') ? 'chalChip' : 'navRace';
     // (not for the "new update" card: it has no backdrop, it sits up top, and under the home's
     // layer the bar was gone while it showed, the user, 10 Dec)
     const under = !!document.querySelector('dialog[open]') || ['daily', 'upPop', 'bookPop', 'setup'].some(up);
@@ -4165,13 +4286,14 @@ export class Game {
     if (this.settingsUI.isOpen) this.settingsUI.close();
     if (!$('chalPop').classList.contains('hidden')) this._closeChallenges();
     if (!$('ranksPop').classList.contains('hidden')) this.ranksUI.close();
+    if (this.crewUI?.shown) this.crewUI.close();
     if (this.state === 'garage' || this.state === 'lobby') this.enterMenu();
   }
 
   /** Nothing over the screen: no pop-up, box, sheet, dialog, card or Rani's note. */
   _quiet() {
     if (document.querySelector('dialog[open]') || this.settingsUI.isOpen || this.news?.visible || this.newsTimer || this.guide.noteEl) return false;
-    return ['daily', 'chalPop', 'upPop', 'ranksPop', 'bookPop', 'setup'].every((id) => !$(id) || $(id).classList.contains('hidden'));
+    return ['daily', 'chalPop', 'upPop', 'ranksPop', 'crewPop', 'bookPop', 'setup'].every((id) => !$(id) || $(id).classList.contains('hidden'));
   }
 
   /** The results with their coins counted, the pop-ups after them done with, nothing else over them. */
@@ -4555,7 +4677,7 @@ export class Game {
     const mine = Math.max(0, grid.indexOf(pid));
     const others = this.police.traffic.filter((v) => v !== self && !v.absent);
     const at = new THREE.Vector3();
-    for (const k of [mine, ...Array.from({ length: 8 }, (_, i) => i).filter((i) => i !== mine)]) {
+    for (const k of [mine, ...Array.from({ length: 12 }, (_, i) => i).filter((i) => i !== mine)]) {
       const spot = this._gridSpot(k);
       this.track.pointAt(spot.s, spot.d, at);
       if (!others.some((v) => v.pos.distanceToSquared(at) < 7 * 7)) return spot;
@@ -4738,6 +4860,7 @@ export class Game {
       stats: rw.stats(pos),
       cup: cup ? { position: cup.position, points: cup.points } : null,
       boss: race?.boss ? { won: !!race.boss.won } : null,
+      auto: this.player.livery?.id, // (only for show: the crew's page, api/src/routes/wallet.js tellCrew)
     };
   }
 
@@ -5041,7 +5164,7 @@ export class Game {
    * pop-ups get none; ?news=1 shows it anyway.
    */
   _maybeNews(tries = 0) {
-    if (!this.news || this.pendingRoom || this.instantRoom) return this._newsDone();
+    if (!this.news || this.pendingRoom || this.instantRoom || this.crewLink) return this._newsDone();
     const force = this.params.get('news') === '1';
     if (!force && (this.params.get('view') || this.params.get('nodaily'))) return this._newsDone();
     // (never over Rani's tour, nor while it's still to come: a later visit to the home has it,
@@ -5141,7 +5264,7 @@ export class Game {
     // nothing between a player and the room their friends are waiting in; nor between a new
     // player and their first race (one click to a race: CrazyGames asks for that), their
     // first gift waits for the menu after it
-    if (!offer || !this.profile.races || this.params.get('view') || this.params.get('nodaily') || this.pendingRoom || this.instantRoom) return;
+    if (!offer || !this.profile.races || this.params.get('view') || this.params.get('nodaily') || this.pendingRoom || this.instantRoom || this.crewLink) return;
     // (nor over Rani's tour, nor before it: hers is the first word a player back for another
     // visit hears; the gift comes once the tour's over, skipped, or after the race it ends on)
     if (this._tourHolds()) return;
@@ -5436,6 +5559,8 @@ export class Game {
     this.hud.signalCue(null);
     this.particles.clear();
     this.skids.clear();
+    this.trails.clear();
+    this.cornerGuide.clear();
     this.beam.mesh.visible = false;
     this.post.params.speedBlur = this.post.params.speedLines = this.post.params.aberration = 0;
     this._arrangeShowroom();
@@ -5979,6 +6104,7 @@ export class Game {
     if (room) {
       this.lastPin = room.pin; // to offer it again if the connection is lost
       this.lastPublic = !!room.public; // (a Play Online room has no PIN to offer: search again)
+      this.onOwnRoom?.(room); // (RACE TOGETHER: the crew hears of it, ui/crew/)
     }
     // into a room: the music goes to its multiplayer level (low, for voice chat); out of it, back
     if (!!room !== !!this.musicInRoom) {
@@ -6005,6 +6131,32 @@ export class Game {
     if (this.lobby.visible) this.lobby.render();
     // the host's time of day and weather show in everyone's showroom
     if (room && this.state === 'lobby' && room.phase === 'lobby') this._applyLook(room.settings.time, room.settings.weather === 'rain');
+    this._gridSync();
+  }
+
+  /**
+   * On the grid with no word of the lights: `go` is said once, and a browser
+   * whose connection was down just then, or that was still building the city
+   * when the race ended, waited here for good (the user, 22 Dec 2026: one laptop
+   * raced, the other sat on "Waiting for the others…"). The room says how the
+   * race stands: on already (off we go, late) or over (back to the room).
+   */
+  _gridSync() {
+    const net = this.net;
+    const room = this.mp.room;
+    if (!net || !room || net.goAt || this.state !== 'countdown') return;
+    // (`go` always comes before the room's own word of it, and a race's `prepare` before
+    // the room's: an older race in the room is only news still on its way)
+    if (room.race > net.id || (room.race === net.id && room.phase === 'lobby')) this._raceGone('It ended before you got to the start');
+    // (goAt: a server from before 22 Dec doesn't say; the lights go now, then)
+    else if (room.race === net.id && room.phase === 'racing') net.goAt = room.goAt || this.mp.serverNow();
+  }
+
+  /** The room's race is over without this player: back to the room. */
+  _raceGone(text) {
+    this.enterLobby();
+    this.clearNotes();
+    this.notify({ icon: 'friends', title: 'RACE OVER', text, duration: 4 });
   }
 
   /**
@@ -6030,13 +6182,16 @@ export class Game {
     if (racing && !this.mp.player(this.mp.me)?.inRace) {
       // back from another app (or a long drop) and the race went on without
       // this player: there is nobody left to race, so back to the room
-      this.enterLobby();
-      this.clearNotes();
-      this.notify({ icon: 'friends', title: 'RACE OVER', text: 'The race ended while you were away', duration: 4 });
-    } else if (racing) this.hud.toast('BACK ONLINE');
+      this._raceGone('The race ended while you were away');
+    } else if (racing) {
+      this.hud.toast('BACK ONLINE');
+      // (on the grid, but said so with the connection down: the others are waiting to hear it)
+      if (this.state === 'countdown' && !this.net.goAt) this.mp.loaded(this.net.id);
+    }
     // crossed the line with the connection down: the server still has to hear
     // of it, or the room waits and lists a DNF (it ignores one it already has)
-    else if (this.player.finished) this.mp.finish(this.net.id, this.player.finishTime, this.player.bestLap);
+    // (not while the next city is built: that finish was the last race's; before the first race, no player yet)
+    else if (this.state !== 'loading' && this.player?.finished) this.mp.finish(this.net.id, this.player.finishTime, this.player.bestLap);
   }
 
   /**
@@ -6108,6 +6263,7 @@ export class Game {
     if (this.net?.id !== m.race) return; // left the room while the city was built
     this._beginNetRace(m);
     this.mp.loaded(m.race);
+    this._gridSync(); // (what happened in the room while the city was built)
   }
 
   _beginNetRace(m) {
@@ -7021,6 +7177,8 @@ export class Game {
     this.wreckage.clear();
     this.particles.clear();
     this.skids.clear();
+    this.trails.clear();
+    this.cornerGuide.clear();
     this.pickups.reset();
     this.weaponPickups.reset();
     this.repairs.reset();
@@ -7158,6 +7316,8 @@ export class Game {
     this.world.solids?.reset();
     this.wreckage.clear();
     this.skids.clear();
+    this.trails.clear();
+    this.cornerGuide.clear();
     // (the smoke and the flames round the auto go through with it, as the window showed them)
     if (M) this.particles.carry?.(M);
     else this.particles.clear();

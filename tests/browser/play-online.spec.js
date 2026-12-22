@@ -572,3 +572,120 @@ test('Play Online: nobody waits long on the grid for someone still loading: GET 
   }
 });
 
+
+/** Two pages in one race: A as it comes, B with `slow` (run in its page) done to it first. Both on the home. */
+async function twoRacers(page, browser, slow) {
+  const otherContext = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 1280, height: 800 } });
+  const other = await otherContext.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(`a: ${e.message}`));
+  other.on('pageerror', (e) => errors.push(`b: ${e.message}`));
+  await other.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  await boot(page);
+  await boot(other);
+  await other.evaluate(slow);
+  return { other, otherContext, errors };
+}
+
+/** B, whatever happened to it on the way, is racing on the same clock as A, with nothing left in the middle of the screen. */
+async function racingTogether(page, other) {
+  await other.waitForFunction(() => window.__game.state === 'race', null, { timeout: 30_000 });
+  await expect(other.locator('#countdown.wait')).toHaveCount(0);
+  const [a, b] = await Promise.all([page, other].map((p) => p.evaluate(() => ({ race: window.__game.net.id, goAt: window.__game.net.goAt }))));
+  expect(b).toEqual(a);
+  const at = await other.evaluate(() => window.__game.race.time);
+  await expect.poll(() => other.evaluate(() => window.__game.race.time)).toBeGreaterThan(at + 1);
+}
+
+// (the user, 22 Dec 2026: two laptops in one online race, one raced, the other sat on GET READY,
+// "Waiting for the others…", for good: the lights had gone while it was cut off)
+test('Play Online: a laptop whose page freezes while it builds the city, the lights gone meanwhile, races when it gets there (never left on GET READY)', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(180_000);
+  const { other, otherContext, errors } = await twoRacers(page, browser, () => {
+    const g = window.__game;
+    const real = g.loadTrack.bind(g);
+    g.loadTrack = async (idx) => {
+      await new Promise((r) => setTimeout(r, 300));
+      // (nothing runs on the page, as while a slow graphics card compiles a city's shaders)
+      const until = performance.now() + 13_000;
+      while (performance.now() < until);
+      return real(idx);
+    };
+  });
+  try {
+    await search(page, 'Asha');
+    await search(other, 'Bhola');
+    await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+    await racingTogether(page, other);
+    expect(errors).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});
+
+test('Friends’ room: a connection down as the lights go, or whose word of them (or of the race itself) was lost with it, comes back to the race', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'two real browsers through the real relay');
+  test.setTimeout(240_000);
+  const { other, otherContext, errors } = await twoRacers(page, browser, () => {
+    const g = window.__game;
+    const { loadTrack } = g;
+    // the first race: the Wi-Fi goes as the city is built, and is back only once the lights have gone
+    g.loadTrack = async (idx) => {
+      g.loadTrack = loadTrack;
+      const open = g.mp._open;
+      g.mp._open = async () => {
+        throw new Error('no network');
+      };
+      g.mp._closed(g.mp.ws);
+      await new Promise((r) => (window.__back = r));
+      g.mp._open = open;
+      return g.loadTrack(idx);
+    };
+    // the connection dead, unnoticed, as the server says `t`: the message gone with it
+    window.__lose = (t) => {
+      const real = g.mp._message;
+      g.mp._message = (data) => {
+        if (JSON.parse(data).t !== t) return real.call(g.mp, data);
+        g.mp._message = real;
+        window.__lost = t;
+        g.mp._closed(g.mp.ws);
+      };
+    };
+  });
+  const start = async () => {
+    await page.evaluate(() => window.__game.mp.start());
+    await page.waitForFunction(() => window.__game.net?.goAt > 0 && ['countdown', 'race'].includes(window.__game.state), null, { timeout: 60_000 });
+  };
+  const backToRoom = async () => {
+    await Promise.all([page, other].map((p) => p.evaluate(() => { window.__game.mp.retire(); window.__game.enterLobby(); })));
+    await expect.poll(() => page.evaluate(() => window.__game.mp.room.phase)).toBe('lobby');
+  };
+  try {
+    await page.locator('#mpBtn').click();
+    await page.locator('#mpName').fill('Asha');
+    await page.locator('#mpCreate').click();
+    await expect(page.locator('#roomPin')).toHaveText(/^(?!0000)\d{4}$/);
+    const pin = await page.locator('#roomPin').textContent();
+    await other.locator('#mpBtn').click();
+    await other.locator('#mpName').fill('Bhola');
+    await other.locator('#mpPin').fill(pin); // (four digits: in it goes)
+    await expect.poll(() => page.evaluate(() => window.__game.mp.room.players.length)).toBe(2);
+
+    await start();
+    expect(await other.evaluate(() => [window.__game.mp.ws, window.__game.net.goAt]), 'the lights gone without B').toEqual([null, 0]);
+    await other.evaluate(() => window.__back());
+    await racingTogether(page, other);
+
+    for (const lost of ['go', 'prepare']) {
+      await backToRoom();
+      await other.evaluate((t) => window.__lose(t), lost);
+      await start();
+      await racingTogether(page, other);
+      expect(await other.evaluate(() => window.__lost)).toBe(lost);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await otherContext.close();
+  }
+});

@@ -1427,6 +1427,24 @@ export class AudioEngine {
     this._tone(2400, 'square', this.now, 0.025, 0.035);
   }
 
+  /** The stunt chain grew to n links: a bright note, up the scale with it. */
+  chainUp(n) {
+    if (!this.live) return;
+    const t = this.now;
+    const up = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24][Math.min(n - 2, 10)];
+    const f = 587 * 2 ** (up / 12);
+    this._tone(f, 'triangle', t, 0.16, 0.13);
+    this._tone(f * 2, 'sine', t + 0.03, 0.14, 0.05);
+  }
+
+  /** … and it was lost: two notes falling. */
+  chainLost() {
+    if (!this.live) return;
+    const t = this.now;
+    this._tone(392, 'square', t, 0.12, 0.05, this.sfx, 330);
+    this._tone(262, 'square', t + 0.11, 0.26, 0.06, this.sfx, 175);
+  }
+
   /** Bought an upgrade: a wrench clank, a rising rev and a bright arpeggio. */
   upgrade() {
     if (!this.live) return;

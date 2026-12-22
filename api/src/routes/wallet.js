@@ -16,7 +16,7 @@
  *   POST /api/wallet/race  { track }  →  { ticket }
  *        A race starting. Its ticket goes back with the race's op: the API's
  *        own clock for how long the race took, and the race paid once.
- *   POST /api/wallet/ops  { day, ops: [{ id, kind, args, day?, expect? }] }  →  { wallet, results }
+ *   POST /api/wallet/ops  { day, ops: [{ id, kind, args, day?, expect? }] }  →  { wallet, results, crew? }
  *        The ops in order, each once: an op id seen before gets its first
  *        answer again (`again`). day: the game's calendar day (Profile's
  *        dayNumber), the op's own or else the request's; expect: { coins }
@@ -38,6 +38,7 @@ import { isLocalHost } from '../auth/google.js';
 import * as players from '../db/players.js';
 import * as saves from '../db/saves.js';
 import * as wallets from '../db/wallets.js';
+import * as crews from '../db/crews.js';
 import { makePass } from './prizes.js';
 import { applyOp, openWallet, newSeed } from '../../../src/economy/apply.js';
 import { mergeSaves } from '../../../src/account/saveData.js';
@@ -45,6 +46,10 @@ import { CUP_MIN } from '../../../src/race/Cup.js';
 import { DOOMSDAY } from '../../../src/race/doomsday.js';
 import { prizeById, claimOpen, PASS } from '../../../src/progress/prizes.js';
 import { TRACKS } from '../../../src/track/layouts/index.js';
+import { LIVERIES } from '../../../src/vehicles/liveries.js';
+import { goalTarget, RACE_POINTS_CAP } from '../../../src/progress/crewRules.js';
+import { isNick, makeNick } from '../../../src/progress/nick.js';
+import { weekNumber } from '../../../src/progress/comeback.js';
 
 /** The most ops one request may carry (a game catching up after a while offline sends them in turns). */
 export const MAX_OPS = 20;
@@ -73,7 +78,7 @@ function enabled(config) {
 }
 
 /** Now, by the API's clock (TEST_NOW stands in for it only for a request to this machine: local tests). */
-const nowOf = ({ config, url }) => (config.testNow != null && isLocalHost(url.hostname) ? config.testNow : Date.now());
+export const nowOf = ({ config, url }) => (config.testNow != null && isLocalHost(url.hostname) ? config.testNow : Date.now());
 
 /** The player's calendar day as a day number (Profile's dayNumber), in the time zone Cloudflare places them in. */
 export function localDay(request, now) {
@@ -159,6 +164,43 @@ async function walletOf(db, owner, request, now) {
  * the coins (ECONOMY on), so nothing in it is lost.
  */
 export const playerWallet = (db, player, request, now = Date.now()) => walletOf(db, { id: `p:${player.id}`, player }, request, now);
+
+const liveryIds = LIVERIES.map((lv) => lv.id);
+/** The autos a profile owns, by id (the free ones, prizes won and bought ones). */
+const autosOf = (profile) => liveryIds.filter((id) => profile?.owned?.includes?.(id));
+
+/** A player's whole game as their crew shows it (db/crews.js), from their wallet: { nick, auto, races, wins, earned, autos }. auto: the one they last raced, if they own it. */
+export function wholeGame(wallet, player, auto = 'classic') {
+  const p = wallet?.state?.profile;
+  const n = (k) => (Number.isSafeInteger(p?.[k]) && p[k] > 0 ? p[k] : 0);
+  const autos = autosOf(p);
+  return { nick: isNick(p?.nick) ? p.nick : makeNick(player.id), auto: autos.includes(auto) ? auto : 'classic', races: n('races'), wins: n('wins'), earned: n('earned'), autos: autos.length };
+}
+
+/**
+ * What the ops just written to a player's wallet mean for their crew: the
+ * races settled (coins raced for, held to RACE_POINTS_CAP each; only a race
+ * finished counts as one) and the autos got. Never spoils the wallet's own
+ * answer. Returns the crew's week after a race ({ name, races, target, done }), else null.
+ */
+async function tellCrew(db, player, { before, state, raced, now }) {
+  const had = new Set(autosOf(before.profile));
+  const got = autosOf(state.profile).filter((id) => !had.has(id));
+  if (!raced.length && !got.length) return null;
+  try {
+    const finished = raced.filter((r) => r.finish);
+    const done = { settled: raced.length, races: finished.length, wins: finished.filter((r) => r.win).length, points: raced.reduce((n, r) => n + r.points, 0) };
+    const auto = raced.at(-1)?.auto;
+    const whole = wholeGame({ state }, player, auto);
+    if (whole.auto !== auto) whole.auto = null; // (not told, or not theirs: the last one stays)
+    const after = await crews.raced(db, player.id, { done, whole, got, week: weekNumber(now), now });
+    const crew = after && done.races ? await crews.byId(db, after.crewId) : null;
+    return crew && { name: crew.name, races: after.week.races, target: goalTarget(crew.size), done: !!after.week.goalAt };
+  } catch (err) {
+    console.error('[api] a race for the crew:', err);
+    return null;
+  }
+}
 
 /** What the admin page reads of a profile: its coins, all it ever earned, its races (a number each; 0 if not one). */
 const tally = (profile) => Object.fromEntries(['points', 'earned', 'races'].map((k) => [k, Number.isSafeInteger(profile?.[k]) ? profile[k] : 0]));
@@ -302,6 +344,7 @@ export async function ops(request, context) {
     const rows = [];
     const results = [];
     const extra = [];
+    const raced = []; // (for their crew: tellCrew)
     let flagged = 0;
     for (const op of list) {
       if (done.has(op.id)) {
@@ -331,13 +374,18 @@ export async function ops(request, context) {
       if (flags.length) flagged++;
       if (isPlainObject(op.expect) && Number.isSafeInteger(op.expect.coins) && op.expect.coins !== out.balance) flags.push(`drift:${op.expect.coins - out.balance}`);
       const result = { ...answer(op.kind, out.result), delta: out.delta, balance: out.balance };
+      if (op.kind === 'race' && result.ok) {
+        const { outcome, position, auto } = op.args.report;
+        raced.push({ finish: outcome === 'finish', win: outcome === 'finish' && position === 1, points: Math.max(0, Math.min(RACE_POINTS_CAP, result.total)), auto });
+      }
       rows.push({ id: op.id, kind: op.kind, delta: out.delta, balance: out.balance, result, flags });
       results.push({ id: op.id, ...result });
     }
     if (!rows.length) return json({ wallet: walletOut(wallet, context.config.economy), results });
     if (await wallets.commit(db, { id: wallet.id, rev: wallet.rev, state, ops: rows, flagged, extra, now })) {
       if (Math.random() < 0.01) context.waitUntil(wallets.prune(db, now)); // (now and then: the ledger's old rows)
-      return json({ wallet: walletOut({ rev: wallet.rev + 1, state }, context.config.economy), results });
+      const crew = owner.player ? await tellCrew(db, owner.player, { before: wallet.state, state, raced, now }) : null;
+      return json({ wallet: walletOut({ rev: wallet.rev + 1, state }, context.config.economy), results, ...(crew ? { crew } : {}) });
     }
     // (another request changed the wallet first: read it again, and apply on top of that)
   }

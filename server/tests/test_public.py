@@ -190,7 +190,8 @@ def test_someone_alone_when_the_wait_is_up_gets_three_bots_one_by_one():
         snap = ca.last("room")["room"]
         for p in snap["players"]:
             assert set(p) == {"pid", "name", "livery", "online", "inRace", "voice", "mic", "color"}
-        assert "bot" not in json.dumps([m for m in ca.sent if m["t"] != "bots"]).lower()
+        # (but for the seat's token: random letters, which now and then spell it)
+        assert "bot" not in json.dumps([{**m, "token": ""} for m in ca.sent if m["t"] != "bots"]).lower()
 
 
 def test_eight_people_start_at_once():

@@ -21,8 +21,8 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest racer');
     await guest.locator('#mpPin').fill(pin);
-    await expect(guest.locator('#roomCount')).toHaveText('2/8');
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(guest.locator('#roomCount')).toHaveText('2/12');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await expect(guest.locator('#roomPlayers')).toContainText('Host <b>safe</b>');
     expect(await guest.locator('#roomPlayers b').count()).toBe(0);
     await page.locator('[data-mp="laps"] [data-v="1"]').click();
@@ -33,7 +33,7 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await guest.evaluate(() => window.__game.mp.ws.close());
     await expect.poll(() => guest.evaluate(() => window.__game.mp.status)).toBe('online');
     expect(await guest.evaluate(() => window.__game.mp.me)).toBe(oldPid);
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await capture(page, info, 'two-player-lobby');
     await page.locator('#mpStart').click();
     await Promise.all([page, guest].map(p => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
@@ -70,7 +70,7 @@ test('two racers create, join, sync, reconnect, finish and return to their room'
     await expect(page.locator('#mpStart')).toBeEnabled();
     await page.locator('#roomPlayers .kick').click();
     await expect(guest.locator('#startBtn')).toBeVisible();
-    await expect(page.locator('#roomCount')).toHaveText('1/8');
+    await expect(page.locator('#roomCount')).toHaveText('1/12');
     await page.locator('#lobbyBack').click();
     await expect(page.locator('#startBtn')).toBeVisible();
     expect(errors).toEqual([]);
@@ -101,7 +101,7 @@ test('police online: a red light brings them, a friend sees them and gets a case
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await page.locator('#mpStart').click();
     await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
     const [host, me] = [await page.evaluate(() => window.__game.mp.me), await guest.evaluate(() => window.__game.mp.me)];
@@ -185,7 +185,7 @@ test('guns online: a friend sees the shots, a hit comes off the victim’s own h
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await page.locator('#mpStart').click();
     await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));
     const [host, me] = [await page.evaluate(() => window.__game.mp.me), await guest.evaluate(() => window.__game.mp.me)];
@@ -268,7 +268,7 @@ test('a finish made with the connection down still counts, and a phone back afte
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest racer');
     await guest.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await page.locator('[data-mp="laps"] [data-v="1"]').click();
     await page.locator('#mpStart').click();
     await racing();
@@ -359,8 +359,8 @@ test('a phone joins a desktop host: every online screen fits, look-back, both si
     await phone.setViewportSize({ width: 844, height: 390 });
     await phone.locator('#mpName').fill('Phone racer');
     await phone.locator('#mpPin').fill(pin);
-    await expect(phone.locator('#roomCount')).toHaveText('2/8');
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(phone.locator('#roomCount')).toHaveText('2/12');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     expect(await sizes(phone, '#lobby', phoneSizes), 'the phone: the room').toEqual([]);
     expect(await sizes(page, '#lobby', [...phoneSizes, ...DESKTOPS]), 'the host: the room').toEqual([]);
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -477,7 +477,7 @@ test('the portal switching chat off (CrazyGames disableChat) leaves no chat or v
   await guest.locator('#mpBtn').click();
   await guest.locator('#mpName').fill('Guest');
   await guest.locator('#mpPin').fill(await page.evaluate(() => window.__game.mp.room.pin));
-  await expect(page.locator('#roomCount')).toHaveText('2/8');
+  await expect(page.locator('#roomCount')).toHaveText('2/12');
   await expect(page.locator('#chat.as-dock')).toBeVisible();
   await expect(page.locator('#voiceCtl')).toBeVisible();
   // the platform says no chat (as the SDK's settings would)
@@ -519,7 +519,7 @@ test('chat, quick chat with a thumb on the gas, the filter, and voice straight b
     await phone.locator('#mpBtn').click();
     await phone.locator('#mpName').fill('Phone racer');
     await phone.locator('#mpPin').fill(await host.evaluate(() => window.__game.mp.room.pin));
-    await expect(phone.locator('#roomCount')).toHaveText('2/8');
+    await expect(phone.locator('#roomCount')).toHaveText('2/12');
     // multiplayer music is quieter (MP_MUSIC_DEFAULT: 3 bars, 30%), for voice chat; each racer has a colour of their own
     expect(await host.evaluate(() => window.__game.audio.volume.music)).toBe(MP_MUSIC_DEFAULT);
     const nameColors = await host.locator('#roomPlayers .pl-name').evaluateAll((els) => els.map((e) => e.style.color));
@@ -652,7 +652,7 @@ test('a friends’ race is called a minute after the winner: the others hear how
     await guest.locator('#mpBtn').click();
     await guest.locator('#mpName').fill('Guest');
     await guest.locator('#mpPin').fill(pin);
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     await page.locator('[data-mp="laps"] [data-v="1"]').click();
     await page.locator('#mpStart').click();
     await Promise.all([page, guest].map((p) => p.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 })));

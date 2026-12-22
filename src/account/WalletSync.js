@@ -83,6 +83,7 @@ export class WalletSync {
     this.failures = 0;
     this.renewed = false; // (a guest wallet made again this visit: once at most)
     this.stop = null;
+    this.onCrew = null; // (set by ui/crew/: a race counted for the player's crew, { name, races, target, done })
   }
 
   // ---------------------------------------------------------------- state
@@ -342,6 +343,7 @@ export class WalletSync {
       this._setState({ outbox: this.state.outbox.filter((op) => !done.has(op.id)) });
       this.failures = 0;
       this._took(answer.wallet);
+      if (answer.crew) this.onCrew?.(answer.crew);
       if (!done.size) return; // (never loop on an answer that took nothing)
     }
   }

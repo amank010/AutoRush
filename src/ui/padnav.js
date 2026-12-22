@@ -22,6 +22,7 @@ const LAYERS = [
   ['chalPop', ['chalPopClose']],
   ['bookPop', ['bookClaim', 'bookClose']],
   ['ranksPop', ['ranksGo', 'ranksClose']],
+  ['crewPop', []], // (its first button: ui/crew/)
   ['pause', ['resumeBtn']],
   ['chat', ['chatClose']], // (as a sheet over a screen; docked beside the room it is part of the room)
   ['results', ['againBtn', 'mpRoomBtn']],

@@ -53,9 +53,9 @@ test('block and report another racer: from their ⋯ or a message, hidden now an
       await p.locator('#mpBtn').click();
       await p.locator('#mpName').fill(name);
       await p.locator('#mpPin').fill(pin);
-      await expect(p.locator('#roomCount')).toHaveText(/^[23]\/8$/);
+      await expect(p.locator('#roomCount')).toHaveText(/^[23]\/12$/);
     }
-    await expect(host.locator('#roomCount')).toHaveText('3/8');
+    await expect(host.locator('#roomCount')).toHaveText('3/12');
     // a ⋯ on everyone else's row, none on your own
     await expect(host.locator('#roomPlayers .pl-more')).toHaveCount(2);
     await expect(row(host, 'Desk host').locator('.pl-more')).toHaveCount(0);
@@ -143,7 +143,7 @@ test('block and report another racer: from their ⋯ or a message, hidden now an
     await expect(host.locator('#roomPin')).toHaveText(pin2);
     await rude.locator('#mpBtn').click();
     await rude.locator('#mpPin').fill(pin2);
-    await expect(host.locator('#roomCount')).toHaveText('2/8');
+    await expect(host.locator('#roomCount')).toHaveText('2/12');
     await expect(row(host, 'Rude racer').locator('.pl-tag.blocked')).toBeVisible();
     // (a new seat, a new start: the switch was for the last one)
     await expect(rude.locator('#chatInput')).toBeEnabled();

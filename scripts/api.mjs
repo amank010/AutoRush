@@ -10,9 +10,11 @@
  *                                .wrangler/api-test/google-test-key.json for
  *                                the tests to sign their tokens with)
  *
- *   ECONOMY=on (or shadow)       either way, with wallets kept (off unless
- *                                given); API_TEST_NOW=real with --test: the
- *                                real clock, not one fixed in Doomsday
+ *   ECONOMY=on (shadow, off)     either way, with wallets kept, and crews with
+ *                                them. Not given: npm run api does as the live
+ *                                site does (wrangler.jsonc), --test has none.
+ *                                API_TEST_NOW=real with --test: the real
+ *                                clock, not one fixed in Doomsday
  *
  * The compatibility date and GOOGLE_CLIENT_ID come from the live config
  * (wrangler.jsonc). SESSION_SECRET comes from api/.dev.vars, which this
@@ -64,8 +66,11 @@ if (testing) {
   else console.log('GOOGLE_CLIENT_ID is empty in wrangler.jsonc: the API runs, but sign-in stays off (api/README.md).');
 }
 
-// ECONOMY=shadow|on: wallets kept by this API (api/README.md, "Wallets"); off unless given
-if (process.env.ECONOMY) args.push('--var', `ECONOMY:${process.env.ECONOMY}`);
+// ECONOMY=shadow|on: wallets kept by this API (api/README.md, "Wallets"), and the menu's Crew with
+// them; not given, it is the live site's own (the tests: off unless they ask)
+const economy = process.env.ECONOMY || (testing ? '' : live.vars?.ECONOMY || '');
+if (economy) args.push('--var', `ECONOMY:${economy}`);
+if (!testing) console.log(`Wallets and crews: ${economy && economy !== 'off' ? economy : 'off'}.`);
 
 const wrangler = join(root, 'node_modules/wrangler/bin/wrangler.js');
 const child = spawn(process.execPath, [wrangler, ...args], { cwd: join(root, 'api'), stdio: 'inherit' });

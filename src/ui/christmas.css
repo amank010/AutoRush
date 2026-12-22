@@ -24,6 +24,7 @@
   animation: xmasPulse 2.6s ease-in-out infinite;
 }
 #menu.home .xmas-card.hidden { display: none; }
+#menu.home .xmas-card.away { visibility: hidden; } /* (no room under the sound prompt yet: ui/stageCard.js) */
 #menu.home .xmas-card:hover { border-color: #ffe68a; }
 #menu.home .xmas-card .xc-kicker { font: 700 11px/1 var(--f-text); letter-spacing: 0.12em; color: #ffd9a0; white-space: nowrap; }
 #menu.home .xmas-card .xc-kicker i { font-style: normal; }

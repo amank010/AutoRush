@@ -172,3 +172,35 @@ test('a goal met in a race left early: opening the card gives its autos, kept in
   await page.locator('#xmasSheet [data-id="christmas-baba"] img').click();
   await expect(page.locator('#xmasSheet [data-id="taara"] .xa-drive')).toHaveText(/DRIVING/);
 });
+
+test('the card on an upright phone: whole, or out of sight till the first tap, never half under the auto’s row', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'the upright phones’ place for it; the side menu’s is in responsive.spec.js');
+  test.setTimeout(120_000);
+  await serverDay(page, IST(2026, 11, 23, 9));
+  await boot(page);
+  await expect(card(page)).toBeAttached();
+  await page.evaluate(() => document.fonts.ready);
+  // where the card is, and how much of it something else is over (corners aside: they're round)
+  const look = () =>
+    page.evaluate(() => {
+      const c = document.getElementById('xmasCard');
+      if (!c.checkVisibility({ visibilityProperty: true })) return 'out of sight';
+      const r = c.getBoundingClientRect();
+      let over = 0;
+      for (const y of [0.1, 0.5, 0.9]) for (const x of [0.1, 0.5, 0.9]) if (!document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)?.closest('#xmasCard')) over++;
+      return over ? `covered at ${over} of 9 points` : 'whole';
+    });
+  const prompt = (on) => page.evaluate((v) => document.getElementById('soundHint').classList.toggle('hidden', !v), on);
+  const seen = {};
+  for (const [width, height] of [[390, 664], [393, 659], [360, 640], [412, 732], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await prompt(true);
+    await page.waitForTimeout(350);
+    const first = await look();
+    await prompt(false);
+    await page.waitForTimeout(350);
+    seen[`${width}x${height}`] = [first, await look()];
+  }
+  // (the smallest has no room for the prompt and the card both)
+  expect(seen).toEqual({ '390x664': ['whole', 'whole'], '393x659': ['whole', 'whole'], '360x640': ['whole', 'whole'], '412x732': ['whole', 'whole'], '320x568': ['out of sight', 'whole'] });
+});

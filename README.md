@@ -1,7 +1,7 @@
 # Auto Rush — Gurugram Grand Prix
 
 A browser racing game where you race an Indian auto-rickshaw against 7 CPU autos
-— or up to 7 friends online, with a 4-digit room PIN — through a stylised Gurugram whose tracks follow the real roads (traced from
+— or up to 11 friends online, with a 4-digit room PIN — through a stylised Gurugram whose tracks follow the real roads (traced from
 OpenStreetMap): Cyber City's glass towers, MG Road under the Yellow Line, the
 IFFCO Chowk flyover, NH-48 and its U-turn flyovers, the Rapid Metro, and the
 lanes of Mahipalpur village — and through Delhi: Jantar Mantar to Parliament,
@@ -468,6 +468,26 @@ rate, render resolution and draw calls in the corner (dev builds only).
   and people per vertex: one lookup a pixel, no measurable cost on the frame.
 - **The sky** (`world/sky.js`) is painted into a texture a strip per frame: clouds with
   light marched towards the sun, soft by nature. Glass reflects the same texture.
+- **Lamp light** (`world/roadLight.js`): the nearest street lamps, headlights and tail lamps
+  light the walls, trees and people near them inside the shared world shader, with no
+  three.js lights added (one that can be hidden recompiles every lit material). On a wet
+  road each stretches into a streak. The same lamps light the air: ground mist and halos are
+  worked out in the lens pass from depth, on phones in the final composite.
+- **Look per track** (`world/looks.js`, `world/palette.js`): mist, colour grade and how much
+  the lamps show, by time of day, the events' tracks included.
+- **Fallen leaves** (`world/leafLitter.js`) lie under the trees and lift in an auto's wake; one in five is still coming down.
+- **Dust** (`fx/AirDust.js`): fine specks lit by whatever lamp they float through, and a soft
+  shaft under each street lamp and ahead of each headlamp. Both are brightest towards the light
+  (forward scattering). At night, and by day only in tunnels and underpasses. Two draw calls.
+- **Canopies** (`vehicles/autoModel.js`, `canopyPars` in `world/roadLight.js`): a dull sheen of the
+  cloth's own from the lamps, the sky and the sun, whatever its dye, so a black one isn't flat black.
+- **Light trails** (`fx/LightTrails.js`): the tail lamps' red lines at speed, one draw call.
+  The last ¾ s of driving drawn at a third of its length with its sideways movement kept,
+  so a change of direction shows in the few metres the camera sees.
+  They go with the Motion blur setting.
+- **Corner arrows** (`fx/CornerGuide.js`): on the rivals' own line and speed profile
+  (`RacingData`), coloured by the player's speed against the safe one; on Easy and in a player's first
+  ten races. `?guides=on|off` for tests.
 - **Facades** (`RELIEF` in `world/materials.js`) have depth without triangles: the window
   set back behind the wall, a reveal that catches the sun, the room behind the glass in
   true perspective, blinds, each window different. Off on phones.
@@ -500,7 +520,8 @@ characters, and the `PUBLIC_MAX` lid on the bandwidth are in
 1. Type a name and **CREATE A ROOM**. You get a 4-digit PIN (and a link to
    copy or share).
 2. Friends open the link, or tap PLAY WITH FRIENDS and type the PIN — on
-   their own phone or computer. Up to 8 racers; no sign-up.
+   their own phone or computer. Up to 12 racers (8 while
+   anyone in the room has a build from before 22 Dec 2026); no sign-up.
 3. Everyone picks one of their own autos. The host picks the track (or
    Random), laps, time of day and weather, and presses **START RACE**.
 4. Everyone's city loads, the lights go green together, and you race. Names
@@ -519,7 +540,7 @@ against the history the server sends on reconnecting and resent only if it
 never arrived. In a race, messages show in a feed under the race info and as a
 bubble over the sender's auto; the race's chat box shows the first four
 phrases and the emoji, and grows taller on big screens. Each player has a
-colour slot from the server (`color`, the lowest free of 8), used for names in
+colour slot from the server (`color`, the lowest free of 12), used for names in
 the chat and the racers list. On screens too small to dock it the chat opens
 as a panel (right side when landscape, a bottom sheet when upright) over a
 dimmed, blurred screen. The room's top row turns CHAT, then Leave, into icons
@@ -624,6 +645,7 @@ they are banked only when you cross the finish line (quitting mid-race pays noth
 | Perfect start (online only) | 50 |
 | A rival shot to pieces (WRECKED!) | 120 |
 | A police unit shot out of the chase | 250 |
+| A stunt chain of n links, 3 or more (`race/StuntChain.js`) | 5 × n(n+1)/2, 300 at most |
 | 3 wins in a row (and every 3rd after) | 750 |
 
 Rival difficulty multiplies everything: Easy ×0.8, Normal ×1, Hard ×1.5. A daily
@@ -797,6 +819,12 @@ later. Two devices that changed apart are merged (gains on both kept), never
 overwritten. It is offered only on autorush.autos: the portal builds compile it
 out (`AUTORUSH_ACCOUNTS=off`), as CrazyGames asks games to keep other logins
 off its platform.
+
+Signed-in players can start and join **crews** (`src/ui/crew/`, rules in
+`src/progress/crewRules.js`): a group with a crest, an invite link, a table of
+who has earned, raced and won the most, a weekly goal and a weekly ranking. The
+API does all the counting ([api/README.md](api/README.md)). `?crew=<code>` is an
+invite link. The menu's Crew button shows only when `/api/config` says `crews`.
 
 An account's first sign-in brings 500 bonus points (once per account: the API
 records it, `bonus_at`). For a player who isn't signed in, the sign-in box also

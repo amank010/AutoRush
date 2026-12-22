@@ -30,12 +30,15 @@ api/
       players.js           players table
       saves.js             saves table (revision-checked writes)
       stats.js             the admin page's numbers (India's days)
+      crews.js             players' crews: members, weeks, requests, news, reports
     routes/
       meta.js              GET /api/health, GET /api/config
       auth.js              POST /api/auth/google
       save.js              GET, PUT /api/save
       account.js           DELETE /api/account, POST /api/account/notice
-      admin.js             GET /api/admin, GET /api/admin/stats, POST /api/admin/reset
+      admin.js             GET /api/admin, GET /api/admin/stats, POST /api/admin/reset, POST /api/admin/crew
+      crews.js             GET /api/crews, GET and POST /api/crew, POST /api/crew/…
+    text.js                the word filter for what players type (as server/app/chatfilter.py)
     admin/page.js          the admin page (one self-contained HTML string)
   test/
     helpers/               D1 on Node's built-in SQLite, test signing keys, in-process Worker
@@ -60,6 +63,11 @@ api/
 | POST | `/api/reports` | a player's report, as the race server sends it (`server/app/moderation.py`) | 201 `{ id }`, with `Authorization: Bearer <REPORTS_KEY>`; 404 while `REPORTS_KEY` isn't set. Reports older than 90 days are deleted as new ones come in |
 | POST | `/api/prizes` | `{ reward, device, fight: { ms, diff } }` (an event's auto won; session token optional) | 201 `{ reward, pass, at, kept: false }` a new win, 200 `{ …, kept: true }` one this device or account had; 403 `closed` outside the event (`src/progress/prizes.js`: its days plus 3); 503 while `PRIZE_KEY` isn't set. Any page may ask (CORS `*`) |
 | GET | `/api/prizes?device=…` | (session token optional) | `{ prizes: [{ reward, pass, at }] }`: this device's wins, and signed in the account's (a guest's wins on this device join the account) |
+| GET | `/api/crews?q=&kind=&week=this\|last&ranked=1` | (session token optional) | `{ crews, week, resetsIn, mine, asked }`: a search, or the week's ranking. Every crews address is 404 unless `ECONOMY` is `shadow` or `on`; `/api/config` then says `crews: true` |
+| GET | `/api/crew?id=…` or `?invite=…` | (session token optional) | one crew, as that player may see it; neither: the player's own (`{ crew: null }` without one) |
+| POST | `/api/crew` | `{ name, tag, about, kind, joinBy, shape, c1, c2, me, anyway? }` | 201, the crew; 409 `name_taken` with `{ crews }` of that name (`anyway: true` makes it all the same) |
+| POST | `/api/crew/edit`, `/join`, `/leave`, `/me`, `/member`, `/goal`, `/call`, `/report` | see the head of `src/routes/crews.js` | the crew after it |
+| POST | `/api/admin/crew` | `{ id, do: 'close' \| 'rename', name? }` | a crew closed or renamed (the admin page's Crews section; `Authorization: Bearer <ADMIN_TOKEN>`) |
 | GET | `/api/time` | | `{ now }`: the API's clock, for the event's window where the game has no other (the Android app). Any page may ask |
 | POST | `/api/wallet/guest` | `{ profile?, challenges? }` (a device's progress) | 201 `{ token, wallet }`: a guest's wallet and its token. Only while `ECONOMY` is `shadow` or `on` (else 404), as every wallet address |
 | GET | `/api/wallet` | (session or guest token) | `{ wallet: { rev, profile, challenges, box } }`; signed in, made from the cloud save the first time; 409 `merged` for a guest's that joined an account |
@@ -80,7 +88,8 @@ that origin only. The admin and reports addresses never do.
 ## Data
 
 The tables (`src/db/migrations/0001_players_and_saves.js`, then
-`0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js`, `0005_prizes.js` and `0006_wallets.js`), plus `schema_migrations`, which
+`0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js`, `0005_prizes.js`, `0006_wallets.js`,
+`0007_notices.js` and `0008_crews.js`), plus `schema_migrations`, which
 records the migrations applied (`reports`: players' reports from the race
 server, see `src/db/reports.js`; kept 90 days):
 
@@ -114,6 +123,17 @@ server, see `src/db/reports.js`; kept 90 days):
   coins it changed by and left, its answer, what the limits cut, and any
   `drift` from the game's own count), kept 60 days. **race_tickets**: the race
   each wallet has under way.
+
+- **crews**, **crew_members**, **crew_weeks**, **crew_player_weeks**,
+  **crew_requests**, **crew_removed**, **crew_feed**, **crew_reports**
+  (`0008_crews.js`): players' groups (`src/progress/crewRules.js` has the rules,
+  `src/ui/crew/` the screen). Everything a crew counts comes from races this API
+  settled itself: `routes/wallet.js` tells `db/crews.js` `raced()` after each
+  one, so crews exist only while wallets are kept. The week's goal is paid into
+  the wallet by the API, once per player per week (op id `crew-goal-<week>`).
+  Members see the names they chose; everyone else gets the made-up ones, and
+  account ids never go out (`mid`). Weeks older than `KEEP_WEEKS` go, and a
+  closed crew's rows 30 days after it closed.
 
 **Wallets (`ECONOMY`).** Coins are worth something (and may be sold), so the
 device can't be the one that keeps them: anyone can edit its storage in the

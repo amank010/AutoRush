@@ -584,6 +584,7 @@ export class LobbyUI {
         : [])
     );
     list.classList.toggle('many', room.players.length > 4);
+    list.classList.toggle('crowd', room.players.length > 8); // (nine to twelve: two columns on every screen)
     if (pub) {
       clearTimeout(this.justInTimer);
       const fresh = room.players.some((p) => p.pid !== mp.me && now - (this.seenAt.get(p.pid) || 0) < JUST_IN_MS);

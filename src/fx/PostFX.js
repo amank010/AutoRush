@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { AIR_PARS, LAMPS } from '../world/roadLight.js';
 
 const quadVert = /* glsl */ `
   varying vec2 vUv;
@@ -245,6 +246,7 @@ const lensFrag = /* glsl */ `
   uniform vec4 uMaskS[MASKS];
   #endif
   varying vec2 vUv;
+  ${AIR_PARS}
   vec4 tent(sampler2D t, vec2 k) {
     return (texture2D(t, vUv + k * vec2(-1.0, -1.0)) + texture2D(t, vUv + k * vec2(1.0, -1.0)) + texture2D(t, vUv + k * vec2(-1.0, 1.0)) + texture2D(t, vUv + k * vec2(1.0, 1.0))) * 0.25;
   }
@@ -297,6 +299,8 @@ const lensFrag = /* glsl */ `
       float toSun = pow(max(dot(dir, sunDir), 0.0), 5.0);
       col = mix(col, mix(hazeColor, hazeSun, toSun), amount);
     }
+    // the mist on the ground, and the glow round the street lamps
+    col = airOver(col, camWorld[3].xyz, normalize(mat3(camWorld) * viewPos(vUv, 0.5)), dist);
     gl_FragColor = vec4(col, s.a);
   }
 `;
@@ -342,7 +346,13 @@ const compositeFrag = /* glsl */ `
   uniform sampler2D tNoise;
   uniform sampler2D tPortal; // (the next world through Dr. D's portal, finished: race/PortalView.js)
   uniform float portalOn;
+  uniform float sharpen; // the picture's fine detail lifted a little (computers)
+  uniform vec3 gradeShadow; // the shades' and the lights' own tints (a look's split tone)
+  uniform vec3 gradeLight;
   varying vec2 vUv;
+  #ifdef USE_AIR
+  ${AIR_PARS}
+  #endif
 
   float invZ(float d) {
     // perspective depth is affine in 1/z -> planes have zero Laplacian
@@ -532,6 +542,13 @@ const compositeFrag = /* glsl */ `
       col = texture2D(tScene, uv).rgb;
     }
     #endif
+    // ---- what's still in the shot a touch crisper (not what the shutter smeared); held to a share
+    // of the pixel's own brightness, so no edge ever rings
+    if (sharpen > 0.0 && slide < 0.002) {
+      vec2 px = 1.0 / resolution;
+      vec3 nb = texture2D(tScene, uv + vec2(px.x, 0.0)).rgb + texture2D(tScene, uv - vec2(px.x, 0.0)).rgb + texture2D(tScene, uv + vec2(0.0, px.y)).rgb + texture2D(tScene, uv - vec2(0.0, px.y)).rgb;
+      col += clamp((col - nb * 0.25) * sharpen, -col * 0.22, col * 0.22);
+    }
     #ifndef USE_MOTION
     if (aberration > 0.0005) {
       float ab = aberration * r;
@@ -566,6 +583,11 @@ const compositeFrag = /* glsl */ `
     float wetMask = sceneA < -0.001 ? 0.0 : max((1.0 - sceneA) * wet, step(sceneA, 0.004) * sea);
     if (wetMask > 0.003 && d0 < 1.0) col += wetReflection(uv, d0, wetMask, step(sceneA, 0.004) * sea);
 
+    // ---- the air (a phone's: with no lens pass it is drawn here): mist, the lamps' glow
+    #ifdef USE_AIR
+      col = airOver(col, camWorld[3].xyz, normalize(mat3(camWorld) * viewPos(uv, 0.5)), d0 > 0.99999 ? 3000.0 : 1.0 / invZ(d0));
+    #endif
+
     // ---- bloom + the sun's shafts + exposure + tone map
     col += texture2D(tBloom, uv).rgb * bloomStrength;
     #ifdef USE_SHAFTS
@@ -583,6 +605,8 @@ const compositeFrag = /* glsl */ `
     col = (col - 0.5) * contrast + 0.5;
     col += vec3(warm, warm * 0.35, -warm) * smoothstep(0.35, 1.0, lum);
     col += vec3(-warm * 0.4, 0.0, warm * 0.8) * (1.0 - smoothstep(0.0, 0.45, lum));
+    // (the split tone: only the dark half and the bright half, each fading out by the middle)
+    col += gradeShadow * smoothstep(0.0, 0.06, lum) * (1.0 - smoothstep(0.06, 0.5, lum)) + gradeLight * smoothstep(0.45, 0.9, lum) * (1.0 - smoothstep(0.9, 1.0, lum));
 
     // ---- anime speed lines during boost
     if (speedLines > 0.001) {
@@ -712,6 +736,17 @@ const MASKS = 6;
  */
 export const TIER = { TOP: 2, MID: 1, BASE: 0 };
 
+/** The uniforms AIR_PARS reads (PostFX._setAir). */
+const airUniforms = () => ({
+  uLamps: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+  lampAir: { value: new THREE.Color(0, 0, 0) },
+  mist: { value: new THREE.Vector4() },
+  mistColor: { value: new THREE.Color() },
+  mistSun: { value: new THREE.Color() },
+  mistSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  tAirNoise: { value: null },
+});
+
 /**
  * Custom render pipeline: HDR scene -> bloom mip chain -> composite with
  * ink outlines, speed blur/lines, ACES tone mapping and colour grading.
@@ -808,11 +843,22 @@ export class PostFX {
       // s: how long the shutter stays open (1/100 hardly showed: the user asked for a blur that
       // reacts to the auto's motion, 2026-12-04; 1/45 smeared the walls beside the road past reading)
       shutter: 1 / 55,
+      // the air near the ground (world/roadLight.js AIR_PARS): the street lamps nearest (the world's
+      // own list), how thick their glow; the mist: how thick, how high (m), the road's height, its colour
+      lamps: Array.from({ length: 8 }, () => new THREE.Vector4()),
+      lampAir: 0,
+      mist: 0,
+      mistTop: 6,
+      mistBase: 0,
+      mistColor: new THREE.Color(0.8, 0.85, 0.9),
+      sharpen: 0,
+      gradeShadow: new THREE.Vector3(),
+      gradeLight: new THREE.Vector3(),
       motionBlur: 1, // Settings → Motion blur: 0 off (Game._applyBlur)
     };
     this._buildCameraPasses();
     this.compMat = new THREE.ShaderMaterial({
-      defines: { ...TAPS[lite ? 'lite' : 'full'], ...(this.tier >= TIER.MID || !lite ? { USE_MOTION: 1 } : {}), ...(this.tier >= TIER.MID ? { USE_SHAFTS: 1 } : {}) },
+      defines: { ...TAPS[lite ? 'lite' : 'full'], LAMPS_N: lite ? LAMPS.lite : LAMPS.full, ...(this.lensMat ? {} : { USE_AIR: 1 }), ...(this.tier >= TIER.MID || !lite ? { USE_MOTION: 1 } : {}), ...(this.tier >= TIER.MID ? { USE_SHAFTS: 1 } : {}) },
       uniforms: {
         tScene: { value: this.rtScene.texture },
         tDepth: { value: this.rtScene.depthTexture },
@@ -854,6 +900,10 @@ export class PostFX {
         inkFade: { value: new THREE.Vector2(40, 160) },
         tPortal: { value: null },
         portalOn: { value: 0 },
+        sharpen: { value: 0 },
+        gradeShadow: { value: new THREE.Vector3() },
+        gradeLight: { value: new THREE.Vector3() },
+        ...airUniforms(),
       },
       vertexShader: quadVert,
       fragmentShader: compositeFrag,
@@ -940,8 +990,9 @@ export class PostFX {
         focus: { value: new THREE.Vector3() },
         uMask: { value: this.masks },
         uMaskS: { value: this.maskS },
+        ...airUniforms(),
       },
-      top ? { USE_AO: 1, USE_DOF: 1, MASKS } : {}
+      { LAMPS_N: this.lite ? LAMPS.lite : LAMPS.full, ...(top ? { USE_AO: 1, USE_DOF: 1, MASKS } : {}) }
     );
   }
 
@@ -986,6 +1037,8 @@ export class PostFX {
     const defines = this.compMat.defines;
     delete defines.USE_MOTION;
     delete defines.USE_SHAFTS;
+    delete defines.USE_AIR;
+    if (!this.lensMat) defines.USE_AIR = 1;
     // (a computer keeps its motion blur at every tier, ~0.1 ms: a slow track that stepped down to
     // BASE lost it, the user's "motion blur should be there in all tracks"; phones have their speed blur)
     if (tier >= TIER.MID) Object.assign(defines, { USE_SHAFTS: 1 });
@@ -1031,6 +1084,19 @@ export class PostFX {
     }
   }
 
+  /** The mist and the lamps' glow (AIR_PARS), for whichever pass draws them. */
+  _setAir(u) {
+    const p = this.params;
+    u.uLamps.value = p.lamps;
+    u.lampAir.value.setRGB(1, 0.7, 0.4).multiplyScalar(p.lamps.some((l) => l.w > 0) ? p.lampAir : 0);
+    // (its patches drift on a light wind; a whole number of the noise's tiles, so it never jumps)
+    u.mist.value.set(p.mist, 1 / Math.max(1, p.mistTop), p.mistBase, (this.time * 0.004) % 10);
+    u.mistColor.value.copy(p.mistColor);
+    u.mistSun.value.copy(p.hazeSun);
+    u.mistSunDir.value.copy(p.sunDir);
+    u.tAirNoise.value = this.noiseTexture;
+  }
+
   /** The camera's own passes, between the scene and the bloom. */
   _renderCamera(camera, dt) {
     const r = this.renderer;
@@ -1069,6 +1135,7 @@ export class PostFX {
     lu.hazeSun.value.copy(p.hazeSun);
     lu.hazeDensity.value = p.hazeDensity;
     lu.focus.value.set(p.focusFar, p.focusFar + p.focusRange, p.dof * p.dofScale);
+    this._setAir(lu);
     run(this.lensMat, this.rtLit);
     // the shafts: only with the sun in or near the picture
     const cu = this.compMat.uniforms;
@@ -1269,6 +1336,10 @@ export class PostFX {
     cu.camWorld.value.copy(camera.matrixWorld);
     cu.tNoise.value = this.noiseTexture;
     cu.focus.value.copy(p.focus);
+    cu.sharpen.value = p.sharpen;
+    cu.gradeShadow.value.copy(p.gradeShadow);
+    cu.gradeLight.value.copy(p.gradeLight);
+    if (!this.lensMat) this._setAir(cu);
     cu.time.value = this.time;
     q.material = this.compMat;
     r.setRenderTarget(this.rtPicture ?? out);

@@ -118,6 +118,19 @@ def test_disconnect_keeps_the_seat_and_resume_restores_it(client):
             assert room["players"][1]["online"] is True
 
 
+def test_a_seat_asked_for_again_by_the_socket_that_has_it_gets_its_welcome_again(client):
+    # (a browser that missed the answer asks until it has one, or gives the room up)
+    with client.websocket_connect("/ws") as a:
+        a.send_json({"t": "create", "name": "Host", "v": PROTOCOL})
+        w = recv_until(a, "welcome")
+        a.send_json({"t": "resume", "pin": w["room"]["pin"], "pid": w["pid"], "token": w["token"], "v": PROTOCOL})
+        again = recv_until(a, "welcome")
+        assert again["pid"] == w["pid"] and again["token"] == w["token"]
+        # any other seat, or another room: leave this one first
+        a.send_json({"t": "resume", "pin": w["room"]["pin"], "pid": "p99", "token": w["token"], "v": PROTOCOL})
+        assert recv_until(a, "err")["code"] == "in_room"
+
+
 def test_oversized_messages_close_the_socket(client):
     from starlette.websockets import WebSocketDisconnect
 

@@ -47,6 +47,7 @@ test('an Android phone or tablet gets the phone card, not from the app', () => {
   device.fromApp = false;
   assert.equal(phone.content.kicker, 'ANDROID APP');
   assert.equal(phone.content.title, 'OUT NOW');
+  assert.match(phone.content.icons, /ni-play/); // (Google Play's own mark)
   assert.match(phone.content.text, /Google Play/);
   assert.equal(phone.content.action, 'GET IT'); // (its arrow is the card's own: ui/news.js)
   phone.onAction();

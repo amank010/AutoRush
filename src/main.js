@@ -86,7 +86,14 @@ game.init().then(
     // the account button in the home screen's top right corner
     if (!__ACCOUNTS__ || !accounts) return;
     accounts
-      .then((service) => service && accountUI.then(({ mountAccountUI }) => mountAccountUI(service, game)))
+      .then(async (service) => {
+        if (!service) return;
+        const { mountAccountUI } = await accountUI;
+        const account = mountAccountUI(service, game);
+        // and crews, which need an account (ui/crew/): the menu's Crew
+        const { mountCrewUI } = await import('./ui/crew/index.js');
+        mountCrewUI(service, game, account);
+      })
       .catch((err) => console.warn('[account] button not shown:', err));
   },
   (err) => {

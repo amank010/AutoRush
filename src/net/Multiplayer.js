@@ -30,7 +30,7 @@ export const PROTOCOL = 1;
 // (guns: autos and police shoot; a build without them can't race one with them, see the server's BUILD_CAPS)
 // (lean: poses come packed together, `S`, fewer of them from autos far off; it doesn't change the race)
 // (a city this build leaves out, track/cities.js HIDDEN_CITIES: not offered, so the server never races it here)
-const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean', 'bengaluru', 'manali', 'bandung', 'parkstreet'].filter((c) => !HIDDEN_CITIES.includes(c));
+const CAPS = ['delhi', 'roads2', 'roads3', 'cpc', 'police', 'mumbai', 'guns', 'lean', 'bengaluru', 'manali', 'bandung', 'parkstreet', 'room12'].filter((c) => !HIDDEN_CITIES.includes(c));
 
 const CONNECT_TIMEOUT = 25000; // a free-tier server can take a while to wake up
 const REQUEST_TIMEOUT = 10000;
@@ -75,6 +75,7 @@ export class Multiplayer {
     this.offset = 0; // server clock - performance.now()
     this.rtt = 0;
     this.samples = [];
+    this.prepared = 0; // the last race of this room we were told to get ready for (a reconnect says it: see _reconnect)
     this.handlers = {};
     this.pending = null;
     this.features = new Set(); // what this server can do beyond the basics (from its welcome)
@@ -393,8 +394,14 @@ export class Multiplayer {
     // a quick burst to learn the clock, then a steady heartbeat
     for (let i = 0; i < 5; i++) setTimeout(() => this._ping(), i * 150);
     clearInterval(this.pingTimer);
+    let beat = performance.now();
     this.pingTimer = setInterval(() => {
-      if (performance.now() - this.lastPong > DEAD_AFTER) {
+      const now = performance.now();
+      // (the page itself stood still, a slow graphics card on a new city: what came
+      // meanwhile, the lights too, is only unread. One more beat before giving up)
+      const stalled = now - beat > PING_EVERY * 2;
+      beat = now;
+      if (!stalled && now - this.lastPong > DEAD_AFTER) {
         this._closed(this.ws); // don't wait for TCP to notice
         return;
       }
@@ -454,7 +461,8 @@ export class Multiplayer {
     while (this.room && performance.now() < until) {
       try {
         await this._open();
-        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), ...this._voiceResume() });
+        // (race: the server says again what was said while we were cut off, the race to get ready for and its lights)
+        await this._request({ t: 'resume', pin: this.room.pin, pid: this.me, token: this.token, race: this.prepared, v: PROTOCOL, caps: CAPS, tracks: this.ownedTracks(), ...this._voiceResume() });
         this.reconnecting = false;
         return;
       } catch (err) {
@@ -533,6 +541,7 @@ export class Multiplayer {
         this._pong(m);
         break;
       case 'welcome':
+        if (m.room?.pin !== this.room?.pin) this.prepared = 0; // (another room: its races count from 1)
         this.me = m.pid;
         this.token = m.token;
         this.features = new Set(Array.isArray(m.features) ? m.features : []);
@@ -574,6 +583,7 @@ export class Multiplayer {
         } else this._emit('error', new MpError(m.code, m.msg));
         break;
       case 'prepare':
+        this.prepared = m.race;
         this._emit('prepare', m);
         break;
       case 'go':
@@ -619,6 +629,7 @@ export class Multiplayer {
   _dropRoom() {
     if (!this.room) return;
     this.room = null;
+    this.prepared = 0;
     this.me = this.token = null;
     this.voiceState = { on: false, mic: false };
     try {

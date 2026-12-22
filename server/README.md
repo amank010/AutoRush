@@ -2,7 +2,7 @@
 
 A small **FastAPI + WebSocket** server that lets friends race each other in
 Auto Rush. Someone creates a room and gets a **4-digit PIN**; friends type it
-(or open the invite link) on their own phone or computer. Up to 8 racers,
+(or open the invite link) on their own phone or computer. Up to 12 racers,
 no accounts, nothing stored: rooms live in memory and vanish when everyone
 has left.
 
@@ -41,7 +41,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 
 | Client → server | |
 | --- | --- |
-| `create` / `join {pin}` / `resume {pin, pid, token}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns, `dev`: the device's own random id, kept here only as a hash, see "Blocking and reporting") |
+| `create` / `join {pin}` / `resume {pin, pid, token, race?}` | enter a room (`name`, `livery`, protocol `v`, `caps`, `tracks`: the track ids this player owns, `dev`: the device's own random id, kept here only as a hash, see "Blocking and reporting") |
 | `find` | Play Online: a seat in the public room everyone searching on the same build (`caps`) goes into (see below); same fields as `create` |
 | `next` | Play Online, over the line (or out of the race) while others race on: a seat in the next race now, not once they are all home (the room waiting for its race, or a new one); answered with that room's `welcome` (a room already between races answers with its own again). Only with the `next` feature |
 | `ping {c}` | clock sync / heartbeat (every 2 s) |
@@ -65,7 +65,7 @@ Protocol (JSON over one WebSocket, `/ws`):
 | `welcome {pid, token, room, features}`, `room {room}`, `err {code, msg}` | lobby state (`features`: extras this server relays, e.g. `crash`; clients only send what is listed) |
 | `pong {c, s}` | server clock |
 | `prepare {race, track, laps, time, weather, grid, players}` | build this track |
-| `go {race, at}` | green light at server time `at` |
+| `go {race, at}` | green light at server time `at`. Said once, and again to anyone who resumes with the race on (the room has it too, `goAt`); a `resume` that gives `race`, the last race it was told to prepare, also gets the `prepare` it missed |
 | `S {b: [[p, d], …]}` | lean builds (`caps` has `lean`): several poses in one message, fewer from autos far off (see below) |
 | `bots {race, own: [{pid, skill}]}` | Play Online: the bots this browser drives (its AI races them and streams them with its own pose); sent again when that changes |
 | `s {p, d}`, `horn {p}`, `crash {p, by, d}`, `cops {p, d}`, `gun {p, to?, d}`, `fin {p, time, place, ends?}`, `left {p, reason}` | during the race (`crash`: every browser plays the same flip; `cops`: racer `p`'s police, drawn as they are in `p`'s browser; `gun`: racer `p`'s gunfire, or with `to` a hit on that racer; `left`: `reason` `left`, `timeout` (seat gone with the connection), `kicked`, `retired` (back to a friends' room) or `next` (Play Online: over the line and on to the next race)) |
@@ -414,12 +414,13 @@ through the SDK (`src/core/crazygames.js`, `Game._platformRoom`):
 
 Build the portal directory with the server's URL: `npm run build:portal` reads `VITE_MP_URL` from
 `.env.production` (local only, gitignored). In the developer portal set the
-lobby size to min 2, max 8. Zip the contents of `dist-portal/`, with `index.html`
+lobby size to min 2, max 12. Zip the contents of `dist-portal/`, with `index.html`
 at the archive root; the build script does not create a zip itself.
 
 ## Limits
 
-8 racers per room, 4,000 rooms, 2 KB per message, 60 messages/s per
+12 racers per friends' room (8 while anyone in it has an older build, one
+without the `room12` cap; 8 in Play Online), 8 in voice at once, 4,000 rooms, 2 KB per message, 60 messages/s per
 client, 12 wrong PINs per address per minute, 10 new rooms per address per
 minute and 20 open rooms per address (generous, since schools and mobile
 networks put many players behind one address). These are configured limits,

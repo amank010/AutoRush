@@ -31,6 +31,7 @@ export const REAL_LOOK = {
   // (a dry winter's roads: a few hollows still wet, not Bandung's after-the-rain streets)
   puddles: 0.12,
   cracks: 1,
+  tyres: 1, // (the traffic's wheel tracks polished into it, oil down the lanes, grit in the gutters)
   detail: true,
   ambientK: 0.62,
   sunK: 1.18,
@@ -41,7 +42,7 @@ export const REAL_LOOK = {
 /** A city's changes to the look (Manali's: snow country, its own mountain road). */
 const CITY_LOOK = {
   // (the mountain road's own grey: a little less lift; no standing water on a snow road, few cracks)
-  manali: { asphalt: [1.7, 1.66, 1.4], puddles: 0.15, cracks: 0.6, grime: 1.2 },
+  manali: { asphalt: [1.7, 1.66, 1.4], puddles: 0.15, cracks: 0.6, grime: 1.2, damp: 0, tyres: 0.5 },
   // (Marine Drive's sea air: the walls salt-stained, the promenade often damp)
   mumbai: { puddles: 0.25 },
   // (Park Street's Christmas night: the road wet and glossy, every lamp, light net and shop in it,
@@ -93,7 +94,11 @@ const GOLDEN = {
   hazeSun: '#ffc88a',
   hazeDensity: 0.002,
   headlight: { intensity: 14 },
-  post: { vignette: 0.18, saturation: 1.07, contrast: 1.1, warm: 0.07, exposure: 1.08, bloomStrength: 0.26, threshold: 1.45, dof: 0.55, ao: 0.9, shafts: 0.55 },
+  // (a little damp, so the low sun and the lamps run down the road: the user's NFS evenings, 22 Dec)
+  damp: 0.14,
+  lampLight: 0.36,
+  mist: 0.0014,
+  post: { vignette: 0.2, saturation: 1.08, contrast: 1.13, warm: 0.06, exposure: 1.08, bloomStrength: 0.3, threshold: 1.45, dof: 0.55, ao: 0.9, shafts: 0.75 },
 };
 
 // (North India's winter evening: dust and smoke in the air, the sun a dull gold low in it)
@@ -122,20 +127,23 @@ const NCR_EVENING = {
 
 // (the night as the default's, its moonlight and the city's glow lifted: the look takes a third of the
 // sky's fill away by day for depth, and at night that left the unlit road black)
-const NIGHT = { hemiIntensity: 2.15 };
+// (2.15 until 22 Dec: with the lamps lighting the street, the parts between them sank to black)
+const NIGHT = { hemiIntensity: 3 };
 
 // (Park Street's Christmas night, the user's snowy-night reference, 22 Dec: warm lamplight down
 // both kerbs, a haze that the lights glow in, the shop windows bright, the wet road full of them;
 // the city's glow a warm brown low down, not the default night's cold navy)
 const KOLKATA_NIGHT = {
-  hemiIntensity: 2.3,
+  hemiIntensity: 2.7,
   hemiGround: '#2c2420',
   skyHorizon: '#3a2f2c',
   fogColor: '#1b1716',
   fogDensity: 0.0038,
   windowGlow: 1.8,
   lampGlow: 1.3,
-  lampPool: 13,
+  lampPool: 3.2,
+  lampLight: 0.95,
+  lampAir: 0.024,
   neon: 1.25,
   skyReflect: '#3a3030',
   glowSize: 0.7,
@@ -144,6 +152,7 @@ const KOLKATA_NIGHT = {
 };
 
 export const CITY_PRESETS = {
+  bandung: { night: NIGHT },
   gurugram: { sunset: NCR_EVENING, night: NIGHT },
   kolkata: { night: KOLKATA_NIGHT },
   delhi: {

@@ -538,6 +538,11 @@ async def ws_endpoint(ws: WebSocket):
                         room, player = lobby.resume(msg, conn, ip, now)
                     elif t != "leave":
                         err("no_room", "Join a room first")
+                elif t == "resume" and msg.get("pin") == room.pin and msg.get("pid") == player.pid:
+                    # (the seat this socket already has: the browser missed the answer, and asks
+                    # until it gets one or gives the room up. Builds up to 22 Dec 2026, the Android
+                    # app's 1.2.0 with them, do when they reconnect while their first race loads)
+                    room.welcome(player)
                 elif t in ("create", "join", "resume", "find"):
                     err("in_room", "Leave this room first")
                 elif t == "leave":

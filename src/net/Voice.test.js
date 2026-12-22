@@ -157,7 +157,11 @@ afterEach(() => {
   }
 });
 
-const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+// (in ten short waits, not one long one: a call takes several timers one after the other, and on a
+// busy machine one long wait could end before the last of them had run)
+const settle = async (ms = 40) => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, ms / 10));
+};
 /** Wait until `fn()` is true (timers in these fakes run late on a busy machine). */
 const until = async (fn, ms = 2000) => {
   const end = Date.now() + ms;

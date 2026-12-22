@@ -53,7 +53,7 @@ test("Dr. D's auto online: a recorded win seats its winner in it for everyone; a
     await faker.locator('#mpBtn').click();
     await faker.locator('#mpName').fill('Faker');
     await faker.locator('#mpPin').fill(await page.locator('#roomPin').textContent());
-    await expect(page.locator('#roomCount')).toHaveText('2/8');
+    await expect(page.locator('#roomCount')).toHaveText('2/12');
     // the room as each of them sees it: the same for both
     const room = (who) => who.evaluate(() => window.__game.mp.room.players.map((p) => [p.name, p.livery]));
     for (const who of [page, faker]) await expect.poll(() => room(who)).toEqual([['Winner', 'drd'], ['Faker', 'classic']]);

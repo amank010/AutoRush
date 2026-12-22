@@ -21,6 +21,7 @@ import {
   brushTexture,
   asphaltDetail,
 } from './textures.js';
+import { LAMPS, VEHICLES, LAMP_VERTEX_PARS, lampVertex, lampPars, lampLight, vehicleLight } from './roadLight.js';
 
 /** Stepped lighting ramp for the cel-shaded look. */
 export function gradientMap(values) {
@@ -112,6 +113,15 @@ export const WORLD_FX = {
   // their colour times how lit they are (dark by day)
   uEnvLamps: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
   uEnvLampCol: { value: new THREE.Color(0, 0, 0) },
+  // the same lamps' light on whatever they stand over (world/roadLight.js; black by day), and the
+  // nearest vehicles' lamps on the road (World.setVehicleLights)
+  uLampLight: { value: new THREE.Color(0, 0, 0) },
+  uCityGlow: { value: new THREE.Color(0, 0, 0) },
+  uVeh: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+  uVehDir: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
+  // where the traffic runs (a look's `tyres`): the asphalt polished dark in each lane's two wheel
+  // tracks, oil down the middle of it, dust and grit swept to the edges
+  uTyres: { value: 0 },
   // a city drawn for realism (World.applyPreset, the look's puddles / cracks): standing water in
   // the hollows of its roads and cobbles after rain, mirroring the sky even under a clear one;
   // the asphalt's cracks and patches (a world-space detail, textures.js asphaltDetail)
@@ -250,7 +260,10 @@ const CITY_AO = /* glsl */ `
     vec3 m = textureLod(uCityAO, (p.xz - uCityBox.xy) * uCityBox.zw, 0.0).rgb;
     float fall = 1.0 - smoothstep(0.0, clamp(m.b * 58.0, 2.5, 14.0), p.y);
     // (uCityAOK: a look's aoK, how deep the streets' shade between the buildings goes)
-    return 1.0 - min(0.9, max(m.r * 0.62, m.g * 0.5) * fall * uCityAOK);
+    // (never the last quarter of the light: at 0.9 a street under rain trees, or a narrow one at night,
+    // sank to plain black with the kerbs and the shop fronts lost in it, 22 Dec)
+    float sh = max(m.r * 0.62, m.g * 0.5) * fall * uCityAOK;
+    return 1.0 - 0.76 * (1.0 - exp(-sh * 1.25 / 0.76));
   }
 `;
 
@@ -265,8 +278,11 @@ export function withCityAO(mat) {
     shader.uniforms.uCityAO = WORLD_FX.uCityAO;
     shader.uniforms.uCityBox = WORLD_FX.uCityBox;
     shader.uniforms.uCityAOK = WORLD_FX.uCityAOK;
+    shader.uniforms.uEnvLamps = WORLD_FX.uEnvLamps;
+    shader.uniforms.uLampLight = WORLD_FX.uLampLight;
+    shader.uniforms.uCityGlow = WORLD_FX.uCityGlow;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${CITY_AO}\nvarying float vCityAO;`)
+      .replace('#include <common>', `#include <common>\n${CITY_AO}\nvarying float vCityAO;\n${LAMP_VERTEX_PARS}`)
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
@@ -274,11 +290,12 @@ export function withCityAO(mat) {
           vCityAO = cityAO((modelMatrix * instanceMatrix[3]).xyz);
         #else
           vCityAO = cityAO(modelMatrix[3].xyz);
-        #endif`
+        #endif
+        ${lampVertex(PAINT.lite ? LAMPS.lite : LAMPS.full)}`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vCityAO;')
-      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vCityAO;');
+      .replace('#include <common>', '#include <common>\nvarying float vCityAO;\nvarying vec3 vLampL;')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectDiffuse *= vCityAO;\nreflectedLight.indirectDiffuse += vLampL * diffuseColor.rgb;');
   };
   return mat;
 }
@@ -605,6 +622,8 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         uniform vec4 uEnvLamps[8];
         uniform vec3 uEnvLampCol;
         ${ENV_PARS}
+        ${lampPars(road && !grass)}
+        ${asphalt ? 'uniform float uTyres;' : ''}
         // (the sun's, and a lamp's, glare off the surface: set per fragment, used in RE_Direct;
         // envMicro: a road's or a footpath's grain, tilting its glare and sheen spot to spot)
         float envGlare = 0.0;
@@ -682,7 +701,20 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
           wetK = max(uWet, smoothstep(0.6, 0.65, pz) * uPuddle * uEnv);
         }` : ''}
         ${asphalt ? `// the asphalt's cracks, patches and stains (a darker, polished line where the tyres run is in its own map)
-        if (uCracks > 0.001) diffuseColor.rgb *= mix(1.0, texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0)).r * 1.3, uCracks);` : ''}
+        if (uCracks > 0.001) diffuseColor.rgb *= mix(1.0, texture2D(uCrackTex, vWPos.xz * (1.0 / 8.0)).r * 1.3, uCracks);
+        #ifdef USE_MAP
+        if (uTyres > 0.001 && vMapUv.x > 0.0 && vMapUv.x < 1.0) {
+          // (across the carriageway its uv runs 0..1; wandering a little, as wheels do, and patchy)
+          float tn = texture2D(uBrush, vWPos.xz * 0.021 + 0.17).r;
+          float lane = fract((vMapUv.x + (tn - 0.5) * 0.05) * uRoadLanes);
+          float run = max(1.0 - smoothstep(0.05, 0.17, abs(lane - 0.3)), 1.0 - smoothstep(0.05, 0.17, abs(lane - 0.7)));
+          float oil = (1.0 - smoothstep(0.02, 0.13, abs(lane - 0.5))) * smoothstep(0.42, 0.62, texture2D(uBrush, vWPos.xz * 0.06 + 0.6).r);
+          float edge = smoothstep(0.06, 0.0, min(vMapUv.x, 1.0 - vMapUv.x));
+          diffuseColor.rgb *= 1.0 - uTyres * (run * (0.12 + 0.2 * tn) + oil * 0.24);
+          // (the grit the traffic sweeps into the gutters: paler, warmer)
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.26, 0.2), edge * uTyres * 0.45 * smoothstep(0.35, 0.6, texture2D(uBrush, vWPos.xz * 0.31).r));
+        }
+        #endif` : ''}
         ${road ? `// snow lying on the road (uRoadSnow, Park Street's midnight): first in patches, then a crust
         // over the lane lines, the kerbs, the footpaths and the bare ground; on the asphalt the tyre
         // tracks, two to a lane, stay dark and wet in it
@@ -714,7 +746,9 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         envGlarePow = ${road && !grass ? 'mix(14.0, 110.0, wetK * flatG)' : '10.0'};
         ${road && !grass ? `if (uEnv > 0.001) {
           // the grain: fine, so it sparkles close up and averages out (the mip) far off; less in a puddle
-          vec2 mg = vec2(texture2D(uBrush, vWPos.xz * 3.7).r, texture2D(uBrush, vWPos.zx * 3.7 + 0.31).r) - 0.5;
+          // (two sizes, turned from each other: at one size its 27 cm repeat showed as a weave down every
+          // lamp's streak on a damp road)
+          vec2 mg = vec2(texture2D(uBrush, vWPos.xz * 3.7).r, texture2D(uBrush, mat2(0.8, 0.6, -0.6, 0.8) * vWPos.xz * 2.23 + 0.31).r) - 0.5;
           envMicroW = vec3(mg.x, 0.0, mg.y) * 0.5 * (1.0 - 0.8 * wetK * flatG) * uEnv;
           envMicroV = (viewMatrix * vec4(envMicroW, 0.0)).xyz;
         }` : ''}
@@ -767,29 +801,15 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
             reflectedLight.indirectDiffuse += eSoft * envFresnel(ndv, 0.02) * uEnvSheen * (1.0 - wetK * flatG) * uEnv * aoK;
             // wet: the real sky and the rooftops in it, sharp
             if (wetK > 0.001) wetC = mix(uSkyRefl, envPainted(eR) * 0.9, uEnv);
-            ${road && !grass ? `// the street lamps in the road: a long glow down it towards you from each, sharp and bright when it's wet
-            if (uEnvLampCol.r + uEnvLampCol.g > 0.001) {
-              vec3 vd = normalize(cameraPosition - vWPos);
-              float pw = mix(26.0, 240.0, wetK * flatG);
-              float acc = 0.0;
-              for (int i = 0; i < 8; i++) {
-                vec4 L = uEnvLamps[i];
-                if (L.w <= 0.0) continue;
-                vec3 ld = L.xyz - vWPos;
-                float d2 = dot(ld, ld);
-                ld *= inversesqrt(d2);
-                vec3 h = normalize(ld + vd);
-                float F = envFresnel(saturate(dot(vd, h)), 0.04);
-                acc += L.w * pow(saturate(dot(eNw, h)), pw) * (pw + 2.0) * 0.125 * F / (1.0 + d2 * 0.02);
-              }
-              reflectedLight.indirectDiffuse += uEnvLampCol * acc * (0.4 + 0.9 * wetK * flatG) * uEnv;
-            }` : ''}
           }
           // (with the sky lighting, water's own Fresnel: dark looked down into, a mirror at a glance;
           // the painted look keeps its old, flatter sheen)
           float wetF = uEnv > 0.001 ? mix(0.05 + 0.5 * fres, 0.025 + 0.65 * fres * fres, uEnv) : 0.05 + 0.5 * fres;
           reflectedLight.indirectDiffuse += wetC * wetF * (0.45 + 0.8 * pud) * flatG * wetK;
-        }`
+        }
+        // the street lamps on it, and the vehicles' lamps on the road (world/roadLight.js)
+        ${lampLight(lite ? LAMPS.lite : LAMPS.full, road && !grass)}
+        ${road && !grass ? vehicleLight(lite ? VEHICLES.lite : VEHICLES.full) : ''}`
       );
     if (detail) {
       // the wall's relief from its surface's normal map, in the face's own axes

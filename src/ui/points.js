@@ -1,4 +1,5 @@
 import { COMPACT_QUERY } from './hud.js';
+import { CHAIN } from '../race/StuntChain.js';
 const $ = (id) => document.getElementById(id);
 
 /** Points as players read them here: 12,340 and 1,20,000 (Indian grouping). */
@@ -20,6 +21,10 @@ export class PointsHUD {
     this.fill = $('cleanFill');
     this.meter = this.fill.closest('.clean-meter');
     this.feed = $('ptsFeed');
+    this.box = $('ptsBox');
+    this.chainRow = $('chainRow'); // (the stunt chain, in the throttle meter's place while one is on)
+    this.chainNum = $('chainNum');
+    this.chainFill = $('chainFill');
     this.reset();
   }
 
@@ -33,6 +38,48 @@ export class PointsHUD {
     this.meter.classList.remove('reset');
     this._text('0');
     this._meter(0);
+    clearTimeout(this.lostT);
+    this.chainN = 0;
+    this.chainF = -1;
+    this.box.classList.remove('chaining');
+    this.chainRow.className = 'chain-row';
+  }
+
+  /** Per frame: the stunt chain (race/StuntChain.js): n links, frac of its time left. */
+  chain(n, frac) {
+    if (n !== this.chainN) {
+      const was = this.chainN;
+      this.chainN = n;
+      if (n >= CHAIN.show) {
+        clearTimeout(this.lostT);
+        this.chainNum.textContent = `×${n}`;
+        this.chainRow.className = `chain-row${n >= 8 ? ' t3' : n >= 5 ? ' t2' : ''}`;
+        this.box.classList.add('chaining');
+        if (n > was) {
+          void this.chainRow.offsetWidth;
+          this.chainRow.classList.add('up');
+        }
+      } else if (!this.chainRow.classList.contains('lost')) this.box.classList.remove('chaining');
+    }
+    if (n >= CHAIN.show && Math.abs(frac - this.chainF) > 0.004) {
+      this.chainF = frac;
+      this.chainFill.style.transform = `scaleX(${frac.toFixed(3)})`;
+    }
+  }
+
+  /** It was lost: its row says so for a moment. (Paid: the coins' chip says it.) */
+  chainEvent(e) {
+    if (e.type !== 'lost' || e.n < CHAIN.min) return;
+    this.chainN = 0;
+    this.chainF = -1;
+    this.chainNum.textContent = 'LOST';
+    this.chainRow.className = 'chain-row lost';
+    this.box.classList.add('chaining');
+    clearTimeout(this.lostT);
+    this.lostT = setTimeout(() => {
+      this.chainRow.className = 'chain-row';
+      if (this.chainN < CHAIN.show) this.box.classList.remove('chaining');
+    }, 1100);
   }
 
   /**

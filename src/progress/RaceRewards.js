@@ -1,3 +1,4 @@
+import { StuntChain } from '../race/StuntChain.js';
 import { ordinal } from '../ui/hud.js';
 
 /** Points for everything the player can do in a race (before the difficulty multiplier). */
@@ -81,6 +82,8 @@ export class RaceRewards {
     this.driftOff = 0;
     this.driftTotal = 0; // metres banked this race (the daily challenge counts them)
     this.onDrift = null; // ({ kind: 'bank' | 'lost', metres, points }) a drift ended
+    this.onChain = null; // ({ type: 'link' | 'bank' | 'lost', n, points }) the stunt chain (race/StuntChain.js)
+    this.chain = new StuntChain({ onEvent: (e) => this.onChain?.(e) });
   }
 
   /** Remember who is ahead at the start (the grid order). */
@@ -114,6 +117,7 @@ export class RaceRewards {
       // The finish can arrive while the player is still holding drift.
       // Bank it before challenge stats and the results are calculated.
       this._endDrift(!!(p.driftWall || p.crash));
+      this._payChain(this.chain.end()); // (over the line with it: it pays)
       return;
     }
 
@@ -133,6 +137,7 @@ export class RaceRewards {
       if (this.combo === 3) this.counts.triple++;
       const label = this.combo <= COMBO_WORDS.length ? COMBO_WORDS[this.combo - 1] : `OVERTAKE ×${this.combo}`;
       this._award('overtake', REWARD.overtake + REWARD.combo * (this.combo - 1), label);
+      this.chain.link('overtake');
     }
 
     // ---- full-throttle distance: forward progress with the accelerator
@@ -156,6 +161,14 @@ export class RaceRewards {
       this.driftOff = 0;
     } else if (this.driftDist && (this.driftOff += dt) > DRIFT_GRACE) this._endDrift();
     if (this.driftDist && (p.driftWall || p.crash || moved > 20)) this._endDrift(true);
+
+    // ---- the stunt chain: its time waits while the next link is being made
+    if (p.crash) this.chain.lose();
+    else this._payChain(this.chain.update(dt, sliding || p.air || (p.draft || 0) > 0.2));
+  }
+
+  _payChain(done) {
+    if (done) this._award('chain', done.points, `STUNT CHAIN ×${done.n}`);
   }
 
   _endDrift(lost = false) {
@@ -172,6 +185,7 @@ export class RaceRewards {
     this.driftTotal += m;
     this._award('drift', pts, `${mega ? 'MEGA ' : ''}DRIFT ${Math.round(m)} M`);
     this.onDrift?.({ kind: 'bank', metres: m, points: Math.round(pts * this.mult) });
+    this.chain.link(mega ? 'megaDrift' : 'drift');
   }
 
   /** 0..1 progress of the current full-throttle kilometre (for the HUD meter). */
@@ -201,6 +215,7 @@ export class RaceRewards {
   air(secs) {
     if (secs < 0.55 || this.player.finished) return;
     this._award('air', REWARD.air + REWARD.airPerSec * secs, `AIR ${secs.toFixed(1)} S`);
+    this.chain.link('air');
   }
 
   perfectStart() {
@@ -224,6 +239,7 @@ export class RaceRewards {
   takedown() {
     this.counts.takedown++;
     this.counts.autos++;
+    this.chain.link('takedown');
     this.onStat?.();
   }
 
@@ -233,6 +249,7 @@ export class RaceRewards {
     if (!cop) this.counts.autos++;
     if (cop) this._award('copDown', REWARD.copDown, 'POLICE UNIT DOWN');
     else this._award('wreck', REWARD.wreck, 'WRECKED!');
+    this.chain.link(cop ? 'copDown' : 'wreck');
   }
 
   /** Got away from a police chase at heat `level`. Returns the points (after the multiplier). */
@@ -240,6 +257,7 @@ export class RaceRewards {
     this.counts.escape++;
     const before = this.total;
     this._award('escape', REWARD.escape * (1 + level), 'ESCAPED!');
+    this.chain.link('escape');
     return this.total - before;
   }
 
@@ -311,6 +329,7 @@ export class RaceRewards {
     add('perfectStart', 'Perfect start');
     add('drift', 'Drifts');
     add('air', 'Air time');
+    add('chain', `Stunt chains${this.chain.best ? ` · best ×${this.chain.best}` : ''}`);
     add('escape', 'Police escapes');
     add('wreck', 'Rivals wrecked');
     add('copDown', 'Police units shot down');
@@ -339,6 +358,7 @@ export class RaceRewards {
     add('perfectStart', 'Perfect start');
     add('drift', 'Drifts');
     add('air', 'Air time');
+    add('chain', `Stunt chains${this.chain.best ? ` · best ×${this.chain.best}` : ''}`);
     add('escape', 'Police escapes');
     lines.push({ kind: 'lost', label: why, count: 1, points: 0, lost: true });
     let total = this.total;

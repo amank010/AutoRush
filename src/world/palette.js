@@ -45,6 +45,14 @@ export const PRESETS = {
     hazeSun: '#fbf3e6',
     hazeDensity: 0.0018,
     headlight: { intensity: 0 }, // broad daylight
+    // (2026-12-22, roadLight.js: only the brake lights tell on the road by day; a thin mist lies in
+    // the streets, burning off gold towards the sun)
+    vehLight: 0.12,
+    mist: 0.0016,
+    mistTop: 5,
+    mistColor: '#e3e7ea',
+    lightTint: [0.01, 0.005, -0.008],
+    shadeTint: [-0.004, 0.0, 0.008],
   },
   sunset: {
     label: 'Sunset',
@@ -84,6 +92,13 @@ export const PRESETS = {
     hazeColor: '#f2a57a',
     hazeSun: '#ffcf8e',
     hazeDensity: 0.0016,
+    lampLight: 0.3,
+    vehLight: 0.5,
+    lampAir: 0.012,
+    mist: 0.0016,
+    mistTop: 6,
+    lightTint: [0.018, 0.006, -0.014],
+    shadeTint: [-0.008, 0.002, 0.014],
   },
   night: {
     // a city night (after the Forza reference): a dark navy sky with a warm
@@ -109,7 +124,7 @@ export const PRESETS = {
     stars: 0.45,
     windowGlow: 1.35,
     lampGlow: 1.0,
-    lampPool: 10, // lamps light what they fall on ~11x, fading out (more blows out grass and paving)
+    lampPool: 3.6, // (10 until the lamps lit things themselves, lampLight: this is the far ones' pools)
     studGlow: 3.2, // road studs shine back at the headlights
     beam: 4.5, // the player's headlight on the road ahead (fx/HeadlightPool)
     neon: 1.1,
@@ -126,6 +141,20 @@ export const PRESETS = {
     glowSize: 0.55, // lamp halos: small and tight (they were big soft blobs)
     particleLight: 0.3, // smoke and dust: lit by lamps and headlights, not glowing
     headlight: { intensity: 24, distance: 75, angle: 0.7, penumbra: 1, decay: 1.1 },
+    // (2026-12-22, the user's NFS references: the lamps light the walls, the trees and the autos, not
+    // only the road under them, and glow in the night's haze; tail lamps run red down the road;
+    // the mist takes the city's sodium glow, so the far road is a haze, not a black hole)
+    lampLight: 1.15,
+    cityGlow: [0.05, 0.047, 0.055],
+    vehLight: 1,
+    damp: 0.36,
+    lampAir: 0.03,
+    mist: 0.0034,
+    mistTop: 9,
+    mistColor: '#2b2724',
+    hazeSun: '#34343a', // (the moon's side of the mist)
+    lightTint: [0.02, 0.008, -0.014],
+    shadeTint: [-0.01, 0.004, 0.018],
     post: { outlineStrength: 0.3, vignette: 0.24, saturation: 1.0, contrast: 1.08, warm: 0.0, exposure: 1.2, bloomStrength: 0.3, threshold: 1.35, dof: 0.6, ao: 0.55, shafts: 0 },
   },
 };

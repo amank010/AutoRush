@@ -36,8 +36,8 @@ import { setAutoSelfLight, autoSelfLightNow } from '../vehicles/autoModel.js';
 export const PORTAL_ENTRY = 30;
 
 // the post's look a pass takes from its world (Game.postLookOf), the rest kept as the frame has it
-const POST_KEYS = ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity'];
-const POST_VECS = ['sunDir', 'sunColor', 'hazeColor', 'hazeSun'];
+const POST_KEYS = ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity', 'lampAir', 'mist', 'mistTop', 'mistBase', 'sharpen'];
+const POST_VECS = ['sunDir', 'sunColor', 'hazeColor', 'hazeSun', 'mistColor', 'gradeShadow', 'gradeLight'];
 const HEAD_KEYS = ['intensity', 'distance', 'angle', 'penumbra', 'decay'];
 
 const _m = new THREE.Matrix4();

@@ -79,6 +79,16 @@ const STORM = {
   studGlow: 1.5,
   beam: 3,
   headlight: { intensity: 20, distance: 70, angle: 0.7, penumbra: 1, decay: 1.1 },
+  // (world/roadLight.js: the few lamps still burning, the autos' lamps on the cracked wet road, a
+  // low green mist between the ruins)
+  lampLight: 0.8,
+  vehLight: 1,
+  lampAir: 0.032,
+  mist: 0.0046,
+  mistTop: 7,
+  mistColor: '#2f5a42',
+  shadeTint: [-0.01, 0.008, 0.002],
+  lightTint: [0, 0.008, -0.004],
   hazeColor: '#365c45',
   hazeSun: '#7fe09a',
   hazeDensity: 0.0026,

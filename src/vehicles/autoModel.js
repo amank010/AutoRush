@@ -4,7 +4,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeoBuilder } from '../core/GeoBuilder.js';
-import { RAMP_HARD, withCityAO } from '../world/materials.js';
+import { PAINT, RAMP_HARD, WORLD_FX, withCityAO } from '../world/materials.js';
+import { LAMPS, canopyPars } from '../world/roadLight.js';
 import { ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/envLight.js';
 import { makeCanvas, canvasTexture, mulberry32 } from '../world/textures.js';
 import { crackFalls } from './rearPane.js';
@@ -273,6 +274,7 @@ function paintMaterial(livery) {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     envUniforms(shader);
+    for (const k of ['uEnvLamps', 'uLampLight', 'uCityGlow', 'uWet']) shader.uniforms[k] = WORLD_FX[k];
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -287,14 +289,19 @@ function paintMaterial(livery) {
         varying vec3 vFx;
         varying float vMetal;
         varying float vCanvas;
-        varying float vUpN;`
+        varying float vUpN;
+        varying vec3 vAutoW;`
       )
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
         vUpN = normalize(mat3(modelMatrix) * objectNormal).y;
+        vAutoW = (modelMatrix * vec4(transformed, 1.0)).xyz;
         int si = int(aSlot + 0.5);
         vPaint = uPalette[si];
+        // (the seats, always in the canopy's shade: through the rear window they read as a flat pale
+        // panel, the cab's own ambient shade being kept off the autos: PostFX, 6 Dec)
+        if (si == ${SLOT.seat}) vPaint *= 0.42;
         vFx = vec3(uSlotFx[si], (${PATTERN_SLOTS.map((s) => `si == ${s}`).join(' || ')}) ? 1.0 : 0.0);
         vMetal = si == ${SLOT.chrome} ? 1.0 : 0.0;
         vCanvas = (si == ${SLOT.roof} || si == ${SLOT.roofSeam}) ? 1.0 : 0.0;
@@ -340,7 +347,9 @@ function paintMaterial(livery) {
         varying float vMetal;
         varying float vCanvas;
         varying float vUpN;
+        varying vec3 vAutoW;
         ${ENV_PARS}
+        ${canopyPars(PAINT.lite ? LAMPS.lite : LAMPS.full)}
         float hash13(vec3 p) {
           p = fract(p * 0.1031);
           p += dot(p, p.zyx + 31.32);
@@ -383,6 +392,9 @@ function paintMaterial(livery) {
           // (none on the canopy's canvas: its creases broke the hard band into sharp tan blotches
           // that read as holes in the cloth with a low sun ahead, the user's 2026-12-04 screenshots)
           reflectedLight.directSpecular += capped.color * spec * vFx.x * 0.42 * (1.0 - vCanvas);
+          // (the canvas has a dull sheen of its own, whatever its dye: a black one was a flat cut-out
+          // by day too; too broad and faint to break into blotches: roadLight.js canopyPars)
+          reflectedLight.directSpecular += capped.color * vCanvas * (gl_FrontFacing ? 1.0 : 0.0) * saturate(dot(geometryNormal, directLight.direction)) * (0.008 + 0.035 * pow(nh, 9.0));
         }
         #undef RE_Direct
         #define RE_Direct RE_Direct_Painted`
@@ -484,11 +496,20 @@ function paintMaterial(livery) {
           reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * diffuseColor.rgb * smoothstep(0.55, 0.82, fres) * 0.5;
           // a soft fill from the camera's side: with the sun ahead, all we ever see of an auto is its shaded back
           reflectedLight.indirectDiffuse += dot(hemisphereLights[0].skyColor, vec3(0.333)) * diffuseColor.rgb * (1.0 - fres) * (1.0 - fres) * 0.3;
-        #endif`
+        #endif
+        if (vCanvas > 0.5 && gl_FrontFacing) {
+          vec3 cN = inverseTransformDirection(normal, viewMatrix);
+          #if NUM_HEMI_LIGHTS > 0
+            // the sky on the cloth: most on the roof's top and where it curves away from us
+            float cEdge = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+            reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * (0.012 + 0.025 * max(cN.y, 0.0) + 0.07 * cEdge * cEdge * cEdge) * vCityAO;
+          #endif
+          reflectedLight.indirectSpecular += canopyLit(vAutoW, cN, normalize(cameraPosition - vAutoW));
+        }`
       )
       .replace(
         'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
-        /* glsl */ `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + reflectedLight.directSpecular + totalEmissiveRadiance;
+        /* glsl */ `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + reflectedLight.directSpecular + reflectedLight.indirectSpecular + totalEmissiveRadiance;
         // sky reflections (world/envLight.js): the paint's clear coat shows the sky and the
         // road, by its angle; chrome is nearly all reflection; canvas and rubber hardly any
         if (uEnv > 0.001) {

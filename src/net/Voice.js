@@ -2,7 +2,8 @@
  * Voice chat with friends in the room.
  *
  * Every two players in voice talk over their own WebRTC connection (a mesh:
- * at most 7 per browser in a room of 8), so the sound goes straight from
+ * at most 7 per browser: the server keeps voice to eight at a time, in a room
+ * of up to 12), so the sound goes straight from
  * one player's browser to the other's. It never passes through the race
  * server, which costs nothing per minute of talk and adds no delay: the
  * server only passes each pair's few setup messages (`rtc`: an offer, an

@@ -35,7 +35,13 @@ export const PLAY_URL = playUrl('home_card');
 /** As GET IT opens it on a computer. */
 export const PLAY_URL_PC = playUrl('home_card_pc');
 
-const ICON = '<i class="news-ico ni-phone"><svg><use href="#i-phone" /></svg></i>';
+// Google Play's own mark, in its four colours (the user, 23 Dec: "have the playstore icon instead of mobile phone icon")
+const ICON =
+  '<i class="news-ico ni-play"><svg viewBox="0 0 28.99 31.99" aria-hidden="true">' +
+  '<path fill="#ea4335" d="M13.54 15.28.12 29.34a3.66 3.66 0 0 0 5.33 2.16l15.1-8.6Z"/>' +
+  '<path fill="#fbbc04" d="m27.11 12.89-6.53-3.74-7.35 6.45 7.38 7.28 6.48-3.7a3.54 3.54 0 0 0 1.5-4.79 3.62 3.62 0 0 0-1.5-1.5z"/>' +
+  '<path fill="#4285f4" d="M.12 2.66a3.57 3.57 0 0 0-.12.92v24.84a3.57 3.57 0 0 0 .12.92L14 15.64Z"/>' +
+  '<path fill="#34a853" d="m13.64 16 6.94-6.85L5.5.51A3.73 3.73 0 0 0 3.63 0 3.64 3.64 0 0 0 .12 2.65Z"/></svg></i>';
 
 /**
  * Offer the cards on `news` (a NewsCard). mode: siteLinks.linkMode ('site' on
