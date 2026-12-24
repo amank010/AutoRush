@@ -150,6 +150,47 @@ kbd {
   box-shadow: 0 3px 0 #9c4410;
 }
 
+/* ---- contact page: email, LinkedIn and GitHub, each with its own icon */
+.reach {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 22px;
+  padding: 0;
+  list-style: none;
+}
+.reach li {
+  margin: 0;
+}
+.reach a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.reach a:hover,
+.reach a:focus-visible {
+  border-color: var(--orange);
+}
+.reach svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.reach span {
+  min-width: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.reach b {
+  display: block;
+  font-size: 16px;
+}
+
 /* ---- tables and cards */
 table {
   width: 100%;
