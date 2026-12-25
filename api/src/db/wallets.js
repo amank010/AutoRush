@@ -105,7 +105,17 @@ export function useTicket(db, walletId, id) {
   return db.prepare('DELETE FROM race_tickets WHERE wallet_id = ?1 AND id = ?2').bind(walletId, id);
 }
 
-/** Forget ops older than KEEP_OPS_DAYS. */
+/** Ops looked at in one go of prune, from the oldest. */
+export const PRUNE_ROWS = 1000;
+
+/**
+ * Forget ops older than KEEP_OPS_DAYS. Rows are in the order they were written
+ * (rowid), so the oldest PRUNE_ROWS are looked at and no index on `at` is
+ * needed: it would be one more row written for every op (migrations/0010).
+ */
 export async function prune(db, now) {
-  await db.prepare('DELETE FROM wallet_ops WHERE at < ?1').bind(now - KEEP_OPS_DAYS * DAY).run();
+  await db
+    .prepare('DELETE FROM wallet_ops WHERE rowid IN (SELECT rowid FROM wallet_ops ORDER BY rowid LIMIT ?2) AND at < ?1')
+    .bind(now - KEEP_OPS_DAYS * DAY, PRUNE_ROWS)
+    .run();
 }

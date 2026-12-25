@@ -65,8 +65,8 @@ export async function post(request, context) {
   const result = await laps.post(db, { week, track, who, nick, country: countryOf(request), auto, ms, at: now }, { minGapMs: MIN_POST_GAP_MS });
   if (result.tooSoon) throw new HttpError(429, 'too_soon', 'Too many laps at once.', { headers: { 'retry-after': String(Math.ceil(result.tooSoon / 1000)) } });
   if (Math.random() < 0.02) context.waitUntil(laps.prune(db, week));
-  const me = await laps.place(db, { week, track, who });
-  return json({ week, kept: result.kept, best: result.best, rank: me?.rank ?? null, total: await laps.count(db, { week, track }) });
+  const { me, total } = await laps.standing(db, { week, track, who, now });
+  return json({ week, kept: result.kept, best: result.best, rank: me?.rank ?? null, total });
 }
 
 export async function get(request, context) {
@@ -82,13 +82,17 @@ export async function get(request, context) {
   const who = await whoOf(request, context, q.get('device'));
   if (scope === 'country' && !here) return json({ week, track, scope, country: '', total: 0, rows: [], me: null, resetsIn: msToNextWeek(now) });
   const rows = await laps.board(db, { week, track, country });
-  const me = who ? await laps.place(db, { week, track, who, country }) : null;
+  // (all of a short board is in `rows`, and a racer near the top of a long one is too: nothing to count)
+  const mine = rows.findIndex((row) => row.who === who);
+  const all = rows.length < laps.BOARD_SIZE;
+  const counted = all ? { me: null, total: rows.length } : await laps.standing(db, { week, track, who, country, now });
+  const me = mine >= 0 ? { ...rows[mine], rank: mine + 1 } : counted.me;
   return json({
     week,
     track,
     scope,
     country: here,
-    total: await laps.count(db, { week, track, country }),
+    total: counted.total,
     rows: rows.map((row, i) => outRow(row, i + 1, who)),
     me: me ? outRow(me, me.rank, who) : null,
     resetsIn: msToNextWeek(now),

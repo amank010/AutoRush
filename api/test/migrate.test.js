@@ -9,7 +9,7 @@ const tables = (db) => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE t
 test('a new database gets every table, and the migrations are recorded', async () => {
   const db = createD1();
   assert.deepEqual(await migrate(db), MIGRATIONS.map((m) => m.id));
-  assert.deepEqual(tables(db), ['crew_feed', 'crew_members', 'crew_player_weeks', 'crew_removed', 'crew_reports', 'crew_requests', 'crew_weeks', 'crews', 'laps', 'players', 'prizes', 'race_tickets', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence', 'wallet_ops', 'wallets']);
+  assert.deepEqual(tables(db), ['crew_feed', 'crew_members', 'crew_player_weeks', 'crew_removed', 'crew_reports', 'crew_requests', 'crew_weeks', 'crews', 'lap_ladders', 'laps', 'players', 'prizes', 'race_tickets', 'reports', 'saves', 'schema_migrations', 'sqlite_sequence', 'wallet_ops', 'wallets']);
 });
 
 test('the sign-in bonus column comes with 0002, empty for every player who had signed in before it', async () => {
@@ -115,4 +115,22 @@ test('crews come with 0008, on top of a live database (players and wallets kept)
   assert.ok(tables(db).includes('crews'));
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
   assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM wallets').get().n, 1);
+});
+
+test('the leaderboards’ ladders come with 0009, on top of a live database (laps kept)', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 8));
+  db.sqlite.exec("INSERT INTO laps (week, track, who, nick, ms, at) VALUES (1, 'cyber', 'd:x', 'n', 70000, 1)");
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 9)), ['0009_lap_ladders']);
+  assert.ok(tables(db).includes('lap_ladders'));
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM laps').get().n, 1);
+});
+
+test('0010 drops the ledger’s index on `at`; the ledger stays', async () => {
+  const db = createD1();
+  await migrate(db, MIGRATIONS.slice(0, 9));
+  db.sqlite.exec("INSERT INTO wallet_ops (wallet_id, op_id, kind, delta, balance, result, at) VALUES ('g:x', 'op', 'nick', 0, 0, '{}', 1)");
+  assert.deepEqual(await migrate(db, MIGRATIONS.slice(0, 10)), ['0010_ledger_index']);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name = 'wallet_ops_at'").get().n, 0);
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM wallet_ops').get().n, 1);
 });

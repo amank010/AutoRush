@@ -546,9 +546,12 @@ export const ADMIN_PAGE = String.raw`<!doctype html>
     clearTimeout(resized);
     resized = setTimeout(function () { if (data) drawChart(); }, 150);
   });
-  // fresh numbers every two minutes while the page is in view
-  setInterval(function () { if (data && !document.hidden) load(); }, 120000);
-  document.addEventListener('visibilitychange', function () { if (data && !document.hidden) load(); });
+  // fresh numbers every half hour while the page is in view (each load reads every player and
+  // save, and the database's reads are counted by the row): the Refresh button for sooner
+  var STALE = 30 * 60000;
+  function loadIfOld() { if (data && !document.hidden && Date.now() - data.at > STALE) load(); }
+  setInterval(loadIfOld, 60000);
+  document.addEventListener('visibilitychange', loadIfOld);
   if (token) load(); else show(true);
 })();
 </script>

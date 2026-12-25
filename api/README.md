@@ -89,7 +89,7 @@ that origin only. The admin and reports addresses never do.
 
 The tables (`src/db/migrations/0001_players_and_saves.js`, then
 `0002_signin_bonus.js`, `0003_reports.js`, `0004_laps.js`, `0005_prizes.js`, `0006_wallets.js`,
-`0007_notices.js` and `0008_crews.js`), plus `schema_migrations`, which
+`0007_notices.js`, `0008_crews.js`, `0009_lap_ladders.js` and `0010_ledger_index.js`), plus `schema_migrations`, which
 records the migrations applied (`reports`: players' reports from the race
 server, see `src/db/reports.js`; kept 90 days):
 
@@ -104,6 +104,9 @@ server, see `src/db/reports.js`; kept 90 days):
   its revision `rev`, and `push_ids`, the last 8 writes' ids.
 - **laps** (`0004_laps.js`): the weekly leaderboards, a racer's best lap per track
   per week (four weeks kept).
+- **lap_ladders** (`0009_lap_ladders.js`): for each big board, how many racers are
+  on it and the time at every 50th place, so a racer's place is found without
+  reading the whole board (`src/db/laps.js` `ladder`).
 - **prizes** (`0005_prizes.js`): one row per win of an event's auto (Dr. D's,
   `drd`): `id` (the win's, in its pass), `reward`, `event`, `device` (a hash of
   the device's id, never the id), `player_id` (signed in, or linked when the
@@ -309,7 +312,7 @@ old answer until then).
   Variables and secrets → Add variable*, **Secret** ticked), 48 random characters
   (`openssl rand -hex 24`). Without it (or with one under 24 characters) the page
   doesn't exist (404). "Remember on this device" keeps it in that browser; **Lock**
-  forgets it. It refreshes every two minutes while open.
+  forgets it. It refreshes every half hour while open (each load reads every player); **Refresh** for sooner.
 - **Cheaters** (the admin page's player lists): **Check** says "looks edited" when a
   player has more coins than they ever earned, or more earned than their races could
   pay (the same limits as the move to wallets). **Zero coins** sets their coins and
@@ -353,13 +356,20 @@ what the game needs.
 With `ECONOMY` shadow or on, every player on our own site (guests too) calls
 the API: one or two requests a visit (the config, the wallet), about two a
 race (its ticket, then its ops), and a few rows written per op (the ledger
-row, its index, the wallet). 1,000 players a day racing 5 races each is about
+row, its key, the wallet). 1,000 players a day racing 5 races each is about
 15,000 requests and 30,000 rows written a day: well inside the Free plan
 (100,000 requests, 100,000 rows written). Only a day several times busier
 would reach the limit, and then the API's calls fail until 05:30 IST: the game
 plays on, and the ops wait in each device's outbox until then (nothing lost,
 nothing paid twice). The Workers Paid plan ($5/month) is for if that starts to
 happen; the static site is never counted.
+
+**Rows read are rows looked at, not rows returned.** On 25 December 2026 the 5
+million ran out by 00:23 IST with ordinary traffic: a leaderboard counted
+through its whole board for every lap sent, the prizes were searched without an
+index, and the admin page read every player every two minutes, so each request
+cost more as the tables filled. A query a player can cause must go through an
+index and look at a bounded number of rows; `test/reads.test.js` checks the plans.
 
 ## Security notes
 

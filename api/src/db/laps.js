@@ -4,6 +4,10 @@
 export const KEEP_WEEKS = 4;
 /** Rows on a board. */
 export const BOARD_SIZE = 50;
+/** A board of this many racers keeps its ladder (ladder() below), with a rung every RUNG of them, for LADDER_MS a racer: 1,000 racers, an hour. */
+export const LADDER_FROM = 200;
+const RUNG = 50;
+export const LADDER_MS = 3600;
 
 /**
  * Keep a lap if it is the racer's best on this track this week. Returns
@@ -35,25 +39,59 @@ export async function board(db, { week, track, country = null, limit = BOARD_SIZ
   return results;
 }
 
-/** A racer's row and place on the board (null: no lap this week). */
-export async function place(db, { week, track, who, country = null }) {
-  const row = await db.prepare('SELECT who, nick, country, auto, ms, at FROM laps WHERE week = ?1 AND track = ?2 AND who = ?3').bind(week, track, who).first();
-  if (!row || (country && row.country !== country)) return null;
-  const ahead = country
-    ? await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2 AND country = ?3 AND (ms < ?4 OR (ms = ?4 AND at < ?5))').bind(week, track, country, row.ms, row.at).first()
-    : await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2 AND (ms < ?3 OR (ms = ?3 AND at < ?4))').bind(week, track, row.ms, row.at).first();
-  return { ...row, rank: ahead.n + 1 };
+/**
+ * How big a board is, and rungs to count a place from: { n, rungs: [[ms, how
+ * many are quicker], …] }, one every RUNG racers.
+ *
+ * Counting a board reads every row on it, and D1 bills every row (5 million a
+ * day on the Free plan: on 25 Dec 2026 these counts helped use them all up by
+ * evening). So a big board's ladder is kept (migrations/0009) and made again
+ * only once it is n × LADDER_MS old: whatever its size and however many ask,
+ * a board is counted through for about 24,000 rows a day. A small board is
+ * counted each time.
+ */
+async function ladder(db, { week, track, country, now }) {
+  const place = country ?? ''; // ('': the world's)
+  const kept = await db.prepare('SELECT n, rungs, at FROM lap_ladders WHERE week = ?1 AND track = ?2 AND country = ?3').bind(week, track, place).first();
+  if (kept && now >= kept.at && now - kept.at < kept.n * LADDER_MS) return { n: kept.n, rungs: JSON.parse(kept.rungs) };
+  const { results } = country
+    ? await db.prepare('SELECT ms FROM laps WHERE week = ?1 AND track = ?2 AND country = ?3 ORDER BY ms').bind(week, track, country).all()
+    : await db.prepare('SELECT ms FROM laps WHERE week = ?1 AND track = ?2 ORDER BY ms').bind(week, track).all();
+  const n = results.length;
+  const rungs = [];
+  let first = 0; // (the first racer with this very time: equal laps share a rung)
+  for (let i = 1; i < n; i++) {
+    if (results[i].ms !== results[i - 1].ms) first = i;
+    if (i % RUNG === 0) rungs.push([results[i].ms, first]);
+  }
+  if (n >= LADDER_FROM) {
+    await db
+      .prepare('INSERT INTO lap_ladders (week, track, country, n, rungs, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (week, track, country) DO UPDATE SET n = ?4, rungs = ?5, at = ?6')
+      .bind(week, track, place, n, JSON.stringify(rungs), now)
+      .run();
+  }
+  return { n, rungs };
 }
 
-/** How many racers are on a board. */
-export async function count(db, { week, track, country = null }) {
-  const row = country
-    ? await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2 AND country = ?3').bind(week, track, country).first()
-    : await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2').bind(week, track).first();
-  return row.n;
+/**
+ * Where a racer stands: { me, total }. me: their row and its rank (null: no lap
+ * on this board this week); total: how many are on it. On a big board the
+ * total, and a rank past the first RUNG or so, can be a few laps behind (ladder).
+ */
+export async function standing(db, { week, track, who, country = null, now = Date.now() }) {
+  const { n, rungs } = await ladder(db, { week, track, country, now });
+  const row = who ? await db.prepare('SELECT who, nick, country, auto, ms, at FROM laps WHERE week = ?1 AND track = ?2 AND who = ?3').bind(week, track, who).first() : null;
+  if (!row || (country && row.country !== country)) return { me: null, total: n };
+  const [from, quicker] = rungs.findLast(([ms]) => ms <= row.ms) ?? [0, 0];
+  const ahead = country
+    ? await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2 AND country = ?3 AND ms BETWEEN ?4 AND ?5 AND (ms < ?5 OR at < ?6)').bind(week, track, country, from, row.ms, row.at).first()
+    : await db.prepare('SELECT COUNT(*) AS n FROM laps WHERE week = ?1 AND track = ?2 AND ms BETWEEN ?3 AND ?4 AND (ms < ?4 OR at < ?5)').bind(week, track, from, row.ms, row.at).first();
+  const rank = quicker + ahead.n + 1;
+  return { me: { ...row, rank }, total: Math.max(n, rank) };
 }
 
 /** Drop weeks older than KEEP_WEEKS. */
 export async function prune(db, week) {
-  await db.prepare('DELETE FROM laps WHERE week < ?1').bind(week - KEEP_WEEKS + 1).run();
+  const oldest = week - KEEP_WEEKS + 1;
+  await db.batch([db.prepare('DELETE FROM laps WHERE week < ?1').bind(oldest), db.prepare('DELETE FROM lap_ladders WHERE week < ?1').bind(oldest)]);
 }
