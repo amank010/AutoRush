@@ -161,6 +161,7 @@ dialog p {
 .flag.in { background: linear-gradient(#ff9933 0 33.3%, #fff 33.3% 66.6%, #138808 66.6%); position: relative; }
 .flag.in::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; border: 1px solid #000080; }
 .flag.id { background: linear-gradient(#e70011 0 50%, #fff 50%); }
+.flag.th { background: linear-gradient(#a51931 0 16.67%, #f4f5f8 16.67% 33.33%, #2d2a4a 33.33% 66.67%, #f4f5f8 66.67% 83.33%, #a51931 83.33%); }
 .coin-i {
   display: inline-block;
   width: 1em;

@@ -650,6 +650,8 @@ export const PLATES = {
   gurugram: { jeep: 'HR 26 PC 112', bike: 'HR 26 PS 112' },
   // (Indonesia's police: a number and the force's Roman numeral; Bandung's in West Java)
   bandung: { jeep: '11955-IX', bike: '11953-IX' },
+  // (Thailand's police: five white numbers on maroon; these are made up)
+  bangkok: { jeep: '21470', bike: '19083' },
 };
 const platesOf = (city) => PLATES[city] || PLATES.gurugram;
 
@@ -758,15 +760,17 @@ export const BIKE_PLATE = [420, 216, 240, 60];
 /** The bike's plate (white, black ring) for the city. */
 function bikePlate(ctx, city) {
   const [px, py, pw, ph] = BIKE_PLATE;
-  ctx.fillStyle = '#f2f1ea';
+  const thai = city === 'bangkok';
+  ctx.fillStyle = thai ? '#6f1b28' : '#f2f1ea';
   ctx.fillRect(px, py, pw, ph);
-  ctx.strokeStyle = '#1b1b1b';
+  ctx.strokeStyle = thai ? '#e9e4dc' : '#1b1b1b';
   ctx.lineWidth = 3;
   ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
   ctx.font = `800 28px ${LATIN}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#14130f';
+  ctx.fillStyle = thai ? '#f4f1ea' : '#14130f';
+  if (thai) ctx.font = `800 40px ${LATIN}`;
   ctx.fillText(platesOf(city).bike, px + pw / 2, py + ph / 2 + 1, pw - 16);
 }
 
@@ -787,7 +791,10 @@ export function bikeTexture(lite = false, city = 'gurugram', style = 'in') {
   ctx.scale(S, S);
   const rnd = mulberry32(1035);
   // (style 'id': Indonesia's traffic police, white with a blue lower edge, POLISI in blue, 110)
-  const id = style === 'id';
+  // (style 'th': Bangkok's traffic police, white with a sky blue lower edge, POLICE in navy, 191)
+  const th = style === 'th';
+  const id = style === 'id' || th;
+  const NAVY = th ? '#1d3a86' : '#1f3f9a';
   ctx.fillStyle = id ? '#eef1f4' : '#f2b619';
   ctx.fillRect(0, 0, BW, BH);
   // the tank's two sides: deep glossy yellow, a dark lower edge, a white glint, POLICE in red
@@ -795,14 +802,14 @@ export function bikeTexture(lite = false, city = 'gurugram', style = 'in') {
     const g = ctx.createLinearGradient(0, 0, 0, 200);
     g.addColorStop(0, id ? '#ffffff' : '#ffd23c');
     g.addColorStop(0.55, id ? '#e6ebf0' : '#f4b414');
-    g.addColorStop(1, id ? '#1f3f9a' : '#b97c08');
+    g.addColorStop(1, th ? '#58b2e2' : id ? NAVY : '#b97c08');
     ctx.fillStyle = g;
     ctx.fillRect(x0, 0, 400, 200);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
     ctx.beginPath();
     ctx.ellipse(x0 + 200, 44, 120, 11, 0, 0, 7);
     ctx.fill();
-    letters(ctx, id ? 'POLISI' : 'POLICE', x0 + 200, 112, `900 56px ${LATIN}`, id ? '#1f3f9a' : '#c8161d', 'rgba(255, 245, 210, 0.6)', 3);
+    letters(ctx, id && !th ? 'POLISI' : 'POLICE', x0 + 200, 112, `900 56px ${LATIN}`, id ? NAVY : '#c8161d', 'rgba(255, 245, 210, 0.6)', 3);
     // the pinstripe under it
     ctx.strokeStyle = 'rgba(70, 40, 0, 0.6)';
     ctx.lineWidth = 2.5;
@@ -815,9 +822,9 @@ export function bikeTexture(lite = false, city = 'gurugram', style = 'in') {
   for (const y0 of [0, 160]) {
     ctx.fillStyle = id ? '#f2f4f6' : '#e9a913';
     ctx.fillRect(800, y0, 224, 160);
-    ctx.fillStyle = id ? '#1f3f9a' : '#d7dce0';
+    ctx.fillStyle = id ? NAVY : '#d7dce0';
     ctx.fillRect(885, y0 + 66, 30, 12);
-    letters(ctx, id ? '110' : '112', 900, y0 + 110, `800 28px ${LATIN}`, id ? '#1f3f9a' : '#c8161d');
+    letters(ctx, th ? '191' : id ? '110' : '112', 900, y0 + 110, `800 28px ${LATIN}`, id ? NAVY : '#c8161d');
   }
   // the seat: black ribbed vinyl
   const [sx, sy, sw, sh] = BIKE_SEAT;

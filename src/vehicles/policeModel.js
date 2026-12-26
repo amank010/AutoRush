@@ -250,12 +250,16 @@ const OFFICER = { shirt: KHAKI, legs: KHAKI_DARK, skinTone: SKIN, hair: '#17120f
  * The officers' uniforms, by force: India's khaki with a navy cap and a
  * yellow helmet; Indonesia's police (Polri) in their brown (Sabhara, the
  * patrols) and the traffic police (Lalu Lintas) in a hi-vis vest and a
- * white cap or helmet.
+ * white cap or helmet; Thailand's in khaki with a maroon cap, their traffic
+ * police (on the bikes) in a navy vest banded in lime and a white helmet.
  */
+const THAI_OFFICER = { ...OFFICER, shirt: col('#a18a5f'), legs: col('#7f6a45'), skinTone: '#b9855e', hair: '#120f0e', moustache: false };
 export const UNIFORMS = {
   in: { officer: OFFICER, cap: NAVY_CAP, helmet: HELMET },
   polri: { officer: { ...OFFICER, shirt: col('#86684a'), legs: col('#4e3c2a') }, cap: col('#4a3826'), helmet: col('#f2f2f0') },
   lantas: { officer: { ...OFFICER, shirt: col('#d2f03a'), legs: col('#3a3328') }, cap: col('#f4f4f2'), helmet: col('#f4f4f2') },
+  thai: { officer: THAI_OFFICER, cap: col('#5a1626'), helmet: col('#f2f2f0') },
+  thaitraffic: { officer: { ...THAI_OFFICER, vest: { c: col('#1d3a86'), band: col('#d8f03c') } }, cap: col('#f4f4f2'), helmet: col('#f4f4f2') },
 };
 
 /** A full helmet (shell, dark visor) on the head at h. */
@@ -266,13 +270,16 @@ function helmet(crew, h, shell = HELMET) {
 }
 
 /** The light bar's two halves, glows and road pools (each vehicle flashes on its own). */
-export function lightBar(group, red, blue, glowTexture, size, at = null, lens = null, blueOnly = false) {
+export function lightBar(group, red, blue, glowTexture, size, at = null, lens = null, only = false) {
+  // (only: both halves one colour, flashing in turn: 'blue' as Indonesia's are, or 'red', Thailand's)
+  const blueOnly = only === true || only === 'blue';
+  const redOnly = only === 'red';
   const redMat = new THREE.MeshBasicMaterial({ color: (blueOnly ? DIM_BLUE : DIM_RED).clone(), map: lens });
-  const blueMat = new THREE.MeshBasicMaterial({ color: DIM_BLUE.clone(), map: lens });
+  const blueMat = new THREE.MeshBasicMaterial({ color: (redOnly ? DIM_RED : DIM_BLUE).clone(), map: lens });
   for (const [geo, mat] of [[red, redMat], [blue, blueMat]]) group.add(new THREE.Mesh(geo, mat));
   const glows = [];
   if (glowTexture) {
-    [[red, blueOnly ? 0x2a5cff : 0xff2418], [blue, 0x2a5cff]].forEach(([geo, c], k) => {
+    [[red, blueOnly ? 0x2a5cff : 0xff2418], [blue, redOnly ? 0xff2418 : 0x2a5cff]].forEach(([geo, c], k) => {
       geo.computeBoundingBox();
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: c, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
       if (at) s.position.copy(at[k]);
@@ -283,8 +290,7 @@ export function lightBar(group, red, blue, glowTexture, size, at = null, lens = 
       glows.push(s);
     });
   }
-  // (blueOnly: both halves blue, flashing in turn, as Indonesia's are)
-  return { redMat, blueMat, glows, blueOnly };
+  return { redMat, blueMat, glows, blueOnly, redOnly };
 }
 
 /**
@@ -1322,7 +1328,10 @@ function bikeGeometry(u = 'in') {
   const head = new GeoBuilder();
   const tail = new GeoBuilder();
   const ink = [];
-  const YELLOW = col('#f4b616');
+  // (Bangkok's traffic police: a white bike, half faired, a clear screen, hard white panniers and a
+  // black box behind, from a photograph of one)
+  const thai = u === 'thaitraffic';
+  const YELLOW = col(thai ? '#f1f3f4' : '#f4b616');
   const BLACK = col('#16171b');
   const ENGINE = col('#3c3e44');
   const plain = (g, c, m = ID) => addMapped(b, g, () => null, SIZE_BIKE, c, m);
@@ -1405,7 +1414,7 @@ function bikeGeometry(u = 'in') {
   };
   guard(BIKE_AXLE, 0.45, Math.PI * 0.86, BIKE_WHEEL_R + 0.05, 0.075, YELLOW);
   guard(-BIKE_AXLE, Math.PI * 0.2, Math.PI * 1.02, BIKE_WHEEL_R + 0.06, 0.08, YELLOW);
-  plain(new THREE.CircleGeometry(0.055, 12).rotateX(-0.6), col('#d2202a'), new THREE.Matrix4().makeTranslation(0, 0.6, 0.99));
+  if (!thai) plain(new THREE.CircleGeometry(0.055, 12).rotateX(-0.6), col('#d2202a'), new THREE.Matrix4().makeTranslation(0, 0.6, 0.99));
   path(0.01, [V(0.085, 0.55, 0.92), V(0.085, BIKE_WHEEL_R, BIKE_AXLE)], STEEL);
   path(0.01, [V(-0.085, 0.55, 0.92), V(-0.085, BIKE_WHEEL_R, BIKE_AXLE)], STEEL);
   // ---- forks, the round headlamp in its chrome shell, speedo, bars and mirrors
@@ -1433,8 +1442,9 @@ function bikeGeometry(u = 'in') {
     tube(0.012, V(s * 0.16, 0.5, -0.7), V(s * 0.16, 0.86, -0.72), DARK);
   }
   tube(0.012, V(-0.16, 0.86, -1.0), V(0.16, 0.86, -1.0), DARK);
-  for (let k = 0; k < 4; k++) tube(0.005, V(-0.16, 0.87, -0.72 - k * 0.09), V(0.16, 0.87, -0.72 - k * 0.09), DARK, false, 4);
-  for (let k = 0; k < 3; k++) {
+  if (thai) thaiBody(plain, ink, tube);
+  else for (let k = 0; k < 4; k++) tube(0.005, V(-0.16, 0.87, -0.72 - k * 0.09), V(0.16, 0.87, -0.72 - k * 0.09), DARK, false, 4);
+  for (let k = 0; k < (thai ? 0 : 3); k++) {
     const z = -0.74 - k * 0.12;
     path(0.005, [V(-0.16, 0.87, z), V(-0.17, 1.03, z), V(0.17, 1.03, z), V(0.16, 0.87, z)], DARK);
   }
@@ -1454,8 +1464,9 @@ function bikeGeometry(u = 'in') {
   tail.addGeometry(new THREE.SphereGeometry(0.035, 8, 6), new THREE.Matrix4().makeTranslation(0, 0.67, -1.02), WHITE);
   // ---- the beacons: a red and a blue dome on the leg guards, and again on the carrier
   const dome = (x, y, z) => new THREE.SphereGeometry(0.05, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55).translate(x, y, z);
-  const red = mergeGeometries([dome(-0.27, 0.71, 0.47), dome(0.17, 1.05, -0.82)]);
-  const blue = mergeGeometries([dome(0.27, 0.71, 0.47), dome(-0.17, 1.05, -0.82)]);
+  // (Thailand's: a pair of red ones on stalks either side of the box, nothing on the guards)
+  const red = mergeGeometries(thai ? [dome(0.24, 1.33, -1.0)] : [dome(-0.27, 0.71, 0.47), dome(0.17, 1.05, -0.82)]);
+  const blue = mergeGeometries(thai ? [dome(-0.24, 1.33, -1.0)] : [dome(0.27, 0.71, 0.47), dome(-0.17, 1.05, -0.82)]);
   const wb = new GeoBuilder();
   bikeWheel(wb);
   const tyreShell = new THREE.CylinderGeometry(BIKE_WHEEL_R, BIKE_WHEEL_R, 0.1, 18).rotateZ(Math.PI / 2);
@@ -1479,6 +1490,83 @@ function bikeGeometry(u = 'in') {
   arm.addArm({ shirt: U.officer.shirt, skinTone: U.officer.skinTone, length: riderShoulder().distanceTo(RIDER.grip), sx: -1 });
   bikeGeo[u] = { rider: rider.geometry(), riderInk: rider.ink(), oneArm: oneArm.geometry(), oneArmInk: oneArm.ink(), arm: arm.geometry(), armInk: arm.ink(), body: b.toGeometry(), lamps: lamps.toGeometry(), head: head.toGeometry(), tail: tail.toGeometry(), ink: outlineGeometry(mergeGeometries(ink)), red, blue, wheel: { geo: wb.toGeometry(), ink: outlineGeometry(tyreShell) } };
   return bikeGeo[u];
+}
+
+/** What the Thai bike has that the others don't: the half fairing and its screen, the panniers, the box, the beacons' stalks. */
+function thaiBody(plain, ink, tube) {
+  const WHITE_P = col('#f3f5f6');
+  const SKY = col('#58b2e2');
+  const at = (x, y, z) => new THREE.Matrix4().makeTranslation(x, y, z);
+  const solid = (g, c, m = ID, outline = true) => {
+    plain(g, c, m);
+    if (outline) ink.push(bare(g, m));
+  };
+  // the nose: a shell over the forks, open in the middle for the headlamp, its sides swept back
+  const rows = 9, cols = 14;
+  const skin = (y, a) => {
+    // (y 0 its foot .. 1 its brow; a -1..1 round it)
+    const w = 0.205 - 0.05 * y ** 2;
+    const zf = 0.665 - 0.13 * y ** 1.6 - 0.05 * (1 - y) ** 2;
+    const t = Math.abs(a);
+    return [Math.sin(a * 1.45) * w, 0.83 + y * 0.32, zf - (1 - Math.cos(t * 1.45)) * 0.36];
+  };
+  const pos = [];
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0; j < cols; j++) {
+      const y0 = i / rows, y1 = (i + 1) / rows;
+      const a0 = -1 + (2 * j) / cols, a1 = -1 + (2 * (j + 1)) / cols;
+      const c = skin((y0 + y1) / 2, (a0 + a1) / 2);
+      if (Math.hypot(c[0], c[1] - 0.98) < 0.098) continue; // (the lamp)
+      const A = skin(y0, a0), B = skin(y0, a1), C = skin(y1, a1), D = skin(y1, a0);
+      pos.push(...A, ...B, ...C, ...A, ...C, ...D);
+      // (and its inside)
+      pos.push(...A, ...C, ...B, ...A, ...D, ...C);
+    }
+  }
+  const nose = new THREE.BufferGeometry();
+  nose.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  nose.computeVertexNormals();
+  solid(nose, WHITE_P);
+  // the screen over its brow, tinted sky blue, leaning back at the rider
+  const scr = [];
+  const S = (v, a) => {
+    const [x, y, z] = skin(1, a * 0.92);
+    return [x * (1 - 0.32 * v), y - 0.01 + v * 0.23 * (1 - 0.35 * a * a), z - 0.005 - v * 0.17];
+  };
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 10; j++) {
+      const p = [S(i / 4, -1 + j / 5), S(i / 4, -1 + (j + 1) / 5), S((i + 1) / 4, -1 + (j + 1) / 5), S((i + 1) / 4, -1 + j / 5)];
+      scr.push(...p[0], ...p[1], ...p[2], ...p[0], ...p[2], ...p[3], ...p[0], ...p[2], ...p[1], ...p[0], ...p[3], ...p[2]);
+    }
+  }
+  const screen = new THREE.BufferGeometry();
+  screen.setAttribute('position', new THREE.Float32BufferAttribute(scr, 3));
+  screen.computeVertexNormals();
+  solid(screen, col('#9fd3ec'), ID, false);
+  for (const s of [1, -1]) {
+    // the side panels, down past the engine, a sky blue flash along each
+    const g = rounded([
+      [s * 0.17, 0.98, 0.5], [s * 0.2, 0.86, 0.5], [s * 0.21, 0.6, 0.44], [s * 0.19, 0.42, 0.32], [s * 0.18, 0.46, 0.12], [s * 0.19, 0.74, 0.16], [s * 0.18, 0.9, 0.24],
+      [s * 0.145, 0.98, 0.5], [s * 0.15, 0.6, 0.42], [s * 0.15, 0.44, 0.3], [s * 0.15, 0.48, 0.14], [s * 0.15, 0.88, 0.24],
+    ], 0.7);
+    solid(g, WHITE_P);
+    const flash = new THREE.BufferGeometry();
+    const f = [[0.218, 0.83, 0.47], [0.214, 0.9, 0.44], [0.212, 0.66, 0.2], [0.212, 0.6, 0.24]].map(([x, y, z]) => [s * x, y, z]);
+    flash.setAttribute('position', new THREE.Float32BufferAttribute([...f[0], ...f[1], ...f[2], ...f[0], ...f[2], ...f[3], ...f[0], ...f[2], ...f[1], ...f[0], ...f[3], ...f[2]], 3));
+    flash.computeVertexNormals();
+    plain(flash, SKY);
+    // the panniers: a hard white case each side, a blue and white band round it, its lid's line
+    solid(new RoundedBoxGeometry(0.19, 0.31, 0.44, 3, 0.045), WHITE_P, at(s * 0.285, 0.64, -0.67));
+    plain(new RoundedBoxGeometry(0.196, 0.05, 0.446, 2, 0.02), col('#2456b8'), at(s * 0.285, 0.6, -0.67));
+    plain(new RoundedBoxGeometry(0.195, 0.008, 0.445, 1, 0.003), DARK, at(s * 0.285, 0.715, -0.67));
+    // the beacons' stalks
+    tube(0.009, V(s * 0.2, 0.86, -0.98), V(s * 0.24, 1.3, -1.0), DARK);
+    plain(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 12), DARK, at(s * 0.24, 1.315, -1.0));
+  }
+  // the box on the carrier, its lid and the reflector across its back
+  solid(new RoundedBoxGeometry(0.4, 0.27, 0.36, 3, 0.06), col('#1b1c20'), at(0, 1.01, -0.86));
+  plain(new RoundedBoxGeometry(0.406, 0.01, 0.366, 1, 0.004), col('#3a3c42'), at(0, 1.05, -0.86));
+  plain(new RoundedBoxGeometry(0.26, 0.045, 0.012, 1, 0.004), col('#b3161c'), at(0, 0.98, -1.042));
 }
 
 /** A wire wheel: a tyre, a bright rim, a drum at the hub and the spokes between. */
@@ -1609,14 +1697,18 @@ function buildRiderGun(body, riderBars, G, M, { inks, casters, lite }) {
 
 let bikePaintMap = null;
 let bikePaintMapId = null;
+let bikePaintMapTh = null;
 /** A police motorbike and its rider (opts as buildPoliceJeep's). */
 export function buildPoliceBike(opts = {}) {
   const M = materials();
   // (style 'id': Indonesia's traffic police bike, white and blue, POLISI, its rider in a hi-vis vest)
   const indo = opts.style === 'id';
-  const G = bikeGeometry(indo ? 'lantas' : 'in');
+  // (style 'th': Bangkok's, white and half faired, its rider in a navy vest and a white helmet)
+  const thai = opts.style === 'th';
+  const G = bikeGeometry(thai ? 'thaitraffic' : indo ? 'lantas' : 'in');
   let map;
-  if (indo) map = bikePaintMapId ||= bikeTexture(opts.lite, plateCity, 'id');
+  if (thai) map = bikePaintMapTh ||= bikeTexture(opts.lite, 'bangkok', 'th');
+  else if (indo) map = bikePaintMapId ||= bikeTexture(opts.lite, plateCity, 'id');
   else map = bikePaintMap ||= bikeTexture(opts.lite, plateCity);
   const paint = withCityAO(paintMaterial(map));
   const root = new THREE.Group();
@@ -1656,7 +1748,7 @@ export function buildPoliceBike(opts = {}) {
   const halo = opts.lite ? null : opts.glowTexture;
   const headGlows = lampGlows(body, halo, 0xfff1d0, 0.55, 0.42, [V(0, 0.98, 0.76)]);
   const tailGlows = lampGlows(body, halo, 0xff2a1a, 0.4, 0.3, [V(0, 0.67, -1.08)]);
-  const bar = lightBar(body, G.red, G.blue, opts.glowTexture, 0.9, [V(0.17, 1.05, -0.82), V(-0.17, 1.05, -0.82)], null, indo); // (Indonesia's: both blue)
+  const bar = lightBar(body, G.red, G.blue, opts.glowTexture, 0.9, thai ? [V(0.24, 1.33, -1.0), V(-0.24, 1.33, -1.0)] : [V(0.17, 1.05, -0.82), V(-0.17, 1.05, -0.82)], null, thai ? 'red' : indo); // (Indonesia's: both blue)
   const wheels = [];
   const steer = [];
   const rearWheels = [];

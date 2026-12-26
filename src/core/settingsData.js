@@ -4,6 +4,7 @@ import { TALK_LANGS } from '../progress/talkLang.js';
 import { EASE_MAX } from '../progress/ease.js';
 
 const pick = (value, choices, fallback) => choices.includes(value) ? value : fallback;
+const HOURS = ['morning', 'sunset', 'night'];
 const volume = value => Number.isFinite(value) ? Math.max(0, Math.min(10, Math.round(value))) : 8;
 /** The music's level in multiplayer, until the player sets one: low, so friends in voice chat come through (30%: the user's call). */
 export const MP_MUSIC_DEFAULT = 3;
@@ -36,7 +37,10 @@ export function normalizeSettings(raw, params = new URLSearchParams()) {
     fullActionSeen: s.fullActionSeen === true,
     // notches of help for a player who keeps losing on Easy or Normal (progress/ease.js)
     ease: Number.isInteger(s.ease) ? Math.max(0, Math.min(EASE_MAX, s.ease)) : 0,
-    time: pick(params.get('time'), ['morning', 'sunset', 'night'], pick(s.time, ['morning', 'sunset', 'night'], 'sunset')),
+    time: pick(params.get('time'), HOURS, pick(s.time, HOURS, 'sunset')),
+    // the hour picked on a track with one of its own to start with (layout env.firstTime: Yaowarat's
+    // night), by track: it leaves the other tracks' hour alone, and theirs leaves it (Game._hour)
+    hours: Object.fromEntries(Object.entries(s.hours && typeof s.hours === 'object' ? s.hours : {}).filter(([k, v]) => /^\w{2,24}$/.test(k) && HOURS.includes(v)).slice(0, 40)),
     musicVol: volume(s.musicVol),
     musicVolMp: Number.isFinite(s.musicVolMp) ? volume(s.musicVolMp) : MP_MUSIC_DEFAULT,
     sfxVol: volume(s.sfxVol),

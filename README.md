@@ -284,8 +284,11 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
 - **Shortcuts** through real lanes (yellow SHORTCUT boards, dashed yellow on the
   minimap): the galis of Mahipalpur village and a lane across the lawns by the
   Red Fort. Shorter, but tight. Rivals keep to the race road.
-- **Five cities**, picked with the switch over START (saved): **Gurugram** (three tracks),
-  **Delhi** (five), **Mumbai** (one), **Bengaluru** (one) and **Manali** (one). Under the switch, a **track row** shows every track of the
+- **Seven cities in three countries**, picked with the tabs over START (saved). India:
+  **Gurugram** (three tracks), **Delhi** (five), **Mumbai** (one), **Bengaluru** (one) and
+  **Manali** (one). Indonesia: **Bandung** (one). Thailand: **Bangkok** (one). A first visit
+  starts in the player's own country (`core/homeCountry.js`: the device's time zone, else its
+  language). Under the cities, a **track row** shows every track of the
   city: START races the one picked there (saved), and after each race it moves on
   to the cup's next suggestion. Tracks are bought one by one (see *Track unlocks*).
 - **Three Gurugram tracks** on real Gurugram roads. Each is traced from OpenStreetMap
@@ -362,6 +365,25 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   onto a little (`corridor.js` EDGE), crash barriers over the drops, the bore
   hides the outside world when deep inside it. Rain is snowfall on this track
   (`env.snow`, `fx/Snow.js`).
+- **Yaowarat, Bangkok** (`src/track/layouts/yaowarat.js`, the world in
+  `src/world/bangkok*.js`: `bangkok.js` says which file does what): 3.34 km at real size,
+  all of it in the streets' own one-way direction: down Yaowarat Road under the neon, over
+  the Ong Ang canal, up Maha Chai Road, back along Charoen Krung under two Chinese gates and
+  round the Odeon Circle's. Each street has its own widths (`layout.sections`), the race line
+  is fitted between the real fronts, and every house, sign and stall is placed once for the
+  phone and the computer alike (only fine detail is the computer's). It opens at night until
+  the player picks an hour there (`env.firstTime`, kept track by track in `settings.hours`).
+  Near the temples and under the two gates nobody shoots: `layout.holdFire`, applied in
+  `race/holdFire.js` (guns, pickups, roadblocks, grenades, wreck scenes). Shop names are
+  invented, and the gates' name panels are blank. The shop signs' Thai and Chinese is drawn
+  into textures with the device's own fonts at build time of the city, and in Latin letters
+  where the device has no Thai (`vehicles/thai.js`).
+- **The tuk-tuk** (`src/vehicles/tuktukKit.js`): a whole body of its own, drawn in code, on
+  the auto's physics; 14,400 coins, and the home turns to it on the way into Bangkok once the
+  player has them (`Game._suggestAuto`, as Indonesia's). Rivals there
+  drive it in seven colours (`THAI_RIVALS`), with a three-cylinder engine note
+  (`core/audio.js` `ENGINES`). A lighter one with the same shapes is built for phones. The
+  police have Thai cars, a traffic bike and uniforms, and crashes say KHROM! (`race/bangs.js`).
 - **Real places**: malls, hotels and hospitals stand where the real ones are on
   the map (with made-up names), and the Rapid Metro runs its real loop round
   Cyber City with its stations.

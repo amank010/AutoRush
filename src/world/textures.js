@@ -231,9 +231,10 @@ export function curbTexture(bw = false) {
     ctx.fillRect(0, 126, 64, 2);
     return canvasTexture(c);
   }
+  // (Bangkok's, 'rw': red and white, no parking: a metre of each)
   ctx.fillStyle = bw ? '#f1efe8' : '#f2c230';
   ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = '#1c1c22';
+  ctx.fillStyle = bw === 'rw' ? '#b3261e' : '#1c1c22';
   ctx.fillRect(0, 64, 64, 64);
   blotches(ctx, 64, 128, rnd, ['rgba(120,100,60,ALPHA)', 'rgba(255,255,255,ALPHA)'], 20, 4, 14, 0.25);
   ctx.fillStyle = 'rgba(0,0,0,0.25)';
@@ -934,6 +935,68 @@ export function slabTexture(kind = 'sandstone') {
   if (kind === 'granite') speckle(ctx, S, S, rnd, ['rgba(40,40,45,0.35)', 'rgba(250,250,250,0.35)', 'rgba(120,110,105,0.4)'], 2400, 1, 2);
   else blotches(ctx, S, S, rnd, ['rgba(120,70,50,ALPHA)', 'rgba(240,220,190,ALPHA)'], 30, 8, 40, 0.18);
   blotches(ctx, S, S, rnd, ['rgba(40,35,30,ALPHA)'], 16, 8, 30, 0.12);
+  return canvasTexture(c);
+}
+
+/**
+ * Yaowarat's footpaths: dark maroon cement tiles, 40 cm square, pressed with overlapping fans of
+ * raised arcs (the city's own tile, from photographs), a few of them newer and redder or patched
+ * in grey, dirt in the grooves, cement in the joints (2 m to a repeat). S: pixels across it.
+ */
+export function pressedTileTexture(S = 1024) {
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const rnd = mulberry32(2551);
+  const n = 5, t = S / n, u = S / 1024;
+  ctx.fillStyle = '#8a7f74';
+  ctx.fillRect(0, 0, S, S);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const k = 0.88 + rnd() * 0.2, r = rnd();
+      const base = r < 0.05 ? [116, 108, 102] : r < 0.2 ? [130, 82, 72] : r < 0.42 ? [106, 80, 74] : [117, 81, 75];
+      ctx.fillStyle = `rgb(${(base[0] * k) | 0},${(base[1] * k) | 0},${(base[2] * k) | 0})`;
+      ctx.fillRect(i * t + 1.6 * u, j * t + 1.6 * u, t - 3.2 * u, t - 3.2 * u);
+    }
+  }
+  // the fans: each one's foot under the two below it, four arcs to a fan; a dark groove and the
+  // light its raised edge catches (drawn on a sheet of their own, the lower rows rubbing out what they cover)
+  const lay = makeCanvas(S, S), g = lay.getContext('2d');
+  const R = t / 2;
+  for (let row = -1; row <= n * 2 + 2; row++) {
+    const y = row * R;
+    for (let q = -1; q <= n + 1; q++) {
+      const x = q * t + (row & 1 ? t / 2 : 0);
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath();
+      g.arc(x, y, R, 0, Math.PI * 2);
+      g.fill();
+      g.globalCompositeOperation = 'source-over';
+      for (let m = 1; m <= 4; m++) {
+        const e = (R * m) / 4 - 1.4 * u;
+        g.lineWidth = 3.4 * u;
+        g.strokeStyle = 'rgba(28,14,12,0.62)';
+        g.beginPath();
+        g.arc(x, y, e, 0, Math.PI * 2);
+        g.stroke();
+        g.lineWidth = 2 * u;
+        g.strokeStyle = 'rgba(255,214,190,0.2)';
+        g.beginPath();
+        g.arc(x, y + 0.6 * u, e - 3 * u, Math.PI, Math.PI * 2);
+        g.stroke();
+      }
+    }
+  }
+  ctx.drawImage(lay, 0, 0);
+  // (the joints over them, trodden dirt in some)
+  for (let k = 0; k < n; k++) {
+    ctx.fillStyle = k % 2 ? 'rgba(74,62,54,0.85)' : 'rgba(126,114,102,0.8)';
+    ctx.fillRect(k * t - 1.6 * u, 0, 3.2 * u, S);
+    ctx.fillRect(0, k * t - 1.6 * u, S, 3.2 * u);
+  }
+  ctx.fillRect(S - 1.6 * u, 0, 1.6 * u, S);
+  ctx.fillRect(0, S - 1.6 * u, S, 1.6 * u);
+  blotches(ctx, S, S, rnd, ['rgba(26,18,16,ALPHA)', 'rgba(26,18,16,ALPHA)', 'rgba(206,176,156,ALPHA)'], 46, 20 * u, 104 * u, 0.22);
+  speckle(ctx, S, S, rnd, ['rgba(16,10,10,0.42)', 'rgba(226,206,190,0.22)'], 1500, 1, 3);
   return canvasTexture(c);
 }
 

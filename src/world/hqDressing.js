@@ -53,7 +53,7 @@ const MAX_AC = 2200;
 /** Build every real thing for this city: returns a group (or null). */
 export function buildHqDressing(world) {
   const lib = world.hq;
-  if (!lib || world.track.layout.bandung) return null;
+  if (!lib || world.track.layout.bandung || world.track.layout.bangkok) return null; // (these two have street furniture of their own)
   const rnd = mulberry32(9071);
   const P = lib.props;
   const group = new THREE.Group();

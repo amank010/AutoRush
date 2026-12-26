@@ -500,6 +500,16 @@ export const TOUR = {
     mr: 'देश! इंडोनेशिया आलाय: बांडुंगमध्ये फुकट शर्यत कर. अजून येत आहेत!',
     id: 'Negara! Indonesia sudah hadir: balapan di Bandung gratis. Masih ada yang segera hadir!',
   },
+  // (… and with Thailand in it, the newest)
+  countryTh: {
+    en: "Countries! Thailand is here: race Bangkok's Chinatown for free. More are coming!",
+    hi: 'Countries! Thailand aa gaya: Bangkok ke Chinatown mein free race karo. Aur aa rahe hain!',
+    ta: 'நாடுகள்! தாய்லாந்து வந்தாச்சு: பாங்காக் சைனாடவுனில் இலவசமா ரேஸ் பண்ணு. இன்னும் வருது!',
+    te: 'దేశాలు! థాయ్‌లాండ్ వచ్చేసింది: బ్యాంకాక్ చైనాటౌన్‌లో ఫ్రీగా రేస్ చెయ్. ఇంకా వస్తున్నాయి!',
+    kn: 'ದೇಶಗಳು! ಥೈಲ್ಯಾಂಡ್ ಬಂದಿದೆ: ಬ್ಯಾಂಕಾಕ್ ಚೈನಾಟೌನ್‌ನಲ್ಲಿ ಫ್ರೀಯಾಗಿ ರೇಸ್ ಮಾಡು. ಇನ್ನೂ ಬರ್ತಿವೆ!',
+    mr: 'देश! थायलंड आलाय: बँकॉकच्या चायनाटाउनमध्ये फुकट शर्यत कर. अजून येत आहेत!',
+    id: 'Negara! Thailand sudah hadir: balapan di Pecinan Bangkok gratis. Masih ada yang segera hadir!',
+  },
   country: {
     en: "Countries: race other countries' streets too. More are coming!",
     hi: 'Countries: doosre deshon ki sadkon pe bhi race karo. Aur aa rahe hain!',

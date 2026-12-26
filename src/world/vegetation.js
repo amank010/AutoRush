@@ -538,6 +538,68 @@ function trembesiTree(lo = false, seed = 21, lean = 0, lib = null, realTrunk = t
 }
 
 /**
+ * A street tree as Bangkok plants and prunes them at its kerbs: a slim straight trunk bare to
+ * 2.7 m, limbs going up steeply, an oval crown 3.6 m across, its foot over a head and an auto's
+ * roof, its middle half a metre out over the road (local +x), cut back on the houses' side.
+ */
+export const SLIM = { off: 0.5, r: 1.3 };
+function kerbTree(lo = false, lib = null) {
+  const rnd = mulberry32(57), real = !!lib, parts = [];
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const wood = (pts, r0, r1, radial) => {
+    const t = tube(pts, r0, r1, radial, '#75685a', '#5c5146', 2), n = t.attributes.position.count;
+    t.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2).map((_, k) => BARK_UV[k % 2]), 2));
+    parts.push(t.toNonIndexed());
+  };
+  wood(lo ? [V(0, -0.2, 0), V(0.06, 4.6, 0)] : [V(0, -0.2, 0), V(0.03, 0.12, 0), V(-0.02, 1.5, 0.03), V(0.05, 3.0, 0), V(0.1, 4.9, 0.02)], 0.17, 0.07, lo ? 5 : 9);
+  const limbs = lo ? 3 : 7, tips = [];
+  for (let k = 0; k < limbs; k++) {
+    const a = (k / limbs) * Math.PI * 2 + rnd() * 0.5, y = 2.6 + (k % 3) * 0.38, q = 0.95 + rnd() * 0.5;
+    const dx = Math.cos(a) * (Math.cos(a) < 0 ? 0.6 : 1.15), dz = Math.sin(a);
+    const top = V(dx * q, y + 1.5 + rnd() * 0.7, dz * q);
+    wood(lo ? [V(0.03, y, 0), top] : [V(0.03, y, 0), V(dx * q * 0.55, y + 0.62, dz * q * 0.55), top], 0.07, 0.025, lo ? 3 : 5);
+    tips.push(top);
+  }
+  // the leaves: clusters over an egg standing on its blunt end, close at its skin, a few inside
+  const mid = V(SLIM.off, 4.85, 0), R = V(1.62, 1.62, 1.62), count = lo ? 34 : 120, size = lo ? 0.92 : 0.6;
+  const pos = [], nor = [], uv = [], col = [], tint = new THREE.Color();
+  const n = V(0, 0, 0), t1 = V(0, 0, 0), t2 = V(0, 0, 0), P = V(0, 0, 0), d = V(0, 0, 0);
+  for (let k = 0; k < count; k++) {
+    // (evenly round it: a golden spiral, each a little off its place)
+    const h = 1 - (2 * (k + 0.5)) / count, w = k * 2.39996 + (rnd() - 0.5) * 0.5, c = Math.sqrt(1 - h * h);
+    d.set(Math.cos(w) * c, h, Math.sin(w) * c);
+    const skin = k % 5 === 0 ? 0.45 : 0.78 + rnd() * 0.24;
+    P.set(d.x * R.x * skin * (d.x < 0 ? 0.72 : 1), d.y * R.y * skin * (d.y < 0 ? 0.82 : 1.1), d.z * R.z * skin).add(mid);
+    n.copy(d).multiplyScalar(0.7).add(t1.set(rnd() - 0.5, 0.5 + rnd() * 0.6, rnd() - 0.5)).normalize();
+    t1.set(0, 1, 0).cross(n);
+    if (t1.lengthSq() < 1e-4) t1.set(1, 0, 0);
+    t1.normalize();
+    t2.crossVectors(n, t1).normalize();
+    const q = Math.floor(rnd() * 3), u0 = (q % 2) * 0.5, v0 = 0.5 - Math.floor(q / 2) * 0.5, ang = rnd() * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang), z = size * (0.85 + rnd() * 0.35);
+    const out = d.clone().add(V(0, 0.45, 0)).normalize(), top = Math.min(1, Math.max(0, (P.y - 3.6) / 2.6));
+    tint.setRGB(1, 1, 1).offsetHSL((rnd() - 0.5) * 0.05, 0, (rnd() - 0.5) * 0.12);
+    for (const cross of [0, 1]) {
+      const a = cross ? t2.clone().multiplyScalar(0.8).add(n.clone().multiplyScalar(0.6)).normalize() : t2.clone();
+      const ax = t1.clone().multiplyScalar(ca).add(a.clone().multiplyScalar(sa)), ay = a.clone().multiplyScalar(ca).sub(t1.clone().multiplyScalar(sa));
+      for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+        pos.push(P.x + (ax.x * cx + ay.x * cy) * z, P.y + (ax.y * cx + ay.y * cy) * z, P.z + (ax.z * cx + ay.z * cy) * z);
+        nor.push(out.x, out.y, out.z);
+        uv.push(u0 + (cx * 0.5 + 0.5) * 0.5, v0 + (cy * 0.5 + 0.5) * 0.5);
+        if (real) col.push(tint.r * (0.66 + 0.36 * top), tint.g * (0.7 + 0.32 * top), tint.b * (0.62 + 0.28 * top));
+        else col.push(tint.r * (0.38 + 0.28 * top), tint.g * (0.54 + 0.26 * top), tint.b * (0.28 + 0.14 * top));
+      }
+    }
+  }
+  const leaves = new THREE.BufferGeometry();
+  leaves.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  leaves.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  leaves.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  leaves.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  parts.push(leaves);
+  return mergeGeometries(parts);
+}
+
+/**
  * The high-quality build's broadleaves in every city drawn for realism (world/looks.js, 2026-12-04):
  * the neem and jamun ('round'), the peepal, the rain tree, the almond and the avenues' rain trees
  * drawn as Bandung's trembesi are, leaf cards in the real atlas (the jacaranda's photographed
@@ -1086,7 +1148,7 @@ const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view off
 export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
-  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [], deodar: [], fir: [], bare: [], trembesi: [], trembesiLean: [] };
+  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [], deodar: [], fir: [], bare: [], trembesi: [], trembesiLean: [], slim: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
   const fr = {};
@@ -1136,9 +1198,9 @@ export function buildVegetation(world) {
   };
 
   // (a mountain road: no footpath trees nor medians; its forest is world/manali.js's.
-  // Bandung's streets: the map's trees and its own rows, world/bandung.js)
+  // Bandung's and Bangkok's streets: the map's trees and their own rows, world/bandung.js, bangkokStreet.js)
   const mountainRoad = track.layout.road === 'mountain';
-  const ownTrees = !!track.layout.bandung;
+  const ownTrees = !!(track.layout.bandung || track.layout.bangkok);
   for (let s = 0; !mountainRoad && !ownTrees && s < track.length; s += 1) {
     const i = track.indexAt(s);
     if (track.elevated[i]) continue;
@@ -1261,9 +1323,13 @@ export function buildVegetation(world) {
     geos.trembesiLean = trembesiTree(false, 33, TREMBESI_LEAN.off, bdg);
     geosLo.trembesiLean = trembesiTree(true, 33, TREMBESI_LEAN.off, bdg);
   }
+  if (lists.slim.length) {
+    geos.slim = kerbTree(false, bdg);
+    geosLo.slim = kerbTree(true, bdg);
+  }
   // where a tree's crown is: over its trunk, or (an avenue's) out over the road
   // (the leaning kinds: their crown out over the road, LEANS[type].off from the trunk)
-  const LEANS = { avenue: AVENUE, trembesiLean: TREMBESI_LEAN };
+  const LEANS = { avenue: AVENUE, trembesiLean: TREMBESI_LEAN, slim: SLIM };
   const crownAt = (type, it) => (LEANS[type] ? [it.x + Math.cos(it.r) * LEANS[type].off * it.s, it.z - Math.sin(it.r) * LEANS[type].off * it.s] : [it.x, it.z]);
 
   // Only the trunk spot was checked above, but a canopy spreads 2-3 m: a
@@ -1323,7 +1389,7 @@ export function buildVegetation(world) {
       return best;
     };
     const fits = (type, s, r) => crownR[type] * s + MARGIN <= r;
-    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null, avenue: null, trembesi: null, trembesiLean: null };
+    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null, avenue: null, trembesi: null, trembesiLean: null, slim: null };
     for (const [type, list] of Object.entries(lists)) {
       if (type === 'bush' || !geos[type]) continue;
       lists[type] = list.filter((it) => {
@@ -1486,7 +1552,7 @@ export function buildVegetation(world) {
       const color = new THREE.Color().setHSL(0, 0, 1).offsetHSL(h, 0, (it.t - 0.5) * 0.12);
       return { matrix, color };
     });
-    if (type === 'trembesi' || type === 'trembesiLean' || cards.has(type)) {
+    if (type === 'trembesi' || type === 'trembesiLean' || type === 'slim' || cards.has(type)) {
       // leaf cards: their own alpha-tested material, and a shadow cut out by the leaves (dappled)
       const lm = leafCardMaterials(world.hq || null);
       // (a city's foliage a little: Lutyens' deep green, the villages' dusty; Bandung's as photographed)
@@ -1506,7 +1572,7 @@ export function buildVegetation(world) {
   world.leafTrees = Object.entries(lists).flatMap(([type, l]) => (/ashoka|palm|deodar|fir|bare|bush/.test(type) ? [] : l.map((it) => ({ x: it.x, z: it.z, s: it.s }))));
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
-  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34, trembesi: 0.56, trembesiLean: 0.56 };
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34, trembesi: 0.56, trembesiLean: 0.56, slim: 0.16 };
   for (const [type, list] of Object.entries(lists)) {
     if (!TRUNK[type]) continue;
     for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');

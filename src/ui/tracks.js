@@ -23,6 +23,7 @@ export const TRACK_BLURB = {
   indiranagar: 'Under the metro',
   atal: 'Through the tunnel',
   asiaafrika: 'Art Deco Braga',
+  yaowarat: 'Chinatown neon',
 };
 /** A track's photo (public/img/tracks: a frame from the game). */
 export const trackPhoto = (id) => `img/tracks/${id}.jpg`;

@@ -17,6 +17,7 @@ export const LAP_METRES = {
   indiranagar: 4003,
   atal: 5937,
   asiaafrika: 2988,
+  yaowarat: 3335, // (27 Dec)
 };
 export const LAP_FLOOR_SPEED = 70; // m/s (nitro's top is 64)
 export const LAP_MAX_MS = 20 * 60 * 1000;

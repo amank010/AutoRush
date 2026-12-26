@@ -539,13 +539,20 @@ def test_every_bot_has_a_character_of_its_own_and_its_driver_is_told():
 
 
 def test_bots_say_a_word_now_and_then_as_people_do():
-    random.seed(3)
-    lobby, room, (a, ca), (b, cb), go = start_two(bots=6)
-    run(lobby, go - 3000, go + 6000)
-    lines = [m for m in ca.of("chat") if m["p"] in {x.pid for x in room.bots()}]
-    assert lines and all(m["k"] in ("q", "e") and "x" not in m for m in lines)
-    chat = lobby.recent_chat(go + 6000)[0]["chat"]
-    assert all(item.get("bot") for item in chat)
+    # (over a few races: any one of them may well start without a word)
+    spoke = 0
+    for seed in range(8):
+        random.seed(seed)
+        lobby, room, (a, ca), (b, cb), go = start_two(bots=6)
+        run(lobby, go - 3000, go + 6000)
+        lines = [m for m in ca.of("chat") if m["p"] in {x.pid for x in room.bots()}]
+        assert all(m["k"] in ("q", "e") and "x" not in m for m in lines)
+        if not lines:
+            continue
+        spoke += 1
+        chat = lobby.recent_chat(go + 6000)[0]["chat"]
+        assert all(item.get("bot") for item in chat)
+    assert spoke >= 2
 
 
 def test_a_driver_can_send_its_bots_quick_chat_and_police_but_never_typing():

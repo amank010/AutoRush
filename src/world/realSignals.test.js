@@ -8,7 +8,8 @@ import { signalSpots } from './realSignals.js';
 
 const nodesOf = (L) => {
   const f = geoFrame(L.geo);
-  return JSON.parse(readFileSync(new URL(`../track/geo/${L.id}.json`, import.meta.url))).signals.map(([x, z]) => f.toGame(x, z));
+  const { signals, unit = 1 } = JSON.parse(readFileSync(new URL(`../track/geo/${L.id}.json`, import.meta.url)));
+  return signals.map(([x, z]) => f.toGame(x / unit, z / unit)); // (Yaowarat's file counts in tenths of a metre)
 };
 
 test('every signal stands where the real map has one, and nowhere else', () => {

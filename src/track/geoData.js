@@ -38,7 +38,9 @@ export async function loadGeo(layout) {
   const load = FILES[`./geo/${layout.id}.json`];
   if (!load || !layout.geo) return null;
   const raw = await load();
-  const f = geoFrame(layout.geo);
+  const frame = geoFrame(layout.geo);
+  // (a file whose numbers are tenths of a metre says so: Yaowarat's, build-geo.mjs)
+  const f = raw.unit ? { ...frame, toGame: (x, z) => frame.toGame(x / raw.unit, z / raw.unit) } : frame;
   const g = (x, z) => f.toGame(x, z);
   return {
     attribution: raw.attribution,
@@ -102,6 +104,8 @@ export async function loadGeo(layout) {
       seats: (raw.seats || []).map((r) => decode(r, 0, f)),
       stages: (raw.stages || []).map((r) => decode(r, 0, f)),
       paths: (raw.paths || []).map((r) => decode(r, 0, f)),
+      // the walked lanes between the houses (Yaowarat's sois): { name, pts }
+      alleys: (raw.alleys || []).map((r) => ({ name: r[0] >= 0 ? raw.names[r[0]] : null, pts: decode(r, 1, f) })),
       // a sea front's promenades (lines), the bus stops on the map
       walks: (raw.walks || []).map((w) => ({ name: w[0] >= 0 ? raw.names[w[0]] : null, pts: decode(w, 1, f) })),
       // stadiums' stands and stations' halls (a track that builds them): { kind, levels, name, pts }

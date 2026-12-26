@@ -207,3 +207,75 @@ test('in the rain the "new update" card comes first, and the monsoon banner only
   await expect(page.locator('#notifyTitle')).toHaveText('MONSOON SHOWER!', { timeout: 3000 });
   await expect(page.locator('#notify')).toHaveClass(/\bshow\b/);
 });
+
+test('"tap anywhere for sound" waits for the loading screen to go: the first one, and another city\'s', async ({ page }) => {
+  // (the prompt itself depends on the browser's autoplay rule: asked for here by hand, whenever the game would)
+  const ask = () => page.evaluate(() => document.getElementById('soundHint').classList.remove('hidden'));
+  await page.goto('/?home=1&nodaily=1&starter=off&guide=off&track=cyber&weather=clear&quality=lite&dpr=0.5');
+  await page.waitForSelector('#loading:not(.hidden)');
+  await page.waitForSelector('#soundHint', { state: 'attached' });
+  await ask();
+  await expect(page.locator('#loading')).toBeVisible();
+  await expect(page.locator('#soundHint')).toBeHidden();
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 60_000 });
+  await page.waitForFunction(() => window.__game?.booted);
+  await ask();
+  await expect(page.locator('#soundHint')).toBeVisible();
+  // (another track being built: its loading screen, over the menu)
+  await page.evaluate(() => document.getElementById('loading').classList.remove('hidden'));
+  await expect(page.locator('#soundHint')).toBeHidden();
+  await page.evaluate(() => document.getElementById('loading').classList.add('hidden'));
+  await expect(page.locator('#soundHint')).toBeVisible();
+});
+
+test('the race\'s words and the coins\' chips stay at the sides, off the road ahead, on every screen', async ({ browser }, info) => {
+  test.skip(info.project.name !== 'chromium', 'layout at many sizes, in one browser');
+  test.setTimeout(120_000);
+  const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:4175', viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+  const page = await ctx.newPage();
+  await page.route(/googletagmanager|google-analytics|googlesyndication|doubleclick/, (r) => r.fulfill({ body: '' }));
+  try {
+    await boot(page, 'nodaily=1&weather=clear&police=off');
+    await page.locator('#startBtn').click();
+    await page.waitForFunction(() => window.__game.state === 'race' && window.__game.race.time > 1.5, null, { timeout: 60_000 });
+    await page.evaluate(() => window.__game.debugAutopilot('normal'));
+    for (const [width, height] of [[844, 390], [932, 430], [667, 375], [568, 320], [390, 844], [360, 640], [768, 1024], [1024, 768], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(250);
+      const out = await page.evaluate(async () => {
+        const g = window.__game;
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        g.clearNotes();
+        g.starCard.hide(true);
+        g.hud.callouts.reset();
+        g.pointsHud.feed.textContent = '';
+        g.hud.toast('ESCAPED! +300', 'cop escaped');
+        g.pointsHud.add({ points: 300, label: 'STUNT CHAIN ×6', kind: 'chain' });
+        g.pointsHud.nitro('NEAR MISS', 0.1);
+        g.hud.el.driftTag.className = 'drift-tag';
+        g.hud.el.driftNum.textContent = '43';
+        g.hud.restack();
+        await wait(420);
+        g.hud.el.driftTag.className = 'drift-tag';
+        g.hud.restack();
+        // the road ahead: the middle of the screen's width (an eighth of it either side of the
+        // middle, a fifth on a wide one), from the auto up past the horizon (at 0.43 to 0.47)
+        const side = innerWidth / innerHeight < 0.8 ? 0.125 : 0.2;
+        const road = { x0: innerWidth * (0.5 - side), x1: innerWidth * (0.5 + side), y0: innerHeight * 0.36, y1: innerHeight * 0.7 };
+        const bad = [];
+        for (const sel of ['#toast', '#driftTag', '#ptsFeed']) {
+          const el = document.querySelector(sel);
+          const r = el.getBoundingClientRect();
+          if (!r.width || r.height < 4) bad.push(`${sel} not there`);
+          else if (r.left < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight) bad.push(`${sel} off the screen`);
+          else if (r.right > road.x0 && r.left < road.x1 && r.bottom > road.y0 && r.top < road.y1) bad.push(`${sel} over the road (${[r.left, r.top, r.right, r.bottom].map(Math.round)})`);
+        }
+        return bad;
+      });
+      await capture(page, info, `sides-${width}x${height}`);
+      expect(out, `${width}x${height}`).toEqual([]);
+    }
+  } finally {
+    await ctx.close();
+  }
+});

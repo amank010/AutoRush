@@ -209,7 +209,7 @@ body:has(#soundHint:not(.hidden)) #menu.home[data-home-layout='tall'] .xmas-card
 }
 
 /* a gold gift or Santa's sack opened: the call-out in gold on red */
-.toast.gift { color: #ffe27a; text-shadow: 5px 5px 0 #a50f27; }
+.toast.gift { color: #ffe27a; text-shadow: 3px 3px 0 #a50f27; }
 @media (max-height: 520px), (max-aspect-ratio: 4/5) {
-  .toast.gift { text-shadow: 3px 3px 0 #a50f27; }
+  .toast.gift { text-shadow: 2px 2px 0 #a50f27; }
 }

@@ -44,7 +44,21 @@ export class Input {
 
     // typing a name or a room PIN must not drive the auto (or honk, pause…)
     const typing = (e) => e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]');
+    // A key let go while the system has the keyboard (a Mac's Cmd+Shift+4 screenshot, Win+Shift+S)
+    // is never reported here, so Shift stayed down and the auto drifted by itself from then on (the
+    // user, 2026-12-26). Every event that says Shift is up lets the drift go; with Cmd or the
+    // Windows key down nothing is a driving key, and whatever was held is let go.
+    const SHIFTS = new Set(['ShiftLeft', 'ShiftRight']), SYSTEM = new Set(['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight']);
+    const shiftUp = (e) => {
+      if (e.shiftKey === false && !(e.type === 'keydown' && SHIFTS.has(e.code))) this.keys.delete('drift');
+    };
+    for (const type of ['pointerdown', 'pointermove', 'mousemove', 'wheel', 'focus']) window.addEventListener(type, shiftUp, { capture: true, passive: true });
     window.addEventListener('keydown', (e) => {
+      shiftUp(e);
+      if (SYSTEM.has(e.code) || e.metaKey) {
+        this.keys.clear();
+        return;
+      }
       if (typing(e)) return;
       // Let focused controls activate natively. Enter on "Next auto" must
       // select that button, not start a race; Space must not become nitro.
@@ -61,6 +75,8 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => {
       if (map[e.code]) this.keys.delete(map[e.code]);
+      shiftUp(e);
+      if (SYSTEM.has(e.code)) this.keys.clear(); // (what was let go while it was down was never reported)
     });
     window.addEventListener('blur', () => this.clear());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.clear(); });

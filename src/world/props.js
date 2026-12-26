@@ -1,4 +1,6 @@
+import { isThailand } from '../track/cities.js';
 import * as THREE from 'three';
+import { bar } from './bangkokKit.js';
 import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { mulberry32 } from './textures.js';
 import { addSignQuad, addCurvedSign } from './signs.js';
@@ -8,6 +10,7 @@ import { modelMaterial } from './hqAssets.js';
 
 const C = (h) => new THREE.Color(h);
 const METAL = C('#4a4a58');
+const GALV = C('#8f9598'); // (Bangkok's street lamps: hot-dipped, dull)
 const CONCRETE = C('#cdbfb2');
 const WHITE = C('#ffffff');
 const IRON = C('#1e2024'); // Delhi's heritage lamp posts: black cast iron, gilt collars
@@ -17,6 +20,25 @@ const TRI_WHITE = C('#eef0f0');
 const TRI_BLUE = C('#2c63c4');
 const TRI_CHAIN_B = C('#5aa2ff');
 const CURB_TOP = 0.22;
+/** Metres from the road's middle to the start gantry's two posts (each 1 m square, on a foot of 1.6). */
+function gantryPosts(track) {
+  const i0 = track.indexAt(1.5);
+  // (a mountain road: over both ways of the race, its posts on the ground
+  // either side of the whole road, at the road's own height)
+  if (track.layout.road === 'mountain') return [-(CROSS.HW + 1.6), (track.twin?.[i0] ? track.twinD[i0] : 0) + CROSS.HW + 1.6];
+  return [
+    // (layout.startGantry.kerb: the left post at the kerb, so many metres in from it, not out
+    // by the fronts: Braga's shop awnings and boards ran through it, the user said, 2026-12-04)
+    track.warpD(i0, track.layout.startGantry?.kerb != null ? -(CROSS.HW + CROSS.CURB + track.layout.startGantry.kerb) : -(CROSS.walkEnd - 1.2)),
+    track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre),
+  ];
+}
+/** Where they stand: [{ x, z }, { x, z }] (a city's awnings and boards keep clear of them: bangkok.js). */
+export function gantryLegs(track) {
+  const f = track.frameAt(1.5, {});
+  return gantryPosts(track).map((d) => ({ x: f.x + f.rx * d, z: f.z + f.rz * d }));
+}
+
 /** A street lamp as a breakable (Solids.begin): steel, it takes a real hit to fold one. */
 // the banners on Marine Drive's lamp posts (signs.js registerMumbaiSigns)
 const MARINE_BANNERS = ['mb_ban_0', 'mb_ban_1', 'mb_ban_2', 'mb_ban_3'];
@@ -279,7 +301,8 @@ export function buildPropsPhase2(world) {
   // pools of lamplight laid on whatever is under each lamp
   const lightPools = new LightPools(pools);
   // (a big pool: a street light throws its light most of the way across the road)
-  const addPool = (x, z, hint) => lightPools.onTrack(track, x, z, hint, 9, world.highwayY);
+  // (Bangkok's footpaths are paved on out to the fronts: world.pavedY)
+  const addPool = (x, z, hint) => lightPools.onTrack(track, x, z, hint, 9, world.highwayY || world.pavedY);
   const metroCfg = track.layout.metro;
   const metroS0 = metroCfg ? track.cpS[metroCfg.from[0]] + metroCfg.from[1] - 8 : 0;
   const metroS1 = metroCfg ? track.cpS[metroCfg.to[0]] + metroCfg.to[1] + 8 : 0;
@@ -295,6 +318,9 @@ export function buildPropsPhase2(world) {
   // (Kolkata's, env.lamps 'trident': the city's trident lamps, a white post with three lanterns
   // on a crossbar, blue bands and a blue-and-white light chain coiled up it; both footpaths)
   const trident = world.env?.lamps === 'trident';
+  // (Bangkok's, env.lamps 'bangkok': a slim galvanised pole at the kerb, its arm curving up and out
+  // over the lanes to one flat lamp head; both footpaths, staggered)
+  const bkk = world.env?.lamps === 'bangkok';
   // (or in the zones the layout names: Mumbai's Fort has the black posts, the rest of the lap ordinary poles)
   const heritageZones = new Set(world.env?.heritageZones || []);
   // (Bandung's high-quality build: the real Victorian post lamp, world.hq, in place of the iron
@@ -335,6 +361,10 @@ export function buildPropsPhase2(world) {
       return true;
     }
     const armRy = Math.atan2(armDir[0], armDir[1]);
+    if (bkk && baseY < 0.5) {
+      if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => curvedBody(px, pz, baseY, armDir, armLen, h, ry, armRy));
+      return curvedBody(px, pz, baseY, armDir, armLen, h, ry, armRy);
+    }
     if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy));
     return lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy);
   };
@@ -350,6 +380,33 @@ export function buildPropsPhase2(world) {
     addPool(lx, lz, lampHint);
     return true;
   };
+  /** Bangkok's street lamp: an eight-sided pole on its bolted base, tapering, the arm curving over in four lengths, the lamp's flat head. */
+  function curvedBody(px, pz, baseY, dir, armLen, h, ry, armRy) {
+    const METAL = GALV;
+    const b = cb.get(px, pz, 'plain');
+    b.box(px, baseY + 0.03, pz, 0.44, 0.06, 0.44, ry, METAL);
+    b.box(px, baseY + 0.36, pz, 0.26, 0.6, 0.26, ry, METAL);
+    const H = h - 1.15;
+    b.box(px, baseY + H * 0.28, pz, 0.2, H * 0.56, 0.2, ry, METAL);
+    b.box(px, baseY + H * 0.28, pz, 0.2, H * 0.56, 0.2, ry + Math.PI / 4, METAL);
+    b.box(px, baseY + H * 0.78, pz, 0.15, H * 0.46, 0.15, ry, METAL);
+    // (the arm: up and over, each length flatter than the last)
+    const pts = [];
+    for (let k = 0; k <= 5; k++) {
+      const a = (k / 5) * Math.PI * 0.5;
+      pts.push([armLen * (1 - Math.cos(a)) * 0.62 + (k === 5 ? armLen * 0.38 : (k / 5) * armLen * 0.2), H + 1.1 * Math.sin(a)]);
+    }
+    for (let k = 0; k < 5; k++) {
+      const [d0, y0] = pts[k], [d1, y1] = pts[k + 1];
+      bar(cb, px + dir[0] * d0, baseY + y0, pz + dir[1] * d0, px + dir[0] * d1, baseY + y1, pz + dir[1] * d1, 0.1, 0.1, METAL);
+    }
+    const lx = px + dir[0] * (armLen + 0.2), lz = pz + dir[1] * (armLen + 0.2), y = baseY + H + 1.08;
+    cb.get(lx, lz, 'plain').box(lx, y + 0.05, lz, 0.3, 0.1, 0.78, armRy, METAL);
+    cb.get(lx, lz, 'lamp').box(lx, y - 0.02, lz, 0.22, 0.05, 0.6, armRy, WHITE);
+    addGlow(lx, y - 0.14, lz);
+    addPool(lx, lz, lampHint);
+    return true;
+  }
   /**
    * Kolkata's trident lamp (the city has put them up on every main street since 2011): a
    * white post on a plinth, banded blue, a crossbar near the top and three lanterns on it,
@@ -557,7 +614,9 @@ export function buildPropsPhase2(world) {
   // (env.lamps 'none': a road with no street lights, the Manali track's mountain highway)
   const noLamps = world.env?.lamps === 'none';
   let tridentN = 0;
-  for (let s = 4; !noLamps && s < track.length; s += trident ? 22 : heritage ? 26 : blr ? 36 : 32) {
+  // (Bangkok's: every 30 m, evenly all the way round: the signs are hung between them, bangkokNeon.js)
+  const bkkEvery = track.length / Math.round(track.length / 30);
+  for (let s = 4; !noLamps && s < track.length - (bkk ? 5 : 0); s += trident ? 22 : heritage ? 26 : blr ? 36 : bkk ? bkkEvery : 32) {
     const i = track.indexAt(s);
     if (heritageZones.size) heritage = heritageZones.has(track.zones[track.zoneIndex[i]].kind);
     if (bdg) globe = track.zones[track.zoneIndex[i]].kind === 'asiaafrika';
@@ -585,8 +644,8 @@ export function buildPropsPhase2(world) {
       const [gx, gz] = P(CROSS.walkEnd - 0.6);
       if (occ.get(gx, gz) < 3) lamp(gx, gz, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
     } else {
-      const [lx, lz] = P(blr ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
-      if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : 3.2, 9, fr.heading);
+      const [lx, lz] = P(blr || bkk ? -(CROSS.HW + CROSS.CURB + 0.45) : -(CROSS.walkEnd - 0.6));
+      if (occ.get(lx, lz) < 3) lamp(lx, lz, 0.22, [fr.rx, fr.rz], blr ? 2.0 : bkk ? 2.2 : 3.2, bkk ? 8.4 : 9, fr.heading);
     }
     // (Asia-Afrika's globes stand on both footpaths, facing pairs)
     if (globe) {
@@ -626,11 +685,11 @@ export function buildPropsPhase2(world) {
       if (occ.get(fx, fz) < 3) lamp(fx, fz, 0.22, [-fr.rx, -fr.rz], 2.6, 9, fr.heading);
     } else {
       // the far side too, half a span on (staggered: the pools meet across the road)
-      const half = heritage ? 13 : 16;
+      const half = heritage ? 13 : bkk ? 15 : 16;
       lampHint = track.indexAt(s + half);
       track.frameAt(s + half, fr);
-      const [rx2, rz2] = P(CROSS.walkEnd - 0.6);
-      if (!track.sunk?.[lampHint] && !track.medianClear?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], 3.2, 9, fr.heading);
+      const [rx2, rz2] = P(bkk ? CROSS.HW + CROSS.CURB + 0.45 : CROSS.walkEnd - 0.6);
+      if (!track.sunk?.[lampHint] && !track.medianClear?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], bkk ? 2.2 : 3.2, bkk ? 8.4 : 9, fr.heading);
     }
   }
   // lamps under the metro viaduct soffit (the road underneath glows)
@@ -654,7 +713,7 @@ export function buildPropsPhase2(world) {
   // straight on: the closure a city race puts up, so the way round is plain from far off)
   const across = track.layout.env?.turnBoards === 'across';
   const sharp = rift ? 1 / 240 : 1 / 70;
-  const every = rift ? 4 : across ? 3 : 5;
+  const every = rift ? 4 : isThailand(track.layout.city) ? 6 : across ? 3 : 5;
   const LEAD = across ? 7 : 0; // m: boards this far before and after the bend
   const bendK = (s) => {
     const k = track.curv[track.indexAt(s)];
@@ -682,17 +741,18 @@ export function buildPropsPhase2(world) {
     track.frameAt(s, fr);
     const y = track.y[i];
     const elev = track.elevated[i];
-    const d = outer * (CROSS.HW + (elev ? 0.45 : 1.2));
+    // (Bangkok's streets change width: a step in from the kerb there, before the planted median's railing)
+    const d = track.layout.bangkok ? track.warpD(i, outer * (CROSS.HW + 1)) : outer * (CROSS.HW + (elev ? 0.45 : 1.2));
     const x = fr.x + fr.rx * d;
     const z = fr.z + fr.rz * d;
     // face the road
     const ry = Math.atan2(-outer * fr.rx, -outer * fr.rz);
     const zone = track.zones[track.zoneIndex[i]].style;
-    const item = atlas.get(track.layout.env?.doom ? 'chevron_g' : track.layout.env?.skyCity ? 'chevron_c' : track.layout.env?.rift ? 'chevron_r' : zone === 'bazaar' ? 'chevron_y' : 'chevron');
+    const item = atlas.get(track.layout.env?.doom ? 'chevron_g' : track.layout.env?.skyCity ? 'chevron_c' : track.layout.env?.rift ? 'chevron_r' : track.layout.bangkok ? 'chevron_th' : zone === 'bazaar' ? 'chevron_y' : 'chevron');
     const base = y + (elev ? 1.05 : CURB_TOP);
     if (clear.blocked(x, z, base, base + 1.9, 1.6)) continue;
     // (on a flyover's parapet nothing can reach it: Solids.end drops it)
-    breakable({ kind: 'chevron', mat: 'sheet', strength: 1.5, mass: 0.04, x, y: base, z, ry, colors: [C('#ff3fae'), C('#1b1233'), METAL] }, () => {
+    breakable({ kind: 'chevron', mat: 'sheet', strength: 1.5, mass: 0.04, x, y: base, z, ry, colors: [track.layout.bangkok ? C('#d9a406') : C('#ff3fae'), C('#1b1233'), METAL] }, () => {
       cb.get(x, z, 'plain').box(x, base + 0.35, z, 0.1, 0.7, 0.1, ry, METAL);
       // flip arrows for left bends so they always point the way the road goes
       const uv = outer > 0 ? { uv: [item.uv[2], item.uv[1], item.uv[0], item.uv[3]] } : item;
@@ -742,18 +802,8 @@ export function buildPropsPhase2(world) {
   {
     track.frameAt(1.5, fr);
     // (on the street's own cross-section where it has one: layout.sections, Track.warpD)
-    const i0 = track.indexAt(1.5);
-    // (a mountain road: over both ways of the race, its posts on the ground
-    // either side of the whole road, at the road's own height)
     const mountain = track.layout.road === 'mountain';
-    const posts = mountain
-      ? [-(CROSS.HW + 1.6), (track.twin?.[i0] ? track.twinD[i0] : 0) + CROSS.HW + 1.6]
-      : [
-          // (layout.startGantry.kerb: the left post at the kerb, so many metres in from it, not out
-          // by the fronts: Braga's shop awnings and boards ran through it, the user said, 2026-12-04)
-          track.warpD(i0, track.layout.startGantry?.kerb != null ? -(CROSS.HW + CROSS.CURB + track.layout.startGantry.kerb) : -(CROSS.walkEnd - 1.2)),
-          track.twin?.[i0] ? track.twinD[i0] / 2 : track.warpD(i0, CROSS.medianCentre),
-        ];
+    const posts = gantryPosts(track);
     const Y0 = mountain ? fr.y : 0;
     const POST = 1.0;
     // (layout.startGantry.hang: no posts, the beam hung on straps from
@@ -801,7 +851,7 @@ export function buildPropsPhase2(world) {
       addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, BEAM_Y, oz, bannerW, bannerH, fr.heading + (f < 0 ? Math.PI : 0));
     }
     // the lamps along the beam's underside
-    const lampY = BEAM_Y - beamH / 2 - 0.2;
+    const lampY = BEAM_Y - beamH / 2 - 0.12;
     for (let k = 0; k < 12; k++) {
       const d = posts[0] + POST / 2 + ((k + 0.5) / 12) * inner;
       const bx = fr.x + fr.rx * d - fr.tx * 0.5;

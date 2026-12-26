@@ -41,11 +41,20 @@ const HIJABS = ['#f2efe8', '#1f2430', '#c9a9a6', '#5b7fa6', '#d9c7a3', '#7a5a8a'
 // faces abroad: no bindi on a woman's, no tilak on a man's (faces.js)
 const FACES_WOMEN_ID = [9, 12, 15];
 const FACES_MEN_ID = [0, 1, 2, 3, 4, 5, 6];
+// Thailand's: T-shirts, polo shirts, blouses and trousers, brighter than India's washed cottons
+const SKINS_TH = ['#c99a74', '#b9845c', '#d9ae88', '#a8734e', '#c08c64', '#e2bc98', '#cfa27c'].map((c) => new THREE.Color(c));
+const HAIRS_TH = ['#120e0d', '#120e0d', '#1a1210', '#120e0d', '#2c1c14', '#3a2418', '#6a625c'].map((c) => new THREE.Color(c));
+const SHIRTS_TH = ['#f2efe8', '#1f2430', '#c8202b', '#2f6fb2', '#efc23a', '#2e8a5a', '#e8836a', '#6a5aa8', '#8fb8d8', '#e9e2d0', '#30343c', '#d96a9a', '#f4f4f0', '#3f4650'].map((c) => new THREE.Color(c));
+const TROUSERS_TH = ['#23262e', '#2f3b57', '#3d4c6b', '#57524a', '#1a1c22', '#7a7a72', '#b8ad94'].map((c) => new THREE.Color(c));
+const FACES_MEN_TH = [2, 6, 2, 6, 1];
+const RTP_KHAKI = new THREE.Color('#7d6a48');
+const RTP_VEST = new THREE.Color('#c9e63a');
 let STYLE = 'in';
 /**
- * The country the crowds are dressed for: 'in' (India, every body) or 'id'
+ * The country the crowds are dressed for: 'in' (India, every body), 'id'
  * (Indonesia: men in shirts and trousers, women in a hijab and a long dress;
- * no kurta, sari or lehenga, no bindi or tilak).
+ * no kurta, sari or lehenga, no bindi or tilak) or 'th' (Thailand: shirts,
+ * blouses and trousers).
  */
 export function setCrowdStyle(style) {
   STYLE = style;
@@ -80,8 +89,8 @@ export class Crowd {
    * (NIGHT_SHARE), though whoever is at work stays on. Only who's drawn changes:
    * everyone still has their place (spots), so the street is built the same.
    */
-  setMood({ rain = false, night = false } = {}) {
-    const share = rain ? 0 : night ? NIGHT_SHARE : 1;
+  setMood({ rain = false, night = false, nightShare = NIGHT_SHARE } = {}) {
+    const share = rain ? 0 : night ? nightShare : 1;
     const atWork = !rain;
     if (share === this.share && atWork === this.atWork) return;
     this.share = share;
@@ -97,7 +106,8 @@ export class Crowd {
   /**
    * opts: body (a key), clip (name), color (their clothes), bottom, trim, skin, hair,
    * face (atlas cell), speed (x the clip's own); work: they're at work there (a
-   * stall's seller; the police always are), out at night too. The rest picked at random.
+   * stall's seller; the police always are), out at night too; walk: they go up and
+   * down that many metres from here, the way they face. The rest picked at random.
    * Returns the person, or null if a phone leaves this one out.
    */
   add(x, y, z, ry, s, opts) {
@@ -108,29 +118,33 @@ export class Crowd {
     const police = opts.body === 'police';
     // (nobody's cloth is posed sitting on the ground but men's: skinned, a sari, a skirt or a long
     // kurta would part and tear over crossed legs)
-    const abroad = STYLE !== 'in';
-    const female = (opts.female ?? (opts.body ? WOMEN_BODIES.includes(opts.body) || opts.body === 'woman_hijab' : rnd() < 0.4)) && opts.clip !== 'sit' && opts.body !== 'police';
-    let body = opts.body || (female ? (abroad ? 'woman_hijab' : pick(WOMEN_BODIES)) : pick(MEN_BODIES));
-    if (abroad && INDIAN_DRESS.has(body)) body = female ? 'woman_hijab' : rnd() < 0.55 ? 'man_shirt' : 'teen';
+    const abroad = STYLE !== 'in', thai = STYLE === 'th';
+    const female = (opts.female ?? (opts.body ? WOMEN_BODIES.includes(opts.body) || opts.body === 'woman_hijab' || opts.body === 'woman_blouse' : rnd() < (thai ? 0.5 : 0.4))) && opts.clip !== 'sit' && opts.body !== 'police';
+    const woman = thai ? 'woman_blouse' : 'woman_hijab';
+    let body = opts.body || (female ? (abroad ? woman : pick(WOMEN_BODIES)) : pick(MEN_BODIES));
+    if (abroad && INDIAN_DRESS.has(body)) body = female ? woman : rnd() < (thai ? 0.35 : 0.55) ? 'man_shirt' : 'teen';
     const hijab = body === 'woman_hijab';
     const dress = hijab ? (opts.color || pick(HIJAB_DRESS)) : null;
     const scarf = hijab ? pick(HIJABS) : null;
     // (a colour asked for is what they wear, a little dulled by the wash)
-    const top = opts.color ? opts.color.clone().lerp(GREY, 0.2) : body === 'saree' || body === 'woman_lehenga' ? pick(SAREES) : pick(SHIRTS);
+    const top = opts.color ? opts.color.clone().lerp(GREY, thai ? 0.08 : 0.2) : body === 'saree' || body === 'woman_lehenga' ? pick(SAREES) : pick(thai ? SHIRTS_TH : SHIRTS);
+    const cloth = thai ? TROUSERS_TH : female ? SAREES : TROUSERS;
     this.items.push({
       x, y, z, ry, s, body,
       clip: opts.clip || 'idle',
-      skin: opts.skin || pick(SKINS),
-      hair: hijab ? scarf : opts.hair || pick(HAIRS), // (under a hijab: the scarf's colour, should any show)
+      skin: opts.skin || pick(thai ? SKINS_TH : SKINS),
+      hair: hijab ? scarf : opts.hair || pick(thai ? HAIRS_TH : HAIRS), // (under a hijab: the scarf's colour, should any show)
       // (abroad, Indonesia's police: the traffic police's hi-vis vest or Polri's brown, brown trousers)
-      top: police ? (abroad ? (rnd() < 0.6 ? POLRI_VEST : POLRI_BROWN) : KHAKI) : hijab ? dress : top,
-      bottom: police ? (abroad ? POLRI_DARK : KHAKI) : hijab ? dress.clone().multiplyScalar(0.86) : opts.bottom || (female ? pick(SAREES) : pick(TROUSERS)),
-      trim: police ? BELT : hijab ? scarf : opts.trim || (female ? pick(SAREES) : BELT),
-      face: opts.face ?? (abroad ? (female ? pick(FACES_WOMEN_ID) : pick(FACES_MEN_ID)) : female ? pick(WOMEN) : pick(MEN)),
+      // (the Royal Thai Police: their dark khaki, a traffic man's vest over it)
+      top: police ? (thai ? (rnd() < 0.5 ? RTP_VEST : RTP_KHAKI) : abroad ? (rnd() < 0.6 ? POLRI_VEST : POLRI_BROWN) : KHAKI) : hijab ? dress : top,
+      bottom: police ? (thai ? RTP_KHAKI : abroad ? POLRI_DARK : KHAKI) : hijab ? dress.clone().multiplyScalar(0.86) : opts.bottom || pick(cloth),
+      trim: police ? BELT : hijab ? scarf : opts.trim || (female && !thai ? pick(SAREES) : BELT),
+      face: opts.face ?? (abroad ? (female ? pick(FACES_WOMEN_ID) : pick(thai ? FACES_MEN_TH : FACES_MEN_ID)) : female ? pick(WOMEN) : pick(MEN)),
       seed: rnd(),
       phase: rnd(),
       speed: (opts.speed ?? 1) * (0.85 + rnd() * 0.3),
       work: police || !!opts.work,
+      walk: opts.walk || 0,
     });
     return this.items[this.items.length - 1];
   }
@@ -156,7 +170,10 @@ export class Crowd {
       m4.compose(v.set(it.x, it.y, it.z), q, sc.setScalar(it.s));
       m4.toArray(this.data.matrix, k * 16);
       this.data.colors.set([packColor(it.skin), packColor(it.top), packColor(it.bottom), packColor(it.hair)], k * 4);
-      this.data.more.set([packColor(it.trim), it.face, it.seed, 0], k * 4);
+      this.data.more.set([packColor(it.trim), it.face, it.seed, it.walk / it.s], k * 4);
+      // (a walker is looked for round the middle of their stretch)
+      it.cx = it.x + (Math.sin(it.ry) * it.walk) / 2;
+      it.cz = it.z + (Math.cos(it.ry) * it.walk) / 2;
       const clip = CLIPS[it.clip];
       this.data.anim.set([lib.rowOf[it.body][it.clip], CLIP_FRAMES, clip.speed * it.speed, it.phase], k * 4);
       counts[it.body] = (counts[it.body] || 0) + 1;
@@ -193,7 +210,7 @@ export class Crowd {
     world.crowds.push(this);
     this.world = world;
     this.lastCam = new THREE.Vector3(1e9, 0, 0);
-    this.setMood({ rain: !!world.raining, night: world.presetName === 'night' });
+    this.setMood({ rain: !!world.raining, night: world.presetName === 'night', nightShare: world.env?.nightCrowd });
     this.lastFwd = new THREE.Vector3();
     world.animated.push({
       update: (dt, t, camera) => {
@@ -250,16 +267,16 @@ export class Crowd {
     for (const key of Object.keys(this.meshes)) used[key] = [0, 0, 0];
     this.items.forEach((it, k) => {
       if (!this.out(it)) return; // (sheltering from the rain, or home for the night)
-      const dx = it.x - cam.x, dz = it.z - cam.z;
+      const dx = it.cx - cam.x, dz = it.cz - cam.z;
       const d2 = dx * dx + dz * dz;
       if (d2 > f2 * f2) return;
-      _sph.center.set(it.x, it.y + 0.9, it.z);
+      _sph.center.set(it.cx, it.y + 0.9, it.cz);
       // (slack for the camera moving REPICK m, and for it turning as far as the
       // re-pick allows, ~10 degrees: that is wider the further off someone is;
       // a fixed slack let people at 50 m pop into view as the camera came round)
-      _sph.radius = 1.3 * REPICK + Math.sqrt(d2) * TURN_SLACK;
+      _sph.radius = 1.3 * REPICK + Math.sqrt(d2) * TURN_SLACK + it.walk / 2;
       const inView = _view.intersectsSphere(_sph);
-      _sph.radius = 1.5;
+      _sph.radius = 1.5 + it.walk / 2;
       const inShadow = !inView && d2 < 120 * 120 && _shadow.intersectsSphere(_sph);
       if (!inView && !inShadow) return;
       const l = d2 < f0 * f0 ? 0 : d2 < f1 * f1 ? 1 : 2;

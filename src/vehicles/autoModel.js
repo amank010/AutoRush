@@ -16,6 +16,8 @@ import { xmasParts, xmasMaterials } from './xmasKits.js';
 
 // (the Indonesian auto's kit: optional, a checkout may leave Indonesia's files out: layouts/index.js)
 const buildBajajKit = Object.values(import.meta.glob('./bajajKit.js', { eager: true }))[0]?.buildBajajKit || null;
+// (Bangkok's tuk-tuk, a body of its own: optional in the same way)
+const TUKTUK = Object.values(import.meta.glob('./tuktukKit.js', { eager: true }))[0] || null;
 
 // Local frame: +Z forward, +Y up, origin on the ground midway between axles.
 // The driver's right is -X.
@@ -29,7 +31,8 @@ const col = (hex) => new THREE.Color(hex);
 const UP = new THREE.Vector3(0, 1, 0);
 
 // Paint slots baked into the model (material names in the GLB) plus the tyre.
-const SLOTS = ['body', 'mask', 'roof', 'trim', 'dark', 'floor', 'seat', 'chrome', 'amber', 'rim', 'tyre', 'roofSeam'];
+// (and the tuk-tuk's two more, vehicles/tuktukKit.js: its piping and fringe, its canopy's lining)
+const SLOTS = ['body', 'mask', 'roof', 'trim', 'dark', 'floor', 'seat', 'chrome', 'amber', 'rim', 'tyre', 'roofSeam', 'accent', 'lining'];
 const SLOT = Object.fromEntries(SLOTS.map((s, i) => [s, i]));
 // per slot: [gloss, emission]
 const SLOT_FX = {
@@ -45,6 +48,8 @@ const SLOT_FX = {
   rim: [0.3, 0],
   tyre: [0.12, 0],
   roofSeam: [0.2, 0],
+  accent: [0.8, 0],
+  lining: [0.4, 0],
 };
 // only the painted chassis panels get the livery stripes
 const PATTERN_SLOTS = [SLOT.body, SLOT.mask];
@@ -100,8 +105,16 @@ export function setVehicleLook({ inks = true, smooth = false } = {}) {
   RAMP_HARD.needsUpdate = true;
 }
 
+// (the tuk-tuks' TAXI lamps, their coloured lamps, the line of light under their canopies: one material)
+let tuktukLit = null;
+/** (and the coloured light that line throws: on their insides, in the paint's shader, and on the road under them) */
+const ledOn = { value: 1 };
+const ledPools = new Map(); // livery.glow -> its pool's material
 export function setAutoLamps(on) {
   lamps.on = on;
+  ledOn.value = on ? 1 : 0;
+  if (tuktukLit) tuktukLit.userData.on.value = ledOn.value;
+  for (const m of ledPools.values()) m.visible = on;
   sharedMaterials().head.emissive.copy(on ? HEAD_LIT : HEAD_OFF);
 }
 function withSelfLight(mat) {
@@ -250,15 +263,26 @@ function paintMaterial(livery) {
     rim: col(livery.rim || '#8e939c'),
     tyre: col('#1c1c22'),
     roofSeam: col(livery.roof).multiplyScalar(0.7),
+    accent: col(livery.accent || livery.stripe),
+    lining: col(livery.lining || livery.roof),
   };
+  if (livery.kit === 'tuktuk') {
+    // (the windscreen's surround in a colour of its own; bright chequer plate; a bench in plain
+    // sight all race, not the deep shade under a closed cab the shader keeps the others' seats in)
+    palette.mask = col(livery.mask || livery.trim);
+    palette.floor = col('#7d8288');
+    palette.seat = col(livery.seat).multiplyScalar(2);
+  }
   const uniforms = {
     uPalette: { value: SLOTS.map((s) => palette[s]) },
     uSlotFx: { value: SLOTS.map((s) => new THREE.Vector2(...SLOT_FX[s])) },
     uTrim: { value: col(livery.trim) },
     uStripe: { value: col(livery.stripe) },
-    uKit: { value: livery.kit === 'drd' ? 2 : livery.kit === 'bajaj' ? 1 : 0 },
+    uKit: { value: livery.kit === 'tuktuk' ? 3 : livery.kit === 'drd' ? 2 : livery.kit === 'bajaj' ? 1 : 0 },
     uLens: { value: 1 },
     uBlink: { value: new THREE.Vector2() }, // the front indicators' flash: left, right (lamps.js)
+    uGlowC: { value: col(livery.glow || '#000000') },
+    uLedOn: ledOn,
     selfLight,
     autoSnow,
     uVehSmooth: vehSmooth,
@@ -289,6 +313,7 @@ function paintMaterial(livery) {
         varying vec3 vFx;
         varying float vMetal;
         varying float vCanvas;
+        varying float vStuff;
         varying float vUpN;
         varying vec3 vAutoW;`
       )
@@ -305,6 +330,8 @@ function paintMaterial(livery) {
         vFx = vec3(uSlotFx[si], (${PATTERN_SLOTS.map((s) => `si == ${s}`).join(' || ')}) ? 1.0 : 0.0);
         vMetal = si == ${SLOT.chrome} ? 1.0 : 0.0;
         vCanvas = (si == ${SLOT.roof} || si == ${SLOT.roofSeam}) ? 1.0 : 0.0;
+        // (what the tuk-tuk's open cab is made of: 1 vinyl, 2 the floor's chequer plate)
+        vStuff = si == ${SLOT.floor} ? 2.0 : (si == ${SLOT.seat} || si == ${SLOT.accent} || si == ${SLOT.lining}) ? 1.0 : 0.0;
         // the front indicators (the amber lenses up in the corners under the windscreen):
         // their outer glass glows, and flashes; the housing's inside, seen through the
         // cab from behind, is plain amber plastic
@@ -338,6 +365,8 @@ function paintMaterial(livery) {
         uniform vec3 uStripe;
         uniform float uKit;
         uniform float selfLight;
+        uniform vec3 uGlowC;
+        uniform float uLedOn;
         uniform float uLens;
         uniform float autoSnow;
         uniform float uVehSmooth;
@@ -346,6 +375,7 @@ function paintMaterial(livery) {
         varying vec3 vFx;
         varying float vMetal;
         varying float vCanvas;
+        varying float vStuff;
         varying float vUpN;
         varying vec3 vAutoW;
         ${ENV_PARS}
@@ -394,7 +424,9 @@ function paintMaterial(livery) {
           reflectedLight.directSpecular += capped.color * spec * vFx.x * 0.42 * (1.0 - vCanvas);
           // (the canvas has a dull sheen of its own, whatever its dye: a black one was a flat cut-out
           // by day too; too broad and faint to break into blotches: roadLight.js canopyPars)
-          reflectedLight.directSpecular += capped.color * vCanvas * (gl_FrontFacing ? 1.0 : 0.0) * saturate(dot(geometryNormal, directLight.direction)) * (0.008 + 0.035 * pow(nh, 9.0));
+          reflectedLight.directSpecular += capped.color * vCanvas * (gl_FrontFacing ? 1.0 : 0.0) * saturate(dot(geometryNormal, directLight.direction)) * (0.008 + 0.035 * pow(nh, 9.0))
+            // (the tuk-tuk's is vinyl, not cloth: a tighter, brighter shine along its curve)
+            * (uKit > 2.5 ? 0.55 + 2.2 * pow(nh, 24.0) : 1.0);
         }
         #undef RE_Direct
         #define RE_Direct RE_Direct_Painted`
@@ -407,7 +439,21 @@ function paintMaterial(livery) {
           float y = vObj.y;
           float aa = max(fwidth(y) * 0.75, 0.001);
           float cowl = step(-0.2, vObj.z);
-          if (uKit > 1.5) {
+          if (uKit > 2.5) {
+            // Bangkok's (vehicles/tuktukKit.js): lines drawn along the panels' edges with a fine
+            // brush, one in the stripe's colour and a thinner one in the trim's inside it
+            float tub = step(vObj.z, -0.38);
+            float line = tub * bandY(y, 0.7, 0.711, aa) + tub * bandY(y, 0.45, 0.456, aa);
+            float thin = tub * bandY(y, 0.69, 0.695, aa);
+            float face = step(0.55, vObj.z) * step(vPaint.x + vPaint.y + vPaint.z, 9.0);
+            float ax = max(fwidth(vObj.x) * 0.75, 0.001);
+            // (round the shell's face: along its foot, under the windscreen, up beside the pods)
+            float inF = step(abs(vObj.x), 0.392) * step(y, 1.146);
+            line += face * inF * step(0.41, y) * (bandY(y, 0.425, 0.434, aa) + bandY(y, 1.128, 1.137, aa) + bandY(abs(vObj.x), 0.381, 0.389, ax) * step(0.425, y) * step(y, 1.137));
+            thin += face * inF * step(0.41, y) * (bandY(y, 0.443, 0.447, aa) + bandY(y, 1.115, 1.119, aa));
+            paint = mix(paint, uStripe, clamp(line, 0.0, 1.0));
+            paint = mix(paint, uTrim, clamp(thin, 0.0, 1.0));
+          } else if (uKit > 1.5) {
             // Dr. D's (vehicles/drdKit.js): riveted gunmetal plates, their seams dark, gold bands
             // (a wide one under the windscreen, a thin one round the tub's waist), rust coming
             // through, scratches, and a gold chevron down the cowl's face
@@ -469,6 +515,26 @@ function paintMaterial(livery) {
           paint *= 1.0 + wv * 0.07 * (1.0 - smoothstep(0.6, 1.6, fw));
           paint *= 0.9 + 0.2 * canvasH(vObj) * 0.6;
         }
+        if (uKit > 2.5 && vStuff > 1.5) {
+          // the tuk-tuk's floor: chequer plate, short raised bars turned this way and that in
+          // turn, each bright along the top and in shade down one side, the steel between them
+          // scuffed and dirtier (fading to its plain tone before it would shimmer)
+          vec2 cq = vObj.xz * 21.0;
+          vec2 cc = floor(cq);
+          vec2 cf = cq - cc - 0.5;
+          float ct = mod(cc.x + cc.y, 2.0) * 2.0 - 1.0;
+          vec2 cb = vec2(cf.x + ct * cf.y, cf.y - ct * cf.x) * 0.7071;
+          float bar = 1.0 - smoothstep(0.75, 1.0, length(cb / vec2(0.46, 0.135)));
+          float side = smoothstep(-0.13, 0.13, cb.y * ct);
+          float cw = 1.0 - smoothstep(0.35, 1.1, fwidth(cq.x) + fwidth(cq.y));
+          float scuff = vnoise(vObj * vec3(60.0, 1.0, 9.0));
+          paint *= mix(1.0, (0.72 + 0.2 * scuff) + bar * (0.35 + 0.5 * side), cw);
+        } else if (uKit > 2.5 && vStuff > 0.5) {
+          // vinyl (the bench, the saddle, the roll, the lining): a leather grain pressed into it
+          vec3 vg = vObj * 420.0;
+          float vw = 1.0 - smoothstep(0.8, 2.4, fwidth(vg.x) + fwidth(vg.y) + fwidth(vg.z));
+          paint *= 1.0 + (vnoise(vg) - 0.5) * 0.2 * vw;
+        }
         // brush-stroke tone variation + road grime creeping up from the wheels
         float n = vnoise(vObj * vec3(5.0, 9.0, 5.0)) * 0.6 + vnoise(vObj * 21.0) * 0.4;
         paint *= 0.9 + 0.2 * n;
@@ -485,7 +551,13 @@ function paintMaterial(livery) {
       )
       .replace(
         '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * (selfLight + vFx.y);'
+        /* glsl */ `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * (selfLight + vFx.y);
+        if (uKit > 2.5 && vCanvas < 0.5) {
+          // (a tuk-tuk after dark: the line of light under its canopy, on whatever is near it)
+          float led = uLedOn * exp(-max(1.74 - vObj.y, 0.0) * 2.6) * step(abs(vObj.x), 0.665) * step(-1.56, vObj.z) * smoothstep(0.8, 0.5, vObj.z);
+          totalEmissiveRadiance += (diffuseColor.rgb * 1.5 + 0.05) * uGlowC * led;
+        }`
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -502,7 +574,9 @@ function paintMaterial(livery) {
           #if NUM_HEMI_LIGHTS > 0
             // the sky on the cloth: most on the roof's top and where it curves away from us
             float cEdge = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-            reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * (0.012 + 0.025 * max(cN.y, 0.0) + 0.07 * cEdge * cEdge * cEdge) * vCityAO;
+            reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * (0.012 + 0.025 * max(cN.y, 0.0) + 0.07 * cEdge * cEdge * cEdge) * vCityAO
+              // (vinyl shows more of it, streaked where it's pulled over the bows)
+              * (uKit > 2.5 ? 0.25 + 0.75 * canvasH(vObj) : 1.0);
           #endif
           reflectedLight.indirectSpecular += canopyLit(vAutoW, cN, normalize(cameraPosition - vAutoW));
         }`
@@ -528,7 +602,18 @@ function paintMaterial(livery) {
           // (canvas is matte: it takes next to none of the sky)
           float eK = mix((0.06 + 0.6 * eG2 * eG2) * eGloss, 0.8, vMetal) * uEnv * (1.0 - vCanvas * 0.9);
           outgoingLight = outgoingLight * (1.0 - eK * mix(0.45, 0.9, vMetal)) + env * eK * 1.25;
-        }`
+        }
+        #if NUM_HEMI_LIGHTS > 0
+          else if (uKit > 2.5 && vMetal > 0.5) {
+            // the tuk-tuk's chrome where there are no sky reflections (phones): the sky over a
+            // dark line of street over the road, read off which way it faces, so its bars and
+            // lamp rims look like metal and not white plastic
+            float mY = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix).y;
+            vec3 mC = mix(hemisphereLights[0].groundColor * 0.55, hemisphereLights[0].skyColor * 0.85, smoothstep(0.0, 0.3, mY));
+            mC *= 1.0 - 0.8 * exp(-(mY - 0.03) * (mY - 0.03) * 90.0);
+            outgoingLight = outgoingLight * mix(0.34, 0.75, smoothstep(0.25, 0.9, abs(mY))) + mC * 0.6;
+          }
+        #endif`
       );
   };
   m.customProgramCacheKey = () => 'autoPaint';
@@ -1246,7 +1331,15 @@ function prepareTemplate(gltf) {
   const kitArgs = { tag, outline: outlineGeometry, screenZ, slots: ch.slots, meta, pivots: { front: fr.pivot.clone(), rear: parts.wheelR.pivot.clone() }, regions: { medal: R_KIT_MEDAL, band: R_KIT_BAND }, atlas: ATLAS, driver: personFrame(DRIVER_SEAT) };
   // (the plain wheels too: Dr. D's kit keeps them)
   kitArgs.wheels = { R: wheelR, F: wheelF };
-  const kit = (name) => (name === 'bajaj' && buildBajajKit ? (kits.bajaj ||= buildBajajKit(kitArgs)) : name === 'drd' ? (kits.drd ||= buildDrdKit(kitArgs)) : null);
+  const kit = (name, lite = false) => {
+    if (name === 'bajaj' && buildBajajKit) return (kits.bajaj ||= buildBajajKit(kitArgs));
+    if (name === 'drd') return (kits.drd ||= buildDrdKit(kitArgs));
+    // (a body of its own, `whole`: it stands in for this template's parts, buildAuto)
+    // (and lighter on a phone)
+    const key = name + (lite ? '-lite' : '');
+    if (name === 'tuktuk' && TUKTUK) return (kits[key] ||= TUKTUK.buildTuktukKit({ ...kitArgs, lite, base: { handle, handlePivot: parts.handle.pivot.clone(), meta } }));
+    return null;
+  };
   return {
     kit,
     meta,
@@ -1293,6 +1386,10 @@ function decalTexture(livery, tag = livery.tag) {
   const c = makeCanvas(ATLAS.w, ATLAS.h);
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, ATLAS.w, ATLAS.h);
+  if (livery.kit === 'tuktuk' && TUKTUK) {
+    TUKTUK.tuktukDecals(ctx, livery, tag);
+    return canvasTexture(c, { repeat: false, aniso: 8 });
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const fitFont = (text, maxW, size, face) => {
@@ -1552,6 +1649,9 @@ const TROUSERS = ['#3a3a48', '#4a4034', '#2c3444', '#57524a'];
 const PASSENGER_SHIRTS = ['#d8452f', '#3b7dd8', '#f2c14e', '#7e57c2', '#26a69a', '#e86a9a'];
 const HIJABS = ['#f2f0ea', '#1f2430', '#c9a9a6', '#5b7fa6', '#7a5a8a', '#d9c7a3'];
 const CAPS_ID = ['#2f3238', '#e9e2cf', '#1f4fb8', '#b2464f'];
+const SKIRTS_TH = ['#2f3e63', '#d8d2c6', '#5a3550', '#3c4a45'];
+const CAPS_TH = ['#24324f', '#1f2126', '#d9d3c4', '#7d1f2a'];
+const SKINS_TH = ['#b9855e', '#c99a72', '#a5714b', '#d6a981'];
 function peopleMaterial() {
   const m = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_HARD });
   m.onBeforeCompile = (shader) => {
@@ -1790,10 +1890,13 @@ export function seatedPeople(seed = 0, lod = 0) {
    * noArm: +1 or -1, that side's arm left off (it's a rig of its own: addArm).
    * part: 'upper' (no legs) or 'legs' (only them), for a body built in two
    * pieces that move apart (an officer leaning out of a window: his legs stay in).
+   * moustache, bindi, kurta: an Indian man's and an Indian woman's, unless told otherwise (abroad: none);
+   * hairdo, a woman's: 'bun', 'long' (straight, down her back) or 'tail' (tied up).
+   * vest: { c, band } a sleeveless vest worn over the shirt, two reflective bands round it.
    * armour: under a suit of armour (Dr. D, vehicles/drdKit.js puts the plates and helm on):
    * no face, hair or bare skin (dark mail and gauntlets where skin would be), no shirt pocket.
    */
-  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hijab, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all', armour = false }) => {
+  const addPerson = ({ x, z, seatY, lean, shirt, arms, hands, knees, feet, floorY = 0.42, cap, capColor = '#e9e2cf', female, hijab, hair, skinTone = seedSkin, legs = seedLegs, shoes, plain, noArm = 0, part = 'all', armour = false, moustache = !female, bindi = true, kurta = female, hairdo = 'bun', vest = null }) => {
     const pattern = rnd();
     variant = plain || armour ? 0.9 : pattern;
     const skin = col(armour ? '#1c1e22' : skinTone);
@@ -1807,12 +1910,23 @@ export function seatedPeople(seed = 0, lod = 0) {
       // ---- torso: shaped chest and shoulders, belt, collar, placket, pocket
       add(torsoGeo, place(body, 0, 0, 0, 0, 0, 0, TORSO_SX, 1, TORSO_SZ), shirt, KIND.shirt, true);
       for (const sx of [-1, 1]) add(sphere, place(body, sx * 0.168, 0.405, -0.005, 0, 0, 0, 0.072, 0.066, 0.07), shirt, KIND.shirt, true);
-      if (female) {
+      if (vest) {
+        add(torsoGeo, place(body, 0, 0.012, 0, 0, 0, 0, TORSO_SX * 1.06, 0.965, TORSO_SZ * 1.1), vest.c, KIND.plain, true);
+        for (const y of [0.14, 0.29]) {
+          const r = torsoFront(y) / TORSO_SZ;
+          add(new THREE.CylinderGeometry(r, r, 0.042, fine ? 16 : 8, 1, true), place(body, 0, y, 0, 0, 0, 0, TORSO_SX * 1.085, 1, TORSO_SZ * 1.13), vest.band, KIND.plain);
+        }
+      }
+      if (kurta) {
         // kurta falls over the lap
         add(new THREE.CylinderGeometry(0.17, 0.2, 0.16, fine ? 16 : 8, 1, true), place(body, 0, -0.02, 0.05, -0.25, 0, 0, TORSO_SX, 1, 1.05), shirt, KIND.shirt);
+      } else if (female) {
+        // a blouse worn out: its hem over the waistband
+        add(new THREE.CylinderGeometry(0.147, 0.158, 0.1, fine ? 16 : 8, 1, true), place(body, 0, 0.03, 0.002, 0, 0, 0, TORSO_SX, 1, TORSO_SZ * 1.04), shirt, KIND.shirt, true);
+        if (fine) for (const y of [0.2, 0.3, 0.39]) add(ball, place(body, 0, y, torsoFront(y) + 0.003, 0, 0, 0, 0.007, 0.007, 0.005), shirtHi, KIND.plain);
       } else {
         add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, true), place(body, 0, 0.045, 0, 0, 0, 0, 0.14 * TORSO_SX + 0.004, 0.04, 0.14 * TORSO_SZ + 0.004), col('#3b271c'), KIND.plain);
-        if (fine && !armour) {
+        if (fine && !armour && !vest) {
           add(cube, place(body, 0, 0.045, 0.14 * TORSO_SZ + 0.006, 0, 0, 0, 0.045, 0.034, 0.012), col('#c9b98f'), KIND.plain);
           // placket buttons and a breast pocket with a pen, as every auto-wallah has
           for (const y of [0.17, 0.26, 0.35]) add(ball, place(body, 0, y, torsoFront(y) + 0.004, 0, 0, 0, 0.009, 0.009, 0.006), col('#f4efe4'), KIND.plain);
@@ -1831,26 +1945,35 @@ export function seatedPeople(seed = 0, lod = 0) {
       cone(0.046, 0.042, neckBase, V3(H.x, H.y - 0.06, H.z - 0.01), skin, KIND.skin, true);
       const head = new THREE.Matrix4().makeTranslation(H.x, H.y, H.z);
       add(sphere, place(head, 0, 0, 0, 0, 0, 0, 0.092, 0.108, 0.1), skin, KIND.skin, true);
-      add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin); // jaw
+      // the jaw (a moustache covers where it leaves the cheeks; without one, just the chin's)
+      if (moustache) add(sphere, place(head, 0, -0.05, 0.028, 0, 0, 0, 0.066, 0.052, 0.068), skin, KIND.skin);
+      else add(sphere, place(head, 0, -0.064, 0.022, 0, 0, 0, female ? 0.05 : 0.06, 0.046, 0.0605), skin, KIND.skin);
       for (const sx of armour ? [] : [-1, 1]) {
         add(ball, place(head, sx * 0.09, -0.004, -0.004, 0, 0, 0, 0.013, 0.027, 0.021), skin, KIND.skin, true); // ears
         if (fine) {
           add(ball, place(head, sx * 0.034, 0.016, 0.084, 0, sx * 0.3, 0, 0.017, 0.012, 0.008), col('#f3ede4'), KIND.plain); // eyes
           add(ball, place(head, sx * 0.032, 0.015, 0.09, 0, 0, 0, 0.009, 0.01, 0.006), dark, KIND.plain);
-          add(cube, place(head, sx * 0.036, 0.042, 0.089, -0.2, 0, sx * -0.18, 0.042, 0.011, 0.012), hairCol, KIND.plain); // brows
+          add(cube, place(head, sx * 0.036, cap ? 0.0315 : 0.042, cap ? 0.0905 : 0.089, -0.2, 0, sx * (cap ? -0.08 : -0.18), 0.042, female || cap ? 0.0065 : 0.011, 0.012), hairCol, KIND.plain); // brows (under a cap's peak: below it)
         }
       }
       if (fine && !armour) {
         add(ball, place(head, 0, -0.008, 0.1, 0.15, 0, 0, 0.017, 0.024, 0.019), skin.clone().multiplyScalar(0.94), KIND.skin); // nose
-        if (!female) {
+        if (moustache) {
           // the mustache: bushy, drooping at the ends
           const mu = hairCol.clone().multiplyScalar(0.9);
           capsule(0.012, V3(H.x - 0.03, H.y - 0.038, H.z + 0.094), V3(H.x + 0.03, H.y - 0.038, H.z + 0.094), mu, KIND.hair);
           for (const sx of [-1, 1]) capsule(0.009, V3(H.x + sx * 0.028, H.y - 0.038, H.z + 0.092), V3(H.x + sx * 0.046, H.y - 0.06, H.z + 0.08), mu, KIND.hair);
-        } else if (!hijab) {
+        } else if (female && !hijab && bindi) {
           add(ball, place(head, 0, 0.034, 0.093, 0, 0, 0, 0.007, 0.007, 0.004), col('#c2182b'), KIND.plain); // bindi
         }
-        add(cube, place(head, 0, -0.056, 0.086, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
+        if (moustache) add(cube, place(head, 0, -0.056, 0.0935, 0, 0, 0, 0.034, 0.007, 0.008), col('#5a2a24'), KIND.plain); // mouth
+        else if (!armour) {
+          // lips: a line that turns up at its ends, the fuller one under it
+          const lip = female ? col('#b8434a') : skin.clone().multiplyScalar(0.66);
+          for (const sx of [-1, 1]) capsule(0.0032, V3(H.x, H.y - 0.0515, H.z + 0.0905), V3(H.x + sx * 0.021, H.y - 0.0475, H.z + 0.0862), col(female ? '#7c2430' : '#6a3a2e'), KIND.plain, false, 6);
+          add(ball, place(head, 0, -0.0565, 0.0865, 0.3, 0, 0, 0.0155, 0.0052, 0.0058), lip, KIND.plain);
+          if (female) add(ball, place(head, 0, -0.0476, 0.0884, -0.2, 0, 0, 0.0145, 0.0036, 0.0045), lip, KIND.plain);
+        }
       }
 
       // hair (or cap): a cap of hair tilted back to show the forehead
@@ -1859,8 +1982,8 @@ export function seatedPeople(seed = 0, lod = 0) {
       } else if (cap) {
         const capCol = col(capColor);
         add(hairGeo, place(head, 0, 0.006, -0.008, -0.85, 0, 0, 0.1, 0.11, 0.106), hairCol, KIND.hair, true);
-        add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.042, -0.004, -0.08, 0, 0, 0.104, 0.07, 0.108), capCol, KIND.shirt, true);
-        add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.044, 0.02, 0.12, 0, 0, 0.12, 0.012, 0.13), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
+        add(new THREE.SphereGeometry(1, fine ? 16 : 8, fine ? 8 : 4, 0, Math.PI * 2, 0, Math.PI / 2), place(head, 0, 0.036, -0.006, -0.08, 0, 0, 0.109, 0.087, 0.115), capCol, KIND.shirt, true);
+        add(new THREE.CylinderGeometry(1, 1, 1, fine ? 16 : 8, 1, false, -1.0, 2.0), place(head, 0, 0.0415, 0.026, 0.12, 0, 0, 0.114, 0.011, 0.142), capCol.clone().multiplyScalar(0.85), KIND.plain, true);
       } else if (hijab) {
         // a hijab (Indonesia): the scarf round the head, open at the face, and its fall
         // over the neck and shoulders to the chest
@@ -1876,7 +1999,14 @@ export function seatedPeople(seed = 0, lod = 0) {
           for (const sx of [-1, 1]) add(cube, place(head, sx * 0.087, 0.004, 0.036, 0, 0, 0, 0.01, 0.036, 0.016), hairCol, KIND.hair);
         }
         if (female) {
-          add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
+          if (hairdo === 'long') {
+            // straight, down her back: from the crown over her ears to below the shoulders
+            add(new THREE.CapsuleGeometry(1, 1.5, fine ? 5 : 2, fine ? 14 : 7), place(head, 0, -0.105, -0.05, 0.1, 0, 0, 0.096, 0.076, 0.05), hairCol, KIND.hair, true);
+            for (const sx of [-1, 1]) add(sphere, place(head, sx * 0.086, -0.045, -0.012, 0, 0, sx * 0.06, 0.02, 0.098, 0.036), hairCol, KIND.hair, true);
+          } else if (hairdo === 'tail') {
+            add(ball, place(head, 0, 0.05, -0.108, 0, 0, 0, 0.026, 0.024, 0.024), shirtHi, KIND.plain);
+            capsule(0.03, V3(H.x, H.y + 0.045, H.z - 0.128), V3(H.x, H.y - 0.1, H.z - 0.142), hairCol, KIND.hair, true);
+          } else add(sphere, place(head, 0, 0.0, -0.1, 0, 0, 0, 0.05, 0.05, 0.045), hairCol, KIND.hair, true); // bun
           // long hair pulled back over the ears
           add(sphere, place(head, 0, 0.012, -0.022, -0.15, 0, 0, 0.1, 0.1, 0.104), hairCol, KIND.hair);
         }
@@ -1916,7 +2046,7 @@ export function seatedPeople(seed = 0, lod = 0) {
         add(cube, place(null, A.x, floor + 0.012, A.z + 0.06, 0, 0, 0, 0.1, 0.022, 0.25), col('#3b2a20'), KIND.plain);
         if (fine) add(cube, place(null, A.x, floor + 0.05, A.z + 0.085, 0, 0, 0, 0.085, 0.022, 0.03), col(female ? '#c2182b' : '#6b4a2e'), KIND.plain);
       }
-      if (female) capsule(0.083, Hp.clone().add(V3(0, 0.01, 0.02)), K.clone().lerp(Hp, 0.25).add(V3(0, 0.015, 0)), shirt, KIND.shirt); // kurta over the thighs
+      if (kurta) capsule(0.083, Hp.clone().add(V3(0, 0.01, 0.02)), K.clone().lerp(Hp, 0.25).add(V3(0, 0.015, 0)), shirt, KIND.shirt); // kurta over the thighs
     }
     return H;
   };
@@ -1931,27 +2061,58 @@ export function seatedPeople(seed = 0, lod = 0) {
   };
 }
 
-function buildPeopleAt(livery, opts, lod) {
+/** Whose crew: 'id' (Indonesia's), 'th' (Thailand's), '' (India's). (`indo: true` is 'id', as it was.) */
+const crewOf = (who) => (who === true ? 'id' : who === 'in' ? '' : who || '');
+
+/**
+ * The driver and the passengers. opts.crew (or indo): the country the race is in. In Indonesia the
+ * driver's in a cap and the women in hijabs; in Thailand nobody has the auto-wallah's moustache, a
+ * bindi or a kurta, and most drivers a cap. seats: a kit's own seats (tuktukKit.js), else ours.
+ */
+function buildPeopleAt(livery, opts, lod, seats) {
   const seed = opts.seed || 0;
   const crew = seatedPeople(seed, lod);
-  // driver on the front seat, hands on the handlebar grips
-  // (in Indonesia, opts.indo: the driver in a cap, and the women passengers in hijabs, no bindi)
-  const indo = !!opts.indo;
+  const who = crewOf(opts.crew ?? opts.indo);
+  const indo = who === 'id';
+  const thai = who === 'th';
   // (Dr. D in his armour: drdKit.js puts the plates and the helm on him)
   const armour = livery.kit === 'drd';
-  crew.addPerson({ ...DRIVER_SEAT, shirt: col(livery.shirt), arms: 'bar', cap: !armour && (indo || opts.cap), capColor: indo ? CAPS_ID[seed % CAPS_ID.length] : opts.capColor, skinTone: opts.skin, hair: HAIRS[seed % HAIRS.length], armour });
+  // driver on the front seat, hands on the handlebar grips
+  const local = thai ? { moustache: false, bindi: false, kurta: false } : null;
+  crew.addPerson({
+    ...(seats?.driver || DRIVER_SEAT),
+    shirt: col(livery.shirt),
+    arms: 'bar',
+    cap: !armour && (indo || opts.cap || (thai && seed % 3 !== 1)),
+    capColor: indo ? CAPS_ID[seed % CAPS_ID.length] : thai ? CAPS_TH[seed % CAPS_TH.length] : opts.capColor,
+    skinTone: opts.skin || (thai ? SKINS_TH[seed % SKINS_TH.length] : undefined),
+    hair: thai ? HAIRS[0] : HAIRS[seed % HAIRS.length],
+    armour,
+    ...local,
+  });
   for (let p = 0; p < (opts.passengers || 0); p++) {
     const x = p === 0 ? 0.28 : -0.28;
     const female = (seed + p) % 3 === 1;
     const hijab = indo && female ? HIJABS[(seed + p) % HIJABS.length] : null;
-    crew.addPerson({ x, z: -0.78, seatY: 0.8, lean: -0.05, shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]), arms: 'lap', female, hijab, skinTone: opts.skin, hair: female ? '#15110f' : HAIRS[(seed + p + 1) % 4] });
+    crew.addPerson({
+      ...(seats?.passenger(x) || { x, z: -0.78, seatY: 0.8, lean: -0.05 }),
+      shirt: col(PASSENGER_SHIRTS[(seed + p * 2) % PASSENGER_SHIRTS.length]),
+      arms: 'lap',
+      female,
+      hijab,
+      skinTone: opts.skin || (thai ? SKINS_TH[(seed + p * 3 + 1) % SKINS_TH.length] : undefined),
+      hair: female || thai ? '#15110f' : HAIRS[(seed + p + 1) % 4],
+      hairdo: thai ? (seed % 2 ? 'long' : 'tail') : 'bun',
+      ...(thai && female ? { legs: SKIRTS_TH[seed % SKIRTS_TH.length] } : null),
+      ...local,
+    });
   }
   return crew;
 }
 
-function buildPeople(livery, opts) {
-  const near = buildPeopleAt(livery, opts, 0);
-  return { geo: near.geometry(), far: buildPeopleAt(livery, opts, 1).geometry(), ink: near.ink() };
+function buildPeople(livery, opts, seats) {
+  const near = buildPeopleAt(livery, opts, 0, seats);
+  return { geo: near.geometry(), far: buildPeopleAt(livery, opts, 1, seats).geometry(), ink: near.ink() };
 }
 
 // ---------------------------------------------------------------------------
@@ -1986,6 +2147,7 @@ export function setAutoDetail(model, dist) {
   for (const m of d.inks) m.visible = level < 1 && !d.atLens;
   for (const m of d.casters) m.castShadow = level < 2;
   for (const m of d.small) m.visible = level < 3;
+  for (const m of d.near || []) m.visible = level < 1;
   // (the people: in full up close, a simple version off past the ink's reach, gone far off)
   if (d.peopleNear) {
     d.peopleNear.visible = level < 1;
@@ -2012,11 +2174,14 @@ export function setLensInk(model, at) {
  */
 export function buildAuto(livery, opts = {}) {
   if (!template) throw new Error('buildAuto: call loadAutoModel() first');
-  const T = template;
   const mats = sharedMaterials();
   const paint = withCityAO(paintMaterial(livery));
-  // (a world's own version of the auto: livery.kit, e.g. Indonesia's 'bajaj')
-  const K = livery.kit ? T.kit(livery.kit) : null;
+  // (a world's own version of the auto: livery.kit. Indonesia's 'bajaj' is parts put on ours;
+  // Thailand's 'tuktuk' a whole body in its place, W)
+  const kit = livery.kit ? template.kit(livery.kit, opts.lite) : null;
+  const W = kit?.whole ? kit : null;
+  const K = W ? null : kit;
+  const T = W ? { ...template, ...W.whole } : template;
 
   const root = new THREE.Group();
   root.name = 'auto';
@@ -2063,6 +2228,18 @@ export function buildAuto(livery, opts = {}) {
   const tailMat = tailMaterial();
   chassis.add(new THREE.Mesh(T.tail, tailMat));
 
+  // (the tuk-tuk's: its thin parts, gone past the ink's reach; what glows on it from dusk)
+  const near = [];
+  let litGeo = null;
+  if (W) {
+    const fine = new THREE.Mesh(W.fine, paint);
+    chassis.add(fine);
+    near.push(fine);
+    if (!tuktukLit) tuktukLit = TUKTUK.litMaterial();
+    litGeo = W.lit(livery);
+    chassis.add(new THREE.Mesh(litGeo, tuktukLit));
+  }
+
   // livery decals
   let tagNow = opts.tag || livery.tag;
   // (whether the tag's font was there when it was painted: a canvas letters with what's loaded then)
@@ -2085,6 +2262,14 @@ export function buildAuto(livery, opts = {}) {
   decal.renderOrder = 1;
   chassis.add(decal);
   small.push(decal);
+
+  // (the papers inside its windscreen: seen through the glass, so drawn after it)
+  if (W) {
+    const papers = new THREE.Mesh(W.stuck, decalMat);
+    papers.renderOrder = 3;
+    chassis.add(papers);
+    small.push(papers);
+  }
 
   // the kit's parts: painted (inked), the fine ones (dropped with distance), its lamp glass, its stickers
   if (K) {
@@ -2126,7 +2311,7 @@ export function buildAuto(livery, opts = {}) {
   }
 
   // driver + passengers
-  const people = buildPeople(livery, opts);
+  const people = buildPeople(livery, opts, W?.seats);
   // (the Christmas event's autos: antlers, Santa's hat, the star lantern, fitted to this driver's
   // head and this cowl's face: vehicles/xmasKits.js)
   if (livery.xmas) {
@@ -2144,12 +2329,12 @@ export function buildAuto(livery, opts = {}) {
   const peopleInk = ink(new THREE.Mesh(people.ink, mats.outlineThin));
   chassis.add(peopleInk);
   let crew = people;
-  let crewIndo = !!opts.indo;
-  /** Dress the driver and passengers for the country the race is in (indo: Indonesia's). */
-  const setCrew = (indo) => {
-    if (!!indo === crewIndo) return;
-    crewIndo = !!indo;
-    const next = buildPeople(livery, { ...opts, indo: crewIndo });
+  let crewNow = crewOf(opts.crew ?? opts.indo);
+  /** Dress the driver and passengers for the country the race is in: 'id', 'th', or '' (India's). */
+  const setCrew = (who) => {
+    if (crewOf(who) === crewNow) return;
+    crewNow = crewOf(who);
+    const next = buildPeople(livery, { ...opts, crew: crewNow }, W?.seats);
     peopleMesh.geometry = next.geo;
     peopleFar.geometry = next.far;
     peopleInk.geometry = next.ink;
@@ -2207,7 +2392,7 @@ export function buildAuto(livery, opts = {}) {
   // ---- light glows
   // (the kit's head lamps stand out on pods: the glow and the lens flare sit on their glass)
   const L = K ? { ...T.lights, headL: K.lights.headL, headR: K.lights.headR } : T.lights;
-  const headOut = K ? 0.04 : 0.14;
+  const headOut = kit ? 0.04 : 0.14;
   const glowTex = opts.glowTexture;
   const tailGlows = [];
   const headGlows = [];
@@ -2230,6 +2415,14 @@ export function buildAuto(livery, opts = {}) {
       chassis.add(s);
       headGlows.push(s);
     }
+    // (a tuk-tuk's big one, in the middle of its face)
+    if (L.headC) {
+      const s = new THREE.Sprite(headGlowMat);
+      s.scale.set(0.82, 0.82, 1);
+      s.position.copy(L.headC).add(new THREE.Vector3(0, 0, headOut));
+      chassis.add(s);
+      headGlows.push(s);
+    }
   }
 
   if (opts.garland) {
@@ -2242,11 +2435,25 @@ export function buildAuto(livery, opts = {}) {
   // contact shadow blob (always under the auto)
   let blob = null;
   if (opts.shadowMaterial) {
-    blob = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 3.3), opts.shadowMaterial);
+    blob = new THREE.Mesh(new THREE.PlaneGeometry(...(W?.blob || [1.85, 3.3])), opts.shadowMaterial);
     blob.rotation.x = -Math.PI / 2;
     blob.position.y = 0.03;
     blob.renderOrder = 1;
     root.add(blob);
+  }
+  // (a tuk-tuk's coloured light on the road under it, after dark)
+  if (W && opts.glowTexture && livery.glow) {
+    let m = ledPools.get(livery.glow);
+    if (!m) {
+      m = new THREE.MeshBasicMaterial({ map: opts.glowTexture, color: col(livery.glow).multiplyScalar(0.62), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      m.visible = lamps.on;
+      ledPools.set(livery.glow, m);
+    }
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 4.7).rotateX(-Math.PI / 2), m);
+    pool.position.set(0, 0.034, -0.1);
+    pool.renderOrder = 2;
+    root.add(pool);
+    near.push(pool);
   }
 
   return {
@@ -2266,14 +2473,15 @@ export function buildAuto(livery, opts = {}) {
     headGlow: headGlows[0] || null,
     headGlows,
     headLens,
-    lensPos: new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, K ? L.headL.z + 0.02 : 0.96),
+    lensPos: W ? W.lensPos.clone() : new THREE.Vector3(0, (L.headL.y + L.headR.y) / 2, K ? L.headL.z + 0.02 : 0.96),
     lens: paint.userData.lens,
-    exhaustPos: K?.exhaust ? K.exhaust.clone() : new THREE.Vector3(0.2, 0.24, -1.46),
+    exhaustPos: kit?.exhaust ? kit.exhaust.clone() : new THREE.Vector3(0.2, 0.24, -1.46),
     // (a kit with a pipe each side, Dr. D's: both smoke and burn, and his pilot flames: Game)
     exhaustPos2: K?.exhausts?.[1] ? K.exhausts[1].clone() : null,
     pipeFlame: K?.pipeFlame || null,
     cape, // (Dr. D's: animateCape each frame, Vehicle.syncModel)
-    detail: { inks, casters, small, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
+    skin: W?.skin || null, // (another shape's own surface, for bullet holes: Combat._hole)
+    detail: { inks, casters, small, near, level: 0, peopleNear: peopleMesh, peopleFar, far: opts.lite ? FAR_LITE : FAR },
     setCrew,
     rearPane,
     /** The rear panel's words repainted (a Christmas auto's in the player's language): only when they change, or their font came late. */
@@ -2300,6 +2508,7 @@ export function buildAuto(livery, opts = {}) {
       crew.far.dispose();
       crew.ink.dispose();
       wiper?.dispose();
+      litGeo?.dispose();
       eyeMat?.dispose();
       cape?.mesh.geometry.dispose();
     },

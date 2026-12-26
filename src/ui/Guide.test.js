@@ -180,7 +180,7 @@ test("Rani's tour: every step's line in every language, with the same blanks; ea
   }
   // a player back for another visit: her hello by name, then who she is; the tour's other lines for a
   // signed-in player and for Indonesia
-  for (const key of ['welcome', 'welcomeAnon', 'welcomeNew', 'welcomeTour', 'signedIn', 'countryId']) {
+  for (const key of ['welcome', 'welcomeAnon', 'welcomeNew', 'welcomeTour', 'signedIn', 'countryId', 'countryTh']) {
     for (const lang of LANGS_WRITTEN) {
       const say = TOUR[key]?.[lang];
       assert.ok(typeof say === 'string' && say.length > 8 && say.length < 170, `${key} in ${lang}`);

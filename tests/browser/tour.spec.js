@@ -1,4 +1,4 @@
-import { test, expect, boot, answerDrive, INDONESIA } from './helpers.js';
+import { test, expect, boot, answerDrive, INDONESIA, THAILAND } from './helpers.js';
 
 /**
  * Rani's tour (ui/tour.js, the user's ask of 10 Dec 2026): after a new
@@ -126,9 +126,9 @@ test("a player back for another visit: Rani's hello by their own name as the gam
   await page.keyboard.press('Enter');
   await expect(panel).toBeHidden();
   // straight onto the home's steps (no results this time); signed in, the sign-in step says what
-  // that keeps; Indonesia's in the game, the countries step says so
+  // that keeps; the newest country in the game (Thailand, else Indonesia), the countries step says so
   await waitStep(page, 'coinsHome');
-  expect(await g(page, () => ['signin', 'country', 'city'].map((id) => window.__game.tour.lineFor({ id })))).toEqual(['signedIn', INDONESIA ? 'countryId' : null, null]);
+  expect(await g(page, () => ['signin', 'country', 'city'].map((id) => window.__game.tour.lineFor({ id })))).toEqual(['signedIn', THAILAND ? 'countryTh' : INDONESIA ? 'countryId' : null, null]);
   // skipped: over for good, and the gift comes now
   await page.keyboard.press('Escape');
   await expect(page.locator('.gt')).toBeHidden();

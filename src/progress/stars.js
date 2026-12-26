@@ -45,6 +45,7 @@ export const TARGET_LAP = {
   indiranagar: [121.8, 119.6],
   atal: [181.2, 177.7],
   asiaafrika: [100.5, 98.1],
+  yaowarat: [108.0, 107.5], // (27 Dec 2026)
 };
 export const TARGET_SLACK = 1.07;
 const FALLBACK_LAP = 80; // s: a track not in the table

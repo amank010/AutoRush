@@ -5,6 +5,10 @@ import { existsSync } from 'node:fs';
 
 /** Whether this checkout has Indonesia's files (Bandung's track and auto: kept out of the deployed code for now). */
 export const INDONESIA = existsSync(new URL('../../src/track/layouts/asiaafrika.js', import.meta.url));
+/** The same for Thailand's (Yaowarat in Bangkok, and the tuk-tuk). */
+export const THAILAND = existsSync(new URL('../../src/track/layouts/yaowarat.js', import.meta.url));
+/** The tracks those two add, in the game's order. */
+export const ABROAD = [...(INDONESIA ? ['asiaafrika'] : []), ...(THAILAND ? ['yaowarat'] : [])];
 
 export { expect };
 export const test = base.extend({

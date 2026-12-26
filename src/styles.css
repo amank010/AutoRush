@@ -419,6 +419,8 @@ body {
 .touch .hint-touch {
   display: inline;
 }
+/* (never over a loading screen, the first or another city's: there is nothing to hear yet) */
+body:has(#loading:not(.hidden)) .sound-hint { display: none; }
 @keyframes hintPulse {
   50% {
     opacity: 0.6;
@@ -812,14 +814,15 @@ kbd {
 }
 
 /* the live drift counter: metres slid, banked when the slide ends */
+/* (in the words' column at the side, under the call-out's line: see .toast) */
 .drift-tag {
   position: absolute;
-  top: 29%;
-  left: 50%;
+  top: calc(var(--words-y, 112px) + 46px);
+  left: var(--words-x, 24px);
   display: flex;
   align-items: baseline;
-  gap: 10px;
-  transform: translateX(-50%) rotate(-4deg);
+  gap: 8px;
+  transform-origin: 0 50%;
   font-family: var(--display);
   color: var(--yellow);
   -webkit-text-stroke: 2px var(--ink);
@@ -830,11 +833,11 @@ kbd {
 }
 .drift-tag b {
   font-weight: 400;
-  font-size: 62px;
+  font-size: 44px;
   line-height: 1;
 }
 .drift-tag span {
-  font-size: 30px;
+  font-size: 22px;
   letter-spacing: 0.06em;
 }
 .drift-tag.mega {
@@ -849,32 +852,34 @@ kbd {
   animation: driftLost 0.8s ease-out forwards;
 }
 @keyframes driftBank {
-  0% {
-    transform: translateX(-50%) rotate(-4deg) scale(1);
-  }
   20% {
-    transform: translateX(-50%) rotate(-4deg) scale(1.25);
+    transform: scale(1.15);
+    opacity: 1;
+  }
+  60% {
+    transform: none;
     opacity: 1;
   }
   100% {
-    transform: translateX(-50%) translateY(-30px) rotate(-4deg) scale(1);
+    transform: translateX(-20px);
     opacity: 0;
   }
 }
 @keyframes driftLost {
-  0%,
-  40% {
-    transform: translateX(-50%) rotate(-4deg);
-  }
   10%,
   30% {
-    transform: translateX(calc(-50% - 10px)) rotate(-7deg);
+    transform: translateX(-5px);
   }
-  20% {
-    transform: translateX(calc(-50% + 10px)) rotate(-1deg);
+  20%,
+  40% {
+    transform: translateX(5px);
+  }
+  55% {
+    transform: none;
+    opacity: 1;
   }
   100% {
-    transform: translateX(-50%) translateY(16px) rotate(-4deg);
+    transform: none;
     opacity: 0;
   }
 }
@@ -950,18 +955,24 @@ body.touch .steer-zone {
     opacity: 0;
   }
 }
+/* the race's words (SLIPSTREAM!, LAP 1:06.52, ESCAPED!, + N₂O…): one line at the side of the
+   screen, under the place and the time, never over the road ahead (the user, 27 Dec 2026: they
+   "come in front of the race track and distract from racing", on phones above all). --words-x,
+   --words-y: under the race info, wherever this screen has it (hud.js: _placeWords) */
 .toast {
+  --tx: 0px;
   position: absolute;
-  top: 20%;
-  left: 50%;
-  transform: translateX(-50%);
+  top: var(--words-y, 112px);
+  left: var(--words-x, 24px);
+  transform: translateX(var(--tx));
   font-family: var(--display);
-  font-size: 58px;
+  font-size: 34px;
+  line-height: 1.2;
   letter-spacing: 0.04em;
   color: #fff;
-  -webkit-text-stroke: 3px var(--ink);
+  -webkit-text-stroke: 2.5px var(--ink);
   paint-order: stroke fill;
-  text-shadow: 5px 5px 0 var(--orange);
+  text-shadow: 3px 3px 0 var(--orange);
   opacity: 0;
   pointer-events: none;
   white-space: nowrap;
@@ -971,26 +982,27 @@ body.touch .steer-zone {
 }
 .toast.nitro {
   color: #7ff3ff;
-  text-shadow: 5px 5px 0 #6b2bff;
+  text-shadow: 3px 3px 0 #6b2bff;
 }
 @keyframes toast {
   0% {
     opacity: 0;
-    transform: translateX(-50%) translateY(20px) scale(0.8);
+    transform: translateX(calc(var(--tx) - 26px));
   }
-  15% {
+  12% {
     opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1.08);
+    transform: translateX(calc(var(--tx) + 5px));
   }
-  25% {
-    transform: translateX(-50%) scale(1);
+  22% {
+    transform: translateX(var(--tx));
   }
   80% {
     opacity: 1;
+    transform: translateX(var(--tx));
   }
   100% {
     opacity: 0;
-    transform: translateX(-50%) translateY(-24px);
+    transform: translateX(calc(var(--tx) - 14px));
   }
 }
 /* short screens (phones on their side, small laptops): the count pops in from
@@ -1028,11 +1040,11 @@ body.touch .steer-zone {
 @keyframes toastOut {
   from {
     opacity: 1;
-    transform: translateX(-50%) scale(1);
+    transform: translateX(var(--tx));
   }
   to {
     opacity: 0;
-    transform: translateX(-50%) translateY(-12px) scale(0.92);
+    transform: translateX(calc(var(--tx) - 12px));
   }
 }
 .wrong-way {
@@ -1627,12 +1639,6 @@ body.touch .hud-btn .key-hint {
   .hud-btn.drift::after {
     border-width: 4px;
   }
-  .drift-tag b {
-    font-size: 44px;
-  }
-  .drift-tag span {
-    font-size: 22px;
-  }
   .nitro-icon {
     width: 44px;
     height: 44px;
@@ -1655,10 +1661,6 @@ body.touch .hud-btn .key-hint {
   }
   .countdown.go {
     font-size: 110px;
-  }
-  .toast {
-    font-size: 36px;
-    top: 24%;
   }
   .wrong-way {
     font-size: 50px;
@@ -3570,15 +3572,6 @@ body.touch .hud-btn.nitro::before {
   .drift-icon span {
     font-size: calc(15 * var(--u));
   }
-  .drift-tag {
-    top: 31%;
-  }
-  .drift-tag b {
-    font-size: calc(48 * var(--u));
-  }
-  .drift-tag span {
-    font-size: calc(24 * var(--u));
-  }
   .nitro-icon {
     width: calc(48 * var(--u));
     height: calc(48 * var(--u));
@@ -3603,17 +3596,8 @@ body.touch .hud-btn.nitro::before {
   .countdown.go {
     font-size: calc(110 * var(--u));
   }
-  .toast {
-    top: 46%;
-    font-size: calc(32 * var(--u));
-    -webkit-text-stroke: calc(2 * var(--u)) var(--ink);
-    text-shadow: calc(3 * var(--u)) calc(3 * var(--u)) 0 var(--orange);
-  }
   .wrong-way {
     font-size: calc(46 * var(--u));
-  }
-  .comic {
-    font-size: calc(30 * var(--u));
   }
   .cl-pos {
     font-size: calc(24 * var(--u));
@@ -7144,14 +7128,13 @@ body.pad-nav .big-btn:focus {
 .hud-clean .cm-bar {
   height: 6px;
 }
-/* the points news: a short ticker at the top, in the middle */
+/* what the coins came from: under the coins; on a phone on its side, beside the minimap,
+   where there's room. --coins-x (from the right edge), --coins-y: hud.js, _placeWords */
 .hud-clean .pts-feed {
   position: fixed;
-  top: 74px;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
-  align-items: center;
+  top: var(--coins-y, 306px);
+  right: var(--coins-x, 22px);
+  align-items: flex-end;
   gap: 6px;
 }
 .hud-clean .pts-chip {
@@ -7255,14 +7238,55 @@ body.hud-clean:not(.touch) .hud-btn .key-hint {
   .hud-clean .cm-label {
     display: none;
   }
-  .hud-clean .pts-feed {
-    top: 56px;
-  }
   .hud-clean .pts-chip b {
     font-size: 19px;
   }
   .hud-clean .pts-chip span {
     font-size: 13px;
+  }
+  /* (the words at the side, and a horn's word over an auto: smaller too) */
+  .toast {
+    font-size: 24px;
+    -webkit-text-stroke-width: 2px;
+    text-shadow: 2px 2px 0 var(--orange);
+  }
+  .toast.nitro {
+    text-shadow: 2px 2px 0 #6b2bff;
+  }
+  .drift-tag {
+    top: calc(var(--words-y, 78px) + 33px);
+    text-shadow: 2px 2px 0 var(--ink);
+  }
+  .drift-tag b {
+    font-size: 30px;
+  }
+  .drift-tag span {
+    font-size: 16px;
+  }
+  .comic {
+    font-size: 25px;
+    -webkit-text-stroke-width: 2px;
+    text-shadow: 2px 2px 0 var(--ink);
+  }
+}
+/* (a small phone, either way up: smaller chips, short of the middle) */
+@media (max-height: 380px) and (min-aspect-ratio: 4/5), (max-width: 380px) {
+  .hud-clean .pts-feed {
+    gap: 4px;
+  }
+  .hud-clean .pts-chip {
+    padding: 2px 7px 0;
+    gap: 5px;
+  }
+  .hud-clean .pts-chip b {
+    font-size: 16px;
+  }
+  .hud-clean .pts-chip span {
+    font-size: 11px;
+    letter-spacing: 0.03em;
+  }
+  .toast {
+    font-size: 21px;
   }
 }
 /* very short landscape (a phone on its side with the browser's bars showing, ~250 px tall):
@@ -7450,10 +7474,6 @@ body:has(#menu.home:not(.hidden)) .sound-hint,
 /* and with no height to spare, the title says it */
 @media (max-width: 760px) and (max-height: 400px) {
   .up-pop-badge { display: none; }
-}
-/* phones sideways: a toast under the banners at the top, over the auto */
-@media (max-height: 520px) and (min-aspect-ratio: 4/5) {
-  .toast { top: 44%; }
 }
 @media (max-height: 520px) and (min-aspect-ratio: 4/5) {
   .panel.set-panel {
@@ -7909,15 +7929,9 @@ body:has(#pause:not(.hidden)) .pol-edge {
   opacity: 0.25;
   animation-play-state: paused;
 }
-/* the banners and the points ticker make way for the pill */
+/* the banners make way for the pill */
 body.pol-up.racing .notify {
   top: 96px;
-}
-body.pol-up.hud-clean .pts-feed {
-  top: 96px;
-}
-body.pol-up .toast {
-  top: 186px;
 }
 .notify.cop .notify-icon {
   background: linear-gradient(135deg, #ff2a3a 0%, #2c68ff 100%);
@@ -8003,7 +8017,7 @@ body.pol-up .toast {
 }
 .toast.cop {
   color: #fff;
-  text-shadow: 5px 5px 0 #2c68ff;
+  text-shadow: 3px 3px 0 #2c68ff;
 }
 .toast.cop.escaped {
   color: #7ff3ff;
@@ -8055,17 +8069,11 @@ body.pol-up .toast {
   body.pol-up.racing .notify {
     top: 62px;
   }
-  body.pol-up.hud-clean .pts-feed {
-    top: 62px;
-  }
-  body.pol-up .toast {
-    top: 122px;
-  }
   .countdown.busted {
     font-size: 96px;
   }
   .toast.cop {
-    text-shadow: 3px 3px 0 #2c68ff;
+    text-shadow: 2px 2px 0 #2c68ff;
   }
   .cl-sig {
     right: calc(100% + 5px);
@@ -8081,9 +8089,6 @@ body.pol-up .toast {
 @media (max-aspect-ratio: 4/5) {
   body.pol-up.racing .notify {
     top: auto;
-  }
-  body.pol-up .toast {
-    top: 46%;
   }
   .countdown.busted {
     font-size: calc(100 * var(--u));
@@ -8122,7 +8127,7 @@ body.pol-up .toast {
 }
 /* phones upright: no room in the middle (the race info is wide), so a slimmer
    pill sits in the right-hand column, under the minimap and the points (the
-   banners are down above the pedals, the toasts mid-screen) */
+   banners are down above the pedals, the call-outs at the left) */
 @media (max-aspect-ratio: 4/5) and (max-width: 500px) {
   .police {
     top: 207px; /* (.hud-clean .pts-box: 162 px down, 37 tall) */
@@ -8135,15 +8140,9 @@ body.pol-up .toast {
     animation-name: polBumpUp;
     transform-origin: 100% 0; /* (it pops out from its corner, never off the screen) */
   }
-  /* (and the drift count and WRONG WAY, a third of the way down, make way for it) */
-  body.pol-up .drift-tag {
-    top: max(31%, 262px);
-  }
+  /* (and WRONG WAY, a third of the way down, makes way for it) */
   body.pol-up .wrong-way {
     top: max(30%, 262px);
-  }
-  body.pol-up .toast {
-    top: max(46%, 332px); /* (and on a short screen the toasts, under those) */
   }
   @keyframes polBumpUp {
     0% { transform: scale(0.6); }
@@ -9895,6 +9894,12 @@ body.news-on-plate #menu .auto-plate {
 .hud-btn.fire.hot {
   filter: grayscale(0.55);
 }
+/* by a temple, under a gate: nobody fires (race/holdFire.js) */
+.hud-btn.fire.quiet .fire-icon,
+.hud-btn.fire.quiet .ring-fill {
+  opacity: 0.42;
+  filter: grayscale(1);
+}
 .hud-btn.fire.hot .fire-icon span::after {
   content: '!';
 }
@@ -10404,11 +10409,11 @@ body.touch.coach-steer .hud-btn.brake {
    (a light orange on the default orange shadow washed out) */
 .toast.gun {
   color: #fff1a8;
-  text-shadow: 5px 5px 0 #c8161d;
+  text-shadow: 3px 3px 0 #c8161d;
 }
 @media (max-height: 520px), (max-aspect-ratio: 4/5) {
   .toast.gun {
-    text-shadow: 3px 3px 0 #c8161d;
+    text-shadow: 2px 2px 0 #c8161d;
   }
 }
 /* the player's own wreck, popped in the middle as BUSTED! is */
@@ -10659,11 +10664,11 @@ body.touch.coach-steer .hud-btn.brake {
    bar swelling with a green glow as it fills back up (hud.js: .cl-hp.heal) */
 .toast.repair {
   color: #d9ffe3;
-  text-shadow: 5px 5px 0 #13843d;
+  text-shadow: 3px 3px 0 #13843d;
 }
 @media (max-height: 520px), (max-aspect-ratio: 4/5) {
   .toast.repair {
-    text-shadow: 3px 3px 0 #13843d;
+    text-shadow: 2px 2px 0 #13843d;
   }
 }
 .cl-hp.heal {

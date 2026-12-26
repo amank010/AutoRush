@@ -372,10 +372,12 @@ export class AudioEngine {
   /**
    * speed (m/s), throttle 0..1, nitro bool, revOnly = countdown revving,
    * airborne: off the ground (a jump), the wheels spin free and the engine
-   * revs out on the throttle, bogging back down as the tyres bite again
+   * revs out on the throttle, bogging back down as the tyres bite again;
+   * engine: which one it has (ENGINES)
    */
-  updatePlayer(dt, speed, throttle, nitro, revOnly = false, airborne = false) {
+  updatePlayer(dt, speed, throttle, nitro, revOnly = false, airborne = false, engine = 'single') {
     if (!this.ready) return;
+    this.player.as(engine);
     // (a gear more for nitro's top end)
     const tops = [8, 15, 23, 32, 50, 82];
     let g = this.gear;
@@ -397,8 +399,9 @@ export class AudioEngine {
     this.windNoise.filter.frequency.setTargetAtTime(450 + speed * 14, this.now, 0.3);
   }
 
-  updateAI(slot, rpm, load, volume, pan) {
+  updateAI(slot, rpm, load, volume, pan, engine = 'single') {
     if (!this.ready) return;
+    this.aiVoices[slot].as(engine);
     this.aiVoices[slot].set(rpm, load, volume, pan);
   }
 
@@ -2085,8 +2088,21 @@ export function wrapLoop(buf, wrap) {
   return { from, to };
 }
 
-/** One synthesized single-cylinder auto engine. */
-class EngineVoice {
+/**
+ * How an auto's engine sounds. single: the one-cylinder thump of India's and Indonesia's autos.
+ * triple: the little three-cylinder car engine in a Bangkok tuk-tuk, three beats to the single's
+ * one: a higher, raspier note through a short pipe, one beat in three a shade louder (its burble).
+ * f0 + rpm * f1: the note, Hz; mid, sub: its other two voices, x it; beat, depth: the putt-putt,
+ * x it and how deep; lp0 + rpm * lp1 + load * lpLoad: how far the low-pass opens; q: its edge;
+ * rattle: the tin's; vol: evens them out (measured, A-weighted: the triple 2.7 dB over the single without it).
+ */
+export const ENGINES = {
+  single: { f0: 24, f1: 70, mid: 1.5, sub: 0.5, beat: 0.5, depth: 0.4, lp0: 260, lp1: 1500, lpLoad: 500, q: 3, rattle: 0.1, vol: 1 },
+  triple: { f0: 30, f1: 132, mid: 2, sub: 1 / 3, beat: 1 / 3, depth: 0.24, lp0: 380, lp1: 2100, lpLoad: 900, q: 1.6, rattle: 0.06, vol: 0.74 },
+};
+
+/** One synthesized auto engine (ENGINES). */
+export class EngineVoice {
   constructor(audio, vol, panned) {
     const ctx = audio.ctx;
     this.ctx = ctx;
@@ -2146,18 +2162,31 @@ class EngineVoice {
     const t = ctx.currentTime;
     for (const o of [this.osc, this.osc2, this.sub, this.lfo]) o.start(t);
     noise.start(t);
+    this.E = ENGINES.single;
+  }
+
+  /** Which engine it is from here on (a key of ENGINES). */
+  as(kind) {
+    const E = ENGINES[kind] || ENGINES.single;
+    if (this.E === E) return;
+    this.E = E;
+    const t = this.ctx.currentTime;
+    this.filter.Q.setTargetAtTime(E.q, t, 0.05);
+    this.lfoDepth.gain.setTargetAtTime(E.depth, t, 0.05);
+    this.am.gain.setTargetAtTime(1 - E.depth, t, 0.05);
   }
 
   set(rpm, load, volume = 1, pan = 0) {
     const t = this.ctx.currentTime;
-    const f = (24 + rpm * 70) * this.audio.warp;
+    const E = this.E;
+    const f = (E.f0 + rpm * E.f1) * this.audio.warp;
     this.osc.frequency.setTargetAtTime(f, t, 0.03);
-    this.osc2.frequency.setTargetAtTime(f * 1.5, t, 0.03);
-    this.sub.frequency.setTargetAtTime(f * 0.5, t, 0.03);
-    this.lfo.frequency.setTargetAtTime(f * 0.5, t, 0.03);
-    this.filter.frequency.setTargetAtTime(260 + rpm * 1500 + load * 500, t, 0.05);
-    this.noiseG.gain.setTargetAtTime(0.03 + rpm * 0.1 * load, t, 0.05);
-    this.out.gain.setTargetAtTime(this.baseVol * volume * (0.3 + 0.7 * load) * 0.5, t, 0.06);
+    this.osc2.frequency.setTargetAtTime(f * E.mid, t, 0.03);
+    this.sub.frequency.setTargetAtTime(f * E.sub, t, 0.03);
+    this.lfo.frequency.setTargetAtTime(f * E.beat, t, 0.03);
+    this.filter.frequency.setTargetAtTime(E.lp0 + rpm * E.lp1 + load * E.lpLoad, t, 0.05);
+    this.noiseG.gain.setTargetAtTime(0.03 + rpm * E.rattle * load, t, 0.05);
+    this.out.gain.setTargetAtTime(this.baseVol * E.vol * volume * (0.3 + 0.7 * load) * 0.5, t, 0.06);
     if (this.pan) this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.05);
   }
 }

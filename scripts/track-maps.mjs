@@ -28,6 +28,7 @@ const SLUGS = {
   marine: 'marine-drive',
   indiranagar: 'indiranagar',
   asiaafrika: 'asia-afrika',
+  yaowarat: 'yaowarat',
   atal: 'atal-tunnel', // one way along the road (a shuttle's lap): start to the end in Lahaul, through the tunnel
 };
 
@@ -56,8 +57,11 @@ const decode = (enc, from, f) => {
 
 function draw(layout) {
   const track = new Track(layout);
-  const frame = geoFrame(layout.geo);
+  const real = geoFrame(layout.geo);
   const raw = JSON.parse(readFileSync(new URL(`../src/track/geo/${layout.id}.json`, import.meta.url)));
+  // (Yaowarat's file counts in tenths of a metre, and says so: src/track/geoData.js)
+  const unit = raw.unit || 1;
+  const frame = { ...real, toGame: (x, z) => real.toGame(x / unit, z / unit) };
 
   // (a sprint: the race from its start to its finish, nothing of the hidden way back;
   // a shuttle: the way up, its way back being the same road)
@@ -177,7 +181,7 @@ function draw(layout) {
 
   const placed = [];
   for (const [name, x, z] of layout.mapLabels || []) {
-    const [gx, gz] = frame.toGame(x, z);
+    const [gx, gz] = real.toGame(x, z);
     const half = name.length * 5.6 + 8; // keep the whole name on the map
     const tx = Math.min(W - half, Math.max(half, +X(gx)));
     const ty = Math.min(H - 26, Math.max(22, +Y(gz)));

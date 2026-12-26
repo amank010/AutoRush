@@ -48,6 +48,16 @@ const CITY_LOOK = {
   // (Park Street's Christmas night: the road wet and glossy, every lamp, light net and shop in it,
   // water standing along the gutters; the user's snowy-night reference, 22 Dec)
   kolkata: { wet: 0.62, puddles: 0.4, grime: 1.4 },
+  // (Yaowarat: by night a tropical street hosed down by its kitchens, the signs' colours running down
+  // it; by day dry, sun-bleached asphalt)
+  bangkok: {
+    grime: 1.7,
+    at: {
+      night: { wet: 0.4, puddles: 0.24 },
+      sunset: { wet: 0.16, puddles: 0.16, asphalt: [2.2, 2.08, 1.46] },
+      morning: { puddles: 0.08, asphalt: [4.3, 3.75, 2.25], ambientK: 1.12 },
+    },
+  },
 };
 
 /**
@@ -151,7 +161,64 @@ const KOLKATA_NIGHT = {
   post: { ...PRESETS.night.post, warm: 0.08, exposure: 1.32, bloomStrength: 0.42, threshold: 1.2, saturation: 1.06 },
 };
 
+// (Yaowarat's night: the signs light the street themselves, reds, golds and greens over the warm
+// shop fronts; the haze low between the houses holds their glow, the sky over it a dull plum)
+const BANGKOK_NIGHT = {
+  hemiIntensity: 2.75,
+  hemiSky: '#6b6a8e',
+  hemiGround: '#3a2a22',
+  skyTop: '#12101c',
+  skyMid: '#261d2c',
+  skyHorizon: '#5c3f3e',
+  // (few stars show through a city's haze; over 0.1 it is night, World.applyPreset)
+  stars: 0.12,
+  starShow: 0.035,
+  fogColor: '#241b22',
+  fogDensity: 0.0034,
+  windowGlow: 1.7,
+  lampGlow: 1.15,
+  lampPool: 2.6,
+  lampLight: 0.85,
+  lampAir: 0.014,
+  neon: 1.35,
+  skyReflect: '#3c2f3a',
+  glowSize: 0.62,
+  grade: { ...PRESETS.night.grade, warm: 0.07, saturation: 1.08 },
+  post: { ...PRESETS.night.post, warm: 0.05, exposure: 1.34, bloomStrength: 0.4, threshold: 1.18, saturation: 1.08 },
+};
+
+// (and its evening: hot, hazy air, the sun a deep orange down the end of Yaowarat Road, which
+// runs west into it, the shaded fronts blue and the first signs lit)
+const BANGKOK_EVENING = {
+  ...GOLDEN,
+  skyTop: '#2a4f8c',
+  skyMid: '#7c90bd',
+  skyHorizon: '#f7b07c',
+  skyGround: '#c4926e',
+  sunColor: '#ffb667',
+  sunDir: [-0.9, 0.235, -0.367],
+  sunIntensity: 3.3,
+  sunLightColor: '#ffb06a',
+  hemiSky: '#a9b2cd',
+  hemiGround: '#a47a5c',
+  hemiIntensity: 1.75,
+  fogColor: '#dcb698',
+  fogDensity: 0.0031,
+  cloudColor: '#ffc59c',
+  cloudShade: '#79799f',
+  cloudAmount: 0.75,
+  cloudCover: 0.42,
+  windowGlow: 1.0,
+  neon: 1.1,
+  skylineColor: '#8d8496',
+  skylineFar: '#cbaea0',
+  hazeColor: '#e2bfa2',
+  hazeSun: '#ffbd80',
+  hazeDensity: 0.0021,
+};
+
 export const CITY_PRESETS = {
+  bangkok: { sunset: BANGKOK_EVENING, night: BANGKOK_NIGHT },
   bandung: { night: NIGHT },
   gurugram: { sunset: NCR_EVENING, night: NIGHT },
   kolkata: { night: KOLKATA_NIGHT },
@@ -248,6 +315,8 @@ const HDRIS = {
   // (the Collision, World 3: the dark lamp-lit street's light again, under the crimson storm)
   rift: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp', rain: { morning: 'street_lamp', sunset: 'street_lamp', night: 'street_lamp' } },
   sky: { morning: 'modern_evening_street', sunset: 'modern_evening_street', night: 'modern_evening_street', rain: { morning: 'modern_evening_street', sunset: 'modern_evening_street', night: 'modern_evening_street' } },
+  // (Bangkok: big wet-season clouds by day, a warm evening, a lamp-lit old street at night)
+  bangkok: { morning: 'furry_clouds', sunset: 'victoria_sunset', night: 'cobblestone_street_night', rain: { morning: 'urban_street_02', sunset: 'modern_evening_street', night: 'street_lamp' } },
   bandung: { morning: 'cloud_layers', sunset: 'golden_bay', night: 'cobblestone_street_night', rain: { morning: 'urban_street_02', sunset: 'modern_evening_street', night: 'street_lamp' } },
 };
 
@@ -258,11 +327,11 @@ export function hdriFor(time, raining, city = 'bandung') {
   return raining ? h.rain[t] : h[t];
 }
 
-/** A track's look: its own (Bandung's), else its city's realistic one. */
-export function lookFor(layout) {
+/** A track's look: its own (Bandung's), else its city's realistic one, as it is at that time of day (the look's `at`). */
+export function lookFor(layout, time) {
   if (layout?.env?.look) return layout.env.look;
   const extra = CITY_LOOK[layout?.city];
-  return extra ? { ...REAL_LOOK, ...extra, post: { ...REAL_LOOK.post, ...extra.post } } : REAL_LOOK;
+  return extra ? { ...REAL_LOOK, ...extra, ...extra.at?.[time], post: { ...REAL_LOOK.post, ...extra.post } } : REAL_LOOK;
 }
 
 /** A track's own sky for a time of day: its layout's (Bandung's), else its city's, else none. */

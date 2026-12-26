@@ -5,6 +5,8 @@ import { Debris } from '../fx/Debris.js';
 import { mulberry32 } from '../world/textures.js';
 import { wrapAngle } from '../track/Track.js';
 import { WreckCine } from './WreckCine.js';
+import { calmAt } from './holdFire.js';
+import { bang } from './bangs.js';
 
 /**
  * Takedowns: ram an auto from behind fast enough and it flips — tumbling
@@ -41,7 +43,6 @@ const SLOWEST = 1 / 14; // s a frame: a game slower than this gets the crash alo
 // orbit, and comes down about BOLT_HIT, the camera round in front of the wreck looking back past it
 const BOLT_AT = 1.45;
 const BOLT_HIT = 2.5;
-const WORDS = ['DHADAAM!', 'DHISHOOM!', 'KHATAAK!', 'DHAMAKA!'];
 
 const $ = (id) => document.getElementById(id);
 const smooth = (t) => {
@@ -166,7 +167,7 @@ export class Crashes {
     if (striker && striker !== victim) g.nitroEarn?.takedown(striker); // (a takedown fills the tank: race/NitroEarn.js)
     const init = CrashBody.launch(victim, striker, closing, Math.random);
     const left = g.track.progressAtLap(g.laps) - g.player.progress;
-    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !this.wreckCine.active && !(g.frameTime > SLOWEST);
+    const cine = !this.cineUsed && left > CINE_CLEAR && !this.cine && !this.wreckCine.active && !(g.frameTime > SLOWEST) && !calmAt(g.track, victim.proj?.s, 60); // (nor by a temple: holdFire.js)
     this._start(victim, init, { striker, closing, cine });
     if (cine) this._startCine(victim);
     if (striker === g.player) {
@@ -309,7 +310,7 @@ export class Crashes {
       g.chase.addShake(0.5 * near.vol);
       if (feel && near.vol > 0.3) g.haptics.pulse(0.45 * near.vol, 0.3 * near.vol, 220); // a wreck right beside us
     }
-    if (!cine && near.vol > 0.2) g.hud.comic(WORDS[Math.floor(Math.random() * WORDS.length)], at, g.camera, g.width, g.height, '#ff8a3d');
+    if (!cine && near.vol > 0.2) g.hud.comic(bang(g.track, 'crash'), at, g.camera, g.width, g.height, '#ff8a3d');
   }
 
   /** Loudness and pan of something happening at `p`, heard from the camera. */
@@ -435,7 +436,7 @@ export class Crashes {
     this.timeScale = 0.03;
     document.body.classList.add('cine');
     const word = $('cineWord');
-    word.textContent = WORDS[Math.floor(Math.random() * WORDS.length)];
+    word.textContent = bang(this.game.track, 'crash');
     word.classList.remove('pop');
     void word.offsetWidth;
     word.classList.add('pop');

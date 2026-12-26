@@ -41,6 +41,7 @@ CITIES = {
     "bengaluru": ("indiranagar",),
     "manali": ("atal",),
     "bandung": ("asiaafrika",),
+    "bangkok": ("yaowarat",),
     # the Christmas event's (Jingle Rush): rooms pick it only while it's on (EVENT_CITIES), and
     # Play Online never does (its pool leaves event tracks out)
     "kolkata": ("parkstreet",),
@@ -65,7 +66,7 @@ def event_open(city: str, at_ms: float | None = None) -> bool:
     return span[0] <= now < span[1]
 
 # a client lists what its build can race; Gurugram needs nothing (every build has it)
-CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali", "bandung": "bandung", "kolkata": "parkstreet"}
+CITY_CAP = {"gurugram": None, "delhi": "delhi", "mumbai": "mumbai", "bengaluru": "bengaluru", "manali": "manali", "bandung": "bandung", "bangkok": "bangkok", "kolkata": "parkstreet"}
 # builds that changed what a race is: roads2 (road widths, underpasses,
 # jumps), roads3 (footpaths an auto can drive up onto, solid scenery):
 # one with a change and one without would race different roads; police
@@ -83,7 +84,7 @@ BUILD_CAPS = {
 # racer's build lists the track's cap races it (cpc: Connaught Place at 1:1)
 TRACK_CAP = {"cpc": "cpc"}
 TRACK_NAMES = {"cpc": "Connaught Place"}
-LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger", "oranye")
+LIVERIES = ("classic", "mumbai", "pink", "electric", "raja", "neon", "sunshine", "tiger", "oranye", "tuktuk")
 LAPS = (1, 3, 5)
 TIMES = ("morning", "sunset", "night")
 WEATHERS = ("clear", "rain")
@@ -124,7 +125,7 @@ COPS_NOTE_MS = 200  # … and a message with none (the chase over, or caught) th
 # next race now (Lobby.next_race) rather than waiting for them all to finish
 # "report": players can block and report each other (moderation.py; the game
 # shows its ⋯ menu only on a server that lists it)
-FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung", "parkstreet", "room12")
+FEATURES = ("crash", "cities", "wreck", "cpc", "chat", "voice", "police", "tracks", "mumbai", "guns", "public", "lean", "next", "bengaluru", "manali", "report", "bandung", "parkstreet", "room12", "bangkok")
 # what a client's build can take beyond the original protocol, that doesn't
 # change the race (so builds with and without it share one): "lean", poses
 # packed into one message (`S`) and thinned out by distance, see _relay_state;
@@ -176,6 +177,8 @@ PUBLIC_IDLE_MS = 30_000
 PUBLIC_MOVE_M = 10.0
 PUBLIC_LAPS = 2
 PUBLIC_TIMES = (("sunset", 0.4), ("night", 0.3), ("morning", 0.3))
+# (a street known for its night: Bangkok's Yaowarat and its neon, mostly after dark)
+TRACK_TIMES = {"yaowarat": (("night", 0.7), ("sunset", 0.2), ("morning", 0.1))}
 PUBLIC_RAIN = 0.2
 MAX_FINDS = 20  # Play Online searches per address per minute
 # a timer for lean batching: (delay s, fn) -> None. main.py sets the event loop's
@@ -969,7 +972,7 @@ class Room:
         s["city"] = next(c for c, ts in CITIES.items() if track in ts)
         s["track"] = track
         s["laps"] = PUBLIC_LAPS
-        s["time"] = _pick(PUBLIC_TIMES)
+        s["time"] = _pick(TRACK_TIMES.get(track, PUBLIC_TIMES))
         s["weather"] = "rain" if random.random() < PUBLIC_RAIN else "clear"
         self._launch(racers, track, now)
 

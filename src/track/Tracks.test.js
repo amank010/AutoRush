@@ -17,8 +17,8 @@ const auto = (track, livery = LIVERIES[0]) => {
 
 test('each city has unique tracks and every track has a baked map', async () => {
   assert.equal(new Set(TRACKS.map(t => t.id)).size, TRACKS.length);
-  // (a new city may open with one track: Mumbai, its cup three races on Marine Drive; Bengaluru, Indiranagar; Manali, the Atal Tunnel; Bandung, Asia-Afrika)
-  for (const c of CITIES) assert.ok(cityTracks(c.id).length >= (['mumbai', 'bengaluru', 'manali', 'bandung'].includes(c.id) ? 1 : 3));
+  // (a new city may open with one track: Mumbai, its cup three races on Marine Drive; Bengaluru, Indiranagar; Manali, the Atal Tunnel; Bandung, Asia-Afrika; Bangkok, Yaowarat)
+  for (const c of CITIES) assert.ok(cityTracks(c.id).length >= (['mumbai', 'bengaluru', 'manali', 'bandung', 'bangkok'].includes(c.id) ? 1 : 3));
   // (an event's track, the Doomsday fight's, is in no city and drawn without a map: layouts/doom.js)
   for (const layout of CITY_TRACKS) {
     assert.ok(CITIES.some(c => c.id === layout.city));

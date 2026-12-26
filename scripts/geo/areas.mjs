@@ -30,4 +30,8 @@ export const AREAS = {
   // Sarani, Chowringhee (Jawaharlal Nehru Road) and the Park Street flyover; the
   // Maidan, Victoria Memorial, St Paul's Cathedral and the Birla Planetarium
   kolkata: [22.536, 88.338, 22.562, 88.372],
+  // Bangkok's Chinatown (the track yaowarat): Yaowarat and Charoen Krung from the Ong Ang
+  // canal to the Odeon Circle, Maha Chai, the river to the south, Wat Mangkon and its MRT
+  // station, Wat Traimit
+  bangkok: [13.7325, 100.4985, 13.7495, 100.5195],
 };

@@ -1,3 +1,4 @@
+import { registerBangkokSigns } from './bangkokSigns.js';
 import * as THREE from 'three';
 import { makeCanvas, canvasTexture, mulberry32 } from './textures.js';
 
@@ -740,6 +741,7 @@ export function registerSigns(atlas, city = 'gurugram') {
   else if (city === 'manali') registerManaliSigns(atlas);
   else if (city === 'bandung') registerBandungSigns(atlas);
   else if (city === 'kolkata') registerKolkataSigns(atlas);
+  else if (city === 'bangkok') registerBangkokSigns(atlas, startBanner);
   else registerDelhiSigns(atlas);
   registerBillboards(atlas, gurugram, city);
 }
@@ -860,7 +862,7 @@ function registerBillboards(atlas, gurugram, city = gurugram ? 'gurugram' : 'del
     ctx.font = `800 ${h * 0.13}px ${HINDI}`;
     ctx.fillText('तेज़ चलो, सुरक्षित चलो', w / 2, h * 0.72);
     ctx.font = `700 ${h * 0.08}px ${SANS}`;
-    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : city === 'bandung' ? 'BANDUNG' : city === 'kolkata' ? 'KOLKATA' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
+    ctx.fillText(`${gurugram ? 'GURUGRAM' : mumbai ? 'MUMBAI' : blr ? 'BENGALURU' : city === 'bandung' ? 'BANDUNG' : city === 'kolkata' ? 'KOLKATA' : city === 'bangkok' ? 'BANGKOK' : 'DELHI'} GRAND PRIX 2026`, w / 2, h * 0.88);
   }));
   atlas.add('bb_namaste', 1024, 512, billboard((ctx, w, h) => {
     ctx.fillStyle = '#fff3e0';

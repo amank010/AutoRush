@@ -293,10 +293,47 @@ export const LIVERIES = [
     price: 0,
     upgrade: { topSpeed: 1560, accel: 1440, handling: 1320, growth: 1.6 },
   },
+  {
+    // Thailand's: Bangkok's tuk-tuk, a body of its own (vehicles/tuktukKit.js: three round lamps,
+    // the windscreen in a surround of another colour, open sides, a pleated bench over a chrome
+    // rack, a canopy with a fringe and a TAXI lamp). Bought with coins, at the price of Indonesia's
+    // (the user's call, 27 Dec 2026). mask: the surround; accent: piping, fringe; lining: the canopy's inside; glow: the
+    // line of light under it by night. (Last in the list: saves name an auto by its place in it)
+    id: 'tuktuk',
+    tag: 'สายฟ้าเยาวราช',
+    tagLatin: 'SAI FAH YAOWARAT',
+    kit: 'tuktuk',
+    name: 'Bangkok Sai Fah',
+    tagline: 'Yaowarat lightning: a real Bangkok tuk-tuk',
+    body: '#1b4db3',
+    mask: '#f3b51f',
+    roof: '#25272d',
+    trim: '#f3b51f',
+    stripe: '#e8402c',
+    accent: '#e2352a',
+    lining: '#a3173a',
+    seat: '#1f63c8',
+    rim: '#f0b21c',
+    ink: '#e0322a',
+    glow: '#ff3aa6',
+    shirt: '#8fb3d9',
+    slogan: 'THANK YOU',
+    plate: 'สก 4281',
+    stats: { topSpeed: 1.04, accel: 1.04, handling: 1.0 },
+    maxStats: { topSpeed: 1.15, accel: 1.19, handling: 1.12 },
+    tier: 'STREET',
+    price: 14400,
+    upgrade: { topSpeed: 1080, accel: 960, handling: 910, growth: 1.5 },
+  },
 ];
 
 /** Which country's cities each kit auto is from (CITIES country). */
-const KIT_COUNTRY = { bajaj: 'id' };
+const KIT_COUNTRY = { bajaj: 'id', tuktuk: 'th' };
+/** Which engine an auto has, for its sound (core/audio.js ENGINES). */
+export const engineOf = (lv) => (lv?.kit === 'tuktuk' ? 'triple' : 'single');
+
+/** The country whose own auto this is ('id', 'th'), else null. */
+export const autoCountry = (lv) => KIT_COUNTRY[lv?.kit] || null;
 
 /**
  * Whether the garage offers a livery: a country's own auto (lv.kit) only in a
@@ -308,7 +345,7 @@ const KIT_COUNTRY = { bajaj: 'id' };
 export const liveryOffered = (lv, owns = null) => {
   // (an event's prize, lv.reward: never for sale; in the garage once won)
   if (lv?.reward) return typeof owns === 'function' && !!owns(lv.id);
-  return !lv?.kit || CITIES.some((c) => c.country === KIT_COUNTRY[lv.kit]);
+  return !lv?.kit || CITIES.some((c) => c.country === autoCountry(lv));
 };
 
 /**
@@ -322,6 +359,8 @@ export const tagText = (lv, lang = 'hi') => (lv?.tags ? (lang === 'hi' ? lv.tag 
 export const CPU_NAMES = ['Raju', 'Pappu', 'Bunty', 'Chintu', 'Guddu', 'Sonu', 'Tinku', 'Babloo', 'Munna', 'Pinky'];
 /** The rivals' names in Indonesia (Bandung's are Sundanese names, Asep, Ujang, Cecep, with the country's commonest). */
 export const CPU_NAMES_ID = ['Asep', 'Ujang', 'Cecep', 'Budi', 'Agus', 'Joko', 'Dedi', 'Wahyu', 'Yanto', 'Rudi'];
+/** The rivals' names in Thailand: the short names Thais go by (Lek, Noi, Daeng), and a few first names. */
+export const CPU_NAMES_TH = ['Somchai', 'Lek', 'Noi', 'Daeng', 'Dam', 'Chai', 'Ton', 'Somsak', 'Nok', 'Preecha'];
 
 /**
  * The rivals in an Indonesian city drive the Indonesian auto (kit 'bajaj'),
@@ -339,3 +378,23 @@ export const INDO_RIVALS = [
   { id: 'id-biru-2', tag: 'SEMANGAT PAGI', body: '#2a5bd7', roof: '#1b1c1f', trim: '#f3d51b', stripe: '#f4f1e8', seat: '#1d2f6b', rim: '#9aa0a8', shirt: '#b2464f', slogan: 'JANGAN LUPA BAHAGIA', band: 'TERIMA KASIH', route: 'B B G', plate: 'B 2462 GS' },
   { id: 'id-oranye-5', tag: 'RODA TIGA', body: '#f25d14', roof: '#232427', trim: '#1aa39a', stripe: '#ffffff', seat: '#1aa39a', rim: '#f4f1e8', shirt: '#7a5aa6', slogan: 'RAJA JALANAN', band: 'MAJU TERUS', route: 'TRAYEK 15  PASAR BARU', plate: 'B 2930 RA' },
 ].map((lv) => ({ kit: 'bajaj', name: lv.id, tagline: '', ...BASE_STATS, ...lv }));
+
+/**
+ * The rivals in a Thai city: seven Bangkok tuk-tuks (kit 'tuktuk'), no two of a colour, a few words
+ * across each one's back as they're painted there. Stock stats, not in the garage.
+ */
+export const THAI_RIVALS = [
+  // (take it easy; the golden dragon; the city of smiles; the north star)
+  { id: 'th-green', tag: 'ใจเย็นๆ', tagLatin: 'JAI YEN YEN', body: '#137a4b', mask: '#f4f1e8', roof: '#1d2f6e', trim: '#f3c321', stripe: '#f4f1e8', accent: '#f3c321', lining: '#157a5a', seat: '#1a8f57', rim: '#f4f1e8', ink: '#137a4b', glow: '#2dff9a', shirt: '#9db9d6', plate: 'สก 7315' },
+  { id: 'th-red', tag: 'มังกรทอง', tagLatin: 'MANGKON THONG', body: '#c51d22', mask: '#f3b51f', roof: '#23242a', trim: '#f3b51f', stripe: '#ffd75a', accent: '#f3b51f', lining: '#1f3f8f', seat: '#b3161c', rim: '#f3b51f', ink: '#d89a12', glow: '#ff7a1f', shirt: '#e9e2cf', plate: 'สข 2094' },
+  { id: 'th-yellow', tag: 'สยามเมืองยิ้ม', tagLatin: 'SIAM SMILE', body: '#f0b41a', mask: '#1b4db3', roof: '#1b4db3', trim: '#1b4db3', stripe: '#c51d22', accent: '#1b4db3', lining: '#c2571a', seat: '#e39a12', rim: '#c51d22', ink: '#1b4db3', glow: '#35b8ff', shirt: '#6f93bd', plate: 'สก 5562' },
+  { id: 'th-purple', tag: 'ดาวเหนือ', tagLatin: 'DAO NUEA', body: '#6b2fa0', mask: '#f4f1e8', roof: '#2a2140', trim: '#ff9ad0', stripe: '#ff9ad0', accent: '#ff5aa8', lining: '#4a1f7a', seat: '#7d3cc0', rim: '#f4f1e8', ink: '#8a3cd0', glow: '#b45aff', shirt: '#8fb3d9', plate: 'สข 6830' },
+  // (a cool breeze; the tiger who seldom smiles; the special express)
+  { id: 'th-sky', tag: 'สายลมเย็น', tagLatin: 'SAI LOM', body: '#2f9fd6', mask: '#f07a1c', roof: '#6f7780', trim: '#f07a1c', stripe: '#ffffff', accent: '#f07a1c', lining: '#12688f', seat: '#1f7fb5', rim: '#f07a1c', ink: '#e0661a', glow: '#35e0ff', shirt: '#c9d3dc', plate: 'สก 1947' },
+  { id: 'th-orange', tag: 'เสือยิ้มยาก', tagLatin: 'SUEA', body: '#e8641a', mask: '#17683f', roof: '#1f3d2c', trim: '#f4f1e8', stripe: '#17683f', accent: '#17683f', lining: '#8f2a12', seat: '#c94f12', rim: '#17683f', ink: '#17683f', glow: '#ffb52e', shirt: '#7fa3c9', plate: 'สข 3408' },
+  { id: 'th-maroon', tag: 'ด่วนพิเศษ', tagLatin: 'DUAN PHISET', body: '#5c1626', mask: '#d8b25a', roof: '#17181c', trim: '#d8b25a', stripe: '#d8b25a', accent: '#d8b25a', lining: '#3a0f1a', seat: '#7a1f33', rim: '#d8b25a', ink: '#b98a28', glow: '#ff3a4a', shirt: '#8fb3d9', plate: 'สก 8126' },
+].map((lv) => ({ kit: 'tuktuk', name: lv.id, tagline: '', slogan: '', ...BASE_STATS, ...lv }));
+
+/** The rivals' autos and their drivers' names in each country that has its own (Game._gridAutos, _cup). */
+export const COUNTRY_RIVALS = { id: INDO_RIVALS, th: THAI_RIVALS };
+export const COUNTRY_NAMES = { id: CPU_NAMES_ID, th: CPU_NAMES_TH };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isIndonesia } from '../track/cities.js';
+import { isIndonesia, isThailand } from '../track/cities.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { CROSS } from '../track/roadMesh.js';
 import { Crowd } from '../people/Crowd.js';
@@ -106,7 +106,9 @@ export function buildStreetProps(world) {
     const x = fr.x + fr.rx * w;
     const z = fr.z + fr.rz * w;
     if (occ.get(x, z) >= 3) return false;
-    for (const [px, pz] of people) if ((px - x) ** 2 + (pz - z) ** 2 < 64) return false;
+    // (a light's pole on Yaowarat's packed footpaths: people stand by it, as they do; three of the map's found no room 8 m from anyone)
+    const alone = corner && isThailand(track.layout.city) ? 1.3 : 64;
+    for (const [px, pz] of people) if ((px - x) ** 2 + (pz - z) ** 2 < alone) return false;
     if (world.clear.blocked(x, z, 0, 3.6, r)) return false;
     // not on top of anything already standing there (a metro pier, a kiosk)
     for (const c of nearby(solids, x, z)) if (Math.hypot(c.x - x, c.z - z) < r + Math.max(c.hx, c.hz) + 0.4) return false;
@@ -151,9 +153,9 @@ export function buildStreetProps(world) {
   // a sea front (env.street 'seaface', Marine Drive): no market carts, stalls,
   // dug-up footpaths or made-up bus shelters; its own life is world/mumbai.js's
   const seaface = track.layout.env?.street === 'seaface';
-  // (a city abroad, Indonesia's: none of India's street furniture, its twin bins, thelas,
+  // (a city abroad, Indonesia's or Thailand's: none of India's street furniture, its twin bins, thelas,
   // panipuri carts, chai stalls, its hoardings or its traffic police; the city's own is its builder's)
-  const abroad = isIndonesia(track.layout.city);
+  const abroad = isIndonesia(track.layout.city) || isThailand(track.layout.city);
 
   // ---------------------------------------------------------- dustbins
   // twin bins on a steel frame, green for wet waste and blue for dry
@@ -548,7 +550,7 @@ export function buildStreetProps(world) {
     const h0 = track.frameAt(line - 0.5, {});
     const h1 = track.frameAt(line + 4, {});
     const bend = Math.abs(Math.atan2(h0.tx * h1.tz - h0.tz * h1.tx, h0.tx * h1.tx + h0.tz * h1.tz)) / 4.5;
-    if (bend < 0.1) {
+    if (bend < 0.1 && !world.paintRoad) {
       paint(line - 0.25, line + 0.25, -HW + 0.3, HW - 0.3);
       for (let d = -HW + 0.9; d < HW - 0.6; d += 1.1) paint(line + 0.9, line + 3.6, d, d + 0.55);
     }
@@ -558,6 +560,8 @@ export function buildStreetProps(world) {
     });
     occ.markCircle(at.x, at.z, 0.8, 3);
   }
+  // (a city that paints its own crossings where its lights turned out to stand: Bangkok's, world/bangkok.js)
+  world.paintRoad?.(lights);
 
   // ---------------------------------------------------------- road works
   // the footpath dug up for a cable, fenced along the kerb

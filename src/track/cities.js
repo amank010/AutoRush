@@ -43,6 +43,8 @@ export const CITIES = [
   { id: 'manali', name: 'Manali', local: 'Manali', country: 'in', grandPrix: 'MANALI GRAND PRIX', intro: 'The Atal Tunnel: up the Dhundi hairpins in the snow, through the mountain and over the Chandra into Lahaul', unlockPrice: 84000 },
   // (Indonesia: country 'id' — the rivals there drive the Indonesian auto, crews dress for it)
   { id: 'bandung', name: 'Bandung', local: 'Bandung', country: 'id', grandPrix: 'BANDUNG GRAND PRIX', intro: 'Braga and Asia-Afrika: the Art Deco heart of the Paris of Java, past the hall of the 1955 Asian-African Conference', unlockPrice: 0 },
+  // (Thailand: country 'th' — the rivals there drive the Thai tuk-tuk, crews dress for it)
+  { id: 'bangkok', name: 'Bangkok', local: 'Krung Thep', country: 'th', grandPrix: 'BANGKOK GRAND PRIX', intro: 'Yaowarat: the neon of Chinatown, the canal bridges, the dragon gates and the Odeon Circle', unlockPrice: 0 },
 ].filter((c) => !HIDDEN_CITIES.includes(c.id));
 
 /**
@@ -52,8 +54,9 @@ export const CITIES = [
 export const COUNTRIES = [
   { id: 'in', name: 'India', short: 'IN' },
   { id: 'id', name: 'Indonesia', short: 'ID' },
+  { id: 'th', name: 'Thailand', short: 'TH' },
 ].filter((k) => CITIES.some((c) => c.country === k.id));
-export const SOON_COUNTRIES = ['Thailand', 'Philippines'];
+export const SOON_COUNTRIES = ['Philippines'];
 
 /** A city's country id ('in' when it names none). */
 export const countryOf = (id) => CITIES.find((c) => c.id === id)?.country || 'in';
@@ -64,3 +67,5 @@ export const isFreeCity = (id) => CITIES.some((c) => c.id === id) && countryCiti
 
 /** Whether a city is in Indonesia (its rivals drive the Indonesian auto). */
 export const isIndonesia = (id) => CITIES.find((c) => c.id === id)?.country === 'id';
+/** Whether a city is in Thailand (its rivals drive the Thai tuk-tuk). */
+export const isThailand = (id) => CITIES.find((c) => c.id === id)?.country === 'th';

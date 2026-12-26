@@ -13,7 +13,7 @@ import {
   brickFacade,
   decoFacade,
   gothicFacade,
-  slabTexture,
+  slabTexture, pressedTileTexture,
   glowTexture,
   blobTexture,
   lampPoolTexture,
@@ -117,6 +117,7 @@ export const WORLD_FX = {
   // nearest vehicles' lamps on the road (World.setVehicleLights)
   uLampLight: { value: new THREE.Color(0, 0, 0) },
   uCityGlow: { value: new THREE.Color(0, 0, 0) },
+  uClock: { value: 0 }, // (seconds, for what lights and goes out by itself: Yaowarat's signs, bangkokNeon.js)
   uVeh: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
   uVehDir: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
   // where the traffic runs (a look's `tyres`): the asphalt polished dark in each lane's two wheel
@@ -1058,6 +1059,8 @@ export function createMaterials({ lite = false } = {}) {
   m.facades = [m.glass, m.concrete, m.shop, m.colonial, m.sandstone, m.brick, m.deco, m.gothic];
   // pavement stone per track (World.buildTrack swaps the paver material's map)
   tex.pavers = { interlock: tex.paver, sandstone: slabTexture('sandstone'), granite: slabTexture('granite') };
+  // (Bangkok's: its own pressed tiles, painted only where that track is raced)
+  Object.defineProperty(tex.pavers, 'yaowarat', { configurable: true, get: () => (tex.paverYaowarat ||= pressedTileTexture(lite ? 512 : 1024)) });
   return m;
 }
 

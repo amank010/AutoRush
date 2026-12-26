@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { Track } from './track/Track.js';
 import { TRACKS, CITIES, trackIndex, cityTracks, cityOf, cityLadder, countryOf, countryCities } from './track/layouts/index.js';
-import { isIndonesia, COUNTRIES } from './track/cities.js';
+import { COUNTRIES } from './track/cities.js';
 
 // lap records belong to one version of a track's layout: the real-map
 // layouts (rev 2) start new tables rather than compare with the old ones
 const recordId = (layout) => (layout.rev > 1 ? `${layout.id}@${layout.rev}` : layout.id);
+import { smoothShadows } from './world/shadowFilter.js';
 import { World } from './world/World.js';
 import { festivalNow } from './core/festival.js';
 import { PostFX, TIER } from './fx/PostFX.js';
@@ -20,7 +21,7 @@ import { loadProps } from './world/propModels.js';
 import { METALS } from './world/solids.js';
 import { surfaceAt, SURF } from './world/corridor.js';
 import { buildPoliceJeep, buildPoliceBike, buildPoliceCones, setPolicePlates } from './vehicles/policeModel.js';
-import { LIVERIES, CPU_NAMES, CPU_NAMES_ID, INDO_RIVALS, liveryOffered, tagText } from './vehicles/liveries.js';
+import { LIVERIES, CPU_NAMES, COUNTRY_NAMES, COUNTRY_RIVALS, autoCountry, engineOf, liveryOffered, tagText } from './vehicles/liveries.js';
 import { Vehicle, PHYS, collideVehicles, computeDrafts } from './vehicles/Vehicle.js';
 import { IGNITIONS, pickIgnition, ignitionEvents, liftPops } from './vehicles/nitroIgnite.js';
 import { FinishCine } from './race/FinishCine.js';
@@ -111,7 +112,7 @@ import { RACE_KINDS } from './economy/limits.js';
 import { CornerGuide, guideOn } from './fx/CornerGuide.js';
 import { LightTrails } from './fx/LightTrails.js';
 import { starterSetup, isStarterRace, isFullActionRace, onRoute, ROUTE, ROUTE_GOAL } from './progress/starter.js';
-import { homeCountry } from './core/homeCountry.js';
+import { firstCity, homeCountry } from './core/homeCountry.js';
 import { Challenges, resetText, SWEEP_BONUS } from './progress/Challenges.js';
 import { GoalBar, chalRows, chalDots } from './ui/challenges.js';
 import { ScreenHelp } from './ui/screenHelp.js';
@@ -142,6 +143,7 @@ const ICONS = {
   update: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20.5 3.5v5h-5"/></svg>',
   account: '<svg viewBox="0 0 24 24"><circle class="fill" cx="12" cy="8" r="4"/><path class="fill" d="M4.2 20.4c.7-4.1 3.9-6.6 7.8-6.6s7.1 2.5 7.8 6.6z"/></svg>',
   gift: '<svg viewBox="0 0 24 24"><rect class="fill" x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5v8h14v-8M12 8.5v12M12 8.5c-1.2-3.6-5.6-4.6-5.6-2.1 0 1.6 2.6 2.1 5.6 2.1zM12 8.5c1.2-3.6 5.6-4.6 5.6-2.1 0 1.6-2.6 2.1-5.6 2.1z"/></svg>',
+  auto: '<svg viewBox="0 0 24 24"><use href="#i-auto"/></svg>', // (index.html's own drawing)
   siren: '<svg viewBox="0 0 24 24"><path class="fill" d="M7 17v-5a5 5 0 0 1 10 0v5z"/><path d="M4 20.5h16M12 3v1.6M4.6 6.2l1.2 1.2M19.4 6.2l-1.2 1.2"/></svg>',
 };
 const RAIN_CHANCE = 0.35;
@@ -222,6 +224,12 @@ const OTHERS_BANG = 0.6; // others' nitro bangs and backfires, against ours at t
 // test and dev builds: ?track= races any track of an owned city (in a real
 // build only an owned one: tracks are bought one by one)
 const DEBUG = !!(import.meta.env.DEV || import.meta.env.VITE_DEBUG);
+/** What a rival behind you means by its horn, in the language of the street ("move over", "watch out", "hurry", the horn itself). */
+const HORN_WORDS = {
+  in: ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'],
+  id: ['MINGGIR!', 'AWAS!', 'TIN TIN!', 'PERMISI!', 'WOI!'],
+  th: ['LOP NOI!', 'REO REO!', 'PRIN PRIN!', 'PAI PAI!', 'OI!'],
+};
 
 /** An auto's exhaust tips, in its own space: one, or a pipe each side (Dr. D's: drdKit.js), every effect out of all of them alike. */
 const pipesOf = (v) => (v.model.exhaustPos2 ? [v.model.exhaustPos, v.model.exhaustPos2] : [v.model.exhaustPos]);
@@ -329,6 +337,7 @@ export class Game {
     const coarse = matchMedia('(pointer: coarse)').matches;
     const quality = this.params.get('quality');
     this.lite = quality ? quality === 'lite' : coarse;
+    smoothShadows(this.lite); // (before any shader is compiled)
     // what this device is (its GPU, memory, cores): graphics that are on by default only on a fast one
     this.deviceTier = detectDeviceTier(renderer.getContext(), navigator, coarse);
     // phones and tablets have 2-3x screens held close to the eye: at 1.5x the
@@ -445,7 +454,8 @@ export class Game {
     if (device) document.body.classList.toggle('touch', device !== 'desktop');
     // the garage shows the track raced last (a race then picks one at random),
     // in the city picked last; ?track= / ?city= pin them (testing)
-    const saved = normalizeSettings(store('settings'), this.params);
+    const kept = store('settings');
+    const saved = normalizeSettings(kept, this.params);
     // (a phone's High detail, before its first city is built: Settings, _applyDetail)
     this._detailFlags(saved.hiDetail);
     this.profile = new Profile(store);
@@ -456,8 +466,8 @@ export class Game {
     // a first visit: the player's own country's first city (core/homeCountry.js: Bandung for
     // someone in Indonesia, the user's call 9 Dec 2026), so race 1 is on a road they know
     this.homeCountryId = homeCountry();
-    const homeCity = !saved.city && !this.profile.races && !forced && !this.params.get('city') ? countryCities(this.homeCountryId)[0]?.id : null;
-    const asked = forced ? TRACKS[trackIndex(forced)].city : this.params.get('city') || saved.city || homeCity;
+    const homeCity = !forced && !this.params.get('city') ? firstCity(this.homeCountryId, { kept, races: this.profile.races }) : null;
+    const asked = forced ? TRACKS[trackIndex(forced)].city : this.params.get('city') || homeCity || saved.city;
     const requestedCity = cityOf(asked).id;
     const city = this.profile.ownsCity(requestedCity) ? requestedCity : 'gurugram';
     // the track picked last (START races it), if it is still the player's;
@@ -513,10 +523,15 @@ export class Game {
       big: (page, onEnd) => this.guide.show(page, onEnd),
       load: (art, lang) => this.guide.load(art, lang),
       name: () => this._ownName(),
-      // (signed in already: what that keeps; Indonesia in the game, for a player from India: that)
+      // (signed in already: what that keeps; the newest country in the game the player isn't from
+      // nor racing in already: that)
       lineFor: (st) => {
         if (st.id === 'signin' && this.accounts?.signedIn) return 'signedIn';
-        if (st.id === 'country' && COUNTRIES.some((k) => k.id === 'id') && countryOf(this.settings.city) !== 'id' && this.homeCountryId !== 'id') return 'countryId';
+        if (st.id === 'country') {
+          for (const [k, line] of [['th', 'countryTh'], ['id', 'countryId']]) {
+            if (COUNTRIES.some((c) => c.id === k) && countryOf(this.settings.city) !== k && this.homeCountryId !== k) return line;
+          }
+        }
         return null;
       },
       onEnd: (how) => {
@@ -559,6 +574,7 @@ export class Game {
       diffPicked: saved.diffPicked,
       fullActionSeen: saved.fullActionSeen, // (the starter route is over: progress/starter.js)
       time: saved.time,
+      hours: saved.hours, // (a night street's own hour, once picked: _hour)
       weather: this.startRain ? 'rain' : 'clear',
       musicVol: saved.musicVol ?? VOL_DEFAULT,
       musicVolMp: saved.musicVolMp, // (in a multiplayer room: its own level, low to start with)
@@ -590,7 +606,7 @@ export class Game {
     this.audio.setVolume('sfx', this.settings.sfxVol, { unmute: false });
     this.post.noiseTexture = WORLD_FX.uBrush.value;
     this.post.params.lamps = WORLD_FX.uEnvLamps.value; // (their glow in the air: the same few the road is lit by)
-    this.world.applyPreset(this.settings.time);
+    this.world.applyPreset(this._hour(TRACKS[this.trackIdx].id));
     this.world.setRain(this.settings.weather === 'rain', true);
     PHYS.surfaceGrip = this.world.raining ? PHYS.wetGrip : 1;
     this.world.onThunder = (delay, strength, o) => this.audio.thunder(delay, strength, o);
@@ -616,14 +632,14 @@ export class Game {
     // chases: heat, the jeeps and bikes, roadblocks, getting caught
     const mats = this.world.mats;
     setPolicePlates(TRACKS[this.trackIdx].city); // (Gurugram's are HR, Delhi's DL)
-    // (the police of the country the race is in: India's jeeps and bikes, or Indonesia's
-    // saloons and traffic bikes: Police.restyle swaps them when the city changes)
-    const policeStyle = () => (isIndonesia(TRACKS[this.trackIdx].city) ? 'id' : 'in');
+    // (the police of the country the race is in: India's jeeps and bikes, Indonesia's or
+    // Thailand's saloons and traffic bikes: Police.restyle swaps them when the city changes)
+    const policeStyle = () => countryOf(TRACKS[this.trackIdx].city);
     this.police = new Police(this, {
       style: policeStyle(),
       build: (kind, seed, style = policeStyle()) => {
         const o = { glowTexture: mats.tex.glow, shadowMaterial: mats.shadowBlob, poolMaterial: mats.lightPool, lite: this.lite, seed, style };
-        const model = kind === 'jeep' ? (style === 'id' && buildPoliceSedan ? buildPoliceSedan(o) : buildPoliceJeep(o)) : buildPoliceBike(o);
+        const model = kind === 'jeep' ? (style !== 'in' && buildPoliceSedan ? buildPoliceSedan(o) : buildPoliceJeep(o)) : buildPoliceBike(o);
         // (a jeep's mounted guns; a bike has none: its rider raises a pistol, policeModel.js)
         if (kind === 'jeep') model.guns = mountGuns(model, kind, { lite: this.lite, parent: model.shell || model.body });
         return model;
@@ -779,9 +795,9 @@ export class Game {
     autos.forEach((v, i) => v.model.setTag(words[i]));
   }
 
-  /** The race buttons' "let's go" in the city's language: Hindi's चलो!, Indonesia's AYO! */
+  /** The race buttons' "let's go" in the city's language: Hindi's चलो!, Indonesia's AYO!, Thailand's ไป! */
   _goWord() {
-    return isIndonesia(this.track?.layout.city) ? 'AYO!' : 'चलो!';
+    return { id: 'AYO!', th: 'ไป!' }[countryOf(this.track?.layout.city)] || 'चलो!';
   }
 
   _sayGo() {
@@ -792,36 +808,37 @@ export class Game {
 
   /** Every auto built so far, whether or not it is in use. */
   _allAutos() {
-    return [...this.fleet, ...this.extraAutos, ...(this.indoAutos || [])];
+    return [...this.fleet, ...this.extraAutos, ...Object.values(this.localAutos || {}).flat()];
   }
 
   /**
-   * The single-player grid: the player and seven rivals. In an Indonesian
-   * city the rivals drive the Indonesian auto, in its city colours (built the
-   * first time); elsewhere the Indian autos (a kit auto races there only as
+   * The single-player grid: the player and seven rivals. In a country with an
+   * auto of its own (Indonesia's, Thailand's tuk-tuk) the rivals drive that, in
+   * its cities' colours (built the first time); elsewhere the Indian autos (a kit auto races there only as
    * the player's own). The crews dress for the country. An event's own prize
    * autos race on its track, first on the grid's list (Park Street's three
    * Christmas autos: seen out on the road, the card's prizes; the user, 22 Dec),
    * and nowhere else.
    */
   _gridAutos(player) {
-    const indo = isIndonesia(this.track.layout.city);
+    const country = countryOf(this.track.layout.city);
     const event = this.track.layout.event;
     let rivals;
-    if (indo) {
-      this.indoAutos ||= INDO_RIVALS.map((lv, i) => {
-        const v = this._buildVehicle(lv, 100 + i, { indo: true });
+    if (COUNTRY_RIVALS[country]) {
+      this.localAutos ||= {};
+      this.localAutos[country] ||= COUNTRY_RIVALS[country].map((lv, i) => {
+        const v = this._buildVehicle(lv, (country === 'th' ? 200 : 100) + i, { crew: country });
         v.track = this.track;
         return v;
       });
-      rivals = this.indoAutos;
+      rivals = this.localAutos[country];
     } else {
       // (an event's prize only on that event's track: the Christmas autos have no kit; Dr. D's has, the boss's)
       const prize = this.fleet.filter((v) => v !== player && !v.livery.kit && event && v.livery.reward === event);
       rivals = [...prize, ...this.fleet.filter((v) => v !== player && !v.livery.kit && !v.livery.reward)];
     }
     const grid = [player, ...rivals.filter((v) => v !== player).slice(0, 7)];
-    for (const v of grid) v.model.setCrew?.(indo);
+    for (const v of grid) v.model.setCrew?.(country);
     return grid;
   }
 
@@ -897,8 +914,9 @@ export class Game {
     const refreshSeg = () => {
       document.querySelectorAll('.seg[data-opt]').forEach((seg) => {
         const key = seg.dataset.opt;
+        const now = String(key === 'time' ? this._hour() : s[key]);
         seg.querySelectorAll('button').forEach((b) => {
-          const selected = String(s[key]) === b.dataset.v;
+          const selected = now === b.dataset.v;
           b.classList.toggle('on', selected);
           b.setAttribute('aria-pressed', String(selected));
         });
@@ -914,11 +932,11 @@ export class Game {
           this.setCity(b.dataset.v);
           return;
         }
-        s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
+        if (key === 'time') this._setHour(b.dataset.v);
+        else s[key] = key === 'laps' ? +b.dataset.v : b.dataset.v;
         // (the player's own choice: a new player's starter races leave it be from now on)
         if (key === 'laps') s.lapsPicked = true;
         if (key === 'difficulty') s.diffPicked = true;
-        if (key === 'time') this._applyLook(s.time, this.world.raining);
         if (key === 'weather') this.setWeather(s.weather === 'rain');
         refreshSeg();
         this._saveSettings();
@@ -1190,6 +1208,25 @@ export class Game {
     store('settings', { ...keep, sv: SETTINGS_VERSION });
   }
 
+  /**
+   * The hour a track is raced at (the one picked for the next race, unless another's named): the
+   * player's pick; on a track with an hour of its own to start with (its layout's env.firstTime:
+   * Yaowarat is a night street), that until they pick another there, which is that track's alone.
+   */
+  _hour(id = this._selectedTrack()) {
+    const first = TRACKS[trackIndex(id)]?.env?.firstTime;
+    if (!first || this.params.get('time')) return this.settings.time;
+    return this.settings.hours?.[id] || first;
+  }
+
+  /** The race setup's morning, sunset or night (_hour), and the city on the screen lit for it. */
+  _setHour(time) {
+    const id = this._selectedTrack();
+    if (TRACKS[trackIndex(id)]?.env?.firstTime) this.settings.hours = { ...this.settings.hours, [id]: time };
+    else this.settings.time = time;
+    this._applyLook(time, this.world.raining);
+  }
+
   // --------------------------------------------------------- starter races
   /**
    * A new player's first races (progress/starter.js): the laps and the rivals
@@ -1331,11 +1368,13 @@ export class Game {
       this._showCity();
     }
     this.params.delete('track'); // (the player's own pick ends a ?track= pin)
+    this._suggestAuto(this.settings.city, { tapped: true });
     if (this.settings.track === id) return;
     this.settings.track = id;
     this._saveSettings();
     this._starterSetup(); // (on the starter route Cyber City is one lap, NH-48 three)
     this.trackRow.render(this.settings.city, id);
+    this._refreshSeg?.(); // (its own hour, maybe)
     this._raceLine();
   }
 
@@ -1347,7 +1386,7 @@ export class Game {
   _cup() {
     const city = cityOf(this.settings.city);
     if (!this.cup || this.cup.over || this.cup.city !== city.id) {
-      const names = [...(isIndonesia(city.id) ? CPU_NAMES_ID : CPU_NAMES)];
+      const names = [...(COUNTRY_NAMES[countryOf(city.id)] || CPU_NAMES)];
       for (let i = names.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [names[i], names[j]] = [names[j], names[i]];
@@ -1358,7 +1397,7 @@ export class Game {
   }
 
   /** Rebuild the city around another track (no-op if it is already built). */
-  async loadTrack(idx, { quiet = false } = {}) {
+  async loadTrack(idx, { quiet = false, hour = null } = {}) {
     // (the same city, built as it should be: a phone's High detail unchanged since)
     if (idx === this.trackIdx && this.track && this.world.builtDetail === this.world.hiDetail) return;
     const layout = TRACKS[idx];
@@ -1386,6 +1425,8 @@ export class Game {
         this.world.applyPreset(this.settings.time);
       });
     this.track = new Track(layout);
+    // (hour: the time of day it's raced at, set first: it's built and its shaders warmed for that)
+    if (hour) this._applyLook(hour, this.settings.weather === 'rain');
     await this.world.buildTrack(this.track, bar(ahead.length));
     this._trackReady(layout);
     this._saveSettings();
@@ -1429,8 +1470,8 @@ export class Game {
     if (this.combat.pool?.mine) this.combat.pool.mine.length = 0;
     this.hud.setTrack(this.track);
     setPolicePlates(layout.city); // (the police's number plates: HR in Gurugram, DL in Delhi)
-    // (and their cars, bikes and uniforms: India's or Indonesia's)
-    this.police?.restyle(isIndonesia(layout.city) ? 'id' : 'in');
+    // (and their cars, bikes and uniforms: India's, Indonesia's or Thailand's)
+    this.police?.restyle(countryOf(layout.city));
     this._applyEnv();
   }
 
@@ -1458,21 +1499,34 @@ export class Game {
   }
 
   /**
-   * Into Indonesia: the garage turns to Indonesia's own auto (the first with
-   * a kit), owned or not, and the player can still pick any other; back out
-   * of it, the auto the player had before, if they haven't picked another.
+   * Into a country with an auto of its own (Indonesia's, Thailand's tuk-tuk): the home
+   * turns to it if it's the player's, or if they have the coins for it, UNLOCK and its
+   * price under it (the user, 27 Dec 2026); any other is a tap on the arrows away. Short
+   * of the coins, their own auto stays, ready to START, and a line says how far off it
+   * is. Back out of the country, the auto they had before, if they haven't picked another.
+   * tapped: a tap on the country's track, not on the way in: offered once a visit.
    */
-  _suggestAuto(cityId) {
-    const kitIdx = LIVERIES.findIndex((lv) => lv.kit === 'bajaj');
-    if (kitIdx < 0) return;
+  _suggestAuto(cityId, { tapped = false } = {}) {
+    const country = countryOf(cityId);
+    const kitIdx = LIVERIES.findIndex((lv) => autoCountry(lv) === country);
     const cur = this.settings.livery;
-    if (isIndonesia(cityId)) {
-      if (LIVERIES[cur].kit) return;
-      this.liveryBefore = cur;
+    // (the auto now is a country's own; Dr. D's has a kit too, and nobody's asked to leave it)
+    const from = autoCountry(LIVERIES[cur]);
+    if (kitIdx >= 0) {
+      this.autoOffered ||= new Set();
+      if (tapped && this.autoOffered.has(country)) return;
+      this.autoOffered.add(country);
+      if (cur === kitIdx || (LIVERIES[cur].kit && !from)) return;
+      const lv = LIVERIES[kitIdx];
+      const whose = `${COUNTRIES.find((k) => k.id === country)?.name || 'This country'}'s own auto`;
+      const mine = this.profile.owns(lv.id);
+      const short = lv.price - this.profile.points;
+      if (!mine && short > 0) return void this.notify({ icon: 'auto', title: lv.name.toUpperCase(), text: `${whose}: ${fmtPts(lv.price)} coins, ${fmtPts(short)} more to go`, duration: 4.2 });
+      if (!from || this.liveryBefore === undefined) this.liveryBefore = cur;
       this.settings.livery = kitIdx;
-      if (this.profile.owns(LIVERIES[kitIdx].id)) this._saveSettings();
-      else this.notify({ icon: 'auto', title: LIVERIES[kitIdx].name.toUpperCase(), text: `Indonesia's own auto — unlock it, or pick any other with the arrows`, duration: 4.2 });
-    } else if (LIVERIES[cur].kit && this.liveryBefore !== undefined) {
+      if (mine) this._saveSettings();
+      else this.notify({ icon: 'auto', title: `${lv.name.toUpperCase()}?`, text: `${whose}, and you have the coins. Unlock it, or keep yours with the arrows`, duration: 4.2 });
+    } else if (from && this.liveryBefore !== undefined) {
       this.settings.livery = this.liveryBefore;
       this._saveSettings();
     } else return;
@@ -1724,7 +1778,8 @@ export class Game {
     // (a sprint is one run, start to finish, whatever the laps are set to: the laps set aside for it)
     const sprint = !!track?.sprint;
     const summary = sprint ? `Sprint · ${diff}` : `${s.laps} lap${s.laps === 1 ? '' : 's'} · ${diff}`;
-    $('setupSummary').textContent = `${summary} · ${s.time[0].toUpperCase()}${s.time.slice(1)}`;
+    const hour = this._hour(track?.id);
+    $('setupSummary').textContent = `${summary} · ${hour[0].toUpperCase()}${hour.slice(1)}`;
     this._startBar(track, summary);
     const lapsSeg = document.querySelector('.seg[data-opt="laps"]');
     if (lapsSeg) {
@@ -1740,7 +1795,7 @@ export class Game {
       rainBtn.innerHTML = (snowy ? SNOW_SVG.replace('<svg ', '<svg aria-hidden="true" ') : RAIN_SVG) + (snowy ? 'Snow' : 'Rain');
       rainBtn.setAttribute('aria-label', snowy ? 'Snow' : 'Rain');
     }
-    $('setupBtn').setAttribute('aria-label', `Race setup: ${summary}, ${s.time}, ${s.weather === 'rain' ? (snowy ? 'snow' : 'rain') : 'clear weather'}`);
+    $('setupBtn').setAttribute('aria-label', `Race setup: ${summary}, ${hour}, ${s.weather === 'rain' ? (snowy ? 'snow' : 'rain') : 'clear weather'}`);
   }
 
   _bestKey(kind) {
@@ -2057,7 +2112,7 @@ export class Game {
     this._toShowroom('menu');
     this.updates?.raceOver(); // (left a race with a new version waiting for it: its countdown now)
     // an online race may have raced at night or in the rain
-    this._applyLook(this.settings.time, this.settings.weather === 'rain');
+    this._applyLook(this._hour(this.track?.layout?.id), this.settings.weather === 'rain');
     this._showLivery();
     this._showCity();
     this._bestText();
@@ -2153,10 +2208,10 @@ export class Game {
     let slot = 0;
     this.vehicles = this.fleet;
     for (const v of this.extraAutos) v.model.root.visible = false;
-    for (const v of this.indoAutos || []) v.model.root.visible = false;
-    const indo = isIndonesia(this.track.layout.city);
+    for (const v of Object.values(this.localAutos || {}).flat()) v.model.root.visible = false;
+    const country = countryOf(this.track.layout.city);
     this.fleet.forEach((v, i) => {
-      v.model.setCrew?.(indo);
+      v.model.setCrew?.(country);
       v.track = this.track; // (placed on the city that's up: _trackReady)
       v.reset();
       v.remote = false;
@@ -2227,7 +2282,9 @@ export class Game {
     this.garage.close();
     this.raceLoading = true; // (_onSoundOn: no menu song meanwhile)
     try {
-      await this.loadTrack(idx);
+      const hour = this._hour(TRACKS[idx].id);
+      await this.loadTrack(idx, { hour });
+      this._applyLook(hour, this.settings.weather === 'rain'); // (the city that was up already)
     } finally {
       this.raceLoading = false;
     }
@@ -3769,7 +3826,7 @@ export class Game {
     this.crashes.afterPost();
 
     // ---- audio
-    this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown', p.air && !p.crash);
+    this.audio.updatePlayer(realDt, Math.abs(p.speed), p.controls.throttle, p.nitroActive, this.state === 'countdown', p.air && !p.crash, engineOf(p.livery));
     this.audio.setNitro(p.nitroActive && this._nitroLit(p)); // (its roar from the hit on: the pops before it are their own)
     const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
     this.vehicles
@@ -3780,7 +3837,7 @@ export class Game {
       .forEach(({ v, d }, k) => {
         const dir = tmp.subVectors(v.pos, camPos).normalize();
         const rpm = 0.2 + Math.min(0.8, Math.abs(v.speed) / 34);
-        this.audio.updateAI(k, rpm, v.controls.throttle ? 1 : 0.3, Math.max(0, 1 - d / 45), dir.dot(right));
+        this.audio.updateAI(k, rpm, v.controls.throttle ? 1 : 0.3, Math.max(0, 1 - d / 45), dir.dot(right), engineOf(v.livery));
       });
 
     // ---- world + HUD
@@ -4439,7 +4496,7 @@ export class Game {
     const pan = (dx * right.x + dz * right.z) / Math.max(d, 1);
     this.audio.horn((1 - d / HORN_RANGE) ** 1.5, pan, 0.9 + Math.random() * 0.25);
     if (d < 30) {
-      const words = ['HATO!', 'SIDE DO!', 'POM POM!', 'PAA PAA!', 'OYE!'];
+      const words = HORN_WORDS[countryOf(this.track.layout.city)] || HORN_WORDS.in;
       const at = v.pos.clone().add(new THREE.Vector3(0, 2.4, 0));
       this.hud.comic(words[Math.floor(Math.random() * words.length)], at, this.camera, this.width, this.height, readableColor(v.livery));
     }

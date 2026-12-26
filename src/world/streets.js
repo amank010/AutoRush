@@ -11,7 +11,7 @@ const WATER = C('#6fa8c8');
 // side streets sit just above the ground plane; bigger roads on top where they cross
 const STREET_Y = [0.1, 0.08, 0.06, 0.04, 0.02];
 const PARK_Y = -0.05; // under the race road and the footpaths, over the ground plane
-const SIDE_WALK = 2.4; // m: a side street's footpath (env.sideWalks)
+export const SIDE_WALK = 2.4; // m: a side street's footpath (env.sideWalks)
 const KERB_FACE = C('#a8a499');
 
 /**
@@ -202,8 +202,8 @@ export function buildStreets(world) {
     for (let k = 0; k < n; k++) contour.push(new THREE.Vector2(P[k * 2], P[k * 2 + 1]));
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
     const water = g.kind === 'water';
-    // (Bandung's river runs in its own channel, world/bandung.js)
-    if (water && track.layout.bandung) continue;
+    // (Bandung's river and Bangkok's canal run in their own channels, world/bandung.js, bangkok.js)
+    if (water && (track.layout.bandung || track.layout.bangkok)) continue;
     const key = water ? 'water' : 'grass';
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;

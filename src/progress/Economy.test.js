@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Profile, STATS, MAX_LEVEL, GIFTS, AUTO_GIFT_COINS, BOX_EVERY, BOX_COINS, BOOK } from './Profile.js';
 import { mergeProfiles } from '../account/saveData.js';
-import { LIVERIES } from '../vehicles/liveries.js';
+import { LIVERIES, liveryOffered } from '../vehicles/liveries.js';
 import { Challenges, challengesFor, msToReset } from './Challenges.js';
 import { RaceRewards } from './RaceRewards.js';
 
@@ -93,7 +93,7 @@ test('the gift calendar: once a day, round seven days, a missed day waits; an Nâ
   assert.equal(pr.giftDay(21020), 1, 'today: the one just claimed');
   assert.equal(pr.giftDay(21021), 2);
   // every auto owned: coins instead
-  for (const id of ['pink', 'electric', 'raja', 'neon', 'tiger', 'oranye']) pr.owned.add(id);
+  for (const id of ['pink', 'electric', 'raja', 'neon', 'tiger', 'oranye', 'tuktuk']) pr.owned.add(id);
   const g7 = pr.giftOn(7);
   if (g7.kind === 'coins') assert.equal(g7.points, AUTO_GIFT_COINS);
   assert.equal(GIFTS.length, 7);
@@ -265,7 +265,8 @@ test('the free box opens once every four hours, pays coins or an Nâ‚‚O start, an
 test('the collection book pays each step once, as autos are owned', () => {
   const { profile: p, store } = memory();
   const { owned, total } = p.autoCount();
-  assert.equal(owned, 3); // the free autos
+  assert.equal(owned, LIVERIES.filter((lv) => !lv.price && !lv.reward && liveryOffered(lv)).length); // the free autos: India's three
+  assert.ok(owned >= 3 && owned < 5);
   const steps = p.bookSteps();
   assert.equal(steps.length, BOOK.length);
   assert.equal(steps.at(-1).autos, total);

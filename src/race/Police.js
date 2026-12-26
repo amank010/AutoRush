@@ -10,6 +10,7 @@ import { ROADSIDE } from '../world/corridor.js';
 import { RemoteDriver } from '../net/RemoteDriver.js';
 import { EASE } from '../progress/ease.js';
 import { personaOf } from '../net/personas.js';
+import { calmAt } from './holdFire.js';
 
 /**
  * Police chases (single player, and online: see ONLINE_UNITS). Heat builds with what the
@@ -1213,6 +1214,7 @@ export class Police {
   _roadblockSpot(s) {
     const tr = this.game.track;
     if (tr.isClosed?.(s - 30) || tr.isClosed?.(s + 30)) return false;
+    if (calmAt(tr, s, 45, 45)) return false; // (none by a temple or under a gate: holdFire.js)
     for (let ds = -25; ds <= 25; ds += 5) {
       const i = tr.indexAt(s + ds);
       const hw = tr.hwAt(i);

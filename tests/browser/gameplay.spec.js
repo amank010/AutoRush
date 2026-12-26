@@ -1,4 +1,4 @@
-import { test, expect, boot, capture, INDONESIA } from './helpers.js';
+import { test, expect, boot, capture, ABROAD } from './helpers.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 test('every track completes a full simulated race in the actual game scene', async ({ page }, info) => {
@@ -8,12 +8,13 @@ test('every track completes a full simulated race in the actual game scene', asy
   await page.evaluate(() => {
     const g = window.__game;
     g.renderer.setAnimationLoop(null);
-    g.profile.add(158400); // (Delhi 12,000, Mumbai 14,400, Bengaluru 48,000, Manali 84,000; Bandung is free)
+    g.profile.add(158400); // (Delhi 12,000, Mumbai 14,400, Bengaluru 48,000, Manali 84,000; Bandung and Bangkok are free)
     g.profile.unlockCity('delhi');
     g.profile.unlockCity('mumbai');
     g.profile.unlockCity('bengaluru');
     g.profile.unlockCity('manali');
     g.profile.unlockCity('bandung');
+    g.profile.unlockCity('bangkok');
     // every track bought too (in order, at their prices): with one left to buy and the coins
     // for it, START turns into BUY & RACE and races that one instead of the track asked for
     for (const id of ['nh48', 'mahipalpur', 'cp', 'kartavya', 'redfort', 'cpc']) {
@@ -24,12 +25,12 @@ test('every track completes a full simulated race in the actual game scene', asy
     g.params.set('police', 'off'); // (the autopilot running a red could get itself arrested: see police.spec.js)
   });
   const reports = [];
-  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(INDONESIA ? ['asiaafrika'] : [])];
+  const tracks = ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...ABROAD];
   for (const [index, id] of tracks.entries()) {
     await page.evaluate(async ({ index, id }) => {
       const g = window.__game;
       g.params.set('track', id);
-      g.settings.city = index < 3 ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' })[id] || 'delhi';
+      g.settings.city = index < 3 ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung', yaowarat: 'bangkok' })[id] || 'delhi';
       g.settings.laps = 1;
       g.settings.difficulty = 'normal';
       g.settings.time = ['morning', 'sunset', 'night'][index % 3];

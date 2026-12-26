@@ -403,7 +403,9 @@ export function buildRoad(track, mats, occ) {
       // city lays the junction's asphalt and its straight outer kerbs:
       // world/mumbai.js driveBeyond)
       const openTurn = turnNear[i] === 1 && turnNear[next] === 1;
-      if (mL) flat('roadOld', i, -out, -HW, 0.004, 'street', white);
+      // (a side street's asphalt runs 6 cm on over the road's edge: just meeting it, 4 mm higher, it
+      // left a slit that showed as a row of bright dots across every mouth)
+      if (mL) flat('roadOld', i, -out, -HW + 0.06, 0.004, 'street', white);
       else if (openTurn) {
         // (nothing)
       } else {
@@ -422,7 +424,7 @@ export function buildRoad(track, mats, occ) {
       // the lap's own other leg beside us (Track.twin): the one median between
       // them, built by one of the two (the other only has its kerb)
       const twinHere = !mR && twin[i] && twin[next];
-      if (mR) flat('roadOld', i, HW, out, 0.004, 'street', white);
+      if (mR) flat('roadOld', i, HW - 0.06, out, 0.004, 'street', white);
       else if (open) {
         flat('roadOld', i, HW, CROSS.oppStart, 0.004, 'street', white);
         flat(surf, i, CROSS.oppStart, CROSS.oppEnd, 0, 'road', white);

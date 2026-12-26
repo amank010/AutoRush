@@ -16,8 +16,9 @@ const EPS = 0.003;
  * mapped by world distance from the lamp, so it stays round on curves.
  */
 export class LightPools {
-  constructor(builder) {
+  constructor(builder, col = LIT) {
     this.b = builder;
+    this.col = col; // (a sign's own colour: world/bangkokNeon.js)
     this.fr = {};
     this.proj = {};
   }
@@ -28,7 +29,7 @@ export class LightPools {
     const b = this.b.get ? this.b.get(verts[0][0], verts[0][2], 'pool') : this.b;
     b.note(); // (a lamp knocked down takes its pool of light with it: see Solids._fold)
     const base = b.count;
-    for (const [x, y, z, lit, u, v] of verts) b.vert(x, y, z, 0, 1, 0, u, v, lit ? LIT : DARK);
+    for (const [x, y, z, lit, u, v] of verts) b.vert(x, y, z, 0, 1, 0, u, v, lit ? this.col : DARK);
     for (let j = 0; j < rows - 1; j++) {
       for (let k = 0; k < cols - 1; k++) {
         const a = base + j * cols + k;
@@ -51,19 +52,23 @@ export class LightPools {
     const dL = proj.d;
     // lateral breakpoints: 1 m steps plus both sides of every surface edge
     const ds = new Set();
-    for (let d = dL - r; d <= dL + r + 1e-6; d += step) ds.add(+d.toFixed(4));
+    // (right out to r both ways: cut short, the light it still had there ended in a straight line)
+    const n = Math.max(1, Math.ceil((2 * r) / step - 1e-6));
+    for (let k = 0; k <= n; k++) ds.add(+(dL - r + (2 * r * k) / n).toFixed(4));
     const edges = [-CROSS.walkEnd, -(CROSS.HW + CROSS.CURB), -CROSS.HW, CROSS.HW, CROSS.HW + CROSS.CURB, CROSS.walkEnd, CROSS.oppStart - CROSS.CURB, CROSS.oppStart, CROSS.oppEnd, CROSS.oppEnd + CROSS.CURB, CROSS.farWalkEnd];
     // (the lap's own other leg beside it: its median and carriageway's edges)
     const tw = track.twin?.[track.indexAt(sL)] ? track.twinD[track.indexAt(sL)] : 0;
     if (tw) edges.push(tw - CROSS.HW - CROSS.CURB, tw - CROSS.HW, tw + CROSS.HW, tw + CROSS.HW + CROSS.CURB);
-    for (const e of edges) {
+    const iL = track.indexAt(sL);
+    for (const e0 of edges) {
+      const e = track.varWidth ? track.warpD(iL, e0) : e0; // (a street with its own widths: its own kerbs)
       if (e < dL - r || e > dL + r) continue;
       ds.add(+(e - EPS).toFixed(4));
       ds.add(+(e + EPS).toFixed(4));
     }
     const cols = [...ds].sort((a, b) => a - b);
     const rows = [];
-    for (let s = sL - r; s <= sL + r + 1e-6; s += step) rows.push(s);
+    for (let k = 0; k <= n; k++) rows.push(sL - r + (2 * r * k) / n);
 
     const verts = [];
     for (const s of rows) {
@@ -121,12 +126,28 @@ function orientUp(verts, rows, cols) {
   return out;
 }
 
+/** A place across the road on the standard cross-section (Track.warpD the other way round): surfaceY reckons in its widths. */
+function refD(track, i, d) {
+  if (!track.varWidth) return d;
+  const e = d < 0 ? -1 : 1, a = Math.abs(d);
+  let p = 0, P = 0;
+  for (const q of d > 0 && track.divided?.[i] ? [CROSS.HW, CROSS.HW + CROSS.CURB, CROSS.oppStart - CROSS.CURB, CROSS.oppStart, CROSS.oppEnd, CROSS.oppEnd + CROSS.CURB, CROSS.farWalkEnd] : [CROSS.HW, CROSS.HW + CROSS.CURB, CROSS.walkEnd]) {
+    const Q = Math.abs(track.warpD(i, e * q));
+    if (a <= Q) return e * (p + ((q - p) * (a - P)) / Math.max(1e-6, Q - P));
+    p = q;
+    P = Q;
+  }
+  return e * (p + a - P);
+}
+
 /** Height of the surface at lateral offset d from track sample i. */
 function surfaceY(track, i, d, x, z, beyond) {
+  d = refD(track, i, d);
   const y = track.y[i];
   const a = Math.abs(d);
   if (track.elevated[i]) return a <= CROSS.HW ? y : null; // deck only
   if (a <= CROSS.HW) return y;
+  if (track.varWidth && a <= CROSS.walkEnd && (track.mouth?.[i] || 0) & (d < 0 ? 1 : 2)) return y + 0.004; // (a side street's mouth: asphalt)
   if (track.sunk?.[i]) return a < CROSS.HW + 0.65 ? null : a <= CROSS.walkEnd ? CURB_TOP : -0.07; // an underpass: the footpaths are up at ground level
   if (d > 0 && track.twin?.[i]) {
     // the median the lap's two legs share, and the other leg's carriageway and footpath

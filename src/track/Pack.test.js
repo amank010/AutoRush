@@ -4,8 +4,8 @@ import { Track } from './Track.js';
 import { TRACKS } from './layouts/index.js';
 import { Vehicle, PHYS, collideVehicles } from '../vehicles/Vehicle.js';
 import { AIDriver, RacingData } from '../vehicles/AIDriver.js';
-import { LIVERIES, INDO_RIVALS } from '../vehicles/liveries.js';
-import { isIndonesia } from './cities.js';
+import { LIVERIES, COUNTRY_RIVALS, autoCountry } from '../vehicles/liveries.js';
+import { countryOf } from './cities.js';
 import { mulberry32 } from '../world/textures.js';
 
 for (const layout of TRACKS) for (const wet of [false, true]) {
@@ -14,10 +14,12 @@ for (const layout of TRACKS) for (const wet of [false, true]) {
     PHYS.surfaceGrip = wet ? PHYS.wetGrip : 1;
     try {
       const track = new Track(layout), racing = new RacingData(track);
-      // (the grid the game races: in Indonesia the Indonesian autos, elsewhere the eight Indian ones)
+      // (the grid the game races: in Indonesia the Indonesian autos, in Thailand the tuk-tuks, elsewhere the eight Indian ones)
       // (as Game._gridAutos: an event's own prize autos first on its track, no prize auto anywhere else)
       const prize = LIVERIES.filter((lv) => !lv.kit && layout.event && lv.reward === layout.event);
-      const grid = isIndonesia(layout.city) ? [LIVERIES.find((lv) => lv.kit), ...INDO_RIVALS] : [...prize, ...LIVERIES.filter((lv) => !lv.kit && !lv.reward)].slice(0, 8);
+      const country = countryOf(layout.city);
+      const own = COUNTRY_RIVALS[country];
+      const grid = own ? [LIVERIES.find((lv) => autoCountry(lv) === country), ...own] : [...prize, ...LIVERIES.filter((lv) => !lv.kit && !lv.reward)].slice(0, 8);
       const vehicles = grid.map((livery, i) => {
         const v = new Vehicle({ track, model: {}, livery, isPlayer: false });
         v.syncModel = () => {};

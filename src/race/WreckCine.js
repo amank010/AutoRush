@@ -3,6 +3,8 @@ import { COM } from '../vehicles/CrashBody.js';
 import { AIDriver } from '../vehicles/AIDriver.js';
 import { GLASS } from '../fx/Debris.js';
 import { surfaceAt } from '../world/corridor.js';
+import { calmAt } from './holdFire.js';
+import { bang } from './bangs.js';
 
 /**
  * An auto wrecked, as one unbroken slow-motion shot (single player). Two of
@@ -66,7 +68,6 @@ export const SHOTS = {
   own: { up: 6.8, hold: 0.16, still: 0.02, ease: 0.5, apex: 4.3, land: 6.0, crunch: 0.22, dip: 0.5, ramp: 1.1, after: 2.6, longest: 11 },
   rival: { up: 6.0, hold: 0.12, still: 0.03, ease: 0.4, apex: 1.3, land: 2.5, crunch: 0.3, dip: 0.3, ramp: 0.6, outAt: 0.45, out: 1.15, longest: 9 },
 };
-const WORDS = ['DHAMAKA!', 'DHADAAM!', 'KABOOM!'];
 const RIVAL_REACH = 55; // m: a rival wrecked further off than this (or behind the player) gets no shot
 const FINISH_CLEAR = 260; // m: nor this close to the chequered flag (the player's own auto drives itself meanwhile)
 
@@ -227,7 +228,8 @@ export class WreckCine {
     const g = this.game;
     const c = v?.crash;
     // (a shortcut's lane isn't the race road the shot is laid out on)
-    if (g.net || v !== g.player || !c || v.sc || g.frameTime > SLOWEST) return false;
+    // (nor by a temple or under a gate: holdFire.js)
+    if (g.net || v !== g.player || !c || v.sc || g.frameTime > SLOWEST || calmAt(g.track, v.proj?.s, 40)) return false;
     if (this.active) {
       if (this.s.kind === 'own') return false;
       this.end(true); // (wrecked while a rival's shot was on: this is the one that matters now)
@@ -246,7 +248,7 @@ export class WreckCine {
     const g = this.game;
     const p = g.player;
     if (this.rivalDone || g.net || g.state !== 'race' || !g.racing || !v || v === p || v.police || v.remote || this.active || this.crashes.cine) return false;
-    if (!p || p.crash || p.wrecked || p.finished || p.sc || v.sc || g.frameTime > SLOWEST) return false;
+    if (!p || p.crash || p.wrecked || p.finished || p.sc || v.sc || g.frameTime > SLOWEST || calmAt(g.track, v.proj?.s, 40)) return false;
     return g.track.progressAtLap(g.laps) - p.progress >= FINISH_CLEAR;
   }
 
@@ -451,7 +453,7 @@ export class WreckCine {
     this._boom(v, c, tr);
     document.body.classList.add('cine');
     $('cine')?.classList.remove('hidden');
-    this._word(WORDS[Math.floor(Math.random() * WORDS.length)], '');
+    this._word(bang(this.game.track, 'wreck'), '');
     g.audio.cineHit();
     g.audio.slowMo(1);
   }

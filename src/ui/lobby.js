@@ -68,7 +68,19 @@ export class LobbyUI {
     this.root = $('lobby');
     this.name = $('mpName');
     this.pin = $('mpPin');
-    document.querySelector('#mpCityOpt .seg').replaceChildren(...CITIES.map((city) => optionButton(city.id, city.name)));
+    // (the page's own buttons say which of the server's features a city needs, and an event's city
+    // is there alone, Christmas's Park Street: kept)
+    const seg = document.querySelector('#mpCityOpt .seg');
+    const own = new Map([...seg.querySelectorAll('button')].map((b) => [b.dataset.v, b]));
+    seg.replaceChildren(
+      ...CITIES.map((city) => {
+        const b = optionButton(city.id, city.name);
+        const needs = own.get(city.id)?.dataset.needs;
+        if (needs) b.dataset.needs = needs;
+        return b;
+      }),
+      ...[...own.values()].filter((b) => b.dataset.event)
+    );
     const saved = opts.store('mpName');
     // (a name the player picked: a signed-in account's first name never replaces it)
     this.named = pickedName(saved);
@@ -230,7 +242,10 @@ export class LobbyUI {
         const offered = this._offered(value);
         st.track = offered.length === 1 ? offered[0] : 'random';
       }
-      this.mp.setSettings({ [key]: value });
+      const patch = { [key]: value };
+      const hour = this._hourFor(key, value, st);
+      if (hour) patch.time = st.time = hour;
+      this.mp.setSettings(patch);
       this.o.audio.click();
       this.render();
     });
@@ -296,6 +311,23 @@ export class LobbyUI {
   /** A track (not Random) this player doesn't own: they can't host it. */
   _trackLocked(id) {
     return !!id && id !== 'random' && !isEvent(id) && !!this.o.ownsTrack && !this.o.ownsTrack(id);
+  }
+
+  /**
+   * A street with an hour of its own (layout.env.firstTime: Bangkok's Yaowarat, by night)
+   * opens on it when its city is picked, till the host has picked an hour in this room; the
+   * next city gets back the hour there was before. The hour to change to, or null.
+   */
+  _hourFor(key, value, st) {
+    const pin = this.mp.room.pin;
+    if (this.hours?.pin !== pin) this.hours = { pin, picked: false, before: null };
+    const h = this.hours;
+    if (key === 'time') h.picked = true;
+    if (key !== 'city' || h.picked) return null;
+    const own = TRACKS.find((t) => t.city === value)?.env?.firstTime;
+    const want = own || h.before || st.time;
+    h.before = own ? h.before || st.time : null;
+    return want === st.time ? null : want;
   }
 
   /** The tracks of a city this server can race (a track newer than the server waits: layout.needs). */

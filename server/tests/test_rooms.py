@@ -692,7 +692,7 @@ def test_a_track_must_belong_to_the_room_city():
     assert room.settings["city"] == "gurugram"
 
 
-ALL_CAPS = ["delhi", "mumbai", "bengaluru", "manali", "bandung", "parkstreet", "cpc"]
+ALL_CAPS = ["delhi", "mumbai", "bengaluru", "manali", "bandung", "bangkok", "parkstreet", "cpc"]
 XMAS = 1_798_050_600_000  # 00:00 on 24 Dec 2026, India
 
 
@@ -755,6 +755,21 @@ def test_mumbai_needs_every_racer_on_a_build_that_has_it():
     lobby, room, players, conns = make_city_room([["delhi", "mumbai"], ["mumbai"]])
     room.handle(players[0], {"t": "settings", "city": "mumbai", "track": "marine"}, 0)
     assert room.settings["city"] == "mumbai" and room.settings["track"] == "marine"
+
+
+def test_bangkok_needs_every_racer_on_a_build_that_has_it():
+    import app.rooms as rooms
+
+    assert "bangkok" in rooms.FEATURES and "tuktuk" in rooms.LIVERIES
+    lobby, room, players, conns = make_city_room([["delhi", "bangkok"], ["delhi", "bandung"]])
+    with pytest.raises(GameError) as e:
+        room.handle(players[0], {"t": "settings", "city": "bangkok"}, 0)
+    assert e.value.code == "update" and "P1" in e.value.msg and "Bangkok" in e.value.msg
+    assert room.settings["city"] == "gurugram"
+    lobby, room, players, conns = make_city_room([["bangkok"], ["bangkok"]])
+    # (its night comes with it in one message, as the lobby sends it)
+    room.handle(players[0], {"t": "settings", "city": "bangkok", "time": "night"}, 0)
+    assert room.settings["city"] == "bangkok" and room.settings["track"] == "yaowarat" and room.settings["time"] == "night"
 
 
 def test_a_city_with_one_track_has_no_random():

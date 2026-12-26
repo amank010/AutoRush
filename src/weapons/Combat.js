@@ -28,6 +28,8 @@ import {
 import { UFLAG } from '../race/Police.js';
 import { knock } from '../vehicles/Vehicle.js';
 import { EASE } from '../progress/ease.js';
+import { calmAt, RUN_UP } from '../race/holdFire.js';
+import { bang } from '../race/bangs.js';
 
 /**
  * Guns in the race (weapons/arsenal.js has the numbers). Every auto fires the
@@ -289,16 +291,35 @@ export class Combat {
   }
 
   // ------------------------------------------------------------ triggers
+  /** The stretch without fighting `v` is in or driving into (race/holdFire.js), or null. */
+  _quiet(v) {
+    return calmAt(this.game.track, v?.proj?.s, RUN_UP);
+  }
+
+  /** `o` is in one: nothing fired lands on it. */
+  _spared(o) {
+    return !!calmAt(this.game.track, o?.proj?.s);
+  }
+
   /** The player's finger: the FIRE button (F, LB, the touch button), and what the guns lock on to. */
   _playerGuns() {
     const g = this.game;
     const p = g.player;
     const a = p.arms;
     if (!a) return;
-    const live = !p.crash && !p.wrecked && !g.netMenu && !p.finished && g.state === 'race' && !g.autopilot;
+    let live = !p.crash && !p.wrecked && !g.netMenu && !p.finished && g.state === 'race' && !g.autopilot;
+    // (by a temple or under a gate: the trigger does nothing, and says why)
+    this.quiet = this._quiet(p);
+    if (this.quiet) {
+      if (live && g.input?.fire && this.toldQuiet !== this.quiet) {
+        this.toldQuiet = this.quiet;
+        g.hud?.toast(`HOLD FIRE: ${this.quiet.name.toUpperCase()}`);
+      }
+      live = false;
+    } else this.toldQuiet = null;
     a.trigger = live && !!g.input?.fire;
     const w = WEAPONS[a.weapon];
-    a.target = live ? this._aim(p, w.cone ?? 0.25, w.range ?? 80) : null;
+    a.target = live ? this._aim(p, w.cone ?? 0.25, w.range ?? 80, (o) => !this._spared(o)) : null;
     if (a.weapon === 'grenade' || a.weapon === 'mine') a.target = null; // (thrown back, laid behind: no lock ahead)
     this.lock = a.target;
     // (a rival, or a Play Online bot, with the player's guns on it from behind weaves to spoil the aim)
@@ -328,7 +349,7 @@ export class Combat {
     // (a player who keeps losing: longer breathers between bursts and weapon turns, progress/ease.js)
     const slow = 1 + EASE.guns * (g.race?.ease || 0);
     const p = g.player;
-    const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent ? p : null;
+    const prey = p && !p.crash && !p.wrecked && !p.finished && !p.absent && !this._spared(p) ? p : null;
     const ready = (this._ready ||= []); // (rivals with the player in their guns' sights, ready to fire)
     const aside = (this._aside ||= []); // (online bots firing on someone else: Play Online)
     ready.length = 0;
@@ -350,7 +371,7 @@ export class Combat {
         v.boss.guns(dt, a, prey);
         continue;
       }
-      if (calm || v.crash || v.wrecked || v.finished || drv.calm || drv.lesson || v.boss) {
+      if (calm || v.crash || v.wrecked || v.finished || drv.calm || drv.lesson || v.boss || this._quiet(v)) {
         a.trigger = false;
         a.hold = 0;
         a.burst = 0;
@@ -513,7 +534,7 @@ export class Combat {
     const police = g.police;
     const p = g.player;
     if (!police?.units?.length) return;
-    const armed = police.active && !police.caught && !p.crash && !p.wrecked && !p.finished;
+    const armed = police.active && !police.caught && !p.crash && !p.wrecked && !p.finished && !this._spared(p);
     const cfg = police.online ? onlinePoliceGuns(police.level) : POLICE_GUNS[this.difficulty] || POLICE_GUNS.normal;
     const engaged = (this._engaged ||= []); // (units with a shot at the player: [unit, dist, ahead, left])
     engaged.length = 0;
@@ -521,7 +542,7 @@ export class Combat {
       const a = u.arms;
       if (!a) continue;
       const gun = u.model.gunner;
-      const able = armed && u.mode !== 'leave' && !u.wrecked && u.spinT <= 0;
+      const able = armed && u.mode !== 'leave' && !u.wrecked && u.spinT <= 0 && !this._quiet(u);
       a.weapon = 'police';
       a.trigger = false;
       a.target = null;
@@ -658,7 +679,7 @@ export class Combat {
     const p = g.player;
     if (!rb || !p?.proj) return;
     const cfg = ROADBLOCK_GRENADES[this.difficulty] || ROADBLOCK_GRENADES.normal;
-    const armed = police.active && !police.caught && !p.crash && !p.wrecked && !p.finished && !p.absent;
+    const armed = police.active && !police.caught && !p.crash && !p.wrecked && !p.finished && !p.absent && !this._quiet(p);
     // (through the gap: each of them turns and throws after the player, soon)
     const past = g.track.deltaS(rb.s, p.proj.s) > 0;
     const rushed = past && !rb.passed;
@@ -1200,6 +1221,13 @@ export class Combat {
       // the road under it, the kerb walls beside it
       const pj = (p.pj ||= { index: 0, s: 0, d: 0, y: 0 });
       tr.project(p.pos.x, p.pos.z, pj.index || -1, pj, p.pos.y);
+      // (flying into a stretch without fighting: it burns out in the air, and nothing goes off)
+      if (calmAt(tr, pj.s)) {
+        g.particles?.smokePuff?.(p.pos, _w.set(0, 0.6, 0), false);
+        this._dropProjectile(p);
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       const groundY = pj.y;
       const wall = tr.wallL ? (pj.d < 0 ? tr.wallL : tr.wallR)[pj.index] : tr.hwAt(pj.index) + 4;
       if (p.pos.y < groundY + 0.12) {
@@ -1317,14 +1345,14 @@ export class Combat {
     if (near.d < BOOM_SHAKE) g.chase?.addShake(0.7 * (1 - near.d / BOOM_SHAKE));
     if (near.d < 30 && g.state === 'race') g.haptics?.pulse(0.6 * (1 - near.d / 30), 0.5, 220);
     g.audio?.explosion?.(big, near.vol, near.pan);
-    if (near.vol > 0.25) g.hud?.comic(['DHAMAKA!', 'BOOM!', 'DHADAAM!'][Math.floor(Math.random() * 3)], at, g.camera, g.width, g.height, '#ff8a3d');
+    if (near.vol > 0.25) g.hud?.comic(bang(g.track, 'blast'), at, g.camera, g.width, g.height, '#ff8a3d');
   }
 
   // -------------------------------------------------------------- damage
   /** A round (or a blast) landed on `o`. */
   _hit(o, amount, shooter, weapon, at, from, blast = false) {
     const g = this.game;
-    if (!o) return;
+    if (!o || this._spared(o)) return;
     if (o.wrecked || o.hp <= 0) {
       // (a round into a wreck: sparks off the tin, nothing left to take)
       if (!blast && at) this._ricochet(o, at);
@@ -1620,6 +1648,8 @@ export class Combat {
       n = [0, 1, 0];
     }
     p.y = Math.min(B.y1 + 0.004, Math.max(B.y0 + 0.08, p.y));
+    // (an auto of another shape, the tuk-tuk: on its own bodywork, none where it's open)
+    if (v.model.skin && !(n = v.model.skin(p, n))) return;
     // (through the opening where the rear window was: nothing there to hole)
     if (this._inOpening(v.model.rearPane, p)) return;
     // (a round's hole: a centimetre or so across, a thin ring of bare metal round it)
@@ -2054,7 +2084,7 @@ export class Combat {
       const p = g.player;
       const bot = to !== g.mp?.me ? net.byPid.get(to) : null;
       if (bot?.netBot) return this._botHit(bot, v, d);
-      if (to !== g.mp?.me || p.wrecked || g.state !== 'race') return;
+      if (to !== g.mp?.me || p.wrecked || g.state !== 'race' || this._spared(p)) return;
       const amount = clamp(d[2], 0, 80);
       const at = new THREE.Vector3(d[4], d[5], d[6]);
       if (at.distanceTo(p.pos) > 12) at.copy(p.pos).add(_w.set(0, 1, 0));
@@ -2139,6 +2169,7 @@ export class Combat {
       firing: a.trigger,
       lock: this.lock,
       flash: this.hitFlash,
+      quiet: !!this.quiet,
     };
   }
 }

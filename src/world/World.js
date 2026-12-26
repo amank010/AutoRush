@@ -22,6 +22,7 @@ import { buildDelhi } from './delhi.js';
 import { buildMumbai, landFor } from './mumbai.js';
 import { buildBengaluru, loadKannada } from './bengaluru.js';
 import { buildParkStreet } from './parkStreet.js';
+import { buildYaowarat } from './bangkok.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
@@ -44,7 +45,7 @@ import { hdriFor, useHdri, hdriState } from './hdri.js';
 import { lookFor, presetFor } from './looks.js';
 import { buildHqDressing } from './hqDressing.js';
 import { setCrowdStyle } from '../people/Crowd.js';
-import { isIndonesia } from '../track/cities.js';
+import { isIndonesia, isThailand } from '../track/cities.js';
 import { staleFile } from '../core/updates.js';
 import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
@@ -63,7 +64,7 @@ const PARK_KEYS = [
   'people', 'crowds', 'groves', 'crowdCount', 'heroPlaced', 'civicPlaced', 'signals', 'fronts', 'noPier', 'highwayY',
   'highwayFrame', 'env', 'fireSpots', 'doomClock', 'riftThrone', 'riftCalm', 'flags', 'stationBoxes', 'stationNames',
   'gatherings', 'content', 'solids', 'statics', 'buildMask', 'turnBoards', 'treeCount', 'shelters', 'seaFront', 'piers',
-  'manaliTrees', 'lampSpots', 'hqCounts', 'festivalStats', 'cpPumps', 'bayBoards',
+  'manaliTrees', 'lampSpots', 'hqCounts', 'festivalStats', 'cpPumps', 'bayBoards', 'windowMats', 'pavedY',
 ];
 const PARK_EMPTY = { animated: () => [], statics: () => [], people: () => [], crowds: () => [], groves: () => [], _deepInBore: () => false };
 /**
@@ -178,6 +179,8 @@ export class World {
     const w = lib.walls;
     if (paver === 'sandstone') setWallDetail(m.paver, w.concrete_tiles_02, 0.7, { tile: 2.2, flat: true });
     else if (paver === 'interlock') setWallDetail(m.paver, w.checkered_pavement_tiles, 0.6, { tile: 1.4, flat: true });
+    // (Yaowarat's pressed red tiles: its own pattern kept, a concrete's grain and wear over it)
+    else if (paver === 'yaowarat') setWallDetail(m.paver, w.concrete_wall_004, 0.55, { tile: 1.6, relief: 1.2 });
     else setWallDetail(m.paver, w.pavement_03, 0.62, { tile: 1.6, flat: true });
     m.hqCourt ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, map: m.paver.map, vertexColors: m.paver.vertexColors }), { paint: 0.45, grime: 0.3, road: true });
     m.hqCourt.map = m.paver.map;
@@ -313,8 +316,8 @@ export class World {
       this.mats.roadOld.map = oldMap;
       this.mats.roadOld.needsUpdate = true;
     }
-    // the kerbs' paint: yellow and black, or (Mumbai) black and white
-    const kerbTex = env.kerb === 'bw' ? (this.mats.tex.curbBW ||= curbTexture(true)) : env.kerb === 'grey' ? (this.mats.tex.curbGrey ||= curbTexture('grey')) : this.mats.tex.curb;
+    // the kerbs' paint: yellow and black, or (Mumbai) black and white, (Bangkok) red and white
+    const kerbTex = env.kerb === 'rw' ? (this.mats.tex.curbRW ||= curbTexture('rw')) : env.kerb === 'bw' ? (this.mats.tex.curbBW ||= curbTexture(true)) : env.kerb === 'grey' ? (this.mats.tex.curbGrey ||= curbTexture('grey')) : this.mats.tex.curb;
     if (this.mats.curb.map !== kerbTex) {
       this.mats.curb.map = kerbTex;
       this.mats.curb.needsUpdate = true;
@@ -323,11 +326,11 @@ export class World {
     if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock');
     // (the Doomsday event's own road and pavements, once loaded: _eventSurfaces)
     if (this.hq && (env.doom || env.rift) && this.eventSurf) this._eventRoad(this.eventSurf, env);
-    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift', 'kolkata'].includes(track.layout.city) ? track.layout.city : 'gurugram';
+    const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift', 'kolkata', 'bangkok'].includes(track.layout.city) ? track.layout.city : 'gurugram';
     // (Kolkata, the Christmas event's Park Street: Bengaluru's skyline, low roofs under the trees and the odd tower)
     this.sky.setSkyline(city === 'kolkata' ? 'bengaluru' : city);
     // (the crowds dress for the country: no Indian dress abroad)
-    setCrowdStyle(isIndonesia(track.layout.city) ? 'id' : 'in');
+    setCrowdStyle(isIndonesia(track.layout.city) ? 'id' : isThailand(track.layout.city) ? 'th' : 'in');
     // (the Doomsday event's three worlds share one atlas, every one's signs in it: a portal's
     // crossing swaps worlds within a frame, no atlas rebuilt then)
     const signs = city === 'doom' || city === 'sky' || city === 'rift' ? 'doomsday' : city;
@@ -708,11 +711,14 @@ export class World {
     this.crowdCount = 0;
     this.heroPlaced = []; // (where the big converted buildings and the civic blocks went)
     this.civicPlaced = [];
+    this.windowMats = null; // (a city's own lit windows: world/bangkokFronts.js)
+    this.paintRoad = null; // (a city's own road paint, laid once its traffic lights stand: world/bangkok.js)
     this.signals = null; // the traffic signals' lamps (streetProps.js)
     // (the building fronts the builders note for the high-quality build's AC units and shutters: hqDressing.js)
     this.fronts = this.hq ? [] : null;
     this.noPier = null;
     this.highwayY = null;
+    this.pavedY = null; // (a city's paving past the footpaths, for the light on it: world/bangkok.js)
     this.highwayFrame = null;
     // the track's own ground, pavement stone and lamps (layout.env)
     this.env = track.layout.env || {};
@@ -775,6 +781,8 @@ export class World {
       ...(L.bandung ? [['Strolling down Braga', () => (solids().material('concrete'), add(buildBandung(this)))]] : []),
       // Park Street, Kolkata (the Christmas event's): every building from the map, the lights, Allen Park's fair
       ...(L.kolkata ? [['Stringing the lights on Park Street', () => (solids().material('concrete'), add(buildParkStreet(this)))]] : []),
+      // Yaowarat, Bangkok: Chinatown's fronts, its sign towers, the canal, the dragon gates and the Odeon Circle
+      ...(L.bangkok ? [['Lighting up Yaowarat', () => (solids().material('concrete'), add(buildYaowarat(this)))]] : []),
       ...(doom ? [['Raising Doom City', () => (solids().material('stone'), add(buildDoomCity(this)))]] : []),
       ...(skyC ? [['Raising Sky City', () => (solids().material('concrete'), add(buildSkyCity(this)))]] : []),
       ...(riftW ? [['Tearing the worlds apart', () => (solids().material('stone'), add(buildRiftWorld(this)))]] : []),
@@ -1111,7 +1119,7 @@ export class World {
    * and the traffic police.
    */
   _streetMood() {
-    const mood = { rain: this.raining, night: this.presetName === 'night' };
+    const mood = { rain: this.raining, night: this.presetName === 'night', nightShare: this.env?.nightCrowd };
     for (const c of this.crowds || []) c.setMood(mood);
   }
 
@@ -1141,7 +1149,7 @@ export class World {
     const own = layout ? presetFor(layout, name) : null;
     const base = own ? { ...(PRESETS[name] || PRESETS.sunset), ...own } : PRESETS[name] || PRESETS.sunset;
     let p = this.raining ? { ...base, ...(this.snowing ? SNOW : RAIN)[name] } : base;
-    const look = layout ? lookFor(layout) : this.env?.look;
+    const look = layout ? lookFor(layout, name) : this.env?.look;
     if (look) p = { ...p, ...look, post: { ...p.post, ...look.post }, grade: { ...p.grade, ...look.grade } };
     // (a look's light balance: less of the sky's even fill and more sun, so shade reads as shade)
     if (p.ambientK || p.sunK) p = { ...p, hemiIntensity: p.hemiIntensity * (p.ambientK ?? 1), sunIntensity: p.sunIntensity * (p.sunK ?? 1) };
@@ -1179,6 +1187,8 @@ export class World {
     WORLD_FX.uCityGlow.value.setRGB(...(p.cityGlow || [0, 0, 0]));
     const m = this.mats;
     for (const f of m.facades) f.emissiveIntensity = p.windowGlow;
+    // (and a city's own windows, its brightness against the rest its own: world/bangkokFronts.js)
+    for (const f of this.windowMats || []) f.emissiveIntensity = p.windowGlow * (f.userData.glowK ?? 1);
     if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass
     else m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
     // barely there at sunset, a warm pool under every lamp at night
@@ -1343,6 +1353,7 @@ export class World {
   /** dt: the game's seconds (slowed in a slow-motion shot); realDt: the wall's. */
   update(dt, camera, focus, realDt = dt) {
     this.time += dt;
+    WORLD_FX.uClock.value = this.time % 3600;
     this.sky.update(dt, camera);
     this._envLamps(camera);
     // (the shadow camera's basis, exactly as lookAt() builds it, up = +Y: aimSun)

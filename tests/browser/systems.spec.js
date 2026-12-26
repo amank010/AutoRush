@@ -1,7 +1,7 @@
-import { test, expect, boot, capture, checkpointRendering, expectInViewport, INDONESIA } from './helpers.js';
+import { test, expect, boot, capture, checkpointRendering, expectInViewport, INDONESIA, THAILAND } from './helpers.js';
 
-// (the Indonesian auto is in the garage only where Indonesia's files are: helpers.js INDONESIA)
-const AUTOS = INDONESIA ? 9 : 8;
+// (the Indonesian auto and the Thai tuk-tuk are in the garage only where their countries' files are: helpers.js)
+const AUTOS = 8 + (INDONESIA ? 1 : 0) + (THAILAND ? 1 : 0);
 
 test('all liveries, sound controls, challenge dialog and setup options remain usable', async ({ page }, info) => {
   test.skip(!['chromium', 'webkit'].includes(info.project.name), 'UI integration across both desktop engines');
@@ -15,7 +15,8 @@ test('all liveries, sound controls, challenge dialog and setup options remain us
   expect(new Set(ids).size).toBe(AUTOS);
   expect(await page.evaluate(() => window.__game.settings.livery)).toBe(0);
   await page.locator('#prevAuto').click();
-  expect(await page.evaluate(() => window.__game.settings.livery)).toBe(AUTOS - 1);
+  // (back round to the last one shown; its place in the list is further on, past the events' prizes)
+  expect(await page.evaluate(() => window.__game.fleet[window.__game.settings.livery].livery.id)).toBe(ids[AUTOS - 1]);
   await page.locator('#nextAuto').click();
   await page.locator('#setupBtn').click();
   for (const [key, values] of Object.entries({ laps: ['1', '3', '5'], difficulty: ['easy', 'normal', 'hard'], time: ['morning', 'night', 'sunset'], weather: ['rain', 'clear'] })) {
@@ -52,6 +53,48 @@ test('all liveries, sound controls, challenge dialog and setup options remain us
   await capture(page, info, 'challenges-phone');
   await page.locator('#chalPopClose').click();
   await expect(page.locator('#startBtn')).toBeVisible();
+});
+
+test('a country with its own auto: the home turns to it with the coins for it, to buy; short of them the player keeps theirs', async ({ page }, info) => {
+  test.skip(!THAILAND || info.project.name !== 'chromium', 'one browser is enough; needs Bangkok');
+  await boot(page);
+  const now = () => page.evaluate(() => { const g = window.__game; return { auto: g.fleet[g.settings.livery].livery.id, city: g.settings.city, points: g.profile.points }; });
+  const price = await page.evaluate(() => window.__game.fleet.find((v) => v.livery.id === 'tuktuk').livery.price);
+  expect(price).toBeGreaterThan(0);
+  const to = (country) => page.evaluate((c) => window.__game._pickCountry(c), country);
+  // no coins: their own auto stays, START ready, and a line says how far off the tuk-tuk is
+  await to('th');
+  await expect.poll(now).toMatchObject({ auto: 'classic', city: 'bangkok' });
+  await expect(page.locator('#startBtn')).toBeVisible();
+  await expect(page.locator('#unlockBtn')).toBeHidden();
+  await to('in');
+  // enough: the tuk-tuk is out on the home, its price on UNLOCK
+  await page.evaluate((n) => { window.__game.profile.add(n); window.__game._refreshWallet(); }, price);
+  await to('th');
+  await expect.poll(now).toMatchObject({ auto: 'tuktuk', city: 'bangkok' });
+  await expect(page.locator('#unlockBtn')).toBeVisible();
+  await expect(page.locator('#notifyTitle')).toHaveText('BANGKOK SAI FAH?', { timeout: 9000 });
+  await capture(page, info, 'tuk-tuk-offered');
+  // not wanted: an arrow away, and leaving Thailand brings back the auto from before
+  await to('in');
+  await expect.poll(now).toMatchObject({ auto: 'classic' });
+  // already in Bangkok (a visit that starts there): a tap on its track offers it, once
+  await to('th');
+  await page.evaluate(() => { const g = window.__game; g.pickLivery(0); g.autoOffered.clear(); });
+  const card = page.locator('#trackTabs button').first();
+  await card.click();
+  await expect.poll(now).toMatchObject({ auto: 'tuktuk' });
+  await page.locator('#prevAuto').click();
+  await page.evaluate(() => window.__game.pickLivery(0));
+  await card.click();
+  await expect.poll(now).toMatchObject({ auto: 'classic' });
+  // bought: theirs, and START is back
+  await to('in');
+  await to('th');
+  await page.locator('#unlockBtn').click();
+  await expect(page.locator('#startBtn')).toBeVisible();
+  expect(await page.evaluate(() => window.__game.profile.owns('tuktuk'))).toBe(true);
+  expect((await now()).points).toBe(0);
 });
 
 test('both city cups finish, pay once and start a fresh cup', async ({ page }, info) => {

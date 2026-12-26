@@ -52,6 +52,36 @@ test('keyboard and touch combine, cancel cleanly, and never stick after focus lo
   assert.equal(input.nitro, false);
 });
 
+test('a Shift whose release never comes (a screenshot) does not leave the auto drifting', () => {
+  setup();
+  const input = new Input();
+  // drifting, as it should
+  dispatch(window, 'keydown', { code: 'ShiftLeft', shiftKey: true, metaKey: false });
+  dispatch(window, 'keydown', { code: 'ArrowLeft', shiftKey: true, metaKey: false });
+  assert.equal(input.drift, true, 'Shift held: it drifts');
+  dispatch(window, 'mousemove', { shiftKey: true });
+  assert.equal(input.drift, true, 'and goes on while the mouse moves');
+  // the system took the keyboard: Shift went up unheard; the next key comes without it
+  dispatch(window, 'keydown', { code: 'ArrowRight', shiftKey: false, metaKey: false });
+  assert.equal(input.drift, false, 'the next key without Shift ends it');
+  assert.equal(input.right, true, 'and still steers');
+  // or the mouse moves first
+  dispatch(window, 'keydown', { code: 'ShiftRight', shiftKey: true, metaKey: false });
+  assert.equal(input.drift, true);
+  dispatch(window, 'mousemove', { shiftKey: false });
+  assert.equal(input.drift, false, 'so does the mouse');
+  // Cmd+Shift+4 itself: never a drift, and nothing held is left stuck
+  dispatch(window, 'keydown', { code: 'ArrowUp', shiftKey: false, metaKey: false });
+  dispatch(window, 'keydown', { code: 'MetaLeft', shiftKey: false, metaKey: true });
+  dispatch(window, 'keydown', { code: 'ShiftLeft', shiftKey: true, metaKey: true });
+  dispatch(window, 'keydown', { code: 'Digit4', shiftKey: true, metaKey: true });
+  assert.equal(input.drift, false, 'a screenshot is not a drift');
+  assert.equal(input.throttle, 0, 'and lets the pedal go (its release may never come)');
+  dispatch(window, 'keyup', { code: 'MetaLeft', shiftKey: false, metaKey: false });
+  dispatch(window, 'keydown', { code: 'ArrowUp', shiftKey: false, metaKey: false });
+  assert.equal(input.throttle, 1, 'driving again after it');
+});
+
 test('typing and native button activation do not trigger game actions', () => {
   setup();
   const input = new Input();

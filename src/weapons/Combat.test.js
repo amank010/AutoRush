@@ -12,12 +12,13 @@ import { WEAPONS, TOUGH, AUTO_HP, PICKUPS, FLIP_DAMAGE, RIVAL_GUNS, ROADBLOCK_GR
 import { Profile, UPGRADES, MAX_LEVEL } from '../progress/Profile.js';
 import { RaceRewards } from '../progress/RaceRewards.js';
 import { mulberry32 } from '../world/textures.js';
+import { calmStretches } from '../race/holdFire.js';
 
 const sink = new Proxy({}, { get: () => () => {} });
 
 /** Just enough of a Game for a fight: a track, a player and two rivals, no police. */
-function fakeGame({ net = null } = {}) {
-  const track = new Track(TRACKS[1]);
+function fakeGame({ net = null, layout = TRACKS[1] } = {}) {
+  const track = new Track(layout);
   const auto = (i, isPlayer = false) => {
     const v = new Vehicle({ track, livery: LIVERIES[i], model: {}, isPlayer });
     v.syncModel = () => {};
@@ -1169,4 +1170,73 @@ test('an auto’s rear window is heard only when the whole of it goes (the user,
   assert.equal(pane.level.value, 0);
   combat._hole(p, back(0, 1.25));
   assert.equal(combat.holes.length, 3, 'glass again to hole');
+});
+
+test('by Bangkok’s temples and under its gates nobody fights (the user’s pick, 26 Dec): no gun fires, nothing lands, no wreck gets its shot', () => {
+  const layout = TRACKS.find((l) => l.id === 'yaowarat');
+  const { game, p, a, b, combat, events } = fakeGame({ layout });
+  const zone = calmStretches(game.track).find((z) => z.name === 'Wat Mangkon');
+  // (rounds that land the moment they're fired)
+  combat.fx = { flash() {}, tracer: (from, to, o) => o.onArrive?.(to.clone()), update() {}, clear() {} };
+  const put = (v, s, d = 0) => {
+    v.place(s, d);
+    v.snapRender();
+  };
+  const run = (secs) => {
+    for (let t = 0; t < secs; t += 1 / 60) combat.update(1 / 60);
+  };
+  // in it: the player's trigger does nothing, and says why once; the rival in front stays whole
+  put(p, zone.s0 + 10);
+  put(a, zone.s0 + 35);
+  put(b, zone.s0 - 200);
+  game.input.fire = true;
+  run(2);
+  assert.equal(a.hp, AUTO_HP);
+  assert.equal(combat.status.quiet, true);
+  assert.equal(combat.lock, null);
+  assert.deepEqual(events.toasts, ['HOLD FIRE: WAT MANGKON']);
+  // a rival behind the player there holds its fire too
+  put(a, zone.s0 + 2);
+  put(p, zone.s0 + 30);
+  run(6);
+  assert.equal(p.hp, AUTO_HP);
+  // from well short of it, at one already in it: no lock, and a round that gets there takes nothing
+  put(p, zone.s0 - 45);
+  put(a, zone.s0 + 6);
+  run(1.5);
+  assert.equal(combat.lock, null);
+  assert.equal(a.hp, AUTO_HP);
+  combat._hit(a, 50, p, 'rocket', a.pos.clone(), p.pos.clone(), true);
+  assert.equal(a.hp, AUTO_HP);
+  // a grenade that rolls in burns out without going off
+  game.input.fire = false;
+  combat.projectiles.push({ kind: 'grenade', pos: game.track.pointAt(zone.s0 + 20, 0, new THREE.Vector3()).clone().setY(1), vel: new THREE.Vector3(), shooter: p, target: null, t: 0, mesh: null, spin: 0 });
+  run(0.1);
+  assert.equal(combat.projectiles.length, 0);
+  assert.equal(game.crashes.wreckCine._canRival(a), false);
+  // past it, the guns are back (cooled down first: they fired into the air on the way in)
+  put(p, zone.s1 + 30);
+  put(a, zone.s1 + 55);
+  run(4);
+  game.input.fire = true;
+  run(2);
+  assert.ok(a.hp < AUTO_HP);
+  assert.equal(combat.status.quiet, false);
+});
+
+test('a round leaves its hole on the tuk-tuk’s own bodywork, and none where it is open', async () => {
+  const { skin } = await import('../vehicles/tuktukKit.js');
+  const { p, combat } = fakeGame();
+  const chassis = new THREE.Group();
+  p.model = { chassis, skin };
+  const hole = (x, y, z) => {
+    const n = combat.holes?.length || 0;
+    combat._hole(p, new THREE.Vector3(x, y, z));
+    return combat.holes?.length > n ? combat.holes.at(-1).position : null;
+  };
+  assert.ok(Math.abs(hole(0.2, 0.6, -1.5).z + 1.504) < 0.002, 'the back of its tub');
+  assert.ok(Math.abs(hole(0.7, 0.6, -0.7).x - 0.604) < 0.002, 'its side');
+  assert.ok(hole(0.1, 0.7, 0.95).z < 0.9, 'its face, which leans back');
+  assert.equal(hole(0.7, 1.2, -0.5), null, 'open between the canopy and the tub');
+  assert.equal(hole(0.2, 1.45, -1.5), null, 'open over the bench');
 });

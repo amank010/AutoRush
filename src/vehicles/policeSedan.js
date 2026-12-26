@@ -5,7 +5,8 @@ import { withCityAO, RAMP_HARD } from '../world/materials.js';
 import { makeCanvas, canvasTexture } from '../world/textures.js';
 import { outlineGeometry } from './autoModel.js';
 import { materials, paintMaterial, lightBar, roadPool, blobShadow, lampGlows, barLens, crewGeometry, buildGunner } from './policeModel.js';
-import { ARCH_Z } from './policeLivery.js';
+import { ARCH_Z, PLATES } from './policeLivery.js';
+import { THAI, hasThai } from './thai.js';
 
 /**
  * Indonesia's police car (the 4-wheel unit in an Indonesian city: kind
@@ -24,6 +25,17 @@ import { ARCH_Z } from './policeLivery.js';
  *
  * Both carry an all-blue light bar. No maker's badge, no real crest: the
  * badge is a generic shield and star.
+ *
+ * And Thailand's (style 'th'), the same body in the two coats Bangkok's wear
+ * (photographs on Wikimedia Commons, looked at, 27 Dec 2026):
+ *
+ *  - nakhon (most of them): silver, one broad band of maroon down each side at
+ *    the door handles, edged in white, from the tail lamp to a point over the
+ *    front wheel; a badge on it on the front door, POLICE in dark letters under;
+ *  - sornor (the older coat): dark maroon with a white roof and doors, yellow letters.
+ *
+ * An all-red bar, white numbers on a maroon plate, ตำรวจ (police) and 191, the
+ * number to ring. The badge is a plain star: no crest here either.
  *
  * Built smooth, the way a car's body is: one lofted skin from the tail to
  * the nose, cross-sections along its length (a flat floor, a sill tucked
@@ -63,7 +75,12 @@ const BAR_Z = -0.3; // the light bar on the roof
 const SCHEMES = {
   sabhara: { body: '#555b63', yellow: '#f2b705', red: '#c8202b', rim: C('#f2b705'), uniform: 'polri' },
   lantas: { body: '#f1f2f0', blue: '#1f3f9a', red: '#c8202b', rim: C('#c9ccd0'), uniform: 'lantas' },
+  nakhon: { thai: true, body: '#959ba2', band: '#7d142d', ink: '#2a2d33', rim: C('#c9ccd0'), uniform: 'thai' },
+  sornor: { thai: true, body: '#541522', door: '#f0f0ec', roof: '#f0f0ec', yellow: '#eab93c', rim: C('#c9ccd0'), uniform: 'thai' },
 };
+/** ตำรวจ, or POLICE on a device that can't letter Thai. */
+const TAMRUAT = () => (hasThai() ? ['ตำรวจ', THAI] : ['POLICE', '"Avenir Next", "Helvetica Neue", Arial, sans-serif']);
+const LATIN = '"Avenir Next", "Segoe UI", "Helvetica Neue", Arial, sans-serif';
 const DARK = C('#15171b');
 const TRIM = C('#26282d');
 const CHROME = C('#c9ced4');
@@ -240,9 +257,14 @@ function liveryTexture(scheme, lite, plateText) {
   boot(g, scheme);
   nose(g, scheme);
   tail(g, scheme);
-  plate(g, plateText);
+  plate(g, plateText, P.thai);
   headLamp(g);
   tailLamp(g);
+  if (P.roof) {
+    // (the roof and its pillars in a colour of their own: BODY_UV)
+    g.fillStyle = P.roof;
+    g.fillRect(R_BODY[0], R_BODY[1], R_BODY[2] - R_BODY[0], R_BODY[3] - R_BODY[1]);
+  }
   g.fillStyle = '#17191d';
   g.fillRect(R_BLACK[0], R_BLACK[1], R_BLACK[2] - R_BLACK[0], R_BLACK[3] - R_BLACK[1]);
   g.fillStyle = '#ffffff';
@@ -309,6 +331,24 @@ function side(g, scheme, region, front) {
     text('POLISI', -0.6, 0.71, 140, P.yellow, BOLD, '#1a1c20', 14, 0.84);
     text('POLRESTABES BANDUNG', -0.56, 0.5, 40, P.yellow, SANS, null, 0, 0.7);
     text('Contact Center 110', -1.52, 0.92, 36, P.yellow, SANS, null, 0, 0.62);
+  } else if (scheme === 'nakhon') {
+    const [word, face] = TAMRUAT();
+    // the band: from the tail lamp forward, narrowing past the front door to a point over the wheel
+    const band = (m, fill) => poly([[-2.42, 0.935 + m], [0.62, 0.925 + m], [1.3, 0.895 + m], [1.66 + m * 6, 0.862], [1.2, 0.812 - m], [0.62, 0.782 - m], [-2.42, 0.785 - m]], fill);
+    band(0.013, OFFWHITE);
+    band(0, P.band);
+    text(word, -1.56, 0.858, 47, OFFWHITE, face, null, 0, 0.5); // (clear of the tail lamp, which wraps round to z -1.95)
+    badge(g, X(0.38), Y(0.85), 41, OFFWHITE, '#8f949b', P.band);
+    text('POLICE', 0.36, 0.6, 84, P.ink, LATIN, null, 0, 0.7);
+    text('191', -0.62, 0.6, 62, P.ink, LATIN, null, 0, 0.4);
+  } else if (scheme === 'sornor') {
+    const [word, face] = TAMRUAT();
+    // white doors on the maroon (their back edge is the wheel arch's: painted plain below)
+    poly([[0.86, 1.06], [0.88, 0.62], [0.86, 0.34], [-1.12, 0.34], [-1.12, 1.06]], P.door);
+    text(word, -0.62, 0.62, 112, P.body, face, null, 0, 0.74); // (under the door's handle: on the letters it read as a vowel over the last one)
+    badge(g, X(0.36), Y(0.78), 46, P.yellow, P.body, P.body);
+    text('POLICE', 0.36, 0.55, 62, P.body, LATIN, null, 0, 0.62);
+    text('191', -1.56, 0.89, 60, P.yellow, LATIN, null, 0, 0.4);
   } else {
     const B = P.blue;
     // blue and white chevrons ahead of the panel
@@ -356,7 +396,7 @@ function side(g, scheme, region, front) {
   }
   // the shut lines: the front door from behind the front arch, the B-pillar, the rear door
   // round the rear arch; the doors' bottom edge over the sill; the fuel flap
-  g.strokeStyle = scheme === 'sabhara' ? 'rgba(12, 13, 16, 0.7)' : 'rgba(40, 44, 52, 0.5)';
+  g.strokeStyle = scheme === 'sabhara' || scheme === 'sornor' ? 'rgba(12, 13, 16, 0.7)' : 'rgba(40, 44, 52, 0.5)';
   g.lineWidth = 3;
   g.lineJoin = 'round';
   const line = (pts) => {
@@ -380,6 +420,20 @@ function side(g, scheme, region, front) {
   g.arc(X(-1.86), Y(0.88), (W / (SIDE_Z[1] - SIDE_Z[0])) * 0.07, 0, Math.PI * 2);
   g.stroke();
   g.restore();
+}
+
+/** A plain badge (no crest): a disc, a ring in it, a star. */
+function badge(g, x, y, r, fill, ring, mark) {
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.fillStyle = fill;
+  g.fill();
+  g.strokeStyle = ring;
+  g.lineWidth = r * 0.09;
+  g.beginPath();
+  g.arc(x, y, r * 0.8, 0, Math.PI * 2);
+  g.stroke();
+  star(g, x, y, r * 0.56, r * 0.24, mark);
 }
 
 function star(g, x, y, R, r, fill) {
@@ -409,6 +463,9 @@ function hood(g, scheme) {
     // the red band along the bonnet's front edge
     poly([[-0.95, 2.42], [0.95, 2.42], [0.95, 2.2], [-0.95, 2.2]], P.red);
     text('POLISI', 0, 1.18, 92, P.yellow, BOLD, '#1a1c20', 10);
+  } else if (P.thai) {
+    const [word, face] = TAMRUAT();
+    text(word, 0, 1.42, 104, scheme === 'nakhon' ? P.band : P.yellow, face);
   } else {
     poly([[-0.62, 2.42], [0.62, 2.42], [0.56, 0.9], [-0.56, 0.9]], P.blue);
     for (const f of [-0.3, -0.18, 0.18, 0.3]) poly([[f - 0.02, 2.42], [f + 0.02, 2.42], [f * 0.7 + 0.02, 0.9], [f * 0.7 - 0.02, 0.9]], OFFWHITE);
@@ -428,7 +485,12 @@ function boot(g, scheme) {
     poly([[-0.95, -2.42], [0.95, -2.42], [0.95, -2.16], [-0.95, -2.16]], P.blue);
     for (let k = 0; k < 16; k += 2) poly([[-0.95 + k * 0.119, -2.3], [-0.95 + (k + 1) * 0.119, -2.3], [-0.95 + (k + 1) * 0.119, -2.24], [-0.95 + k * 0.119, -2.24]], OFFWHITE);
   }
-  text('POLISI', 0, -1.85, 78, scheme === 'sabhara' ? P.yellow : P.blue, BOLD, scheme === 'sabhara' ? '#1a1c20' : OFFWHITE, 8);
+  if (P.thai) {
+    const [word, face] = TAMRUAT();
+    const c = scheme === 'nakhon' ? P.band : P.yellow;
+    text(word, 0, -1.7, 74, c, face);
+    text('POLICE', 0, -2.0, 60, scheme === 'nakhon' ? P.ink : P.yellow, LATIN);
+  } else text('POLISI', 0, -1.85, 78, scheme === 'sabhara' ? P.yellow : P.blue, BOLD, scheme === 'sabhara' ? '#1a1c20' : OFFWHITE, 8);
   g.restore();
 }
 
@@ -447,7 +509,7 @@ function nose(g, scheme) {
     // the bonnet's chevrons running down over the band
     for (const k of [0, 1]) poly([[-0.3 + k * 0.1, 0.79], [-0.22 + k * 0.1, 0.79], [-0.1 + k * 0.1, 0.62], [-0.18 + k * 0.1, 0.62]], P.yellow);
     for (const k of [0, 1]) poly([[0.3 - k * 0.1, 0.79], [0.22 - k * 0.1, 0.79], [0.1 - k * 0.1, 0.62], [0.18 - k * 0.1, 0.62]], P.yellow);
-  } else {
+  } else if (!P.thai) {
     poly([[-0.95, 0.66], [0.95, 0.66], [0.95, 0.9], [-0.95, 0.9]], P.blue);
   }
   // the grille: a dark trapezoid with a fine mesh
@@ -482,7 +544,13 @@ function tail(g, scheme) {
   const { poly } = painter(g, R_REAR, X, Y);
   const P = SCHEMES[scheme];
   if (scheme === 'sabhara') poly([[-0.95, 0.2], [0.95, 0.2], [0.95, 0.58], [-0.95, 0.58]], P.yellow);
-  else {
+  else if (P.thai) {
+    // (the band carried across between the lamps)
+    if (P.band) {
+      poly([[-0.95, 0.772], [0.95, 0.772], [0.95, 0.948], [-0.95, 0.948]], OFFWHITE);
+      poly([[-0.95, 0.785], [0.95, 0.785], [0.95, 0.935], [-0.95, 0.935]], P.band);
+    }
+  } else {
     poly([[-0.95, 0.46], [0.95, 0.46], [0.95, 0.56], [-0.95, 0.56]], P.blue);
     for (let k = 0; k < 16; k += 2) poly([[-0.95 + k * 0.119, 0.49], [-0.95 + (k + 1) * 0.119, 0.49], [-0.95 + (k + 1) * 0.119, 0.53], [-0.95 + k * 0.119, 0.53]], OFFWHITE);
   }
@@ -495,13 +563,33 @@ function tail(g, scheme) {
   g.moveTo(X(-0.7), Y(0.74));
   g.lineTo(X(0.7), Y(0.74));
   g.stroke();
-  poly([[-0.27, 0.58], [0.27, 0.58], [0.27, 0.73], [-0.27, 0.73]], scheme === 'sabhara' ? '#30343a' : '#d9dbd8');
+  poly([[-0.27, 0.58], [0.27, 0.58], [0.27, 0.73], [-0.27, 0.73]], scheme === 'sabhara' ? '#30343a' : scheme === 'sornor' ? '#2f0c13' : '#d9dbd8');
   g.restore();
 }
 
-/** Indonesia's police plate: black, the number in yellow, a little star to its left. */
-function plate(g, text) {
+/** Indonesia's police plate: black, the number in yellow, a little star to its left. Thailand's: maroon, the number in white. */
+function plate(g, text, thai = false) {
   const [x0, y0, x1, y1] = R_PLATE;
+  if (thai) {
+    g.fillStyle = '#6f1b28';
+    g.beginPath();
+    g.roundRect(x0 + 2, y0 + 2, x1 - x0 - 4, y1 - y0 - 4, 6);
+    g.fill();
+    g.strokeStyle = '#e9e4dc';
+    g.lineWidth = 3;
+    g.stroke();
+    g.beginPath();
+    g.arc(x0 + 30, (y0 + y1) / 2, 14, 0, Math.PI * 2);
+    g.setLineDash([3, 3]);
+    g.stroke();
+    g.setLineDash([]);
+    g.font = `700 42px ${LATIN}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#f4f1ea';
+    g.fillText([...text].join('\u2009'), (x0 + x1) / 2 + 20, (y0 + y1) / 2 + 2, x1 - x0 - 70);
+    return;
+  }
   g.fillStyle = '#121214';
   g.beginPath();
   g.roundRect(x0 + 2, y0 + 2, x1 - x0 - 4, y1 - y0 - 4, 6);
@@ -958,17 +1046,20 @@ const geoCache = new Map();
 
 /**
  * Build an Indonesian police car (opts as buildPoliceJeep's; seed picks the
- * scheme: Sabhara's grey and yellow, Lalu Lintas's white and blue, in turn).
+ * scheme: Sabhara's grey and yellow, Lalu Lintas's white and blue, in turn),
+ * or with style 'th' a Thai one (silver and maroon, one in three the older coat).
  * Returns what a jeep model returns: the chase treats it as one (kind 'jeep').
  */
 export function buildPoliceSedan(opts = {}) {
   const M = materials();
-  const scheme = (opts.seed ?? 0) % 2 ? 'lantas' : 'sabhara';
+  const seed = opts.seed ?? 0;
+  const thai = opts.style === 'th';
+  const scheme = thai ? (seed % 3 === 1 ? 'sornor' : 'nakhon') : seed % 2 ? 'lantas' : 'sabhara';
   const S = SCHEMES[scheme];
   const key = `${scheme}:${opts.lite ? 1 : 0}`;
   if (!geoCache.has(key)) geoCache.set(key, sedanGeometry(scheme, opts.lite));
   const G = geoCache.get(key);
-  const map = liveryTexture(scheme, opts.lite, opts.plate || '11955-IX');
+  const map = liveryTexture(scheme, opts.lite, opts.plate || PLATES[thai ? 'bangkok' : 'bandung'].jeep);
   const paint = withCityAO(paintMaterial(map));
   // (the cabin's inside is seen through the glass: the pillars and the roof from within too)
   paint.side = THREE.DoubleSide;
@@ -1025,7 +1116,7 @@ export function buildPoliceSedan(opts = {}) {
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const headGlows = lampGlows(shell, halo, 0xfff1d0, 0.55, 0.45, [V(0.66, 0.7, 2.2), V(-0.66, 0.7, 2.2)]);
   const tailGlows = lampGlows(shell, halo, 0xff2a1a, 0.3, 0.38, [V(0.7, 0.88, -2.25), V(-0.7, 0.88, -2.25)]);
-  const bar = lightBar(shell, G.red, G.blue, opts.glowTexture, 1.3, null, barLens(), true);
+  const bar = lightBar(shell, G.red, G.blue, opts.glowTexture, 1.3, null, barLens(), thai ? 'red' : 'blue');
   // wheels: the front pair steers
   const wheels = [];
   const steer = [];
@@ -1053,7 +1144,7 @@ export function buildPoliceSedan(opts = {}) {
   }
   return {
     kind: 'jeep',
-    style: 'id',
+    style: thai ? 'th' : 'id',
     scheme,
     root,
     body,

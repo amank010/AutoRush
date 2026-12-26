@@ -4,10 +4,10 @@ import { Profile, MAX_LEVEL } from './Profile.js';
 import { CITIES, TRACKS, cityUnlockPrice } from '../track/layouts/index.js';
 import { LIVERIES } from '../vehicles/liveries.js';
 
-// (Bandung only where Indonesia's files are in the checkout: track/cities.js)
-const HAS_BANDUNG = CITIES.some((c) => c.id === 'bandung');
-// (the first city of each country is free: Bandung's track comes with it)
-const FREE = ['cyber', ...(HAS_BANDUNG ? ['asiaafrika'] : [])];
+// (Bandung and Bangkok only where the build has them: track/cities.js)
+const has = (city) => CITIES.some((c) => c.id === city);
+// (the first city of each country is free, and its first track comes with it: Bandung's, Bangkok's)
+const FREE = ['cyber', ...(has('bandung') ? ['asiaafrika'] : []), ...(has('bangkok') ? ['yaowarat'] : [])];
 
 function saved(entries = {}) {
   const data = structuredClone(entries);

@@ -23,6 +23,10 @@ const stand = (rig, t, amt = 1) => {
 };
 const shoulderY = (rig) => rig.shoulderY;
 
+/** What a walker covers in one loop of the walk (m), and how high a street stall's stool is. */
+export const WALK_STEP = 1;
+export const STOOL_Y = 0.44;
+
 /** Clip name -> { frames over a loop, cycles a second, pose(rig, t) }. */
 export const CLIPS = {
   idle: { speed: 0.22, pose: (rig, t) => stand(rig, t) },
@@ -171,9 +175,68 @@ export const CLIPS = {
       };
     },
   },
+  // Along the footpath, two steps to a loop, WALK_STEP metres of ground: the crowd's shader moves
+  // whoever walks at that pace (material.js), so that a foot on the ground stays where it is
+  walk: {
+    speed: 1.12,
+    pose(rig, t) {
+      const R = rig.rest, A = WALK_STEP * 0.3, D = 0.6;
+      const step = (k) => {
+        const q = (t + k) % 1;
+        // (down on the heel, its toes still up, flat, then up off the toes)
+        if (q < D) return [A - (2 * A * q) / D, 0, q < 0.12 ? (q - 0.12) * 2.42 : q > 0.42 ? (q - 0.42) * 3.6 : 0];
+        const u = (q - D) / (1 - D);
+        return [-A + 2 * A * (u * u * (3 - 2 * u)), 0.085 * sin(u * Math.PI), 0.65 * (1 - u) - 0.29 * u];
+      };
+      const [zl, yl, tl] = step(0), [zr, yr, tr] = step(0.5);
+      const bob = 0.012 * cos(t * TAU * 2);
+      const sw = sin((t + 0.08) * TAU), hy = R[J.HIPS].y - 0.03;
+      const L = R[J.L_FOOT], Q = R[J.R_FOOT];
+      return {
+        hip: [R[J.HIPS].x + 0.012 * sin(t * TAU), R[J.HIPS].y - 0.028 + bob, R[J.HIPS].z],
+        hipRot: [0, -0.07 * sw, 0],
+        spine: [0.05, 0.12 * sw, 0],
+        neck: [-0.02, -0.05 * sw, 0],
+        legL: { foot: [L.x * 0.62, L.y + yl, L.z + zl], pole: [0.1, 0, 1], turn: [tl * 0.6, 0, 0] },
+        legR: { foot: [Q.x * 0.62, Q.y + yr, Q.z + zr], pole: [-0.1, 0, 1], turn: [tr * 0.6, 0, 0] },
+        armL: { hand: [0.25, hy + 0.06 + Math.abs(sw) * 0.03, 0.05 - 0.21 * sw], pole: [0.7, -0.2, -1] },
+        armR: { hand: [-0.25, hy + 0.06 + Math.abs(sw) * 0.03, 0.05 + 0.21 * sw], pole: [-0.7, -0.2, -1] },
+      };
+    },
+  },
+  // At a street stall's table on a low stool (its seat at STOOL_Y), a bowl in front: up to the mouth and down again
+  stool: {
+    speed: 0.32,
+    pose(rig, t) {
+      const R = rig.rest, w = Math.abs(R[J.L_UP].x), H = R[J.HEAD];
+      const up = Math.max(0, sin(t * TAU)) ** 1.4;
+      const hip = STOOL_Y + 0.115, dy = hip - R[J.HIPS].y;
+      return {
+        hip: [R[J.HIPS].x, hip, R[J.HIPS].z - 0.05],
+        spine: [0.2 + 0.05 * (1 - up), 0.02 * sin(t * TAU * 2), 0],
+        neck: [0.12 - up * 0.08, 0.05 * sin(t * TAU), 0],
+        legL: { foot: [w + 0.07, R[J.L_FOOT].y, 0.36], pole: [0.22, 0.6, 1] },
+        legR: { foot: [-w - 0.09, R[J.R_FOOT].y, 0.3], pole: [-0.22, 0.6, 1] },
+        armL: { hand: [0.12, 0.79, 0.3], pole: [1, -0.6, -0.5] },
+        armR: { hand: [-0.1 + up * 0.04, 0.8 + up * (H.y + dy - 0.87), 0.31 - up * 0.06], pole: [-1, -0.5, -0.5] },
+      };
+    },
+  },
+  // Behind a stall's counter: one hand steadies, the other stirs, ladles, turns what is on the fire
+  cook: {
+    speed: 0.7,
+    pose(rig, t) {
+      const y = 1.04, a = t * TAU;
+      return {
+        ...stand(rig, t, 0.5),
+        spine: [0.12, 0.05 * sin(a), 0],
+        neck: [0.2, 0.05 * sin(a), 0],
+        armL: { hand: [0.2, y, 0.27], pole: [1, -0.8, -0.4] },
+        armR: { hand: [-0.13 + 0.07 * cos(a), y + 0.05 + 0.03 * sin(a * 2), 0.3 + 0.06 * sin(a)], pole: [-1, -0.7, -0.4] },
+      };
+    },
+  },
 };
 
 export const CLIP_NAMES = Object.keys(CLIPS);
 export const CLIP_FRAMES = 12;
-
-void cos;

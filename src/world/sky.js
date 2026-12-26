@@ -315,7 +315,7 @@ export class Sky {
     u.cloudShade.value.set(p.cloudShade);
     u.cloudAmount.value = p.cloudAmount;
     u.cloudCover.value = p.cloudCover ?? 0.5;
-    u.stars.value = p.stars;
+    u.stars.value = p.starShow ?? p.stars; // (starShow: how many are seen through a city's haze)
     u.overcast.value = p.overcast || 0;
     u.cumulus.value = p.cumulus || 0;
     this.preset = p;
@@ -442,6 +442,7 @@ class Skyline {
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);
     if (this.style === 'bandung') return this.paintBandung(layer, color, windowCol);
+    if (this.style === 'bangkok') return this.paintBangkok(layer, color, windowCol);
     if (this.style === 'doom') return this.paintDoom(layer, color);
     if (this.style === 'sky') return this.paintSky(layer, color);
     if (this.style === 'rift') return this.paintRift(layer, color);
@@ -469,6 +470,68 @@ class Skyline {
         }
       }
       x += w + (rnd() < 0.3 ? rnd() * 30 : 0);
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /**
+   * Bangkok's horizon: flat and wide, a clutter of six-floor roofs with their tanks, and out of
+   * it, singly and in clumps, tall condominiums and offices, some stepped, some with a slab
+   * crown, a mast or a slanted top; a crane on the odd one.
+   */
+  paintBangkok(layer, color, windowCol) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const rnd = mulberry32(seed + 2325);
+    const far = layer.key === 'skylineFar';
+    const lit = (x, y, w, h, p, dx = 5, dy = 6) => {
+      ctx.fillStyle = windowCol;
+      for (let wy = y + 5; wy < y + h - 4; wy += dy) for (let wx = x + 2; wx < x + w - 3; wx += dx) if (rnd() < p) ctx.fillRect(wx, wy, 2, 2.4);
+      ctx.fillStyle = color;
+    };
+    // the low roofs, tanks and stair heads on them
+    let x = 0;
+    ctx.fillStyle = color;
+    while (x < W) {
+      const w = 14 + rnd() * 34, h = 20 + rnd() * 24;
+      ctx.fillRect(x, H - h, w + 1, h);
+      if (rnd() < 0.5) ctx.fillRect(x + rnd() * (w - 8), H - h - 5, 6 + rnd() * 6, 6);
+      if (rnd() < 0.3) ctx.fillRect(x + rnd() * w, H - h - 12, 1.2, 12);
+      lit(x, H - h, w, h, 0.13);
+      x += w;
+    }
+    // the towers, in clumps
+    x = rnd() * 80;
+    while (x < W) {
+      const clump = 1 + Math.floor(rnd() * (far ? 6 : 4) * dense);
+      for (let k = 0; k < clump && x < W; k++) {
+        const w = 14 + rnd() * 26, h = (far ? 80 : 62) + rnd() * (far ? 130 : 96);
+        const top = H - h;
+        ctx.fillStyle = color;
+        ctx.fillRect(x, top, w, h);
+        const crown = rnd();
+        if (crown < 0.22) ctx.fillRect(x + w * 0.2, top - 9, w * 0.6, 9);
+        else if (crown < 0.4) {
+          ctx.fillRect(x + w * 0.15, top - 8, w * 0.7, 8);
+          ctx.fillRect(x + w * 0.32, top - 15, w * 0.36, 8);
+          ctx.fillRect(x + w * 0.48, top - 34, 1.6, 20);
+        } else if (crown < 0.55) {
+          ctx.beginPath();
+          ctx.moveTo(x, top + 0.5);
+          ctx.lineTo(x + w, top - 13);
+          ctx.lineTo(x + w, top + 0.5);
+          ctx.fill();
+        } else if (crown < 0.62) {
+          // (still going up: a crane over it)
+          ctx.fillRect(x + w * 0.4, top - 22, 1.6, 22);
+          ctx.fillRect(x + w * 0.4 - 8, top - 22, 30, 1.4);
+        }
+        lit(x, top, w, h, 0.15, 4.5, 5.5);
+        x += w + 2 + rnd() * 10;
+      }
+      x += 40 + rnd() * (far ? 90 : 190);
     }
     this.hazeBase(ctx, W, H, color);
     layer.tex.needsUpdate = true;

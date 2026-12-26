@@ -1,4 +1,4 @@
-import { test, expect, boot, INDONESIA } from './helpers.js';
+import { test, expect, boot, ABROAD } from './helpers.js';
 
 const raceOn = (page, track) => page.evaluate(async (track) => {
   const g = window.__game;
@@ -12,7 +12,9 @@ const raceOn = (page, track) => page.evaluate(async (track) => {
   g.profile.cities.add('manali');
   g.profile.cityPurchases.bandung = { price: 1, at: 1 };
   g.profile.cities.add('bandung');
-  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung' })[track] || 'delhi';
+  g.profile.cityPurchases.bangkok = { price: 1, at: 1 };
+  g.profile.cities.add('bangkok');
+  g.settings.city = ['cyber', 'nh48', 'mahipalpur'].includes(track) ? 'gurugram' : ({ marine: 'mumbai', indiranagar: 'bengaluru', atal: 'manali', asiaafrika: 'bandung', yaowarat: 'bangkok' })[track] || 'delhi';
   g.params.set('track', track);
   g.startRace();
   for (let i = 0; i < 2400 && g.state !== 'race' && g.state !== 'countdown'; i++) await new Promise((r) => setTimeout(r, 50));
@@ -230,11 +232,13 @@ test.describe('people', () => {
         for (let i = 0; i < P.length / 3; i++) {
           if (kind(i) === KIND.skin && P[i * 3 + 2] < -0.2 && P[i * 3 + 1] > 0.62 && P[i * 3 + 1] < 0.8) bare++;
         }
+        // (from the hips forward: the tuk-tuk's people sit further back, tuktukKit.js `seats`)
+        const [hip, hips] = v.livery.kit === 'tuktuk' ? [-0.02, -0.99] : [0, -0.78];
         return {
           id: v.livery.id,
           bare,
-          driver: [-0.1, 0.1].flatMap((x) => [0.05, 0.15, 0.25].map((z) => clearance(x, z))),
-          back: [0.2, 0.36, -0.2, -0.36].flatMap((x) => [-0.7, -0.6].map((z) => clearance(x, z))).filter((d) => d !== null),
+          driver: [-0.1, 0.1].flatMap((x) => [0.05, 0.15, 0.25].map((z) => clearance(x, hip + z))),
+          back: [0.2, 0.36, -0.2, -0.36].flatMap((x) => [0.08, 0.18].map((z) => clearance(x, hips + z))).filter((d) => d !== null),
         };
       });
     });
@@ -403,7 +407,7 @@ test.describe('people', () => {
 
   test('nobody and nothing stands on the road, on any track', async ({ page }) => {
     test.setTimeout(300_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(INDONESIA ? ['asiaafrika'] : [])]) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...ABROAD]) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const on = await page.evaluate(() => {
@@ -550,7 +554,7 @@ test.describe('people', () => {
     // (a player judges by what they see: a kerb, a footpath or a strip of grass in the way is no way at all,
     // even where an auto could bump over it)
     test.setTimeout(420_000);
-    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...(INDONESIA ? ['asiaafrika'] : [])]) {
+    for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...ABROAD]) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
       await raceOn(page, track);
       const r = await page.evaluate(() => {

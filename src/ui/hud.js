@@ -99,6 +99,7 @@ export class HUD {
         t.className = 'toast';
         void t.offsetWidth; // restart the animation
         t.className = 'toast show ' + (it.cls || '');
+        this._placeWords();
         this._fitCallout(t);
         this.restack();
       },
@@ -108,15 +109,14 @@ export class HUD {
     this._clock = 0; // s: the call-outs' clock (the race's frames: it stops with a pause)
     this._stackT = 0;
     // what keeps its place (fixed) and what makes way (see stack.js), top to bottom
-    // (pad: px each one's animation carries it up and down past its box: a call-out
-    // drifts 24 px up as it fades and pops in from 20 px below (12 of them seen), a points chip 10,
-    // the pill bumps 8% bigger)
+    // (pad: px each one's animation carries it up and down past its box: a points chip 10,
+    // the pill bumps 8% bigger; a call-out comes and goes sideways)
     this.stackParts = [
       // (online, the chat feed stays where it is under the race info: what's in
       // the middle steps down past it, rather than shoving it down onto the road)
-      ['.race-info', true], ['#minimap', true], ['#ptsBox', true], ['#police', true, [4, 4]], ['#countdown', true], ['#chatFeed', true],
-      ['#notify', false], ['#ptsFeed', false, [10, 3]], ['#toast', false, [24, 12]], ['#driftTag', false], ['#wrongWay', false],
-    ].map(([sel, fixed, pad = [0, 0]]) => ({ el: document.querySelector(sel), fixed, pad, shift: 0 }));
+      ['.race-info', true], ['.star-card', true], ['#minimap', true], ['#ptsBox', true], ['#hudMusic', true], ['#police', true, [4, 4]], ['#countdown', true], ['#chatFeed', true],
+      ['#notify', false], ['#ptsFeed', false, [10, 3]], ['#toast', false], ['#driftTag', false], ['#wrongWay', false],
+    ].map(([sel, fixed, pad = [0, 0]]) => ({ sel, el: document.querySelector(sel), fixed, pad, shift: 0 }));
     const all = (sels) => sels.map((sel) => document.querySelector(sel)).filter(Boolean);
     // what a banner up in the strip along the top keeps clear of, either side (_fitBanner)
     this.sides = all(['.race-info', '#minimap', '#ptsBox', '#pauseBtn', '#hudChat', '#hudMic', '#hudMusic', '#chatFeed']);
@@ -146,6 +146,7 @@ export class HUD {
   restack() {
     if (!document.body.classList.contains('racing')) return;
     this._fitMusic();
+    this._placeWords();
     this._fitPolice();
     this._fitChat();
     this._fitBanner();
@@ -211,7 +212,7 @@ export class HUD {
     const pads = this.bottomPads.filter((el) => this._shown(el)).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 2);
     const lowBanner = matchMedia(LOW_BANNER_QUERY).matches;
     return this.stackParts.map((part) => {
-      const el = part.el;
+      const el = (part.el ||= document.querySelector(part.sel)); // (the star goals' card is made after the HUD)
       if (!el || !this._shown(el)) return null;
       if (el === this.el.countdown) return this._popBox(el);
       if (lowBanner && el.id === 'notify') {
@@ -469,6 +470,11 @@ export class HUD {
   _tickCallouts(dt) {
     this._clock += dt;
     if (this._hold && this._clock >= this._popUntil) this._hold = null; // (चलो! has gone: the room kept for it too)
+    // (a big word that has faded is put away: turning the phone changes which animation it has, and played it again)
+    if (this._popOn && this._clock >= this._popUntil + 0.3) {
+      this._popOn = false;
+      this.el.countdown.style.visibility = 'hidden';
+    }
     this.callouts.update(this._clock, this._clock < this._popUntil);
     if ((this._stackT -= dt) <= 0) {
       this._stackT = 0.1;
@@ -612,7 +618,8 @@ export class HUD {
     const c = this.el.countdown;
     c.textContent = text;
     c.className = 'countdown';
-    c.style.fontSize = c.style.marginTop = c.style.marginLeft = '';
+    c.style.fontSize = c.style.marginTop = c.style.marginLeft = c.style.visibility = '';
+    this._popOn = !!text;
     void c.offsetWidth; // restart animation
     c.className = 'countdown pop' + (go ? ' go' : '') + (cls ? ' ' + cls : '');
     // (call-outs wait for it: it covers the middle of the screen; an empty one, a clear, holds nothing up)
@@ -726,10 +733,40 @@ export class HUD {
     if (this._popUntil === Infinity) this._holdSize(c);
   }
 
-  /** A call-out too long for the screen is drawn smaller to fit it (it never wraps). */
+  /**
+   * Where the race's words go, off the road ahead: the call-outs and the drift count under
+   * the place and the time (beside the star goals while those are there, on a phone on its
+   * side), and what the coins came from under the coins, or on a phone on its side, with
+   * the thumb squares just under those, beside the minimap. For styles.css: --words-x/-y
+   * (from the left), --coins-x/-y (from the right).
+   */
+  _placeWords() {
+    const box = (el) => (el && this._shown(el) ? el.getBoundingClientRect() : null);
+    const info = box((this._infoEl ||= document.querySelector('.race-info')));
+    const map = box(this.el.minimap);
+    const pts = box((this._ptsEl ||= $('ptsBox')));
+    if (!info?.width || !map?.width || !pts?.width) return;
+    const side = this.compact.matches && innerWidth / innerHeight >= 0.8; // (a phone on its side)
+    const goals = side ? box((this._goalsEl ||= document.querySelector('.star-card'))) : null;
+    const at = {
+      '--words-x': goals?.width ? info.left + this._goalsEl.offsetWidth + 10 : info.left,
+      '--words-y': info.bottom + 8,
+      '--coins-x': innerWidth - (side ? Math.min(map.left, pts.left) - 10 : map.right),
+      '--coins-y': side ? map.top + 2 : pts.bottom + 10,
+    };
+    const key = Object.values(at).map(Math.round).join();
+    if (key === this._wordsAt) return;
+    this._wordsAt = key;
+    for (const k in at) this.root.style.setProperty(k, `${Math.round(at[k])}px`);
+  }
+
+  /** A call-out too long for its place at the side is drawn smaller to fit it (it never wraps). */
   _fitCallout(t) {
     t.style.fontSize = '';
-    const room = innerWidth - 24;
+    // (short of the minimap on an upright phone, else of the middle of the screen; a boss's, in
+    // the middle under his bar, has it all: ui/doomsday.css)
+    const map = this.el.minimap.getBoundingClientRect();
+    const room = this.root.classList.contains('boss-race') ? innerWidth - 24 : innerWidth / innerHeight < 0.8 ? map.left - t.offsetLeft - 10 : Math.max(200, innerWidth * 0.38);
     const w = t.scrollWidth;
     if (w <= room || w < 2) return;
     const base = parseFloat(getComputedStyle(t).fontSize);
@@ -1005,7 +1042,8 @@ export class HUD {
     b.toggle('hot', !special && st.hot);
     b.toggle('locked', !!st.lock);
     b.toggle('special', special);
-    this._set('fword', el.fireWord, special ? st.label : st.hot ? 'HOT' : 'FIRE');
+    b.toggle('quiet', !!st.quiet); // (by a temple or under a gate: race/holdFire.js)
+    this._set('fword', el.fireWord, st.quiet ? 'HOLD' : special ? st.label : st.hot ? 'HOT' : 'FIRE');
     const ammo = special && Number.isFinite(st.ammo) ? String(st.ammo) : '';
     this._set('fammo', el.fireAmmo, ammo);
     el.fireAmmo.classList.toggle('hidden', !ammo);

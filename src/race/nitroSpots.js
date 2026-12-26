@@ -1,5 +1,6 @@
 import { farCarriageway, FAR } from '../world/corridor.js';
 import { PICKUPS, REPAIR } from '../weapons/arsenal.js';
+import { calmAt } from './holdFire.js';
 
 /**
  * Where the pickups lie round a lap. All worked out from the track alone, so
@@ -31,7 +32,7 @@ export function stations(track) {
   // in a turning bay: only the autos going that way see and take them)
   for (const [a, b] of track.legs) {
     for (let s = a + 150; s < b - 80; s += 10) {
-      let gentle = true;
+      let gentle = !calmAt(track, s, 15, 15); // (none by a temple or under a gate: race/holdFire.js)
       for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) gentle = false;
       if (!gentle) continue;
       const side = k % 2 ? 1 : -1; // (the canister's side: they take turns)
@@ -53,6 +54,7 @@ export function repairSpots(track) {
   const st = stations(track);
   const out = [];
   const gentle = (s) => {
+    if (calmAt(track, s, 15, 15)) return false;
     for (let t = -16; t <= 16; t += 4) if (Math.abs(track.curv[track.indexAt(s + t)]) > 1 / 120) return false;
     return true;
   };

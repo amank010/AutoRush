@@ -32,6 +32,8 @@ export class PeopleLib {
     });
     // Indonesia's woman (abroad crowds): the kurta's body in a hijab, built here
     this._addHijab('woman_kurta', 'woman_hijab');
+    // Thailand's: the same body in a blouse and trousers
+    this._addBlouse('woman_kurta', 'woman_blouse');
     this.keys = Object.keys(this.bodies);
     this.faces = faceAtlas(lite ? 512 : 1024);
     this.bones = this._boneTexture();
@@ -69,6 +71,51 @@ export class PeopleLib {
         bp.setXYZ(i, c.x + (bp.getX(i) - c.x) * 0.62, Math.max(c.y - r.y * 0.4, c.y + (bp.getY(i) - c.y) * 0.62), c.z + (bp.getZ(i) - c.z) * 0.62);
       }
       return mergeGeometries([b, h]);
+    });
+    this.bodies[key] = { key, female: true, height: src.height, rig: src.rig, lods };
+  }
+
+  /**
+   * A woman in a short-sleeved blouse and trousers, as on any Bangkok street, cut from the
+   * tunic-and-trousers body: the tunic ends in a straight hem at her hips (the trousers under it
+   * go up to the waist), its sleeves above the elbow, and what was sleeve below that is her arm.
+   */
+  _addBlouse(from, key, { hem = 0.79, sleeve = 0.66 } = {}) {
+    const src = this.bodies[from];
+    if (!src || src.lods.some((g) => !g)) return;
+    const R = src.rig.rest;
+    const ARM = new Set([J.L_ARM, J.L_FORE, J.L_HAND, J.R_ARM, J.R_FORE, J.R_HAND]);
+    const arm = [[J.L_ARM, J.L_FORE, J.L_HAND], [J.R_ARM, J.R_FORE, J.R_HAND]].map(([a, b, c]) => ({ a: R[a], b: R[b], c: R[c], d: R[b].clone().sub(R[a]) }));
+    const v = new THREE.Vector3(), q = new THREE.Vector3();
+    const lods = src.lods.map((g) => {
+      const onArm = (V) => ARM.has(Math.round(V.aJoint[0]));
+      let T = triangles(g);
+      T = cutPart(T, 1, (V) => (onArm(V) ? 1 : V.position[1] - hem), null);
+      T = cutPart(T, 1, (V) => {
+        if (!onArm(V)) return 1;
+        const A = arm[V.position[0] > 0 ? 0 : 1];
+        return sleeve - v.set(...V.position).sub(A.a).dot(A.d) / A.d.lengthSq();
+      }, (V) => {
+        // (skin now: drawn in round the bone, an arm rather than a sleeve)
+        const A = arm[V.position[0] > 0 ? 0 : 1];
+        v.set(...V.position);
+        const low = v.clone().sub(A.b).dot(A.d) > 0;
+        const [m, n] = low ? [A.b, A.c] : [A.a, A.b];
+        q.copy(n).sub(m);
+        const t = Math.max(0, Math.min(1, v.clone().sub(m).dot(q) / q.lengthSq()));
+        q.multiplyScalar(t).add(m);
+        v.sub(q).multiplyScalar(0.76).add(q);
+        return { ...V, position: [v.x, v.y, v.z], aInfo: [0, V.aInfo[1], 0, 1] };
+      });
+      // and a round neck, higher behind: what the tunic left bare of her back, her chest and the
+      // points of her shoulders is blouse too, up to a clean edge
+      T = cutPart(T, 0, (V) => {
+        const [x, y, z] = V.position;
+        if (!onArm(V)) return y - (1.292 - z * 0.42 - Math.abs(x) * 0.12);
+        const A = arm[x > 0 ? 0 : 1];
+        return v.set(x, y, z).sub(A.a).dot(A.d) / A.d.lengthSq() - sleeve;
+      }, (V) => ({ ...V, aInfo: [1 / 255, Math.max(0.85, V.aInfo[1]), 0, 1] }));
+      return fromTriangles(T);
     });
     this.bodies[key] = { key, female: true, height: src.height, rig: src.rig, lods };
   }
@@ -119,6 +166,68 @@ export class PeopleLib {
     t.needsUpdate = true;
     return t;
   }
+}
+
+const ATTRS = ['position', 'normal', 'uv', 'aJoint', 'aWeight', 'aInfo'];
+/** A geometry's triangles, each corner its own { attribute: [numbers] }. */
+function triangles(g) {
+  const ix = g.index.array, out = [];
+  const corner = (i) => Object.fromEntries(ATTRS.map((k) => {
+    const a = g.attributes[k], z = a.itemSize;
+    return [k, Array.from(a.array.subarray(i * z, i * z + z))];
+  }));
+  for (let t = 0; t < ix.length; t += 3) out.push([corner(ix[t]), corner(ix[t + 1]), corner(ix[t + 2])]);
+  return out;
+}
+/** Those of one part cut along f = 0, straight whatever way they run: past it (f < 0) each corner goes through turn, or is dropped. */
+function cutPart(T, part, f, turn) {
+  const out = [];
+  const mix = (a, b, t) => {
+    const near = t < 0.5 ? a : b, o = {};
+    for (const k of ATTRS) o[k] = k === 'aJoint' || k === 'aWeight' ? near[k] : a[k].map((x, i) => x + (b[k][i] - x) * t);
+    o.aInfo[0] = near.aInfo[0];
+    return o;
+  };
+  const fan = (P) => {
+    for (let k = 1; k + 1 < P.length; k++) out.push([P[0], P[k], P[k + 1]]);
+  };
+  for (const tri of T) {
+    if (tri.some((V) => Math.round(V.aInfo[0] * 255) !== part)) {
+      out.push(tri);
+      continue;
+    }
+    const d = tri.map(f), keep = [], past = [];
+    for (let k = 0; k < 3; k++) {
+      const a = tri[k], b = tri[(k + 1) % 3], da = d[k], db = d[(k + 1) % 3];
+      (da >= 0 ? keep : past).push(a);
+      if (da >= 0 !== db >= 0) {
+        const m = mix(a, b, da / (da - db));
+        keep.push(m);
+        past.push(m);
+      }
+    }
+    fan(keep);
+    if (turn) fan(past.map(turn));
+  }
+  return out;
+}
+function fromTriangles(T) {
+  const g = new THREE.BufferGeometry();
+  // (corners that are the same one again, once)
+  const seen = new Map(), idx = [], rows = [];
+  for (const tri of T) for (const V of tri) {
+    const key = V.position.map((x) => Math.round(x * 1e5)).join() + '|' + V.normal.map((x) => Math.round(x * 50)).join() + '|' + Math.round(V.aInfo[0] * 255);
+    let i = seen.get(key);
+    if (i === undefined) {
+      seen.set(key, (i = rows.length));
+      rows.push(V);
+    }
+    idx.push(i);
+  }
+  for (const k of ATTRS) g.setAttribute(k, new THREE.Float32BufferAttribute(rows.flatMap((V) => V[k]), rows[0][k].length));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  return g;
 }
 
 /**

@@ -3,7 +3,8 @@
 // Real coordinates are metres east (+x) and south (+z) of 28.47° N, 77.07° E
 // (near IFFCO Chowk), the same frame as the OpenStreetMap extracts in
 // src/track/geo/ (see scripts/geo/); Mumbai's are of 18.94° N, 72.82° E,
-// Bengaluru's of 12.97° N, 77.64° E, Bandung's of 6.919° S, 107.61° E (GEO_FRAMES). A track maps them into game space with a
+// Bengaluru's of 12.97° N, 77.64° E, Bandung's of 6.919° S, 107.61° E, Bangkok's of 13.7405° N,
+// 100.5085° E (GEO_FRAMES). A track maps them into game space with a
 // uniform scale about an origin, so its shape matches the real map while a
 // lap stays a few kilometres long.
 
@@ -24,6 +25,7 @@ export const GEO_FRAMES = {
   manali: { lat0: 32.36, lon0: 77.13 }, // (Dhundi, below the Atal Tunnel's South Portal)
   bandung: { lat0: -6.919, lon0: 107.61 }, // (central Bandung, between Braga, Asia-Afrika and Veteran)
   kolkata: { lat0: 22.549, lon0: 88.355 }, // (inside the Park Street lap: Park Street, Camac Street, Shakespeare Sarani, Chowringhee)
+  bangkok: { lat0: 13.7405, lon0: 100.5085 }, // (Yaowarat, between the MRT station and the river)
 };
 
 /** Real metres for a latitude / longitude in a frame (used by the map extract script). */

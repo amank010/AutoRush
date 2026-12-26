@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RAMP_SOFT, withCityAO, ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/materials.js';
 import { FACE_GRID } from './faces.js';
 import { JOINT_COUNT } from './Rig.js';
+import { WALK_STEP } from './clips.js';
 
 /** What a person's parts are painted as (the asset's part numbers, see bodies.js). */
 export const PART = { SKIN: 0, TOP: 1, BOTTOM: 2, HAIR: 3, SHOES: 4, TRIM: 5, HAT: 6, EYE: 7 };
@@ -11,6 +12,18 @@ export const packColor = (c) => {
   const q = (v) => Math.round(Math.sqrt(Math.max(0, Math.min(1, v))) * 255);
   return q(c.r) * 65536 + q(c.g) * 256 + q(c.b);
 };
+
+/**
+ * Whoever walks (iMore.w: how long a stretch, m) goes up and down it at the pace of their steps:
+ * x how far along it they are, y which way they face (1, or -1 coming back).
+ */
+const PERSON_WALK = /* glsl */ `
+  vec2 personWalk() {
+    if (iMore.w <= 0.0) return vec2(0.0, 1.0);
+    float q = mod((uTime * iAnim.z + iAnim.w) * ${WALK_STEP.toFixed(3)} + fract(iAnim.w * 7.31) * 2.0 * iMore.w, 2.0 * iMore.w);
+    return q < iMore.w ? vec2(q, 1.0) : vec2(2.0 * iMore.w - q, -1.0);
+  }
+`;
 
 const PERSON_VERT = /* glsl */ `
   attribute vec4 aInfo;
@@ -57,6 +70,7 @@ const PERSON_VERT = /* glsl */ `
         return m0 * (1.0 - k) + m1 * k;
       #endif
     }
+    ${PERSON_WALK}
   #endif
 `;
 
@@ -64,12 +78,16 @@ const PERSON_BEGIN = /* glsl */ `
   #ifdef PERSON_CROWD
     mat4 pSkin = personSkin();
     objectNormal = mat3(pSkin) * objectNormal;
+    vec2 pWalk = personWalk();
+    objectNormal.xz *= pWalk.y;
   #endif
 `;
 const PERSON_POS = /* glsl */ `
   vObjP = position;
   #ifdef PERSON_CROWD
     transformed = (pSkin * vec4(transformed, 1.0)).xyz;
+    transformed.xz *= pWalk.y;
+    transformed.z += pWalk.x;
     {
       int part = int(aInfo.x * 255.0 + 0.5);
       vec3 cs = unpackColor(iColors.x);
@@ -265,8 +283,10 @@ export function personDepthMaterial({ far = false, bones, time }) {
         attribute vec4 aJoint;
         attribute vec4 aWeight;
         attribute vec4 iAnim;
+        attribute vec4 iMore;
         uniform highp sampler2D uBones;
         uniform float uTime;
+        ${PERSON_WALK}
         mat4 bone(float j, float row) {
           ivec2 p = ivec2(int(j) * 3, int(row));
           vec4 a = texelFetch(uBones, p, 0);
@@ -280,6 +300,9 @@ export function personDepthMaterial({ far = false, bones, time }) {
           float row0 = iAnim.x + floor(t);
           float w = aWeight.x / (aWeight.x + aWeight.y);
           transformed = ((bone(aJoint.x, row0) * w + bone(aJoint.y, row0) * (1.0 - w)) * vec4(transformed, 1.0)).xyz;
+          vec2 pWalk = personWalk();
+          transformed.xz *= pWalk.y;
+          transformed.z += pWalk.x;
         }`);
   };
   m.customProgramCacheKey = () => `personDepth${far ? 'F' : ''}`;
