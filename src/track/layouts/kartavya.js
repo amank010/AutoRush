@@ -51,7 +51,7 @@ export const KARTAVYA = {
   halfWidth: 9.5, // Kartavya Path and the C-Hexagon: the widest roads in Delhi
   sampleSpacing: 1.0,
   // the Central Vista: lush lawns, sandstone walks, heritage lamps
-  env: { paver: 'sandstone', ground: [0.68, 1.0, 0.56], lamps: 'heritage', treeScale: 1.25, lowrise: 'colonial', foliage: [0.82, 0.96, 0.76] },
+  env: { paver: 'sandstone', ground: [0.68, 1.0, 0.56], lamps: 'heritage', treeScale: 1.25, lowrise: 'colonial', foliage: [0.62, 0.82, 0.62], road: 'smooth', sideWalks: true, gapTrees: 0.6, hoardings: false, kerb: 'grey' },
   geo,
   points,
   marks: m,
@@ -91,6 +91,8 @@ export const KARTAVYA = {
       { name: 'Hyderabad House', box: [15386, -16197, 15514, -16089], h: 15, style: 'hyderabad' },
     ],
     metro: true,
+    // Vijay Chowk's long pools, from the map (OSM): [x, z, length, width, degrees]
+    fountains: [[13531, -15829, 71, 19.5, 2], [13670, -16001, 71, 19.5, 2], [13659, -15821, 71, 19.5, 3], [13592, -15761, 71, 19.5, 93], [13609, -16069, 71, 19.5, 92], [13541, -16009, 71, 19.5, 93]],
   },
 
   mapLabels: [['INDIA GATE', 15620, -15700], ['KARTAVYA PATH', 14300, -15780], ['VIJAY CHOWK', 13560, -15780], ['RASHTRAPATI BHAVAN', 12900, -16080], ['PARLIAMENT', 13650, -16380], ['DR R. PRASAD RD', 14500, -16300]],

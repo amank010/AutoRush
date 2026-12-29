@@ -1634,7 +1634,7 @@ function seenBuilding(ctx, P, f, nr, area) {
     }
     case 'brick': {
       prismOf(cb, P, h, 'brick', BRICK, FACADE_TILE.brick, rnd());
-      ringBand(cb, P, h + 0.4, 0.8, C('#7a3e2c'), 0.14);
+      ringBand(cb, P, h + 0.37, 0.8, C('#7a3e2c'), 0.14); // (its underside a little below the parapet's own)
       roofStuff(ctx, P, h, BRICK, 1);
       break;
     }
@@ -1791,7 +1791,7 @@ function brickPub(ctx, P, h, x, z) {
   const { cb, atlas, world } = ctx;
   prismOf(cb, P, h, 'brick', BRICK, FACADE_TILE.brick, 0.3);
   ringBand(cb, P, 4.4, 0.3, C('#6d3a2a'), 0.2);
-  ringBand(cb, P, h + 0.4, 0.8, C('#7a3e2c'), 0.14);
+  ringBand(cb, P, h + 0.37, 0.8, C('#7a3e2c'), 0.14); // (its underside a little below the parapet's own)
   ctx.pubOutline = P;
   // its name in lights on the face towards 100 Feet Road (the street it fronts:
   // the nearest map road, east of it), seen down the road from the CMH junction

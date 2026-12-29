@@ -4,7 +4,8 @@ import { KIT, Face } from './bangkokFronts.js';
 import { bar } from './bangkokKit.js';
 import { outline, fillet, grow, Wrap, Stand } from './bangkokShapes.js';
 import { PANES, SLAB } from './bangkokMats.js';
-import { at, inRing } from './bangkok.js';
+import { at } from './bangkok.js';
+import { inRing } from './occupancy.js';
 
 /**
  * The buildings Yaowarat has one of, each on its own outline from the map (OpenStreetMap), its

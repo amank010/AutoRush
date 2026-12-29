@@ -137,7 +137,7 @@ export const NH48 = {
   halfWidth: 9.5, // the expressway: four lanes and a shoulder each way
   sampleSpacing: 1.0,
   // the highway's dusty verges
-  env: { paver: 'interlock', ground: [1.04, 0.98, 0.88], foliage: [1.02, 1.0, 0.86] },
+  env: { paver: 'interlock', ground: [1.07, 0.99, 0.84], foliage: [1.02, 1.0, 0.86], lamps: 'gurugram', road: 'smooth', kerb: 'bw', sideWalks: true, gapTrees: 0.3 },
   geo,
   points,
   marks,
@@ -167,6 +167,11 @@ export const NH48 = {
 
   // the service roads are single carriageways; the expressway beside them is
   // built by the highway decor (it runs on under both U-turns)
+  // (as wide as the two dual roads that leave there, Shankar Chowk Road and Raghvendra Marg: world/junctions.js)
+  mouths: [
+    { at: [m.cyberN1, -50.4], side: -1, span: 10.3, reach: 18 },
+    { at: [m.cyberS0, 156.5], side: -1, span: 10.7, reach: 18 },
+  ],
   dividedRoads: [],
   metro: null,
   // the Rapid Metro runs beside the expressway at Cyber City
@@ -186,10 +191,12 @@ export const NH48 = {
   // place names on the minimap (real metres)
   mapLabels: [['CYBER CITY', 2250, -3050], ['UDYOG VIHAR', 1450, -3350], ['SHANKAR CHOWK', 1000, -2420], ['SIRHAUL', 2050, -4560], ['NH-48', 2560, -4150]],
 
-  landmarks: { toll: { at: [m.toll, 0], side: 1 } },
   cityBounds: { minX: -560, maxX: 560, minZ: -640, maxZ: 640 },
   // highway edge: green with scattered offices, housing and showrooms
-  cityFill: { density: 0.5, towers: 0.2, glass: 0.18 },
+  // (its surroundings from the real map and Street View: world/gurugram.js; no made-up city round it)
+  gurugram: true,
+  streetChunk: 400,
+  cityFill: { density: 0, towers: 0, glass: 0, places: false },
 
   decor: {
     hoardings: [
@@ -201,15 +208,16 @@ export const NH48 = {
       { cp: m.cyberS0, off: 0, side: -1, key: 'bb_namaste' },
       { cp: m.sRamp1 + 1, off: 10, side: -1, key: 'bb_realestate' },
     ],
+    // (what each says: world/gurugramSheet.js GUIDES)
     gantries: [
-      { cp: m.start + 2, off: 0, signs: ['rs_nh48', 'rs_airport'] },
-      { cp: m.nRamp0, off: -60, signs: ['rs_uturn'] },
-      { cp: m.nRamp1 + 3, off: 0, signs: ['rs_gurugram', 'rs_jaipur'] },
-      { cp: m.sRamp0, off: -60, signs: ['rs_uturn_s'] },
+      { cp: m.start + 2, off: 0, boards: ['g_shankar'] },
+      { cp: m.nRamp0, off: -60, boards: ['g_uturn'] },
+      { cp: m.nRamp1 + 3, off: 0, boards: ['g_jaipur'] },
+      { cp: m.sRamp0, off: -60, boards: ['g_uturn2'] },
     ],
     slogans: [
       { cp: m.start + 1, off: -20, key: 'sl_speed' },
-      { cp: m.cyberN0, off: 0, key: 'sl_lane' },
+      { cp: m.cyberN0, off: 24, key: 'sl_lane' }, // (clear of the gantry's foot)
       { cp: m.nRamp1 + 4, off: 0, key: 'sl_horn' },
       { cp: m.sRamp0 - 2, off: 0, key: 'sl_slow' },
     ],

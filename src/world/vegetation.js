@@ -4,7 +4,9 @@ import { GeoBuilder } from '../core/GeoBuilder.js';
 import { RAMP_SOFT, INSTANCED_DEPTH, paintWorld } from './materials.js';
 import { mulberry32, makeCanvas, canvasTexture } from './textures.js';
 import { CROSS, MEDIAN_WALL_H } from '../track/roadMesh.js';
+import { planned } from './cityPlan.js';
 import { TrackGrid } from './streets.js';
+import { wetAt } from './water.js';
 
 const C = (h) => new THREE.Color(h);
 const M = new THREE.Matrix4();
@@ -133,9 +135,9 @@ function trunkWithBranches(b, h, r0, r1, branches, bark, lo = false) {
 // Every tree comes in two versions: the full one, and (lo) a low-poly one
 // for the far distance, about a quarter of the triangles (see LOD below).
 
-function roundTree(lo = false) {
+function roundTree(lo = false, bark = '#6b4a32') {
   const b = new GeoBuilder();
-  trunkWithBranches(b, 2.9, 0.26, 0.15, [[0.8, 0.3, 1.3, 1.3], [-0.6, 0.5, 1.2, 1.4], [0.1, -0.9, 1.2, 1.2]], '#6b4a32', lo);
+  trunkWithBranches(b, 2.9, 0.26, 0.15, [[0.8, 0.3, 1.3, 1.3], [-0.6, 0.5, 1.2, 1.4], [0.1, -0.9, 1.2, 1.2]], bark, lo);
   b.addGeometry(
     canopy(
       [
@@ -152,9 +154,9 @@ function roundTree(lo = false) {
   return b.toGeometry();
 }
 
-function peepalTree(lo = false) {
+function peepalTree(lo = false, bark = '#7a5a40') {
   const b = new GeoBuilder();
-  trunkWithBranches(b, 4.4, 0.8, 0.42, [[1, 0.4, 2.6, 1.8], [-0.9, -0.3, 2.5, 2.0], [0.2, 1, 2.3, 1.7], [-0.2, -1, 2.4, 1.6]], '#7a5a40', lo);
+  trunkWithBranches(b, 4.4, 0.8, 0.42, [[1, 0.4, 2.6, 1.8], [-0.9, -0.3, 2.5, 2.0], [0.2, 1, 2.3, 1.7], [-0.2, -1, 2.4, 1.6]], bark, lo);
   // sacred red and saffron threads around the trunk
   if (!lo) {
     b.addGeometry(new THREE.TorusGeometry(0.72, 0.05, 4, 16), mat(0, 1.2, 0, 1, 1, 1, Math.PI / 2), C('#d32f2f'));
@@ -323,6 +325,39 @@ function leafAtlas() {
   return LEAF_ATLAS;
 }
 const BARK_UV = [0.76, 0.24]; // (in the bark patch: quadrant 3, the bottom right of the canvas)
+let GUM_ATLAS = null;
+/** A eucalyptus's own: the same layout, its clusters long narrow leaves that hang from thin twigs, grey-green, the sky between them (k: how many times 512). */
+function gumAtlas(k = 1) {
+  if (GUM_ATLAS) return GUM_ATLAS;
+  const S = 512 * k, c = makeCanvas(S, S), g = c.getContext('2d'), rnd = mulberry32(808);
+  g.scale(k, k);
+  g.lineCap = 'round';
+  for (let q = 0; q < 3; q++) {
+    const cx = (q % 2) * 256 + 128, cy = Math.floor(q / 2) * 256 + 128, twigs = [];
+    for (let k = 0; k < 9; k++) {
+      const x = cx + (rnd() - 0.5) * 150, y = cy - 96 + rnd() * 84, x1 = x + (rnd() - 0.5) * 60, y1 = y + 34 + rnd() * 52;
+      twigs.push([x, y, x1, y1]);
+      g.strokeStyle = '#7d6d58';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(x, (y + y1) / 2, x1, y1);
+      g.stroke();
+    }
+    for (const [x0, y0, x1, y1] of twigs) for (let k = 0; k < 15; k++) {
+      const t = k / 14, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, a = Math.PI / 2 + (rnd() - 0.5) * 1.5, L = 26 + rnd() * 26, w = 3.6 + rnd() * 2.6, bend = (rnd() - 0.5) * 12;
+      const ex = Math.min(cx + 122, Math.max(cx - 122, x + Math.cos(a) * L)), ey = Math.min(cy + 122, y + Math.sin(a) * L), mx = (x + ex) / 2 - Math.sin(a) * bend, my = (y + ey) / 2 + Math.cos(a) * bend, v = 118 + rnd() * 104, young = rnd() < 0.1;
+      g.fillStyle = `rgb(${(v * (young ? 0.86 : 0.7)) | 0},${(v * 0.84) | 0},${(v * (young ? 0.5 : 0.62)) | 0})`;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(mx + w, my, ex, ey);
+      g.quadraticCurveTo(mx - w, my, x, y);
+      g.fill();
+    }
+  }
+  g.drawImage(leafAtlas().image, 256, 256, 256, 256, 256, 256, 256, 256); // (its bark)
+  return (GUM_ATLAS = canvasTexture(c, { repeat: false, aniso: 4 }));
+}
 
 // The high-quality build's atlas (world.hq: the jacaranda's photographed fronds and bark,
 // GraphicUpgrade): the same layout as leafAtlas (clusters in quadrants 0-2, bark in 3), at
@@ -366,14 +401,37 @@ function realLeafAtlas(lib) {
   return REAL_ATLAS;
 }
 
+/**
+ * A breeze in the trees (paintWorld's material `mat`, instanced): each crown leans and comes back in its
+ * own time as a gust goes by down the street, further the higher up it is, its leaves fluttering a
+ * centimetre or so; the trunk stands. A few sines a corner, nothing to load. WORLD_FX.uWind: how hard.
+ */
+function windy(mat) {
+  const base = mat.onBeforeCompile, key = mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    base.call(mat, shader, r);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float uClock, uWind;').replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        vec2 wAt = instanceMatrix[3].xz;
+        float wOwn = fract(sin(dot(wAt, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832, wUp = max(position.y - 1.5, 0.0);
+        float wGust = 0.6 + 0.4 * sin(uClock * 0.43 - dot(wAt, vec2(0.063, 0.051)));
+        vec3 wPush = vec3(0.8, 0.0, 0.6) * (uWind * wGust * min(wUp * wUp * 0.0011, 0.2) * (0.5 + 0.5 * sin(uClock * 1.15 + wOwn)));
+        wPush += uWind * 0.012 * smoothstep(0.4, 1.6, length(position.xz)) * vec3(sin(uClock * 3.1 + position.x * 2.7 + position.y * 1.3 + wOwn), 0.6 * sin(uClock * 2.6 + position.z * 3.1 + wOwn), cos(uClock * 3.4 + position.z * 2.3 + wOwn));
+        transformed += (wPush * mat3(instanceMatrix)) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz);
+      #endif`);
+  };
+  mat.customProgramCacheKey = () => key() + 'Windy';
+  return mat;
+}
+
 /** The trembesi's leaves and wood: one alpha-tested, two-sided material, and its shadow's (lib: the real atlas). */
 const LEAF_MATS = new Map();
-function leafCardMaterials(lib = null) {
-  const key = lib ? 'real' : 'drawn';
+function leafCardMaterials(lib = null, gum = false) {
+  const key = gum ? 'gum' : lib ? 'real' : 'drawn';
   if (LEAF_MATS.has(key)) return LEAF_MATS.get(key);
-  const real = lib ? realLeafAtlas(lib) : null;
-  const map = real ? real.map : leafAtlas();
-  const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, map, normalMap: real?.normalMap || null, alphaTest: 0.42, side: THREE.DoubleSide, gradientMap: RAMP_SOFT }), { paint: real ? 0.08 : 0.2, grime: 0, rim: 1.1 });
+  const real = lib && !gum ? realLeafAtlas(lib) : null;
+  const map = real ? real.map : gum ? gumAtlas(lib ? 2 : 1) : leafAtlas();
+  const material = windy(paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, map, normalMap: real?.normalMap || null, alphaTest: 0.42, side: THREE.DoubleSide, gradientMap: RAMP_SOFT }), { paint: real ? 0.08 : 0.2, grime: 0, rim: 1.1 }));
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.42, side: THREE.DoubleSide });
   LEAF_MATS.set(key, { material, depth });
   return LEAF_MATS.get(key);
@@ -600,6 +658,116 @@ function kerbTree(lo = false, lib = null) {
 }
 
 /**
+ * Safeda (eucalyptus), in rows along Haryana's highways and canals: a pale straight stem bare for
+ * nearly half its height, steep limbs, the leaves in loose clumps hanging off them with the sky
+ * between; 16 m tall and only 5 across.
+ */
+function gumTree(lo = false) {
+  const rnd = mulberry32(91), parts = [], V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const wood = (pts, r0, r1, radial) => {
+    const t = tube(pts, r0, r1, radial, '#d6cbb8', '#b9ab95', 1), n = t.attributes.position.count;
+    t.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2).map((_, k) => BARK_UV[k % 2]), 2));
+    parts.push(t.toNonIndexed());
+  };
+  wood(lo ? [V(0, -0.2, 0), V(-0.1, 8, 0.1), V(0.05, 14.4, 0)] : [V(0, -0.2, 0), V(0.05, 0.4, 0), V(0.1, 3.6, 0.05), V(-0.06, 7, 0.12), V(-0.12, 9.4, 0.06), V(0.08, 12, -0.04), V(0.04, 14.6, 0)], 0.21, 0.045, lo ? 5 : 8);
+  const limbs = lo ? 6 : 11, tips = [[0.05, 14.7, 0]];
+  for (let k = 0; k < limbs; k++) {
+    const t = k / (limbs - 1), a = k * 2.39996 + rnd() * 0.5, y = 6.2 + t * 6.6, q = (1.9 - t * 0.9) * (0.75 + rnd() * 0.4), up = 1.7 + rnd() * 0.9, dx = Math.cos(a) * q, dz = Math.sin(a) * q;
+    wood(lo ? [V(0, y, 0), V(dx, y + up, dz)] : [V(0, y, 0), V(dx * 0.45, y + up * 0.62, dz * 0.45), V(dx, y + up, dz)], 0.075 - t * 0.03, 0.02, lo ? 3 : 5);
+    tips.push([dx, y + up, dz]);
+    if (k % 2 === 0) tips.push([dx * 0.5, y + up * 0.55, dz * 0.5]);
+  }
+  const pos = [], nor = [], uv = [], col = [], tint = new THREE.Color(), n = V(0, 0, 0), t1 = V(0, 0, 0), t2 = V(0, 0, 0), d = V(0, 0, 0), P = V(0, 0, 0);
+  for (const [x, y, z] of tips) {
+    // (each clump round its limb's end, longer down than across: the leaves hang)
+    const count = lo ? 3 : 8, size = lo ? 0.98 : 0.62;
+    for (let k = 0; k < count; k++) {
+      const h = 1 - (2 * (k + 0.5)) / count, w = k * 2.39996 + rnd() * 0.6, c = Math.sqrt(1 - h * h);
+      d.set(Math.cos(w) * c, h, Math.sin(w) * c);
+      P.set(x + d.x * 0.62, y - 0.12 + d.y * 0.86, z + d.z * 0.62);
+      n.set(d.x + (rnd() - 0.5) * 0.7, 0.28 + rnd() * 0.3, d.z + (rnd() - 0.5) * 0.7).normalize();
+      t1.set(0, 1, 0).cross(n).normalize();
+      t2.crossVectors(n, t1).normalize();
+      const q = Math.floor(rnd() * 3), u0 = (q % 2) * 0.5, v0 = 0.5 - Math.floor(q / 2) * 0.5, ang = (rnd() - 0.5) * 0.7, ca = Math.cos(ang), sa = Math.sin(ang), z1 = size * (0.9 + rnd() * 0.44);
+      const out = V(P.x, (P.y - 10.5) * 0.16 + 0.5, P.z).normalize(), top = Math.min(1, Math.max(0, (P.y - 6.5) / 8));
+      tint.setRGB(1, 1, 1).offsetHSL((rnd() - 0.5) * 0.04, 0, (rnd() - 0.5) * 0.12);
+      for (const cross of [0, 1]) {
+        const a = cross ? n.clone().multiplyScalar(0.9).add(t2.clone().multiplyScalar(0.3)).normalize() : t2.clone();
+        const ax = t1.clone().multiplyScalar(ca).add(a.clone().multiplyScalar(sa)), ay = a.clone().multiplyScalar(ca).sub(t1.clone().multiplyScalar(sa));
+        for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+          pos.push(P.x + (ax.x * cx + ay.x * cy) * z1, P.y + (ax.y * cx + ay.y * cy) * z1, P.z + (ax.z * cx + ay.z * cy) * z1);
+          nor.push(out.x, out.y, out.z);
+          uv.push(u0 + (cx * 0.5 + 0.5) * 0.5, v0 + (cy * 0.5 + 0.5) * 0.5);
+          col.push(tint.r * (0.5 + 0.3 * top), tint.g * (0.54 + 0.3 * top), tint.b * (0.46 + 0.28 * top));
+        }
+      }
+    }
+  }
+  const leaves = new THREE.BufferGeometry();
+  leaves.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  leaves.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  leaves.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  leaves.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  parts.push(leaves);
+  return mergeGeometries(parts);
+}
+
+/**
+ * Ashoka (Polyalthia longifolia) as it really hangs: a pole of a tree, its branches drooping flat
+ * against the stem and its long wavy leaves down over one another like thatch, ragged at the edge,
+ * paler where they are new. As tall and as wide as the drawn one (ashokaTree), whose places were
+ * checked for that. Leaf cards in the eucalyptus's atlas: long hanging leaves too, darker here.
+ */
+function ashokaCards(lo = false) {
+  const rnd = mulberry32(67), parts = [], V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const solid = (g) => {
+    const n = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2).map((_, k) => BARK_UV[k % 2]), 2));
+    parts.push(g.index ? g.toNonIndexed() : g);
+  };
+  // its width at t up the crown: a skirt low down, then narrower all the way
+  const wide = (t) => (t < 0.14 ? 0.62 + t * 2.7 : 1 - ((t - 0.14) / 0.86) ** 1.45 * 0.88), Y0 = 1.15, Y1 = 8.7;
+  solid(tube([V(0, -0.2, 0), V(0.03, 2.2, 0.02)], 0.14, 0.1, lo ? 4 : 7, '#8a7a66', '#75654f'));
+  // (the dark inside it, between the leaves)
+  solid(tube([V(0, Y0 + 0.35, 0), V(0, Y0 + 1.6, 0), V(0, Y0 + 4.2, 0), V(0, Y1 - 0.5, 0)], 0.42, 0.06, lo ? 5 : 8, '#2a4426', '#31502b'));
+  const pos = [], nor = [], uv = [], col = [], tint = new THREE.Color(), n = V(0, 0, 0), across = V(0, 0, 0), down = V(0, 0, 0);
+  const card = (x, y, z, face, w, h, t, roll) => {
+    // (face: which way it looks; its top leaning in over the stem, its foot hanging out)
+    n.copy(face).normalize();
+    across.set(0, 1, 0).cross(n).normalize();
+    down.crossVectors(n, across).normalize();
+    const q = Math.floor(rnd() * 3), u0 = (q % 2) * 0.5, v0 = 0.5 - Math.floor(q / 2) * 0.5, c = Math.cos(roll), s = Math.sin(roll);
+    const out = V(x, 0.34, z).normalize(), pale = 0.16 + 0.84 * t, fresh = rnd() < 0.14 ? 0.16 : 0;
+    tint.setRGB(1, 1, 1).offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.14);
+    for (const [cx, cy] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      const a = (cx * c - cy * s) * w, b = (cx * s + cy * c) * h;
+      pos.push(x + across.x * a + down.x * b, y + across.y * a + down.y * b, z + across.z * a + down.z * b);
+      nor.push(out.x, out.y, out.z);
+      uv.push(u0 + (cx * 0.5 + 0.5) * 0.5, v0 + (cy * 0.5 + 0.5) * 0.5);
+      col.push(tint.r * (0.27 + 0.2 * pale + fresh), tint.g * (0.45 + 0.22 * pale + fresh), tint.b * (0.21 + 0.12 * pale));
+    }
+  };
+  const tiers = lo ? 7 : 14;
+  for (let j = 0; j < tiers; j++) {
+    const t = (j + 0.5) / tiers, y = Y0 + 0.2 + t * (Y1 - Y0 - 0.5), R = 0.98 * wide(t), m = lo ? (t < 0.6 ? 4 : 3) : Math.max(3, Math.round(7.4 - 4.2 * t));
+    for (let k = 0; k < m; k++) {
+      const a = (k / m) * Math.PI * 2 + j * 0.9 + rnd() * 0.5, x = Math.cos(a), z = Math.sin(a), w = (lo ? 0.72 : 0.5) * (0.62 + 0.5 * wide(t)), h = (lo ? 0.92 : 0.66) * (0.9 + rnd() * 0.3);
+      card(x * R * 0.7, y + (rnd() - 0.5) * 0.3, z * R * 0.7, V(x, 0.3, z), w, h, t, (rnd() - 0.5) * 0.36);
+      // (edge on to the stem: the ragged outline)
+      if (!lo && k % 2 === 0) card(x * R * 0.74, y - 0.1, z * R * 0.74, V(-z, 0.06, x), w * 0.62, h * 0.96, t, 0.16);
+    }
+  }
+  for (const a of lo ? [0.4] : [0.4, 1.97]) card(0, Y1 - 0.25, 0, V(Math.cos(a), 0, Math.sin(a)), 0.3, 0.56, 1, 0);
+  const leaves = new THREE.BufferGeometry();
+  leaves.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  leaves.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  leaves.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  leaves.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  parts.push(leaves);
+  return mergeGeometries(parts);
+}
+
+/**
  * The high-quality build's broadleaves in every city drawn for realism (world/looks.js, 2026-12-04):
  * the neem and jamun ('round'), the peepal, the rain tree, the almond and the avenues' rain trees
  * drawn as Bandung's trembesi are, leaf cards in the real atlas (the jacaranda's photographed
@@ -688,9 +856,9 @@ function coneShrub(lo = false) {
 }
 
 /** Ashoka (Polyalthia longifolia): a slender flame of drooping foliage. */
-function ashokaTree(lo = false) {
+function ashokaTree(lo = false, bark = '#5a4030') {
   const b = new GeoBuilder();
-  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 1.6, 0)], 0.14, 0.1, lo ? 4 : 6, '#5a4030', '#5a4030'), mat(0, 0, 0));
+  b.addGeometry(tube([new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 1.6, 0)], 0.14, 0.1, lo ? 4 : 6, bark, bark), mat(0, 0, 0));
   // silhouette: rounded skirt near the ground, widest low down, pointed crown
   const profile = new THREE.SplineCurve(
     [[0, 0.15], [0.05, 0.78], [0.2, 1.0], [0.45, 0.84], [0.7, 0.55], [0.9, 0.22], [1, 0]].map(([t, r]) => new THREE.Vector2(t, r))
@@ -1148,7 +1316,7 @@ const LENS = [0, 5, 8, 9]; // projection matrix elements: x/y scale and view off
 export function buildVegetation(world) {
   const { track, occ } = world;
   const rnd = mulberry32(4242);
-  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [], deodar: [], fir: [], bare: [], trembesi: [], trembesiLean: [], slim: [] };
+  const lists = { round: [], peepal: [], ashoka: [], palm: [], bush: [], almond: [], rain: [], cone: [], avenue: [], deodar: [], fir: [], bare: [], trembesi: [], trembesiLean: [], slim: [], gum: [] };
   // (layout.env.treeScale: Lutyens' Delhi's neem and jamun are old and huge)
   const grow = track.layout.env?.treeScale ?? 1;
   const fr = {};
@@ -1198,9 +1366,11 @@ export function buildVegetation(world) {
   };
 
   // (a mountain road: no footpath trees nor medians; its forest is world/manali.js's.
-  // Bandung's and Bangkok's streets: the map's trees and their own rows, world/bandung.js, bangkokStreet.js)
+  // Bandung's, Bangkok's, Gurugram's and Delhi's streets: the map's trees and their own rows, world/bandung.js, bangkokStreet.js, gurugramStreet.js)
   const mountainRoad = track.layout.road === 'mountain';
-  const ownTrees = !!(track.layout.bandung || track.layout.bangkok);
+  const plain = planned(track.layout); // (Gurugram's and Delhi's: the plain's own trees, no palms, no cones)
+  const delhi = plain && !track.layout.gurugram; // (hers have hardly an ashoka: neem, jamun, arjun, peepal)
+  const ownTrees = !!(track.layout.bandung || track.layout.bangkok || plain);
   for (let s = 0; !mountainRoad && !ownTrees && s < track.length; s += 1) {
     const i = track.indexAt(s);
     if (track.elevated[i]) continue;
@@ -1265,10 +1435,13 @@ export function buildVegetation(world) {
 
   // requested specimen trees (peepal next to temples)
   for (const r of world.treeRequests || []) {
-    add(r.type, r.x, r.z, r.s || 1, r.y || 0);
-    const it = lists[r.type][lists[r.type].length - 1];
+    if (wetAt(world, r.x, r.z)) continue; // (nothing grows in a pond)
+    const type = delhi && r.type === 'ashoka' ? 'round' : r.type;
+    add(type, r.x, r.z, r.s || 1, r.y || 0);
+    const it = lists[type][lists[type].length - 1];
     // a tree asked for inside a plot on purpose (a bungalow's lawn) may stand there
     if (r.lawn) it.lawn = true;
+    if (r.sure) it.sure = true; // (its crown against the monument it stands by, as the real one's is)
     // (one planted facing a way: an avenue's, its crown out over the road)
     if (r.r !== undefined) it.r = r.r;
     // (the way along its street, to make room for a lamp post or a building's wall)
@@ -1285,14 +1458,18 @@ export function buildVegetation(world) {
       if (occ.get(px, pz) !== 0) continue;
       if (occ.get(px + 2.5, pz) !== 0 || occ.get(px - 2.5, pz) !== 0 || occ.get(px, pz + 2.5) !== 0 || occ.get(px, pz - 2.5) !== 0) continue;
       const t = rnd();
-      add(t < 0.62 ? 'round' : t < 0.82 ? 'ashoka' : t < 0.9 ? 'peepal' : 'palm', px, pz, 0.9 + rnd() * 0.5);
+      // (Gurugram's: neem and peepal, an ashoka here and there; no palms)
+      add(track.layout.gurugram ? (t < 0.66 ? 'round' : t < 0.74 ? 'ashoka' : 'peepal') : plain ? (t < 0.72 ? 'round' : t < 0.9 ? 'peepal' : 'rain') : t < 0.62 ? 'round' : t < 0.82 ? 'ashoka' : t < 0.9 ? 'peepal' : 'palm', px, pz, 0.9 + rnd() * 0.5);
       occ.markCircle(px, pz, 2.5, 4);
     }
   }
 
-  const geos = { round: roundTree(), peepal: peepalTree(), ashoka: ashokaTree(), palm: palmTree(), bush: bushGeometry(), almond: almondTree(), rain: rainTree(), cone: coneShrub() };
+  // (Gurugram's, on a phone: the leaves' colour below, short of green, is on the trunks too. Theirs is
+  // greener for it, and comes out the grey-brown of bark: at the usual one they stood there maroon)
+  const [B0, B1, B2] = world.lite && plain ? ['#6c725c', '#787f65', '#646956'] : [];
+  const geos = { round: roundTree(false, B0), peepal: peepalTree(false, B1), ashoka: ashokaTree(false, B2), palm: palmTree(), bush: bushGeometry(), almond: almondTree(), rain: rainTree(), cone: coneShrub() };
   const geosFar = {}; // (phones only: farTree, made as a kind is first planted)
-  const geosLo = { round: roundTree(true), peepal: peepalTree(true), ashoka: ashokaTree(true), palm: palmTree(true), bush: bushGeometry(true), almond: almondTree(true), rain: rainTree(true), cone: coneShrub(true) };
+  const geosLo = { round: roundTree(true, B0), peepal: peepalTree(true, B1), ashoka: ashokaTree(true, B2), palm: palmTree(true), bush: bushGeometry(true), almond: almondTree(true), rain: rainTree(true), cone: coneShrub(true) };
   // (the avenue's trees only where a city plants them: Bengaluru's)
   if (lists.avenue.length) {
     geos.avenue = avenueTree();
@@ -1326,6 +1503,11 @@ export function buildVegetation(world) {
   if (lists.slim.length) {
     geos.slim = kerbTree(false, bdg);
     geosLo.slim = kerbTree(true, bdg);
+  }
+  // (the highways' rows of eucalyptus: Gurugram's)
+  if (lists.gum.length) {
+    geos.gum = gumTree(false);
+    geosLo.gum = gumTree(true);
   }
   // where a tree's crown is: over its trunk, or (an avenue's) out over the road
   // (the leaning kinds: their crown out over the road, LEANS[type].off from the trunk)
@@ -1389,14 +1571,14 @@ export function buildVegetation(world) {
       return best;
     };
     const fits = (type, s, r) => crownR[type] * s + MARGIN <= r;
-    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: 'ashoka', palm: null, ashoka: null, cone: null, avenue: null, trembesi: null, trembesiLean: null, slim: null };
+    const SMALLER = { rain: 'round', peepal: 'round', almond: 'round', round: delhi ? null : 'ashoka', palm: null, ashoka: null, cone: null, avenue: null, trembesi: null, trembesiLean: null, slim: null, gum: null };
     for (const [type, list] of Object.entries(lists)) {
       if (type === 'bush' || !geos[type]) continue;
       lists[type] = list.filter((it) => {
         let r = room(...crownAt(type, it));
         if (fits(type, it.s, r)) return true;
         const k = (r - MARGIN) / (crownR[type] * it.s);
-        if (k >= 0.62) {
+        if (k >= (delhi ? 0.5 : 0.62)) {
           it.s *= k;
           return true;
         }
@@ -1451,6 +1633,7 @@ export function buildVegetation(world) {
     const radius = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4;
     const R0 = LEANS[type] ? LEANS[type].r * 0.8 : radius;
     lists[type] = list.filter((it) => {
+      if (it.sure) return true;
       if (type !== 'bush' && !it.lawn && !offTheRoad(it)) return false;
       const sy = it.s * (type === 'bush' ? 1 : 0.9 + it.t * 0.25);
       const [cx, cz] = crownAt(type, it);
@@ -1533,10 +1716,16 @@ export function buildVegetation(world) {
       geosLo[type] = cardTree(type, geosLo[type], true, bdg);
       cards.add(type);
     }
+    if (track.layout.gurugram && lists.ashoka.length) {
+      geos.ashoka = ashokaCards();
+      geosLo.ashoka = ashokaCards(true);
+      cards.add('ashoka');
+    }
   }
-  const material = paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.5, grime: 0, rim: 1.2, leaf: true });
+  const material = windy(paintWorld(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP_SOFT }), { paint: 0.5, grime: 0, rim: 1.2, leaf: plain ? 'fine' : true }));
   // foliage by place (layout.env.foliage): Lutyens' deep green, dusty villages
-  material.color.setRGB(...(track.layout.env?.foliage || [1, 1, 1]));
+  // (Gurugram's, on a phone: the plain's neem and ficus under a season's dust, as its leaf cards have it elsewhere)
+  material.color.setRGB(...(world.lite && plain ? [0.98, 0.7, 0.86] : track.layout.env?.foliage || [1, 1, 1]));
   const group = new THREE.Group();
   group.name = 'vegetation';
   const groves = [];
@@ -1552,9 +1741,9 @@ export function buildVegetation(world) {
       const color = new THREE.Color().setHSL(0, 0, 1).offsetHSL(h, 0, (it.t - 0.5) * 0.12);
       return { matrix, color };
     });
-    if (type === 'trembesi' || type === 'trembesiLean' || type === 'slim' || cards.has(type)) {
+    if (type === 'trembesi' || type === 'trembesiLean' || type === 'slim' || type === 'gum' || cards.has(type)) {
       // leaf cards: their own alpha-tested material, and a shadow cut out by the leaves (dappled)
-      const lm = leafCardMaterials(world.hq || null);
+      const lm = leafCardMaterials(world.hq || null, type === 'gum' || type === 'ashoka');
       // (a city's foliage a little: Lutyens' deep green, the villages' dusty; Bandung's as photographed)
       const fol = track.layout.bandung ? [1, 1, 1] : track.layout.env?.foliage || [1, 1, 1];
       lm.material.color.setRGB(...fol.map((v) => 0.5 + v * 0.5));
@@ -1572,7 +1761,7 @@ export function buildVegetation(world) {
   world.leafTrees = Object.entries(lists).flatMap(([type, l]) => (/ashoka|palm|deodar|fir|bare|bush/.test(type) ? [] : l.map((it) => ({ x: it.x, z: it.z, s: it.s }))));
   world.treeCount = Object.values(lists).reduce((a, l) => a + l.length, 0);
   // trunks an auto can run into (a hedge or bush it just pushes through)
-  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34, trembesi: 0.56, trembesiLean: 0.56, slim: 0.16 };
+  const TRUNK = { round: 0.26, peepal: 0.7, ashoka: 0.2, palm: 0.3, almond: 0.3, rain: 0.55, avenue: 0.56, deodar: 0.46, fir: 0.4, bare: 0.34, trembesi: 0.56, trembesiLean: 0.56, slim: 0.16, gum: 0.2 };
   for (const [type, list] of Object.entries(lists)) {
     if (!TRUNK[type]) continue;
     for (const it of list) world.solids?.offer(it.x, it.z, TRUNK[type] * it.s, 0, 0, it.y, it.y + 3, true, 'wood');

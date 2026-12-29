@@ -3,7 +3,8 @@ import { KIT, Face } from './bangkokFronts.js';
 import { bar } from './bangkokKit.js';
 import { outline, Wrap, Stand, sweptRoof } from './bangkokShapes.js';
 import { SLAB, HEDGE_M } from './bangkokMats.js';
-import { at, inRing, up } from './bangkok.js';
+import { at, up } from './bangkok.js';
+import { inRing } from './occupancy.js';
 import { addMarks, job, find, clear, ringOf, spot, along, flatRoof, cornice, punched, arcade } from './bangkokMarks.js';
 
 /**
@@ -190,7 +191,7 @@ function dragonGate(ctx, s, span) {
     for (const z of [0.3, -0.3]) {
       const x0 = x + q * 0.65, x1 = x0 + q * 2.4, it = O.brace;
       const [a, b, c, d] = it.uv;
-      for (const f of [1, -1]) S.quad('ornCut', [x0, Y.beam - 1.7, z], [x1, Y.beam - 1.7, z], [x1, Y.beam, z], [x0, Y.beam, z], [0, 0, f], WHITE, 1, [a, b, c, b, c, d, a, d]);
+      for (const f of [1, -1]) S.quad('ornCut', [x0, Y.beam - 1.7, z + f * 0.015], [x1, Y.beam - 1.7, z + f * 0.015], [x1, Y.beam, z + f * 0.015], [x0, Y.beam, z + f * 0.015], [0, 0, f], WHITE, 1, [a, b, c, b, c, d, a, d]);
     }
     const o0 = x + e * 0.65, [a, b, c, d] = O.brace.uv;
     S.quad('ornCut', [o0, Y.beam - 0.9, 0], [o0 + e * 0.72, Y.beam - 0.9, 0], [o0 + e * 0.72, Y.beam, 0], [o0, Y.beam, 0], [0, 0, 1], WHITE, 1, [a, b, c, b, c, d, a, d]);
@@ -779,7 +780,7 @@ function thaiRoof(S, y, w, l, h, { steps = 2, field = C('#d8742a'), edge = C('#2
           const m = Math.max(1, Math.round(sl / 1.5));
           for (let q = 0; q < m; q++) {
             const A = [d * (a + ((b - a) * q) / m), ya + ((yb - ya) * q) / m + 0.05], E = [d * (a + ((b - a) * (q + 1)) / m), ya + ((yb - ya) * (q + 1)) / m + 0.05];
-            for (const s of [1, -1]) S.quad('ornCut', [A[0], A[1], z], [E[0], E[1], z], [E[0] + d * nx * 0.36, E[1] + ny * 0.36, z], [A[0] + d * nx * 0.36, A[1] + ny * 0.36, z], [0, 0, s], WHITE, 1, [ca, cb, cc, cb, cc, cd, ca, cd]);
+            for (const s of [1, -1]) S.quad('ornCut', [A[0], A[1], z + s * 0.015], [E[0], E[1], z + s * 0.015], [E[0] + d * nx * 0.36, E[1] + ny * 0.36, z + s * 0.015], [A[0] + d * nx * 0.36, A[1] + ny * 0.36, z + s * 0.015], [0, 0, s], WHITE, 1, [ca, cb, cc, cb, cc, cd, ca, cd]);
           }
         }
         if (k === 0 || k === 2) curlAt(S, d * a, ya, z, 0.75, [d, 0]);

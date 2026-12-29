@@ -115,8 +115,8 @@ function bigTemple(cb, atlas, x, z, ry, diyas, board = 'temple_shiv_big') {
   // mandapa with pillars and a smaller spire
   box(0, 1.2 + 5.2, 1.5, 9, 0.6, 8, COL.bodyWarm);
   for (const px of [-3.8, -1.3, 1.3, 3.8]) box(px, 1.2 + 2.5, 5, 0.6, 5, 0.6, COL.body);
-  box(-4.2, 1.2 + 2.5, 0.5, 0.6, 5, 7, COL.body);
-  box(4.2, 1.2 + 2.5, 0.5, 0.6, 5, 7, COL.body);
+  box(-4.2, 1.2 + 2.46, 0.5, 0.6, 4.92, 7, COL.body);
+  box(4.2, 1.2 + 2.46, 0.5, 0.6, 4.92, 7, COL.body);
   const [hx, hz] = L2W(0, 1.5);
   addSpire(cb, hx, 7.0, hz, 6.5, 3.4, ry, COL.red);
   // glowing sanctum doorway

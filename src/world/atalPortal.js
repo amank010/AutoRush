@@ -492,7 +492,7 @@ export function buildPortal(world, at, { wall = [], south = true, yAt = null } =
       // its pilasters and two big dark windows on each long side
       for (const sx of [SX0, SX1]) {
         for (let z = SZ0 + 2; z < SZ1; z += 6.5) box('plain', sx, (WALL + ground) / 2, z, 0.7, WALL - ground, 0.9, C('#9d9a93'));
-        for (const zc of [SZ0 + 12, SZ0 + 20]) box('over', sx, 6.5, zc, 0.12, 6.5, 4.6, C('#3c4347'));
+        for (const zc of [SZ0 + 12, SZ0 + 20]) box('over', sx, 6.5, zc, 0.3, 6.5, 4.6, C('#3c4347'));
       }
       // its gable end over the portal's: the stone band, then timber
       for (let y = WALL, k = 0; y < SAPEX - 0.05; y += 0.4, k++) {
@@ -869,7 +869,8 @@ export function buildBore(world, a, b, { lite = false, yAt = null } = {}) {
     const out = (t) => (south ? t : len - t); // (m in from the portal)
     for (const side of [-1, 1]) {
       // the walls (stone to 3.4 m for the South Portal's first 9 m in, its porch's stone carried on)
-      quad('plain', [[side * (HW - 0.01), 0.25, t0], [side * (HW - 0.01), 0.25, t1], [side * (HW - 0.01), BOX_CEIL, t1], [side * (HW - 0.01), BOX_CEIL, t0]], WALLC);
+      // (4 cm in from the shell's own face: seen from down the valley a centimetre flickered)
+      quad('plain', [[side * (HW - 0.04), 0.25, t0], [side * (HW - 0.04), 0.25, t1], [side * (HW - 0.04), BOX_CEIL, t1], [side * (HW - 0.04), BOX_CEIL, t0]], WALLC);
       if (south) {
         for (let y = 0.3, k = 0; y < 3.6; k++) {
           const band = k % 2 === 1;

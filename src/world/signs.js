@@ -132,6 +132,12 @@ export function addCurvedSign(builder, item, pts, h, color = null) {
 function fitFont(ctx, text, maxW, size, weight, family) {
   let s = size;
   ctx.font = `${weight} ${s}px ${family}`;
+  // (two pixels at a time, but for most of the way at once: measuring is what costs)
+  const wide = ctx.measureText(text).width;
+  if (wide > maxW && s > 12) {
+    s -= 2 * Math.max(0, Math.min(Math.floor((s * (1 - maxW / wide)) / 2) - 1, Math.floor((s - 8) / 2) - 1));
+    ctx.font = `${weight} ${s}px ${family}`;
+  }
   while (ctx.measureText(text).width > maxW && s > 8) {
     s -= 2;
     ctx.font = `${weight} ${s}px ${family}`;
@@ -267,6 +273,54 @@ function directionSign(rows, bg = '#1a56b8') {
   };
 }
 
+/**
+ * Over a gate of the Delhi Metro, as over the real ones: white on its blue, the gate's number, the
+ * Hindi name, the roundel (the game's own), the English one; the lines' colours along its foot.
+ * Drawn to be seen 6.4 wide to 1 high (delhiMetro.js).
+ */
+const LINE_COLOURS = { yellow: ['#f6c62a'], blue: ['#2f7fe0'], violet: ['#8a4fc0'], airport: ['#e57a1e'], yellowBlue: ['#f6c62a', '#2f7fe0'], yellowViolet: ['#f6c62a', '#8a4fc0'], yellowAirport: ['#f6c62a', '#e57a1e'], blueViolet: ['#2f7fe0', '#8a4fc0'] };
+function metroBoard(name, hindi, line, gate) {
+  return (ctx, w0, h) => {
+    const w = h * 6.4, cols = LINE_COLOURS[line] || LINE_COLOURS.yellow;
+    ctx.save();
+    ctx.scale(w0 / w, 1);
+    ctx.fillStyle = '#123f86';
+    ctx.fillRect(0, 0, w, h);
+    cols.forEach((c, i) => {
+      ctx.fillStyle = c;
+      ctx.fillRect((w * i) / cols.length, h * 0.91, w / cols.length, h * 0.09);
+    });
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    let x0 = h * 0.14;
+    if (gate) {
+      ctx.fillStyle = '#ffd21a';
+      ctx.fillRect(h * 0.1, h * 0.09, h * 0.74, h * 0.74);
+      ctx.fillStyle = '#14181f';
+      ctx.font = `900 ${h * 0.66}px ${SANS}`;
+      ctx.fillText(String(gate), h * 0.47, h * 0.49);
+      x0 = h * 1.0;
+    }
+    const r = h * 0.35, one = (w - x0 - h * 0.14 - 2 * r - h * 0.28) / 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 ${fitFont(ctx, hindi, one, h * 0.52, 700, HINDI)}px ${HINDI}`;
+    ctx.fillText(hindi, x0 + one / 2, h * 0.5);
+    ctx.font = `800 ${fitFont(ctx, name, one, h * 0.5, 800, SANS)}px ${SANS}`;
+    ctx.fillText(name, w - h * 0.14 - one / 2, h * 0.48);
+    const cx = x0 + one + h * 0.14 + r, cy = h * 0.455;
+    for (const [q, f] of [[1, '#ffffff'], [0.86, '#d7262f']]) {
+      ctx.fillStyle = f;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * q, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${r * 1.1}px ${SANS}`;
+    ctx.fillText('M', cx, cy + r * 0.07);
+    ctx.restore();
+  };
+}
+
 function stationBoard(name, hindi, line) {
   const theme = {
     rapid: { band: '#1b62c9', text: '#ffffff', tag: 'RAPID METRO', tagBg: '#f39c12' },
@@ -347,9 +401,18 @@ function shade(hex, amt) {
   return '#' + c.getHexString();
 }
 
+/** A hoarding: what draw paints, its lines kept inside the frame (a line too long for it is set smaller), and the frame. */
 function billboard(draw) {
   return (ctx, w, h) => {
+    const m = w * 0.045, own = { fillText: ctx.fillText, strokeText: ctx.strokeText };
+    for (const [name, put] of Object.entries(own)) ctx[name] = (text, x, y) => {
+      const long = ctx.measureText(text).width, room = ctx.textAlign === 'center' ? 2 * Math.min(x - m, w - m - x) : ctx.textAlign === 'right' ? x - m : w - m - x, font = ctx.font;
+      if (long > room) ctx.font = font.replace(/([\d.]+)px/, (_, n) => `${(n * room) / long}px`);
+      put.call(ctx, text, x, y);
+      ctx.font = font;
+    };
     draw(ctx, w, h);
+    Object.assign(ctx, own);
     ctx.strokeStyle = '#1b1233';
     ctx.lineWidth = 10;
     ctx.strokeRect(5, 5, w - 10, h - 10);
@@ -455,47 +518,12 @@ export const SHOPS = [
   ['Sadar Bazaar Cloth House', 'सदर बाज़ार क्लॉथ हाउस', '#880e4f', '#ffffff'],
 ];
 
+// (Gurugram's other direction boards: world/gurugramSheet.js GUIDES)
 export const ROAD_SIGNS = {
   // over the way into the Sikanderpur underpass (the drive, 3:12)
   rs_sikanderpur_up: [
     { dir: 'up', en: 'DLF 5, Sector 42-43', hi: 'डी.एल.एफ.-5, सेक्टर 42-43' },
     { dir: 'up', en: 'Raghvendra Marg', hi: 'राघवेंद्र मार्ग' },
-  ],
-  rs_cyber: [
-    { dir: 'up', en: 'Cyber City', hi: 'साइबर सिटी' },
-    { dir: 'right', en: 'Golf Course Road', hi: 'गोल्फ कोर्स रोड' },
-  ],
-  rs_mg: [
-    { dir: 'up', en: 'M.G. Road', hi: 'एम. जी. रोड' },
-    { dir: 'left', en: 'IFFCO Chowk', hi: 'इफको चौक' },
-  ],
-  rs_sikanderpur: [
-    { dir: 'up', en: 'Sikanderpur', hi: 'सिकंदरपुर' },
-    { dir: 'right', en: 'Sohna Road', hi: 'सोहना रोड' },
-  ],
-  rs_iffco: [
-    { dir: 'uturn', en: 'IFFCO Chowk Flyover', hi: 'इफको चौक फ्लाईओवर' },
-    { dir: 'up', en: 'Sohna Road', hi: 'सोहना रोड' },
-  ],
-  rs_cyberexit: [
-    { dir: 'right', en: 'Cyber City', hi: 'साइबर सिटी' },
-    { dir: 'up', en: 'Delhi', hi: 'दिल्ली' },
-  ],
-  rs_vasantkunj: [
-    { dir: 'up', en: 'Vasant Kunj', hi: 'वसंत कुंज' },
-    { dir: 'right', en: 'Mahipalpur Village', hi: 'महिपालपुर गाँव' },
-  ],
-  rs_uturn_s: [
-    { dir: 'uturn', en: 'U-Turn Flyover', hi: 'यू-टर्न फ्लाईओवर' },
-    { dir: 'up', en: 'Shankar Chowk', hi: 'शंकर चौक' },
-  ],
-  rs_uturn: [
-    { dir: 'uturn', en: 'U-Turn Flyover', hi: 'यू-टर्न फ्लाईओवर' },
-    { dir: 'up', en: 'Rajokri', hi: 'रजोकरी' },
-  ],
-  rs_mahipalpur: [
-    { dir: 'left', en: 'Mahipalpur', hi: 'महिपालपुर' },
-    { dir: 'up', en: 'Vasant Kunj', hi: 'वसंत कुंज' },
   ],
 };
 
@@ -548,50 +576,30 @@ export const DELHI_ROAD_SIGNS = {
 
 /**
  * Delhi Metro stations near the Delhi tracks (all underground there), by
- * their OpenStreetMap name: board key, Hindi name, line colours.
+ * their OpenStreetMap name: Hindi name, line colours; where a lap passes one, the number of the
+ * real gate nearest to ours (OpenStreetMap) and how that line builds its gates (delhiMetro.js).
  */
 export const DELHI_STATIONS = {
-  'Rajiv Chowk': ['राजीव चौक', 'yellowBlue'],
-  'Patel Chowk': ['पटेल चौक', 'yellow'],
-  'Central Secretariat': ['केंद्रीय सचिवालय', 'yellowViolet'],
+  'Rajiv Chowk': ['राजीव चौक', 'yellowBlue', 5, 'glass'],
+  'Patel Chowk': ['पटेल चौक', 'yellow', 3, 'stone'],
+  'Central Secretariat': ['केंद्रीय सचिवालय', 'yellowViolet', 5, 'stone'],
   Janpath: ['जनपथ', 'violet'],
-  'New Delhi': ['नई दिल्ली', 'yellowAirport'],
+  'New Delhi': ['नई दिल्ली', 'yellowAirport', 4, 'glass'],
   'Shivaji Stadium': ['शिवाजी स्टेडियम', 'airport'],
-  'Barakhambha Road': ['बाराखंभा रोड', 'blue'],
+  'Barakhambha Road': ['बाराखंभा रोड', 'blue', 1, 'glass'],
   'Mandi House': ['मंडी हाउस', 'blueViolet'],
-  'Lal Quila': ['लाल किला', 'violet'],
-  'Jama Masjid': ['जामा मस्जिद', 'violet'],
+  'Lal Quila': ['लाल किला', 'violet', 1, 'steel'],
+  'Jama Masjid': ['जामा मस्जिद', 'violet', 4, 'steel'],
   'Delhi Gate': ['दिल्ली गेट', 'violet'],
   'Chandni Chowk': ['चांदनी चौक', 'yellow'],
   'Chawri Bazaar': ['चावड़ी बाज़ार', 'yellow'],
-  'Seva Teerth': ['सेवा तीर्थ', 'yellow'],
+  'Seva Teerth': ['सेवा तीर्थ', 'yellow', 4, 'stone'],
   'Khan Market': ['ख़ान मार्केट', 'violet'],
   ITO: ['आई.टी.ओ.', 'violet'],
   'Supreme Court': ['सुप्रीम कोर्ट', 'blue'],
   'Ramakrishna Ashram Marg': ['रामकृष्ण आश्रम मार्ग', 'blue'],
 };
 export const stationKey = (name) => 'dst_' + name.toLowerCase().replace(/[^a-z]+/g, '');
-
-// green national-highway signs for the NH-48 tracks
-export const NH_SIGNS = {
-  rs_airport: [
-    { dir: 'up', en: 'IGI Airport', hi: 'हवाई अड्डा' },
-    { dir: 'upleft', en: 'Delhi', hi: 'दिल्ली' },
-  ],
-  rs_gurugram: [
-    { dir: 'up', en: 'Gurugram', hi: 'गुरुग्राम' },
-    { dir: 'upright', en: 'Cyber City', hi: 'साइबर सिटी' },
-  ],
-  rs_jaipur: [
-    { dir: 'up', en: 'Jaipur', hi: 'जयपुर' },
-    { dir: 'upleft', en: 'Manesar', hi: 'मानेसर' },
-  ],
-};
-
-export const NH_SIGN = [
-  { dir: 'up', en: 'NH 48  Delhi', hi: 'दिल्ली' },
-  { dir: 'upright', en: 'Jaipur', hi: 'जयपुर' },
-];
 
 export const SLOGANS = [
   { key: 'sl_speed', text: 'SPEED THRILLS BUT KILLS' },
@@ -687,8 +695,6 @@ export function registerSigns(atlas, city = 'gurugram') {
   SHOPS.forEach(([en, hi, bg, fg], i) => atlas.add('shop_' + i, 512, 144, shopBoard(en, hi, bg, fg)));
   if (gurugram) {
     for (const [key, rows] of Object.entries(ROAD_SIGNS)) atlas.add(key, 640, 320, directionSign(rows));
-    atlas.add('rs_nh48', 640, 320, directionSign(NH_SIGN, '#0f7a3c'));
-    for (const [key, rows] of Object.entries(NH_SIGNS)) atlas.add(key, 640, 320, directionSign(rows, '#0f7a3c'));
   }
   for (const s of SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
   atlas.add('speed40', 256, 256, speedLimit(40));
@@ -977,7 +983,7 @@ function registerDelhiSigns(atlas) {
   for (const s of DELHI_SLOGANS) atlas.add(s.key, 768, 160, boardText([s.text], { bg: '#f6c62a', fg: '#1b1b22', border: '#1b1b22', radius: 10 }));
   atlas.add('banner_start_delhi', 1536, 200, startBanner('DELHI GRAND PRIX'));
   atlas.add('banner_ndls', 1536, 200, neonText('NEW DELHI STATION FLYOVER', { color: '#7ff3ff', weight: 900 }));
-  for (const [name, [hi, line]] of Object.entries(DELHI_STATIONS)) atlas.add(stationKey(name), 768, 144, stationBoard(name.toUpperCase(), hi, line));
+  for (const [name, [hi, line, gate]] of Object.entries(DELHI_STATIONS)) atlas.add(stationKey(name), 768, 144, metroBoard(name, hi, line, gate));
   PLACARDS.forEach(([text, fg, bg], i) => atlas.add('placard_' + i, 256, 128, boardText([text], { bg, fg, border: null, radius: 6 })));
   CP_SHOPS.forEach(([text, bg, fg], i) => atlas.add('cpshop_' + i, 512, 96, boardText([{ text, weight: 800, scale: 0.7 }], { bg, fg, border: null, radius: 4 })));
   atlas.add('dharna_banner', 1024, 176, clothBanner('धरना स्थल • जंतर मंतर', 'DHARNA STHAL  •  JANTAR MANTAR'));

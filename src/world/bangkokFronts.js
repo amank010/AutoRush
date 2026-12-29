@@ -210,7 +210,7 @@ function farTexture() {
 }
 
 /** Glass in a painted sheet: the sky and the street's glow on whatever is dark and blue in it, more at a glance. */
-function glassy(mat) {
+export function glassy(mat) {
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, r) => {
     base(shader, r);

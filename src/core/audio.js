@@ -1074,6 +1074,12 @@ export class AudioEngine {
   smash(mat, strength = 10, vol = 1, pan = 0, lamp = false) {
     if (!this.live || vol < 0.02) return;
     const k = Math.min(1, strength / 16);
+    // (a hedge: twigs and leaves, no knock)
+    if (mat === 'plant') {
+      const out = this._out(pan, 0.12);
+      for (const [at, f, g] of [[0, 2600, 0.3], [0.05, 4200, 0.2], [0.11, 1700, 0.16]]) this._noiseBurst(this.now + at, 0.13 + Math.random() * 0.06, g * vol * (0.5 + 0.5 * k), 'bandpass', f * (0.9 + Math.random() * 0.2), 0.7, out);
+      return;
+    }
     if (!this.samples?.impacts) {
       this.hit(strength * vol, true);
       return;
@@ -1159,15 +1165,33 @@ export class AudioEngine {
    * The player's own round landing (weapons/Combat._impact): a crisp tick,
    * heard whatever the distance (the ear's hit marker). k 0..1: how worn down
    * the target already is: the tick climbs as it weakens. heavy: off a police
-   * unit's armour (lower, with a hard clank under it).
+   * unit's armour (lower, with a hard clank under it). run: how many in a row
+   * (weapons/HitFeel.js): a semitone up every other hit, half an octave at most.
    */
-  hitConfirm(heavy = false, k = 0) {
+  hitConfirm(heavy = false, k = 0, run = 1) {
     if (!this.live) return;
     const t = this.now;
-    const f = (heavy ? 1500 : 2100) * (1 + 0.35 * Math.max(0, Math.min(1, k))) * (0.97 + Math.random() * 0.06);
+    const f = (heavy ? 1400 : 1900) * (1 + 0.2 * Math.max(0, Math.min(1, k))) * 2 ** (Math.min(7, Math.floor((run - 1) / 2)) / 12) * (0.985 + Math.random() * 0.03);
     this._tone(f, 'triangle', t, 0.05, heavy ? 0.07 : 0.085, this.sfx, f * 0.82);
     this._noiseBurst(t, 0.025, heavy ? 0.06 : 0.05, 'highpass', 4200, 0.7);
     if (heavy) this._tone(420, 'square', t, 0.05, 0.03, this.sfx, 300);
+  }
+
+  /**
+   * A heavy blow of the player's landing (weapons/HitFeel.js): three layers, a low punch, tin giving way
+   * in the middle, a crack on top. size 0..1; heavy: a police unit (lower, more plate); run: how many hits
+   * in a row, each a little higher.
+   */
+  crunch(size = 1, heavy = false, run = 1) {
+    if (!this.live) return;
+    const t = this.now;
+    if (t - (this._crunchT ?? -1) < 0.09) return;
+    this._crunchT = t;
+    const up = 2 ** (Math.min(6, run - 1) / 14);
+    this._tone((heavy ? 88 : 104) * up, 'sine', t, 0.13 + 0.09 * size, 0.24 + 0.3 * size, this.sfx, 40);
+    this._noiseBurst(t, 0.05 + 0.05 * size, 0.1 + 0.14 * size, 'bandpass', (heavy ? 620 : 900) * up, 1.1);
+    this._noiseBurst(t + 0.004, 0.02, 0.05 + 0.06 * size, 'highpass', 3600, 0.7);
+    this._sprite(heavy ? 'frame-hard' : 'sheet-soft', 0.22 + 0.2 * size, (heavy ? 0.78 : 0.88) * up, 0, 0.1);
   }
 
   /** The player's fire has just wrecked something: a deep thud and a bright two-note bell. heavy: a police unit. */

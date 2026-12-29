@@ -104,6 +104,23 @@ const SLIDE_BACK = 12; // m/s going backwards past which it's a spin, not revers
 // (3 m at 100 km/h: the auto half the size it is standing still). LAG_COMP of that is made
 // up, so the view is near the same close in at speed as on the grid (the user, 9 Dec 2026).
 const LAG_COMP = 0.5;
+// The camera moves to where it would be with a frame a thousand times a second (follow): it used
+// to go a share of the way to where the auto was at each frame's END, which put it a little nearer
+// or further with every frame a little longer or shorter than the last, and at 95-110 frames of a
+// 120 Hz screen the auto twitched in the picture (the user, 29 Dec: "auto is shaking a little bit",
+// "dont feel smooth/stable"). LEAD: what that old way ran ahead at 60 frames a second, kept, so
+// the auto is the size it was.
+const LEAD = 1 / 120; // s
+
+/**
+ * Following something that moves from t0 to t1 over dt s, easing at `rate` a second: from x to
+ * where that puts us, exactly, however long the frame (x' = rate (target - x)).
+ */
+export function follow(x, t0, t1, rate, dt) {
+  if (!(dt > 0)) return x;
+  const lag = (t1 - t0) / (dt * rate);
+  return t1 - lag + (x - t0 + lag) * Math.exp(-dt * rate);
+}
 
 export class ChaseCamera {
   constructor(camera) {
@@ -120,6 +137,9 @@ export class ChaseCamera {
     this.tail = 0; // 0..1: how close something is on our bumper (eased: setTail)
     this.lookBack = false; // held: look out of the back, the camera in front of the auto
     this._wasBack = false;
+    this.posT = new THREE.Vector3(); // (where pos and look were headed last frame, and the yaw: follow)
+    this.lookT = new THREE.Vector3();
+    this.yawT = 0;
     this._t = new THREE.Vector3();
     this._j = new THREE.Vector3(); // (the jump shot's spot)
     this.jumpOn = false;
@@ -159,6 +179,11 @@ export class ChaseCamera {
     return MODES[this.mode].name;
   }
 
+  /** Riding on the auto's own roof? (right over it: Game._nearPlane) */
+  get roof() {
+    return !!MODES[this.mode].roof;
+  }
+
   /** One of CAMERA_MODES by index (a saved setting: out of range means the default). */
   setMode(i) {
     this.mode = Number.isInteger(i) && i >= 0 && i < MODES.length ? i : CAMERA_DEFAULT;
@@ -172,7 +197,10 @@ export class ChaseCamera {
   carry(M, dYaw) {
     this.pos.applyMatrix4(M);
     this.look.applyMatrix4(M);
+    this.posT.applyMatrix4(M);
+    this.lookT.applyMatrix4(M);
     this.yaw += dYaw;
+    this.yawT += dYaw;
     const dy = M.elements[13];
     if (this.jumpFloor != null) this.jumpFloor += dy;
   }
@@ -288,8 +316,11 @@ export class ChaseCamera {
     if (!this.initialized) {
       this.yaw = h;
     } else {
-      this.yaw += wrapAngle(h - this.yaw) * (1 - Math.exp(-dt * (m.roof ? 14 : THREE.MathUtils.lerp(5.5, SLIDE_RATE, this.slideK))));
+      const turned = wrapAngle(h - this.yawT);
+      const behind = wrapAngle(this.yaw - this.yawT);
+      this.yaw = wrapAngle(this.yawT + follow(behind, 0, turned, m.roof ? 14 : THREE.MathUtils.lerp(5.5, SLIDE_RATE, this.slideK), dt));
     }
+    this.yawT = h;
     // looking back: the same view from in front of the auto, facing the other way
     const flip = this.lookBack ? -1 : 1;
     const cut = this.lookBack !== this._wasBack;
@@ -320,22 +351,22 @@ export class ChaseCamera {
     if (this.airK < 0.002) this.airK = 0;
     if (!this.initialized || cut) {
       this.pos.copy(desired);
+      this.posT.copy(desired);
       this.airK = 0;
     } else {
       // (it keeps up as well at nitro's top speed as it did at 165 km/h: the
       // auto no further ahead of it, however fast)
       const rate = (m.roof ? 30 : 9) * Math.max(1, Math.abs(vehicle.speed) / 46);
-      const k = 1 - Math.exp(-dt * rate);
       const y = this.pos.y;
-      if (!m.roof && !this.lookBack) {
-        desired.x += (vehicle.vx || 0) * (LAG_COMP / rate);
-        desired.z += (vehicle.vz || 0) * (LAG_COMP / rate);
-      }
-      this.pos.lerp(desired, k);
-      if (this.airK) {
-        const ky = 1 - Math.exp(-dt * THREE.MathUtils.lerp(rate, AIR_FOLLOW, this.airK));
-        this.pos.y = THREE.MathUtils.clamp(y + (desired.y - y) * ky, desired.y - AIR_DOWN, desired.y + AIR_UP);
-      }
+      const lead = LEAD + (!m.roof && !this.lookBack ? LAG_COMP / rate : 0);
+      desired.x += vx * lead;
+      desired.z += vz * lead;
+      const from = this.posT;
+      this.pos.x = follow(this.pos.x, from.x, desired.x, rate, dt);
+      this.pos.z = follow(this.pos.z, from.z, desired.z, rate, dt);
+      this.pos.y = follow(y, from.y, desired.y, this.airK ? THREE.MathUtils.lerp(rate, AIR_FOLLOW, this.airK) : rate, dt);
+      if (this.airK) this.pos.y = THREE.MathUtils.clamp(this.pos.y, desired.y - AIR_DOWN, desired.y + AIR_UP);
+      from.copy(desired);
       // never sink below the road the auto is on (the jump shot: the road under it)
       this.pos.y = Math.max(this.pos.y, jk ? THREE.MathUtils.lerp(p.y + 1.0, ground + JUMP_LOW * 0.7, jk) : p.y + 1.0);
     }
@@ -357,8 +388,11 @@ export class ChaseCamera {
     const ahead = m.lookAhead * (this.lookBack && !m.roof ? BACK_AHEAD : 1);
     const lookTarget = new THREE.Vector3(p.x + fx * ahead, p.y + m.lookH - (m.roof ? 0 : this.tilt), p.z + fz * ahead);
     if (jk) lookTarget.lerp(this._j.set(p.x + fx * 2, p.y + 0.7, p.z + fz * 2), jk); // (up at the auto)
+    lookTarget.x += vx * LEAD;
+    lookTarget.z += vz * LEAD;
     if (!this.initialized || cut) this.look.copy(lookTarget);
-    else this.look.lerp(lookTarget, 1 - Math.exp(-dt * 12));
+    else for (const a of ['x', 'y', 'z']) this.look[a] = follow(this.look[a], this.lookT[a], lookTarget[a], 12, dt);
+    this.lookT.copy(lookTarget);
     this.initialized = true;
 
     // a landing: the drop and the rock, each a spring back to nothing

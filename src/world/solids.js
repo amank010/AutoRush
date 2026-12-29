@@ -32,6 +32,8 @@ export const MATERIALS = {
   wood: { bounce: 0.18, rub: 0.3 },
   glass: { bounce: 0.15, rub: 0.2 },
   plastic: { bounce: 0.3, rub: 0.2 },
+  // (a hedge on a median, Gurugram's: it pushes nobody, it goes down under whoever drives into it)
+  plant: { bounce: 0, rub: 0 },
 };
 
 export const METALS = new Set(['metal', 'pole', 'barricade', 'sheet', 'frame']);
@@ -290,6 +292,13 @@ export class Solids {
         const nx = _c.nx;
         const nz = _c.nz;
         const vn = v.vx * nx + v.vz * nz; // < 0: moving into it
+        if (col.mat === 'plant') {
+          if (!br || (-vn < br.strength && _c.pen < 0.3)) continue;
+          v.vx *= 1 - br.mass;
+          v.vz *= 1 - br.mass;
+          this._break(br, v, Math.max(-vn, 2));
+          continue;
+        }
         if (br && -vn >= br.strength) {
           // it gives way: the auto ploughs through, slowed by its weight
           v.vx -= nx * vn * br.mass;
@@ -378,7 +387,7 @@ export class Solids {
             const col = this.colliders[list[k]];
             if (col.y1 < yLo || col.y0 > yHi) continue;
             if (col.br >= 0 && this.breakables[col.br].broken) continue;
-            if (inside && this._atEdge(col)) continue;
+            if (col.mat === 'plant' || (inside && this._atEdge(col))) continue;
             if (!contact(col, cx, cz, R + margin)) continue;
             if (_c.pen > margin) return 2;
             out = 1;
@@ -417,7 +426,7 @@ export class Solids {
     for (let k = 0; k < list.length; k++) {
       const col = this.colliders[list[k]];
       if (col.y1 < y + BODY_Y0 || col.y0 > y + BODY_Y1) continue;
-      if (col.br >= 0 && this.breakables[col.br].broken) continue;
+      if (col.mat === 'plant' || (col.br >= 0 && this.breakables[col.br].broken)) continue;
       if (contact(col, x, z, r)) return false;
     }
     return true;
@@ -547,7 +556,7 @@ export class Solids {
       if (!list) continue;
       for (const id of list) {
         const col = this.colliders[id];
-        if (col.y1 < y || col.y0 > y || (col.br >= 0 && this.breakables[col.br].broken)) continue;
+        if (col.y1 < y || col.y0 > y || col.mat === 'plant' || (col.br >= 0 && this.breakables[col.br].broken)) continue;
         if (contact(col, x, z, 0.25)) return false;
       }
     }

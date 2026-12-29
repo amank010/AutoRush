@@ -39,6 +39,8 @@ import { StarCard } from './ui/starCard.js';
 import { loadGunModels, mountGuns, weaponMesh } from './weapons/gunModels.js';
 import { Combat, WRECK_VIEW } from './weapons/Combat.js';
 import { GunFx } from './weapons/GunFx.js';
+import { HitFeel } from './weapons/HitFeel.js';
+import { Charms } from './vehicles/Charm.js';
 import { WeaponPickups, pairStations } from './weapons/WeaponPickups.js';
 import { RepairPickups } from './weapons/RepairPickups.js';
 import { Crashes } from './race/Crashes.js';
@@ -51,7 +53,9 @@ import { NitroEarn } from './race/NitroEarn.js';
 import { CHAIN } from './race/StuntChain.js';
 import { normalizeSettings, renderRatio, SETTINGS_VERSION } from './core/settingsData.js';
 import { detectDeviceTier } from './core/deviceTier.js';
-import { FrameGovernor, startRatio } from './core/frameGovernor.js';
+import { FrameGovernor, steadyMean, startRatio } from './core/frameGovernor.js';
+import { FrameClock } from './core/frameClock.js';
+import { FAST, FastScreen } from './core/fastScreen.js';
 import { setEnvLight, envCity } from './world/envLight.js';
 import { Haptics } from './core/haptics.js';
 import { ChaseCamera } from './core/ChaseCamera.js';
@@ -199,6 +203,9 @@ const $ = (id) => document.getElementById(id);
 const inviteRoom = (params) => String(params?.room ?? params?.roomName ?? '').trim();
 const isPin = (pin) => /^\d{4}$/.test(pin);
 const STEP = 1 / 120;
+// m: how far off the lens the picture starts, and in a race with nothing near it (_nearPlane)
+const NEAR = 0.3;
+const NEAR_CLEAR = 1;
 /**
  * localStorage: the render resolution a phone settled on (Game._setRatio), { q: 'lite'|'full', r }.
  * (A new name on 2026-12-05: what the first governor saved, as low as 1x, is left behind.)
@@ -251,8 +258,13 @@ const JUMP_SLOW = 0.7; // over a big drop, single player: the action slows a lit
 // New Delhi Station deck end 11.6), depth 0.6 of the way down at `imp`, all of it at `full`.
 const LAND_SHOT = { imp: 5.5, air: 0.4, full: 11, every: 5 };
 const COACH_LEAD = 1.6; // s more on the grid before a new player's first race: the controls card first (ui/coach.js; 2.6 until the user found it long, 10 Dec)
-const HIT_STOP = 0.09; // s (real) the action all but stops for when the player shoots a rival or a unit to pieces
-const HIT_STOP_RATE = 0.12; // … at this speed
+// The action dips as the player's blow lands (hitStop): quickly down to `low` of its speed and
+// eased back over `time` s (real). It all but stopped until 29 Dec (12% speed for 0.09 s, switched
+// on and off): 7 to 11 frames with nothing moving on a 120 Hz screen, which the user felt as lag
+// ("i felt lag when i wreck any auto").
+const HIT_STOP = { time: 0.17, low: 0.5 };
+const HIT_STOP_IN = 0.22; // … of that time: on the way down
+const QUALITY_HOLD = 2.5; // s after a city is up before its frames count (_adaptQuality)
 
 async function loadFonts() {
   // Hindi is only ever lettered in Baloo 2 (signs.js), so only Baloo 2's
@@ -328,6 +340,9 @@ export class Game {
       powerPreference: 'high-performance',
       stencil: false,
     }));
+    // (asking the driver whether each shader came out right waits for it to finish: 16 ms at the first
+    // hit in Safari. Ours are checked in development and by the tests)
+    renderer.debug.checkShaderErrors = import.meta.env.DEV;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     // Phones and tablets get the light renderer (?quality=lite|full to
@@ -345,6 +360,7 @@ export class Game {
     const dprCap = coarse ? 2 : 1.5;
     this.maxPixelRatio = renderRatio(this.params.get('dpr'), window.devicePixelRatio, dprCap);
     this.pixelRatio = this.maxPixelRatio;
+    this.clock = new FrameClock();
     // Phones and tablets: an even frame rate and a resolution that follows the GPU
     // (core/frameGovernor.js), starting where this phone settled last time. Not with ?dpr=
     // (tests and tools want the resolution they asked for).
@@ -355,12 +371,13 @@ export class Game {
       this.pixelRatio = startRatio({ max: this.maxPixelRatio, floor: this.minPixelRatio, saved: this._savedRatio() });
     }
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 2000);
+    this.camera = new THREE.PerspectiveCamera(62, 1, NEAR, 2000);
     this.post = new PostFX(renderer, { lite: this.lite });
 
     this.festival = festivalNow(this.params);
     if (this.festival) document.body.classList.add('festive-' + this.festival);
     this.world = new World(this.scene, { lite: this.lite, renderer, festival: this.festival });
+    this.world.sightOn = this.params.get('sight') !== 'off'; // (?sight=off draws all of the city, seen or not: world/sight.js)
     // each time of day grades the picture its own way (palette `post`)
     const postBase = { ...this.post.params };
     const HEAD = { intensity: 60, distance: 45, angle: 0.55, penumbra: 0.6, decay: 1.2 };
@@ -383,6 +400,7 @@ export class Game {
       // the air by the ground: the glow round the street lamps, the mist on the road (thicker in the rain)
       const damp = this.world.raining ? 1.7 : 1;
       o.lampAir = (p.lampAir ?? 0) * damp;
+      o.lampHue = p.lampHue || null;
       o.mist = (p.mist ?? 0) * (env?.mistScale ?? 1) * damp;
       o.mistTop = p.mistTop ?? 6;
       o.mistColor = new THREE.Color(p.mistColor || p.hazeColor || p.fogColor);
@@ -394,7 +412,7 @@ export class Game {
     this.world.onPreset = (p) => {
       const o = this.postLookOf(p);
       const pp = this.post.params;
-      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity', 'lampAir', 'mist', 'mistTop', 'sharpen']) pp[k] = o[k];
+      for (const k of ['bloomStrength', 'threshold', 'exposure', 'outlineStrength', 'vignette', 'saturation', 'contrast', 'warm', 'dof', 'ao', 'shafts', 'hazeDensity', 'lampAir', 'lampHue', 'mist', 'mistTop', 'sharpen']) pp[k] = o[k];
       for (const k of ['sunDir', 'sunColor', 'hazeColor', 'hazeSun', 'mistColor', 'gradeShadow', 'gradeLight']) pp[k].copy(o[k]);
       // the player's headlight: a broad soft beam at night, off by day
       if (this.headlight) Object.assign(this.headlight, o.head);
@@ -651,6 +669,8 @@ export class Game {
     const meshes = (name, o = {}) => weaponMesh(name, { lite: this.lite, ...o });
     // (on the Christmas event's Park Street a laid mine is a fake gift, its lamp in the bow: race/gifts.js)
     this.combat = new Combat(this, { fx: new GunFx(this.scene), meshes: (name, o = {}) => (name === 'mine' && this.gifts?.on ? this.gifts.fakeMesh() : meshes(name, o)) });
+    this.combat.feel = new HitFeel(this);
+    this.charms = new Charms(this.scene);
     this.weaponPickups = new WeaponPickups(this.scene, this.track, meshes, mats.tex.glow);
     pairStations(this.pickups.items, this.weaponPickups.items); // (a can and the weapon beside it)
     this.repairs = new RepairPickups(this.scene, this.track, meshes, mats.tex.glow); // (repair kits, between stations)
@@ -678,7 +698,7 @@ export class Game {
     this.policeHud = new PoliceHUD(this.hud);
     this.pointsHud = new PointsHUD();
     this.coach = new CoachUI({ onGone: () => this._coachGone() }); // (the controls card over a new player's first race)
-    this.pointsHud.onChange = () => this.hud?.restack();
+    this.pointsHud.onChange = () => this.hud?.restackSoon();
     this.garage = new GarageUI(this.profile, {
       onUpgrade: (key) => this._onUpgraded(key),
       onDenied: () => this.audio.denied(),
@@ -878,11 +898,17 @@ export class Game {
    */
   async _warmUp() {
     this.update(1 / 60); // pose the camera for the current screen
-    await this.world.precompile(() => this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera))));
-    // one frame with the (empty) crash debris drawn builds its shadow shaders too
-    for (const c of this.world.crowds) c.warm(); // (and the crowds' too)
-    this.world.precompile(() => this.crashes.debris.precompile(() => this.post.render(this.scene, this.camera, 1 / 60)));
+    await this._withAll(() => this.post.compileAsync(this.scene, this.camera));
+    for (const c of this.world.crowds) c.warm(); // (the crowds' buffers too)
+    // one frame with all of it drawn builds the shadows' shaders too
+    this._withAll(() => this.post.render(this.scene, this.camera, 1 / 60));
+    this.post.skyMask(this.camera)?.catch(() => {}); // (the lightning's look at the sky)
     await new Promise((r) => requestAnimationFrame(() => r()));
+  }
+
+  /** fn() with everything that comes and goes in a race in the scene (lightning, debris, the police, a hit's white): what compiles then never does mid-race. */
+  _withAll(fn) {
+    return this.world.precompile(() => this.crashes.debris.precompile(() => this.police.precompile(() => (this.combat?.feel ? this.combat.feel.precompile(this.scene, fn) : fn()))));
   }
 
   /** Sound prompts are overlays: desktop top center, mobile below the logo. */
@@ -1431,14 +1457,14 @@ export class Game {
     this._trackReady(layout);
     this._saveSettings();
     loadText.textContent = 'Warming up the engine…';
-    await this.world.precompile(() => this.crashes.debris.precompile(() => this.police.precompile(() => this.post.compileAsync(this.scene, this.camera))));
+    await this._withAll(() => this.post.compileAsync(this.scene, this.camera));
     // (and the worlds put by: their shaders, their buffers up to the GPU; and drawn once as a
     // portal's window will show them, race/PortalView.js)
     this.world.warmParked(this.renderer, this.camera);
     if (this.world.parked?.size) (this.portalView ||= new PortalView(this)).warm();
     // (a new city's crowds: their buffers up to the GPU before anyone is seen)
     for (const c of this.world.crowds) c.warm();
-    this.post.render(this.scene, this.camera, 1 / 60);
+    this._withAll(() => this.post.render(this.scene, this.camera, 1 / 60));
     el.classList.add('hidden');
   }
 
@@ -2432,7 +2458,8 @@ export class Game {
     this.lastCount = 4;
     this.finishTimer = 0;
     this.finishOrbit = 0;
-    this.hitStopT = 0;
+    this.hitDip = null;
+    this.fast?.race();
     this._parkLook = null;
     this.hud.setupRace(this.vehicles, this.player, this.laps);
     this.hud.show(true);
@@ -2764,11 +2791,11 @@ export class Game {
    */
   frame(now = performance.now()) {
     // (a 90 or 120 Hz phone: at most 60 frames a second, or the even 30 it was held to)
-    if (this.gov?.skip(now)) return;
+    if (this.gov?.skip(now) || this.fast?.skip(now, this.clock.hz)) return;
     const raw = Math.max(0, (now - this.last) / 1000);
     // real time down to 15 fps (the physics' 8-step cap); a slow phone used to
-    // race in slow motion below 20 fps
-    const dt = Math.min(raw, 1 / 15);
+    // race in slow motion below 20 fps. In whole refreshes of the screen (core/frameClock.js)
+    const dt = Math.min(this.clock.step(raw), 1 / 15);
     this.last = now;
     // what the frame really took, and frame time over the last ~0.75 s: a
     // takedown's cut scene keeps to the clock on the wall, and is left out
@@ -2801,12 +2828,17 @@ export class Game {
       this.boltLit = bolt > 0;
       this.particles?.setLight((this.particleLight ?? 1) * (1 + 1.6 * bolt));
     }
+    this._nearPlane(dt);
     this._cameraWork();
     this._streetLights(dt);
     this._followHeadlight();
+    // (a city going up behind the loading screen, which covers everything: not drawn half built,
+    // over and over, its shaders waited for one by one; loadTrack draws it once, when it is done)
+    if (this.state === 'loading' && !$('loading').classList.contains('hidden')) return;
     // (Dr. D's portal open: the next world drawn live through its window first, race/PortalView.js)
     this.post.setPortal(this.boss?.gate ? (this.portalView ||= new PortalView(this)).render(dt) : null);
     this.post.render(this.scene, this.camera, dt);
+    this.world.sendAhead(this.renderer);
     if (this._skyProbe) this._takeSkyMask();
     this.speedRing.draw(this.renderer, this.camera, this.post); // (over the picture: never smeared by its blur)
     // (the Doomsday portal's crossing: this frame, just drawn, held on the screen: Game._riftTo)
@@ -3017,6 +3049,49 @@ export class Game {
     s.sum = s.n = 0;
   }
 
+  /**
+   * How near the lens the picture starts. Depth is kept in steps that grow with the square of
+   * the distance, the finer the further off the nearest thing drawn is: from NEAR a step at 400 m
+   * is 3 cm, and frames, ledges and signs on the buildings down the road flickered against the
+   * walls they stand on (the user, 2026-12-27). In a race the camera rides 4.5 m behind the auto
+   * with nothing within a metre of it as a rule: while that holds it draws from NEAR_CLEAR, steps
+   * a third the size. Back to NEAR at once for whatever comes close (another auto, a wall, a
+   * post, a roof overhead, a cut scene); up again only after a moment clear of it all. Two set
+   * values and no more: easing between them would itself make things flicker.
+   */
+  _nearPlane(dt) {
+    this._lensClear = this._lensOpen() ? (this._lensClear || 0) + dt : 0;
+    const near = this._lensClear > 0.6 ? NEAR_CLEAR : NEAR;
+    if (this.camera.near === near) return;
+    this.camera.near = near;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Nothing within a metre and a half or so of the chase camera, nor about to be? */
+  _lensOpen() {
+    const p = this.player, tp = this._camProj, tr = this.track;
+    if (this.state !== 'race' || this.boss || !p || !tp || p.crash || p.sc || this.chase.roof || this.chase.jumpK) return false;
+    if (this.crashes.cine || this.crashes.wreckCine.active || this.finishCine.active || this.throneCine.active) return false;
+    const at = this.camera.position, i = tp.index, n = tr.x.length;
+    if (tr.roofed) for (let k = -6; k <= 6; k += 2) if (tr.roofed[(i + k + n) % n]) return false; // (an underpass's roof)
+    // (by the road's edge: posts, canopies and boards reach over the footpath beside it)
+    const wall = tr.wallL ? (tp.d < 0 ? tr.wallL : tr.wallR)[i] : tr.hwAt(i);
+    if (Math.abs(tp.d) > wall - 1.7) return false;
+    if (p.gapTo(at) < 1.5) return false;
+    // (anybody else's auto, or the police's, close by: not one wholly behind the lens, on the player's tail)
+    const e = this.camera.matrixWorld.elements;
+    const close = (v) => {
+      if (v === p || v.absent || v.gapTo(at) > 2.2) return false;
+      const q = v.crash?.renderPos ?? v.renderPos;
+      return (at.x - q.x) * e[8] + (at.z - q.z) * e[10] > -((v.circleOffset ?? 0.75) + (v.radius ?? 0.75) + 0.4);
+    };
+    if (this.vehicles.some(close) || this.police.drawn.some(close)) return false;
+    // (posts, trunks, stalls: where the camera is and a metre on; colliders as tall as it)
+    const solids = this.world.solids;
+    if (!solids) return true;
+    return solids.clearAt(at.x, at.z, at.y - 1.3, 0.9) && solids.clearAt(at.x - e[8], at.z - e[10], at.y - 1.3, 0.9);
+  }
+
   /** What the camera passes need to know: what rides along with it, where it's focused. */
   _cameraWork() {
     const post = this.post;
@@ -3119,20 +3194,33 @@ export class Game {
    * the game, so that step is undone and the resolution left alone.
    */
   _adaptQuality(raw) {
-    if (this.qDone) return;
+    const times = (this.qTimes ||= []);
+    const afresh = () => (this.qSum = times.length = 0);
+    // a city being built, and the first seconds of it (its buffers and pictures still going up), or a
+    // tab nobody is looking at: frames that say nothing about the race's. (They did count until
+    // 29 Dec: a fast laptop lost its camera's extras to its own loading screen.)
+    if (this.state === 'loading' || document.hidden) {
+      this.qHold = QUALITY_HOLD;
+      this.qTrial = null; // (another city's frames can't say whether the step helped: it stays)
+      if (this.fast) this.fast.trial = null;
+      return void afresh();
+    }
+    if (this.qHold > 0) {
+      this.qHold -= Math.min(raw, 0.25);
+      return void afresh();
+    }
     // a takedown's cut scene (or the wreck's) is the heaviest moment of a race and
     // says nothing about the rest of it; and a new tier recompiles shaders, which
     // on a slow laptop is seconds of a frozen frame in the middle of the scene
-    if (this.crashes?.cine || this.crashes?.wreckCine.active) {
-      this.qSum = this.qN = 0;
-      return;
-    }
-    // capped, so one long hitch (a track build, a tab switch) barely moves the mean
-    this.qSum = (this.qSum ?? 0) + Math.min(raw, 0.25);
-    this.qN = (this.qN ?? 0) + 1;
+    if (this.crashes?.cine || this.crashes?.wreckCine.active) return void afresh();
+    // capped, so one long hitch (a tab switch) barely moves the sum
+    this.qSum = (this.qSum || 0) + Math.min(raw, 0.25);
+    times.push(raw);
     if (this.qSum < 3) return;
-    const ft = this.qSum / this.qN; // mean frame time over the last 3 s
-    this.qSum = this.qN = 0;
+    const ft = steadyMean(times); // mean frame time over the last 3 s, its few hitches left out
+    afresh();
+    if (!this.qTrial && this._fastScreen(ft)) return;
+    if (this.qDone) return;
     const trial = this.qTrial;
     this.qTrial = null;
     if (trial && ft > trial.ft * 0.9) {
@@ -3157,6 +3245,38 @@ export class Game {
       this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);
       this.resize();
     }
+  }
+
+  /**
+   * A 90 Hz screen or faster, racing, on a computer that keeps up with 60 but not quite with it:
+   * what core/fastScreen.js lets go of, lightest to see first. True: it's what judges these frames.
+   */
+  _fastScreen(ft) {
+    if (this.lite || this.state !== 'race' || ft > 0.022 || this.params.get('dpr') || !(this.clock.hz >= FAST)) return false;
+    const ratio = (to) => {
+      let was = 0;
+      return {
+        name: `${to}x`,
+        on: () => {
+          if (this.pixelRatio <= to + 0.01) return false;
+          was = this.pixelRatio;
+          this.pixelRatio = to;
+          this.resize();
+          return true;
+        },
+        off: () => {
+          this.pixelRatio = was;
+          this.resize();
+        },
+      };
+    };
+    this.fast ||= new FastScreen([
+      { name: 'edges', on: () => (this.post.rtScene.samples > 2 ? (this.post.setSamples(2), true) : false), off: () => this.post.setSamples(4) },
+      ratio(1.35),
+      ratio(1.25),
+    ]);
+    this.fast.judge(ft, this.clock.hz);
+    return true;
   }
 
   update(dt) {
@@ -3185,7 +3305,7 @@ export class Game {
     if (showroom) this.updateMenu(dt);
     else if (this.state === 'garage') this.updateGarage(dt);
     else {
-      // slow motion in a takedown, or the player's wreck; all but stopped for a moment as the
+      // slow motion in a takedown, or the player's wreck; slowed for a moment as the
       // player shoots something to pieces (hitStop)
       let k = this.crashes.timeScale;
       // (the jump shot over a big drop: 0.7× while the auto flies, eased in and out: _jumpShot)
@@ -3198,9 +3318,10 @@ export class Game {
       k *= this.finishCine.rate;
       // (a comic panel up over the race: ui/guide.js)
       k *= this.guide.slow;
-      if (this.hitStopT > 0) {
-        this.hitStopT -= dt;
-        k *= HIT_STOP_RATE;
+      if (this.hitDip) {
+        const h = this.hitDip, u = (h.t += dt) / h.time;
+        if (u >= 1) this.hitDip = null;
+        else k *= 1 - (1 - h.low) * (u < HIT_STOP_IN ? THREE.MathUtils.smoothstep(u, 0, HIT_STOP_IN) : 1 - THREE.MathUtils.smoothstep(u, HIT_STOP_IN, 1));
       }
       this.updateRace(dt * k, dt);
     }
@@ -3209,12 +3330,14 @@ export class Game {
 
   /**
    * The player has just shot a rival or a police unit to pieces (weapons/Combat):
-   * the action all but stops for HIT_STOP, the blow landing. Not online (one
+   * the action slows for a moment (HIT_STOP; a heavy blow: less, HitFeel), the blow landing. Not online (one
    * player's clock can't stop), nor while a slow-motion shot has the time.
    */
-  hitStop() {
+  hitStop(time = HIT_STOP.time, low = HIT_STOP.low) {
     if (this.net || this.crashes.cine || this.crashes.wreckCine.active || this.state !== 'race') return;
-    this.hitStopT = HIT_STOP;
+    // (one already on: only a deeper one takes over, and from where it had got to)
+    if (this.hitDip && this.hitDip.low <= low) return;
+    this.hitDip = { t: this.hitDip ? Math.min(this.hitDip.t, time * HIT_STOP_IN) : 0, time, low };
   }
 
   updateMenu(dt) {
@@ -3226,6 +3349,7 @@ export class Game {
     this._frameAuto(v, a, 50, region);
     this._showroomPose(v, dt);
     for (const veh of this.vehicles) veh.syncModel(dt);
+    this.charms.update(dt, this.vehicles, cam);
     this.world.update(dt, cam, v.pos);
     this.pickups.update(dt, [], this.time, this.camera);
     if (Math.random() < dt * 6) for (const at of pipesOf(v)) this.particles.exhaust(v.localToWorld(at, new THREE.Vector3()), new THREE.Vector3());
@@ -3504,6 +3628,7 @@ export class Game {
         // (Dr. D: a hard enough ram costs him health, race/Boss.js)
         if (other.boss && other.boss === this.boss) other.boss.rammed(h.imp, h.at);
         this.audio.hit(h.imp); // (tin on tin)
+        this.combat.feel.ram(other, h.imp, h.at);
         this.chase.addShake(Math.min(0.8, h.imp * 0.06));
         this.chase.wiggle(Math.min(1, h.imp / 11), this._sideOf(p, other.pos));
         // a nudge is a tap, a side-swipe a thump (imp: closing speed, m/s)
@@ -3685,6 +3810,7 @@ export class Game {
       this._driftFx(v, dt, vel, tmp);
     }
     this.combat.update(dt, realDt); // (gunfire, rockets, wrecks burning: after every vehicle has moved)
+    this.charms.update(dt, this.vehicles, this.camera);
     this._cityFires(dt);
     this.particles.update(dt);
     this.skids.update(this.time);
@@ -3758,16 +3884,19 @@ export class Game {
     // nothing on the road ever vanishes just because it is coming past (or is the
     // star of a takedown): right at the lens it dissolves (LENS_FADE), and only
     // one the lens has ended up inside isn't drawn
-    const c = this.camera.position;
+    // (nor one that can't be seen: deep in the haze, or with buildings between, world/sight.js. An
+    // auto is twenty-odd draw calls)
+    const c = this.camera.position, W = this.world, hazed = W.fogCut() + 6, eye = this.camera.getWorldDirection((this._eyeDir ||= new THREE.Vector3()));
+    const hid = (v, gap) => gap > 70 && !v.crash && ((v.renderPos.x - c.x) * eye.x + (v.renderPos.y - c.y) * eye.y + (v.renderPos.z - c.z) * eye.z > hazed || (v.renderPos.y - v.proj.y < 1 && !W.roadSeen(v.proj)));
     for (const v of this.vehicles) {
       if (v === p) continue;
       const gap = v.gapTo(c);
-      v.model.root.visible = !v.absent && gap > 0.2;
+      v.model.root.visible = !v.absent && gap > 0.2 && !hid(v, gap);
       setLensInk(v.model, gap < 2.0);
     }
     for (const u of this.police.drawn) {
       const gap = u.gapTo(c);
-      u.model.root.visible = !u.absent && gap > 0.2;
+      u.model.root.visible = !u.absent && gap > 0.2 && !hid(u, gap);
       setLensInk(u.model, gap < 2.0);
     }
 
@@ -3951,14 +4080,16 @@ export class Game {
     const feel = this.state === 'race' && !this.netMenu;
     for (const ev of solids.drain()) {
       const br = ev.br;
-      this.wreckage.spawn(br, ev.vx, ev.vz, ev.speed, this.track);
+      const leaves = br.mat === 'plant'; // (a hedge goes down in leaves: nothing of it rolls about)
+      if (!leaves) this.wreckage.spawn(br, ev.vx, ev.vz, ev.speed, this.track);
       const at = new THREE.Vector3(br.x, br.y + 0.7, br.z);
       const vel = new THREE.Vector3(ev.vx, 0, ev.vz);
       const amount = this.lite ? 0.5 : 1;
       const n = (k) => Math.max(1, Math.round(k * amount));
       const colors = br.colors?.length ? br.colors : [new THREE.Color('#888888')];
       const debris = this.crashes.debris;
-      if (br.mat === 'glass') {
+      if (leaves) debris.scatter(this.track, 'chunk', at, vel, n(20), colors, { spread: 3, up: 3.2, size: 1.1 });
+      else if (br.mat === 'glass') {
         debris.scatter(this.track, 'glass', at.setY(br.y + 1.2), vel, n(46), [new THREE.Color(0.85, 1.05, 1.25).multiplyScalar(1.5)], { spread: 4, up: 3.5, size: 1.4 });
         debris.scatter(this.track, 'chunk', at, vel, n(8), colors, { spread: 2.5, up: 3 });
       } else if (br.mat === 'wood') {
@@ -3971,7 +4102,7 @@ export class Game {
         debris.scatter(this.track, 'panel', at, vel, n(br.kind === 'chevron' ? 6 : 10), colors, { spread: 2.5, up: 3, size: 1.3 });
         this.particles.sparks(at, n(14));
       }
-      this.particles.dustCloud(new THREE.Vector3(br.x, br.y + 0.1, br.z), n(br.mass > 0.2 ? 10 : 5), 0.5);
+      this.particles.dustCloud(new THREE.Vector3(br.x, br.y + 0.1, br.z), n(br.mass > 0.2 ? 10 : leaves ? 2 : 5), 0.5);
       // a lamp shorting out: sparks pour from its head as it goes dark
       if (br.lamp && solids.glows && br.glows.length) {
         const g = solids.glows.geometry.attributes.position;
@@ -5640,6 +5771,7 @@ export class Game {
     this._frameAuto(v, a, 46, this._garageRegion());
     this._showroomPose(v, dt);
     for (const veh of this.vehicles) veh.syncModel(dt);
+    this.charms.update(dt, this.vehicles, cam);
     this.world.update(dt, cam, v.pos);
     this.pickups.update(dt, [], this.time, cam);
     this.particles.update(dt);

@@ -3,12 +3,16 @@ import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
 import { RAMP_SOFT } from './materials.js';
 import { addSignQuad, DELHI_STATIONS, stationKey, PLACARDS } from './signs.js';
+import { clipped } from './gurugramMats.js';
 import { CROSS } from '../track/roadMesh.js';
+import { planned } from './cityPlan.js';
 import { geoFrame } from '../track/route.js';
 import { TrackGrid } from './streets.js';
 import { Crowd } from '../people/Crowd.js';
 import { openWall } from './corridor.js';
+import { buildFountains, endWater, mapWaters, wetAt } from './water.js';
 import { buildCPReal } from './cpReal.js';
+import { ajmeriGate, fortStone, redFort } from './delhiFort.js';
 
 const C = (h) => new THREE.Color(h);
 const TERRACOTTA = C('#c4583a');
@@ -16,6 +20,7 @@ const LIME = C('#f1e9da'); // the white lime plaster on the instruments' edges
 const SANDSTONE = C('#e3c79a');
 const PALE_STONE = C('#ecd9b6');
 const RED_STONE = C('#b4553a');
+const STONE_LIT = C('#f6ead0'); // (cream sandstone's edges)
 const FORT_RED = C('#b44a30');
 const MARBLE = C('#f6f3ec');
 const GOLD = C('#e8b23a');
@@ -46,6 +51,7 @@ export function buildDelhi(world) {
   FLAGS = world.flags;
   const group = new THREE.Group();
   group.name = 'delhi';
+  mapWaters(world); // (the canals, before anybody is put on the lawns)
 
   // Connaught Place at 1:1, from the real map (first: the rest fits round it)
   if (cfg.cpReal) {
@@ -63,15 +69,18 @@ export function buildDelhi(world) {
   if (cfg.gurdwara) gurdwara(ctx, cfg.gurdwara);
   if (cfg.indiaGate) indiaGate(ctx, cfg.indiaGate);
   if (cfg.rashtrapati) rashtrapati(ctx, cfg.rashtrapati);
-  if (cfg.ministries) ministries(ctx, cfg.ministries);
+  // (where the street kit raises them itself, better: world/cityPlan.js)
+  if (cfg.ministries && !planned(track.layout)) ministries(ctx, cfg.ministries);
   if (cfg.redFort) redFort(ctx, cfg.redFort);
   if (cfg.jamaMasjid) jamaMasjid(ctx, cfg.jamaMasjid);
+  if (cfg.ajmeriGate) ajmeriGate(ctx, cfg.ajmeriGate);
   if (cfg.newDelhiStation) newDelhiStation(ctx, cfg.newDelhiStation);
   if (cfg.palika) palikaBazar(ctx, cfg.palika);
   if (cfg.flag) giantFlag(ctx, cfg.flag);
   for (const t of cfg.towers || []) landmarkTower(ctx, t);
   if (cfg.rails) railways(ctx, group);
   if (cfg.metro) metroEntrances(ctx);
+  if (cfg.fountains) buildFountains(ctx, group, cfg.fountains);
 
   cb.build(
     group,
@@ -86,8 +95,10 @@ export function buildDelhi(world) {
       signToon: world.signMats.toon,
       signCut: world.signMats.cut,
       shop: world.mats.shop,
+      stucco: world.mats.stucco,
+      ...(cfg.redFort || cfg.ajmeriGate ? { fort: fortStone(world) } : {}),
     },
-    new Set(['glass', 'concrete', 'plain', 'shop'])
+    new Set(['glass', 'concrete', 'plain', 'shop', 'stucco', 'fort'])
   );
   ctx.crowd.build(world, group);
   return group;
@@ -98,7 +109,7 @@ export function buildDelhi(world) {
 let FLAGS = null; // the city's FlagSet while buildDelhi runs
 
 /** Local frame at (x, z) turned ry (local +z = front): world placement helpers. */
-function local(cb, x, z, ry, k = 1) {
+export function local(cb, x, z, ry, k = 1) {
   const c = Math.cos(ry) * k;
   const s = Math.sin(ry) * k;
   const W = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c];
@@ -158,6 +169,32 @@ function fitRect(world, x, z, w, d, ry, reach = 40, margin = 1) {
   return null;
 }
 
+/**
+ * A lawn's triangles without what of them lies on the race road: a real garden's outline and the lap's
+ * eased corners don't always agree, and Jantar Mantar's grass lay over half a lane of the hairpin
+ * (28 Dec 2026). Split small along the road, the ones on it left out; its footpath covers the edge.
+ */
+function offLap(world, tris) {
+  const { track } = world, grid = (world.trackGrid ||= new TrackGrid(track)), hit = {}, out = [];
+  const todo = [...tris];
+  while (todo.length) {
+    const T = todo.pop(), cx = (T[0].x + T[1].x + T[2].x) / 3, cy = (T[0].y + T[1].y + T[2].y) / 3;
+    const R = Math.max(...T.map((p) => Math.hypot(p.x - cx, p.y - cy))), h = grid.nearest(cx, cy, hit);
+    const gap = h ? h.dist - track.hwAt(h.i) - 0.4 : 22;
+    if (gap > R || (h && track.elevated[h.i])) out.push(T);
+    else if (R < 0.9) {
+      if (gap > 0) out.push(T);
+    } else {
+      // (halved across its longest side)
+      const len = (k) => Math.hypot(T[k].x - T[(k + 1) % 3].x, T[k].y - T[(k + 1) % 3].y);
+      const k = [0, 1, 2].reduce((a, q) => (len(q) > len(a) ? q : a), 0), a = T[k], b = T[(k + 1) % 3], c = T[(k + 2) % 3];
+      const m = new THREE.Vector2((a.x + b.x) / 2, (a.y + b.y) / 2);
+      todo.push([a, m, c], [m, b, c]);
+    }
+  }
+  return out;
+}
+
 /** Every cell of a polygon (flat [x, z, ...]) free? */
 function polyFree(world, pts, step = 3) {
   let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -180,7 +217,7 @@ function inPoly(pts, x, z) {
   return c;
 }
 
-function markPoly(world, pts, v = 3) {
+export function markPoly(world, pts, v = 3) {
   let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (let k = 0; k < pts.length; k += 2) {
     x0 = Math.min(x0, pts[k]);
@@ -334,8 +371,7 @@ function jantarMantar(ctx, cfg) {
   const lawn = cb.get(cx, cz, 'grass');
   const contour = [];
   for (let k = 0; k < pts.length; k += 2) contour.push(new THREE.Vector2(pts[k], pts[k + 1]));
-  for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, [])) {
-    const [pa, pb, pc] = [contour[a], contour[b], contour[c]];
+  for (const [pa, pb, pc] of offLap(world, THREE.ShapeUtils.triangulateShape(contour, []).map((t) => t.map((k) => contour[k])))) {
     const area = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
     const [p1, p2] = area < 0 ? [pb, pc] : [pc, pb];
     lawn.quad([pa.x, 0.03, pa.y], [p1.x, 0.03, p1.y], [p2.x, 0.03, p2.y], [p2.x, 0.03, p2.y], [pa.x / 4, pa.y / 4, p1.x / 4, p1.y / 4, p2.x / 4, p2.y / 4, p2.x / 4, p2.y / 4], new THREE.Color(1, 1, 1), [0, 1, 0]);
@@ -494,7 +530,7 @@ function misraYantra(L) {
   for (const sx of [-1, 1]) {
     for (const [r0, r1] of [[5.2, 6.0], [7.6, 8.4]]) {
       L.geo('plain', arcWall(r0 - 0.9, r1, 0, Math.PI / 2, 1.1), sx * 0.9, H0, -0.6, TERRACOTTA, 0, new THREE.Vector3(sx, 1, 1));
-      L.geo('plain', arcWall(r1 - 0.05, r1 + 0.32, 0, Math.PI / 2, 1.2), sx * 0.9, H0, -0.6, LIME, 0, new THREE.Vector3(sx, 1, 1));
+      L.geo('plain', arcWall(r1, r1 + 0.32, 0, Math.PI / 2, 1.2), sx * 0.9, H0, -0.6, LIME, 0, new THREE.Vector3(sx, 1, 1));
     }
   }
   // quadrant walls at both ends, with a stair
@@ -505,7 +541,7 @@ function misraYantra(L) {
     q.absarc(0, 0, 5, 0, Math.PI / 2, false);
     q.closePath();
     L.geo('plain', prism(q, 1.6), sx * 11, H0 - 0.2, 0, TERRACOTTA, 0, new THREE.Vector3(sx, 1, 1));
-    L.geo('plain', arcWall(4.95, 5.3, 0, Math.PI / 2, 1.7), sx * 11, H0 - 0.2, 0, LIME, 0, new THREE.Vector3(sx, 1, 1));
+    L.geo('plain', arcWall(5, 5.3, 0, Math.PI / 2, 1.7), sx * 11, H0 - 0.2, 0, LIME, 0, new THREE.Vector3(sx, 1, 1));
     L.box('plain', sx * 13.5, (H0 + 1) / 2, 0, 3, H0 + 1, 3, TERRACOTTA);
   }
 }
@@ -830,7 +866,7 @@ function parliament(ctx, cfg) {
       const L = local(cb, x, z, ry);
       const tri = [L.W(-side / 2, inr), L.W(side / 2, inr), L.W(0, -R)].flat();
       if (!polyFree(world, tri)) continue;
-      newParliament(L, side, world.atlas);
+      newParliament(L, side, (pts) => polyFree(world, pts, 2) && pts.every((_, k) => k % 2 || distToTrack(track, pts[k], pts[k + 1]) > CROSS.walkEnd + 1.5));
       markPoly(world, tri, 3);
       world.landmarks.push({ name: 'New Parliament', x, z });
       break;
@@ -867,7 +903,12 @@ function triPrism(s, y0, y1) {
   return g;
 }
 
-function newParliament(L, side, atlas) {
+/**
+ * The new Parliament House: a triangle of red and cream sandstone. A red ground storey between piers,
+ * two tall storeys over it behind a cream colonnade, every window in its own frame with a stone screen
+ * above, a deep cornice on brackets, a porch on each front where there is room for it (`free`).
+ */
+function newParliament(L, side, free) {
   L.geo('plain', triPrism(side + 6, 0, 1.4), 0, 0, 0, RED_STONE);
   L.geo('plain', triPrism(side, 1.4, 8.5), 0, 0, 0, RED_STONE);
   L.geo('plain', triPrism(side - 1, 8.5, 19), 0, 0, 0, PALE_STONE);
@@ -882,23 +923,49 @@ function newParliament(L, side, atlas) {
     const [bx, bz] = V[(e + 1) % 3];
     const len = Math.hypot(bx - ax, bz - az);
     const rot = Math.atan2(bx - ax, bz - az) - Math.PI / 2; // face outwards
-    const nx = (bz - az) / len;
-    const nz = -(bx - ax) / len;
-    for (let t = 4; t < len - 4; t += 4.2) {
-      const px = ax + ((bx - ax) * t) / len + nx * 0.35;
-      const pz = az + ((bz - az) * t) / len + nz * 0.35;
-      L.geo('plain', new THREE.BoxGeometry(0.9, 9.6, 0.6), px, 13.8, pz, C('#fbf3e2'), rot);
-      L.geo('plain', new THREE.BoxGeometry(1.1, 6.2, 0.5), px, 4.6, pz, C('#8e3e2a'), rot);
-      // dark window bays between the pilasters
-      const wx = px + ((bx - ax) / len) * 2.1 - nx * 0.2;
-      const wz = pz + ((bz - az) / len) * 2.1 - nz * 0.2;
-      L.geo('plain', new THREE.BoxGeometry(2.4, 2.2, 0.3), wx, 11.4, wz, C('#4a4250'), rot);
-      L.geo('plain', new THREE.BoxGeometry(2.4, 2.2, 0.3), wx, 15.6, wz, C('#4a4250'), rot);
+    // (outwards: they pointed in until 28 Dec 2026, and all of this stood inside the walls)
+    const nx = -(bz - az) / len;
+    const nz = (bx - ax) / len;
+    const at = (t, o) => [ax + ((bx - ax) * t) / len + nx * o, az + ((bz - az) * t) / len + nz * o];
+    const slab = (t, o, w, d, y, h, col) => {
+      const [x, z] = at(t, o);
+      L.geo('plain', new THREE.BoxGeometry(w, h, d), x, y, z, col, rot);
+    };
+    const bays = Math.floor((len - 6) / 4.2), bay = (len - 6) / bays;
+    for (let k = 0; k <= bays; k++) {
+      const t = 3 + k * bay;
+      slab(t, 0.3, 1.0, 1.2, 13.75, 10.5, STONE_LIT);
+      slab(t, 0.45, 1.35, 1.5, 8.9, 0.8, C('#d9c096'));
+      slab(t, 0.45, 1.3, 1.4, 18.6, 0.8, C('#d9c096'));
+      slab(t, 0.25, 1.3, 1.0, 4.9, 7, C('#a04a31'));
+      if (k === bays) break;
+      const u = t + bay / 2;
+      // two storeys: the frame, the glass deep in it, the stone screen over it
+      for (const y of [11.2, 15.5]) {
+        slab(u, -0.32, 2.7, 0.5, y, 3.4, STONE_LIT);
+        // (each a hand in front of the last: nearer, they flickered from across the road)
+        slab(u, -0.2, 2.1, 0.46, y - 0.45, 2.1, C('#2b3036'));
+        slab(u, -0.1, 0.12, 0.5, y - 0.45, 2.1, C('#8d7a5c'));
+        slab(u, -0.2, 2.1, 0.46, y + 1.05, 0.62, C('#b9794f'));
+        for (const q of [-0.7, -0.23, 0.23, 0.7]) slab(u + q, -0.08, 0.12, 0.46, y + 1.05, 0.62, STONE_LIT);
+        slab(u, 0.05, 3.0, 0.7, y - 1.75, 0.22, C('#d9c096'));
+      }
+      // the red storey's: narrower, under a cream lintel
+      slab(u, 0, 2.3, 0.3, 4.6, 4.2, C('#d8b48c'));
+      slab(u, 0.1, 1.7, 0.3, 4.3, 3.1, C('#2b2a2c'));
+      slab(u, 0.2, 1.7, 0.3, 4.3, 0.14, C('#a04a31'));
+      slab(u, 0.3, 2.7, 0.7, 6.75, 0.3, STONE_LIT);
     }
+    slab(len / 2, 0.25, len, 1.1, 8.55, 0.5, C('#8e3e2a'));
     // a portico at the middle of each face
     const mx = (ax + bx) / 2 + nx * 6;
     const mz = (az + bz) / 2 + nz * 6;
+    // (only on ground of its own: beside a road the front has none)
+    const c0 = Math.cos(rot), s0 = Math.sin(rot);
+    if (!free([[-12, -4], [12, -4], [12, 6.5], [-12, 6.5]].flatMap(([u, o]) => L.W(mx + c0 * u + nx * o, mz - s0 * u + nz * o)))) continue;
     L.geo('plain', new THREE.BoxGeometry(22, 1.6, 10), mx, 15.4, mz, PALE_STONE, rot);
+    L.geo('plain', new THREE.BoxGeometry(23.4, 0.5, 11.4), mx, 16.4, mz, C('#cdb48c'), rot);
+    for (let k = 0; k < 4; k++) L.geo('plain', new THREE.BoxGeometry(23 - k * 0.7, 0.18, 11.6 - k * 0.7), mx, 0.09 + k * 0.18, mz, C('#d9cbb0'), rot);
     for (let k = 0; k < 6; k++) {
       const off = -10 + k * 4;
       const cx = mx + (Math.cos(rot) * off);
@@ -1033,7 +1100,8 @@ function indiaGate(ctx, cfg) {
     const px = x + Math.cos(a) * r;
     const pz = z + Math.sin(a) * r;
     if (world.occ.get(px, pz) !== 0) continue;
-    crowd.add(rnd() < 0.4 ? 2 : 0, px, pz, rnd() * 6.28, CROWD_COLS[Math.floor(rnd() * CROWD_COLS.length)]);
+    const who = [rnd() < 0.4 ? 2 : 0, px, pz, rnd() * 6.28, CROWD_COLS[Math.floor(rnd() * CROWD_COLS.length)]];
+    if (!wetAt(world, px, pz)) crowd.add(...who);
   }
   // open lawns round the gate (no park trees in front of it), clear of the hexagon road
   const keep = Math.min(80, distToTrack(track, x, z) - 22);
@@ -1093,8 +1161,8 @@ function rashtrapati(ctx, cfg) {
     B.geo('plain', new THREE.CylinderGeometry(7.5, 8, 6, 24), 0, 25.6, 0, PALE_STONE);
     B.geo('plain', dome(7.6), 0, 28.6, 0, C('#b98a5e'));
     for (const sx of [-1, 1]) {
-      B.box('plain', sx * (len / 2 - 6), 16, 0, 12, 32, 12, PALE_STONE);
-      chhatri(B, sx * (len / 2 - 6), 32, 0, 7, PALE_STONE);
+      B.box('plain', sx * (len / 2 - 5.8), 16, 0, 12, 32, 12, PALE_STONE);
+      chhatri(B, sx * (len / 2 - 5.8), 32, 0, 7, PALE_STONE);
       chhatri(B, sx * 32, 22.7, 10, 4.5, PALE_STONE);
     }
     world.occ.markRect(bx, bz, len + 4, 38, facing, 3);
@@ -1103,132 +1171,6 @@ function rashtrapati(ctx, cfg) {
 }
 
 // ---------------------------------------------------------------- Old Delhi
-
-/**
- * The Red Fort: its crenellated red sandstone walls along the real outline,
- * round bastions with chhatris, the Lahori Gate (twin octagonal towers, the
- * row of little white domes, the tricolour) facing Chandni Chowk, and the
- * Delhi Gate on the south side.
- */
-function redFort(ctx, cfg) {
-  const { world, track, cb } = ctx;
-  const P = cfg.walls ? cfg.walls.flatMap(ctx.toGame) : track.geo?.sights?.redFort;
-  if (!P) return;
-  const n = P.length / 2;
-  // signed area: which side of each edge is outside
-  let area = 0;
-  for (let k = 0; k < n; k++) area += P[k * 2] * P[((k + 1) % n) * 2 + 1] - P[((k + 1) % n) * 2] * P[k * 2 + 1];
-  const outward = area > 0 ? -1 : 1;
-  const H = 17;
-  const T = 5;
-  let sinceBastion = 0;
-  for (let k = 0; k < n; k++) {
-    const ax = P[k * 2];
-    const az = P[k * 2 + 1];
-    const bx = P[((k + 1) % n) * 2];
-    const bz = P[((k + 1) % n) * 2 + 1];
-    const len = Math.hypot(bx - ax, bz - az);
-    if (len < 0.5) continue;
-    const tx = (bx - ax) / len;
-    const tz = (bz - az) / len;
-    const nx = -tz * outward;
-    const nz = tx * outward; // out of the fort
-    const ry = Math.atan2(nx, nz);
-    for (let t = 0; t < len; t += 6) {
-      const seg = Math.min(6, len - t);
-      const x = ax + tx * (t + seg / 2);
-      const z = az + tz * (t + seg / 2);
-      if (world.occ.get(x, z) === 1 || world.occ.get(x + nx * 3, z + nz * 3) === 1) continue;
-      const L = local(cb, x, z, ry);
-      L.box('plain', 0, H / 2, 0, seg + 0.05, H, T, FORT_RED);
-      L.box('plain', 0, H * 0.35, T / 2 + 0.3, seg + 0.05, 0.5, 0.6, C('#9a3a26')); // string course
-      // merlons on the outer parapet
-      for (let m = -seg / 2 + 0.9; m < seg / 2; m += 2.4) L.box('plain', m, H + 0.9, T / 2 - 0.35, 1.3, 1.8, 0.7, FORT_RED);
-      world.occ.markRect(x, z, seg + 1, T + 2, ry, 3);
-      sinceBastion += seg;
-      if (sinceBastion > 70) {
-        sinceBastion = 0;
-        bastion(L, 0, T / 2 + 2, H);
-      }
-    }
-    // a bastion where the wall turns
-    const cx = bx - ax;
-    const cz = bz - az;
-    const nxt = ((k + 1) % n) * 2;
-    const dx2 = P[(nxt + 2) % (n * 2)] - bx;
-    const dz2 = P[(nxt + 3) % (n * 2)] - bz;
-    const turn = Math.abs(Math.atan2(cx * dz2 - cz * dx2, cx * dx2 + cz * dz2));
-    if (turn > 0.45 && world.occ.get(bx, bz) !== 1) {
-      bastion(local(cb, bx, bz, ry), 0, 0, H);
-      sinceBastion = 0;
-    }
-  }
-  // the gates, on the wall nearest their real spots
-  const onWall = (pt) => {
-    let best = null;
-    for (let k = 0; k < n; k++) {
-      const ax = P[k * 2];
-      const az = P[k * 2 + 1];
-      const bx = P[((k + 1) % n) * 2];
-      const bz = P[((k + 1) % n) * 2 + 1];
-      const dx = bx - ax;
-      const dz = bz - az;
-      const l2 = dx * dx + dz * dz || 1;
-      const t = Math.max(0, Math.min(1, ((pt[0] - ax) * dx + (pt[1] - az) * dz) / l2));
-      const x = ax + dx * t;
-      const z = az + dz * t;
-      const d = Math.hypot(pt[0] - x, pt[1] - z);
-      if (!best || d < best.d) best = { d, x, z, ry: Math.atan2(-dz * outward, dx * outward) };
-    }
-    return best;
-  };
-  if (cfg.lahori) {
-    const g = onWall(ctx.toGame(cfg.lahori));
-    if (g) fortGate(local(cb, g.x, g.z, g.ry), world.atlas, 1, H);
-    world.landmarks.push({ name: 'Lahori Gate', x: g.x, z: g.z });
-  }
-  if (cfg.delhiGate) {
-    const g = onWall(ctx.toGame(cfg.delhiGate));
-    if (g) fortGate(local(cb, g.x, g.z, g.ry), world.atlas, 0.75, H);
-  }
-  // inside the walls: lawns and palace roofs over the trees, nothing else
-  markPoly(world, Array.from(P), 2);
-}
-
-function bastion(L, lx, lz, H) {
-  L.geo('plain', new THREE.CylinderGeometry(6.2, 7, H + 2, 16), lx, (H + 2) / 2, lz, FORT_RED);
-  for (let k = 0; k < 10; k++) {
-    const a = (k / 10) * Math.PI * 2;
-    L.box('plain', lx + Math.cos(a) * 5.8, H + 2.8, lz + Math.sin(a) * 5.8, 1.3, 1.6, 1.3, FORT_RED);
-  }
-  chhatri(L, lx, H + 2, lz, 4.6, C('#c25a3c'), C('#efe6d8'));
-}
-
-/** A fort gate: central block with a great arch, octagonal towers, a gallery of white domes, the flag. */
-function fortGate(L, atlas, s, H) {
-  const red = FORT_RED;
-  // the block straddles the wall, standing a little proud of it
-  L.box('plain', 0, (H + 8) * s * 0.5, -4 * s, 30 * s, (H + 8) * s, 20 * s, red);
-  const arch = new THREE.Shape();
-  arch.moveTo(-4.5 * s, 0);
-  arch.lineTo(4.5 * s, 0);
-  arch.lineTo(4.5 * s, 9 * s);
-  arch.absarc(0, 9 * s, 4.5 * s, 0, Math.PI, false);
-  arch.closePath();
-  L.geo('plain', prism(arch, 0.4), 0, 0, 6 * s + 0.1, DARK);
-  L.box('plain', 0, 15 * s, 6 * s + 0.15, 14 * s, 0.6, 0.4, C('#efe6d8'));
-  for (const sx of [-1, 1]) {
-    L.geo('plain', new THREE.CylinderGeometry(5 * s, 5.6 * s, (H + 14) * s, 8), sx * 17 * s, (H + 14) * s * 0.5, 2 * s, red);
-    chhatri(L, sx * 17 * s, (H + 14) * s, 2 * s, 8 * s, C('#c25a3c'), C('#efe6d8'));
-  }
-  // the gallery and its seven little white domes
-  L.box('plain', 0, (H + 8) * s + 2.2 * s, 1 * s, 18 * s, 4.4 * s, 8 * s, C('#c25a3c'));
-  for (let k = -3; k <= 3; k++) L.geo('plain', dome(1.3 * s), k * 2.5 * s, (H + 8) * s + 4.4 * s, 1 * s, C('#f2ece0'));
-  // the tricolour over the gate
-  const top = (H + 8) * s + 4.4 * s;
-  L.box('plain', 0, top + 6, 1, 0.25, 12, 0.25, C('#d8d8d8'));
-  L.flag(0, top + 11.85, 1, 5.4, 3.6);
-}
 
 /** Jama Masjid: a red sandstone courtyard on its plinth, three marble domes, two tall minarets. */
 function jamaMasjid(ctx, cfg) {
@@ -1412,7 +1354,7 @@ function paharganjFront(ctx, at) {
   const px = N * 29.25;
   L.box('concrete', px, 4.5, 2, 44.5, 9, 26, C('#d9894a'), { faces: '+x-x+z-z', tile: FACADE_TILE.concrete });
   const pz = F - 2 + porchD / 2;
-  L.box('plain', px, 8.5, pz, 44.5, 2, porchD, KHAKI, { faces: '+x-x+z-z+y' });
+  L.box('plain', px, 8.5, pz, 44.62, 2, porchD, KHAKI, { faces: '+x-x+z-z+y' });
   L.box('plain', px, 7.48, pz, 44.3, 0.04, porchD - 0.2, C('#e4ddd0'), { faces: '-y' });
   for (const lz of [pz - porchD / 2 + 2.5, pz + porchD / 2 - 2]) {
     for (const lx of [-14, 0, 14]) L.geo('plain', new THREE.CylinderGeometry(0.45, 0.45, 7.5, 12), px + lx, 3.75, lz, C('#9aa0a6'));
@@ -1432,7 +1374,7 @@ function paharganjFront(ctx, at) {
     L.box('plain', mx, 22, -4, 1.8, 44, 1.8, C('#f2c21b'));
     L.box('plain', mx + N * 12, 44.6, -4, 40, 1.2, 1.4, C('#f2c21b'));
     L.box('plain', mx - N * 14, 44.4, -4, 2.6, 2.2, 2.4, C('#8f8f8f'));
-    L.box('plain', mx, 42.8, -2.6, 1.8, 2.0, 1.4, C('#3b4048'));
+    L.box('plain', mx, 42.8, -2.6, 1.7, 2.0, 1.4, C('#3b4048'));
     world.occ.markRect(sx, sz, 30, 28, ry, 3);
   }
   world.occ.markRect(...L.W(bx + N * 7, 0), 104, 32, ry, 3);
@@ -1731,15 +1673,19 @@ function metroEntrances(ctx) {
   const seen = new Set();
   // no gate on a shortcut's lane (or its lawns and railings): those are laid after the city's set pieces
   const onLane = (x, z) => (track.shortcuts || []).some((sc) => {
-    const r = sc.halfWidth + 4.5 + Math.hypot(KIOSK.W, KIOSK.D) / 2;
+    const r = sc.halfWidth + 4.5 + Math.hypot(SMALL.W, SMALL.D) / 2;
     for (let k = 0; k < sc.N; k += 2) if ((sc.x[k] - x) ** 2 + (sc.z[k] - z) ** 2 < r * r) return true;
     return false;
   });
-  for (const st of geo.stations) {
+  world.metroGates = []; // (built with the street: world/gurugram.js, raiseMetro)
+  const more = (GATES_ONLY[track.layout.id] || []).map(([name, s, side]) => {
+    const f = track.frameAt(s, {});
+    return { name, x: f.x + f.rx * side * 12, z: f.z + f.rz * side * 12, line: 'metro' };
+  });
+  for (const st of [...geo.stations, ...more]) {
     if (seen.has(st.name) || !DELHI_STATIONS[st.name] || st.line === 'rail') continue;
     seen.add(st.name);
     if (st.x < bb.minX || st.x > bb.maxX || st.z < bb.minZ || st.z > bb.maxZ) continue;
-    const item = world.atlas.get(stationKey(st.name));
     const i = track._globalNearest(st.x, st.z);
     const dist = Math.hypot(track.x[i] - st.x, track.z[i] - st.z);
     // a station near the race road gets one gate on its pavement (one name to a
@@ -1758,19 +1704,20 @@ function metroEntrances(ctx) {
         const f = track.frameAt(s, {});
         const base = side > 0 && track.divided[k] ? CROSS.farWalkEnd : CROSS.walkEnd;
         // (just clear of the band the race road reserves past its footpath)
-        const d = side * (base + (KIOSK.D / 2) * GATE_SIZE + 4.8);
+        const d = side * (base + KIOSK.D / 2 + 4.8);
         const x = f.x + f.rx * d;
         const z = f.z + f.rz * d;
         // (turned towards a driver coming up to it, so its name reads from the road)
         const nx = -side * f.rx * GATE_TURN[0] - f.tx * GATE_TURN[1];
         const nz = -side * f.rz * GATE_TURN[0] - f.tz * GATE_TURN[1];
         const r = Math.atan2(nx, nz);
-        const gw = KIOSK.W * GATE_SIZE;
-        const gd = KIOSK.D * GATE_SIZE;
+        const gw = KIOSK.W;
+        const gd = KIOSK.D;
         if (!world.occ.rectFree(x, z, gw + 2, gd + 0.4, r, 0.3) || onLane(x, z)) continue;
-        metroKiosk(local(cb, x, z, r, GATE_SIZE), item, world.atlas.get('metro_m'), KIOSK.D / 2 + 2.8);
+        world.metroGates.push({ name: st.name, x, z, nx, nz, W: gw, D: gd, toPath: gd / 2 + 3.9, side, fore: 0.2 });
+        endWater(world, x, z, 12); // (a canal ends short of it)
         world.occ.markRect(x, z, gw + 3, gd + 3, r, 3);
-        world.clear.markRect(x, z, gw + 3, gd + 3, r, 0, KIOSK.H * GATE_SIZE + 7);
+        world.clear.markRect(x, z, gw + 3, gd + 3, r, 0, KIOSK.H + 7.5);
         // (no tree or building on this side of the road for the stretch a driver reads it from)
         for (let back = 6; back <= 66; back += 6) {
           const fb = track.frameAt(s - back, {});
@@ -1786,108 +1733,21 @@ function metroEntrances(ctx) {
     if (!placed) {
       // off the race road: one gate by the station itself
       const ry = faceTrack(track, st.x, st.z);
-      const spot = fitRect(world, st.x, st.z, KIOSK.W + 2, KIOSK.D + 2.5, ry, 30, 0.3);
+      const spot = fitRect(world, st.x, st.z, SMALL.W + 2, SMALL.D + 2.5, ry, 30, 0.3);
       if (!spot || onLane(spot[0], spot[1])) continue;
-      metroKiosk(local(cb, spot[0], spot[1], ry), item, world.atlas.get('metro_m'));
-      world.occ.markRect(spot[0], spot[1], KIOSK.W + 3, KIOSK.D + 3, ry, 3);
-      world.clear.markRect(spot[0], spot[1], KIOSK.W + 3, KIOSK.D + 3, ry, 0, KIOSK.H + 7);
+      world.metroGates.push({ name: st.name, x: spot[0], z: spot[1], nx: Math.sin(ry), nz: Math.cos(ry), W: SMALL.W, D: SMALL.D, toPath: SMALL.D / 2 + 1.4 });
+      world.occ.markRect(spot[0], spot[1], SMALL.W + 3, SMALL.D + 3, ry, 3);
+      world.clear.markRect(spot[0], spot[1], SMALL.W + 3, SMALL.D + 3, ry, 0, KIOSK.H + 7);
     }
     world.landmarks.push({ name: st.name + ' metro', x: st.x, z: st.z });
   }
 }
 
-/**
- * A Delhi Metro entrance (the lines run underground here): a covered
- * stairwell. Glazed sides and a solid back under a flat roof with a low
- * vault on top, the red fascia with the station's name over the way in,
- * granite balustrades and steel handrails either side of the stairs going
- * down into the dark, a paved forecourt out to the footpath, and the tall
- * pylon with the lit roundel. Its front (+z) faces the road.
- */
-/** A low barrel vault: a half-ellipse w wide and `rise` high, run len along z, ends closed. */
-function vaultGeometry(w, rise, len, n = 14) {
-  const pos = [];
-  const idx = [];
-  const ring = (z) => {
-    const base = pos.length / 3;
-    for (let i = 0; i <= n; i++) {
-      const a = (Math.PI * i) / n;
-      pos.push((w / 2) * Math.cos(a), rise * Math.sin(a), z);
-    }
-    return base;
-  };
-  const a0 = ring(len / 2);
-  const a1 = ring(-len / 2);
-  for (let i = 0; i < n; i++) idx.push(a0 + i, a1 + i, a0 + i + 1, a1 + i, a1 + i + 1, a0 + i + 1); // (facing out)
-  // the two gable ends: fans from each end's mid-floor point
-  for (const [r, z, flip] of [[a0, len / 2, false], [a1, -len / 2, true]]) {
-    const c = pos.length / 3;
-    pos.push(0, 0, z);
-    for (let i = 0; i < n; i++) idx.push(...(flip ? [c, r + i + 1, r + i] : [c, r + i, r + i + 1]));
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const flat = g.toNonIndexed();
-  flat.computeVertexNormals();
-  return flat;
-}
-
-const KIOSK = { W: 10.5, D: 12, H: 5 }; // m: a real station entrance, an auto (2.8 x 1.8) dwarfed in front of it
+const KIOSK = { W: 14.7, D: 16.8, H: 6.5 }; // m: the way in, the steps up to it and the way down inside (delhiMetro.js, which builds it)
+const SMALL = { W: 10.5, D: 12 }; // (one off the race road, where there is less room)
 const GATE_TURN = [Math.cos(0.75), Math.sin(0.75)]; // how far round from the road it faces, towards the traffic coming up
-const GATE_SIZE = 1.4; // the one by the race road: big enough to read as a station from a racing auto
-
-function metroKiosk(L, item, roundel, toPath = KIOSK.D / 2 + 1.4) {
-  const { W, D, H } = KIOSK;
-  const STAIR = 5.2; // the stairwell's width
-  const apron = toPath - D / 2 + 0.4; // (the forecourt runs out over the footpath's edge)
-  const GRANITE = C('#b9b4ab');
-  const STEEL = C('#9aa3ad');
-  const CREAM = C('#e9e4da');
-  // the forecourt, out to the footpath, and the plinth
-  L.box('paver', 0, 0.11, D / 2 + apron / 2, W + 3.4, 0.22, apron, C('#ffffff'), { faces: '+y+z+x-x' });
-  L.box('plain', 0, 0.1, 0, W + 0.4, 0.2, D + 0.4, GRANITE);
-  // the stairs: treads and risers getting darker as they go down
-  const steps = 18;
-  for (let i = 0; i < steps; i++) {
-    const t = i / (steps - 1);
-    const z = D / 2 - 0.7 - i * 0.48;
-    const g = 0.62 * Math.pow(1 - t, 1.6) + 0.02;
-    L.box('plain', 0, 0.215, z, STAIR, 0.02, 0.26, new THREE.Color(g, g, g * 1.02), { faces: '+y' });
-    L.box('plain', 0, 0.215, z - 0.24, STAIR, 0.02, 0.22, new THREE.Color(g * 0.55, g * 0.55, g * 0.58), { faces: '+y' });
-  }
-  L.box('plain', 0, 1.9, D / 2 - 0.7 - steps * 0.48, STAIR, 3.4, 0.1, DARK, { faces: '+z' }); // the bottom, in shadow
-  // balustrades either side of the stairwell: granite, glass, a steel rail
-  const bx = STAIR / 2 + 0.15;
-  for (const sx of [-1, 1]) {
-    L.box('plain', sx * bx, 0.75, -0.1, 0.34, 1.1, D - 0.6, GRANITE);
-    L.box('glass', sx * bx, 1.85, -0.1, 0.06, 1.1, D - 0.6, C('#bfe0ee'), { faces: '+x-x', tile: [3, 1] });
-    L.box('plain', sx * (bx - 0.13), 1.2, -0.1, 0.06, 0.06, D - 0.6, STEEL);
-    for (let z = -D / 2 + 0.5; z <= D / 2 - 0.6; z += 1.6) L.box('plain', sx * bx, 1.85, z, 0.08, 1.1, 0.08, STEEL);
-  }
-  // glazed sides and a solid back wall
-  for (const sx of [-1, 1]) {
-    L.box('glass', sx * (W / 2 - 0.08), H / 2 + 0.2, -0.4, 0.1, H - 0.2, D - 1.2, C('#a8d0e6'), { faces: '+x-x', tile: [4, 2] });
-    for (let z = -D / 2 + 0.2; z <= D / 2 - 0.9; z += 1.8) L.box('plain', sx * (W / 2 - 0.08), H / 2 + 0.2, z, 0.18, H - 0.2, 0.18, STEEL);
-  }
-  L.box('plain', 0, H / 2 + 0.2, -D / 2 + 0.1, W, H - 0.2, 0.2, CREAM);
-  // the roof: a slab with a low vault on top, lights underneath
-  L.box('plain', 0, H + 0.2, 0, W + 0.9, 0.34, D + 0.7, C('#f1f3f4'));
-  L.geo('plain', vaultGeometry(W + 0.4, 1.35, D + 0.5), 0, H + 0.36, 0, C('#e8eef2'));
-  for (const sx of [-1, 1]) L.box('emissive', sx * 1.9, H + 0.02, 0, 0.42, 0.05, D - 1.2, C('#ffffff').multiplyScalar(0.95));
-  // the red fascia and the station's name over the way in (and at the back)
-  L.box('plain', 0, H - 0.3, D / 2 + 0.3, W + 0.9, 0.85, 0.14, C('#d7262f'), { faces: '+z-z+y-y' });
-  L.sign('signBoard', item, 0, H + 1.15, D / 2 + 0.42, W - 0.6);
-  L.sign('signBoard', item, 0, H + 1.15, -D / 2 - 0.42, W - 0.6, Math.PI);
-  L.sign('signBoard', roundel, -W / 2 + 0.75, H - 0.3, D / 2 + 0.4, 0.74, 0, false);
-  // bollards along the forecourt's edge
-  for (const b of [-5, -2.8, 2.8, 5]) L.box('plain', b, 0.45, D / 2 + apron - 0.8, 0.18, 0.7, 0.18, C('#3b4048'));
-  // the tall pylon with the lit roundel, seen from far down the road
-  L.box('plain', W / 2 + 1.1, 4.8, D / 2 - 0.6, 0.7, 9.6, 0.7, C('#3b4048'));
-  L.box('emissive', W / 2 + 1.1, 10.4, D / 2 - 0.6, 2.6, 2.6, 0.34, C('#ffffff').multiplyScalar(0.9));
-  L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.41, 2.45, 0, false);
-  L.sign('signBoard', roundel, W / 2 + 1.1, 10.4, D / 2 - 0.79, 2.45, Math.PI, false);
-}
+/** Stations by the lap whose own point on the map is off it, but one of whose gates is on it: [name, s, side]. */
+const GATES_ONLY = { redfort: [['Jama Masjid', 2195, -1]] };
 
 
 // ------------------------------------------------- Connaught Place at 1:1 (cpc)
@@ -1917,12 +1777,12 @@ export function buildCPStreet(world) {
   if (track.geo?.barriers) realBarriers(ctx);
   const group = new THREE.Group();
   group.name = 'cpStreet';
-  cb.build(group, { plain: world.mats.plain, glass: world.mats.glass, paver: world.mats.paver, grass: world.mats.grass, emissive: world.mats.emissiveVC, signBoard: world.signMats.board }, new Set(['plain']));
+  cb.build(group, { plain: world.mats.plain, hedge: clipped(world), glass: world.mats.glass, paver: world.mats.paver, grass: world.mats.grass, emissive: world.mats.emissiveVC, signBoard: world.signMats.board }, new Set(['plain']));
   return group;
 }
 
 const RAIL_GREEN = C('#2f6b3a');
-const HEDGE = C('#4f8a3c');
+const HEDGE = C('#ffffff');
 
 /**
  * The park side of the road from..to ([cp, m]) on `side`, as the drive
@@ -2107,7 +1967,7 @@ function realBarriers(ctx) {
             cb.get(qx, qz, 'plain').box(qx, 0.85, qz, 0.03, 1.3, 0.03, ry, RAIL_GREEN);
           }
         } else {
-          cb.get(cx, cz, 'plain').box(cx, 0.55, cz, 0.95, 1.1, len, ry, HEDGE);
+          cb.get(cx, cz, 'hedge').box(cx, 0.55, cz, 0.95, 1.1, len, ry, HEDGE, { tile: [1.5, 1.5] });
         }
         world.solids?.pole(cx, cz, 0.3);
       }

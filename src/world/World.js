@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight, setWallDetail, paintWorld } from './materials.js';
+import { packGeometry } from '../core/packGeometry.js';
+import { ON_TOP, createMaterials, RAMP_SOFT, WORLD_FX, setWorldLight, setWallDetail, paintWorld } from './materials.js';
 import { roadTexture, curbTexture, laneCount } from './textures.js';
 import { LAMPS, VEHICLES } from './roadLight.js';
 import { Occupancy } from './occupancy.js';
@@ -23,6 +24,8 @@ import { buildMumbai, landFor } from './mumbai.js';
 import { buildBengaluru, loadKannada } from './bengaluru.js';
 import { buildParkStreet } from './parkStreet.js';
 import { buildYaowarat } from './bangkok.js';
+import { buildGurugram, markBig } from './gurugram.js';
+import { dressGurugram } from './gurugramStreet.js';
 import { FlagSet } from './flags.js';
 import { buildVegetation } from './vegetation.js';
 import { buildGrassTufts } from './grassTufts.js';
@@ -51,22 +54,28 @@ import { Clearance } from './clearance.js';
 import { Solids } from './solids.js';
 import { buildCorridor, clearMedianEnds } from './corridor.js';
 import { buildStreetProps, buildBollards, buildFunnels } from './streetProps.js';
+import { planned } from './cityPlan.js';
+import { loadSight } from './sight.js';
 import { setAutoSelfLight, setAutoWipers, setAutoLamps, setAutoSnow, setVehicleLook } from '../vehicles/autoModel.js';
 
 // (the bore's lamps: what lights an auto in the tunnel)
 /**
  * What a built world keeps on the World (buildParked, unpark): its track and content, its solids,
- * its grids, and whatever its builders noted on it. PARK_EMPTY: what each starts as with no world.
+ * its grids, and whatever its builders noted on it. PARK_EMPTY: what each starts as with no world,
+ * and with every new one (buildTrack): a builder that notes something new adds it here, or the next
+ * city finds it there.
  */
 const PARK_KEYS = [
   'track', 'trackGrid', 'boreDepth', 'boreHides', 'groundAt', 'carvedAt', 'terrain', '_deepInBore', 'occ', 'clear',
   'animated', 'treeRequests', 'diyas', 'landmarks', 'brandPlacements', 'metroPath', 'glowMaterials', 'chevronMat',
   'people', 'crowds', 'groves', 'crowdCount', 'heroPlaced', 'civicPlaced', 'signals', 'fronts', 'noPier', 'highwayY',
-  'highwayFrame', 'env', 'fireSpots', 'doomClock', 'riftThrone', 'riftCalm', 'flags', 'stationBoxes', 'stationNames',
-  'gatherings', 'content', 'solids', 'statics', 'buildMask', 'turnBoards', 'treeCount', 'shelters', 'seaFront', 'piers',
-  'manaliTrees', 'lampSpots', 'hqCounts', 'festivalStats', 'cpPumps', 'bayBoards', 'windowMats', 'pavedY',
+  'highwayFrame', 'env', 'fireSpots', 'doomClock', 'riftThrone', 'riftCalm', 'flags', 'stationBoxes', 'stationNames', 'metroGates', 'courts',
+  'gatherings', 'content', 'solids', 'statics', 'sight', 'buildMask', 'turnBoards', 'treeCount', 'shelters', 'seaFront', 'piers',
+  'manaliTrees', 'lampSpots', 'hqCounts', 'festivalStats', 'cpPumps', 'bayBoards', 'windowMats', 'pavedY', 'paintRoad',
+  'leafTrees', 'leafCount', 'kolFronts', 'kolStreetTrees', 'kolStartTree', 'real', 'laidStreets', 'sellers', 'waters', 'mapWaters',
 ];
 const PARK_EMPTY = { animated: () => [], statics: () => [], people: () => [], crowds: () => [], groves: () => [], _deepInBore: () => false };
+const parkEmpty = (k) => (PARK_EMPTY[k] ? PARK_EMPTY[k]() : null);
 /**
  * WORLD_FX values a parked world's captured look leaves as they are (World.lookOf): the player's
  * settings and the weather now (sky lighting, the panorama: lookOf sets that world's own), and
@@ -85,6 +94,12 @@ const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
 const FOG_HIDDEN = Math.sqrt(-Math.log(0.004));
 /** Shadow casters stay drawn out to here at least: a tower's evening shadow is long. */
 const SHADOW_REACH = 450;
+const SHADE_ONLY = 2; // the layer of what isn't seen but throws a shadow that is: only the shadow map's camera has it (World's constructor)
+const SEND = 40000; // corners a frame, of the buffers sent ahead (sendAhead)
+const SEND_TEXELS = 512 * 512; // … and of its pictures, after them
+/** Draws a geometry nowhere, so that it is on the graphics card. */
+const PICTURES = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap', 'lightMap'];
+const sendRig = () => ({ scene: new THREE.Scene(), cam: new THREE.Camera(), rt: new THREE.WebGLRenderTarget(1, 1), mat: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }) });
 
 /**
  * Owns everything static in the city plus the lighting rig. Shared pieces
@@ -105,6 +120,19 @@ export class World {
     this.renderer = renderer;
     this.lodNear = lite ? 70 : 120; // metres: trees further away than this are drawn low-poly
     this.statics = []; // static meshes the fog can hide (see _cullFogged)
+    this.sight = null; // what of them shows from where on the lap (world/sight.js; ?sight=off: not asked)
+    this.sightOn = true;
+    const sm = this.renderer?.shadowMap;
+    if (sm && !sm.shadeOnly) {
+      const render = sm.render;
+      sm.shadeOnly = true;
+      sm.render = (lights, scene, camera) => {
+        camera.layers.mask |= SHADE_ONLY;
+        render.call(sm, lights, scene, camera);
+        camera.layers.mask &= ~SHADE_ONLY;
+      };
+    }
+    this.cell = -1; // (where the camera is on it: _cullFogged)
     this.track = null;
     this.animated = []; // track objects with update(dt, t, camera)
     this.time = 0;
@@ -174,7 +202,7 @@ export class World {
    * kept), a concrete's grain on the kerbs. The painted pattern is evened out
    * under the real one (flat). Bandung's yard beyond: bandung.js urbanGround.
    */
-  _groundSurfaces(lib, paver = 'interlock') {
+  _groundSurfaces(lib, paver = 'interlock', smooth = false) {
     const m = this.mats;
     const w = lib.walls;
     if (paver === 'sandstone') setWallDetail(m.paver, w.concrete_tiles_02, 0.7, { tile: 2.2, flat: true });
@@ -185,7 +213,8 @@ export class World {
     m.hqCourt ||= paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, map: m.paver.map, vertexColors: m.paver.vertexColors }), { paint: 0.45, grime: 0.3, road: true });
     m.hqCourt.map = m.paver.map;
     setWallDetail(m.hqCourt, w.concrete_tiles_02, 0.7, { tile: 2.2, flat: true });
-    for (const r of [m.road, m.roadOld]) setWallDetail(r, w.asphalt_02, 0.55, { tile: 3 });
+    // (asphalt photographed with its cracks; a main road kept up, env.road 'smooth', has only the grain)
+    for (const r of [m.road, m.roadOld]) setWallDetail(r, smooth ? w.concrete_floor_damaged_01 : w.asphalt_02, smooth ? 0.24 : 0.55, { tile: smooth ? 4.3 : 3 });
     // (the kerbs and the dividers: their concrete through the paint)
     setWallDetail(m.curb, w.concrete_wall_004, 0.75, { tile: 1.2 });
   }
@@ -263,7 +292,7 @@ export class World {
     METAL_SPLIT.on = !!this.hq; // (posts and rails a draw of their own only where their surface shows)
     if (this.hq) this._wallSurfaces(this.hq, track.layout.city);
     this.snowFx.setCut(null);
-    WORLD_FX.uSea.value = 0; // (world/mumbai.js sets it for its sea)
+    WORLD_FX.uSea.value = 0; // (world/mumbai.js sets it for its sea, world/water.js for a canal or a pond)
     this.mats.ground.color.setRGB(...(env.ground || [1, 1, 1]));
     // (Doom City's ash and grit for the grass: env.groundTex; the grass's own shader paints grass whatever its map)
     if (env.groundTex === 'ash') this.mats.groundAsh ||= ashGround(this.mats);
@@ -277,11 +306,14 @@ export class World {
     const laneN = track.layout.lanes || 0; // (a road with its own lane count: Marine Drive's three)
     // (env.medianLine 'none': no yellow line along the median's kerb, Marine Drive's)
     const medianLine = env.medianLine !== 'none';
-    const roadKey = medianLine ? (laneN ? `${roadW}/${laneN}` : roadW) : `${roadW}/${laneN}/bare`;
+    // (env.road 'smooth': a main road kept up, Gurugram's)
+    const smooth = env.road === 'smooth';
+    const width = medianLine ? (laneN ? `${roadW}/${laneN}` : roadW) : `${roadW}/${laneN}/bare`;
+    const roadKey = smooth ? `${width}/smooth` : width;
     WORLD_FX.uRoadLanes.value = laneCount(roadW, laneN);
     this.roadTex ||= new Map([[14, this.mats.road.map]]);
     if (!this.roadTex.has(roadKey)) {
-      const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN, medianLine });
+      const t = roadTexture({ lanes: true, seed: 1, width: roadW, count: laneN, medianLine, smooth, fine: smooth && !this.lite });
       const t0 = this.mats.road.map;
       t.anisotropy = t0.anisotropy;
       t.colorSpace = t0.colorSpace;
@@ -311,6 +343,16 @@ export class World {
         this.roadTex.set('worn/bare', t);
       }
       oldMap = this.roadTex.get('worn/bare');
+    } else if (smooth) {
+      // (its mouths and openings, no lines on them; or a village's whole lane, patched and dusty: Mahipalpur's)
+      const lane = track.layout.zones.some((z) => z.style === 'bazaar'), key = lane ? 'smooth/lane' : 'smooth/bare';
+      if (!this.roadTex.has(key)) {
+        const t = roadTexture({ lanes: false, worn: lane, seed: 6, edges: false, width: lane ? roadW : 14, smooth: true, fine: !this.lite });
+        t.anisotropy = this.mats.roadOld.map.anisotropy;
+        t.colorSpace = this.mats.roadOld.map.colorSpace;
+        this.roadTex.set(key, t);
+      }
+      oldMap = this.roadTex.get(key);
     }
     if (this.mats.roadOld.map !== oldMap) {
       this.mats.roadOld.map = oldMap;
@@ -323,7 +365,7 @@ export class World {
       this.mats.curb.needsUpdate = true;
     }
     this.mats.paver.map = this.mats.tex.pavers[env.paver || 'interlock'];
-    if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock');
+    if (this.hq) this._groundSurfaces(this.hq, env.paver || 'interlock', env.road === 'smooth');
     // (the Doomsday event's own road and pavements, once loaded: _eventSurfaces)
     if (this.hq && (env.doom || env.rift) && this.eventSurf) this._eventRoad(this.eventSurf, env);
     const city = ['delhi', 'mumbai', 'bengaluru', 'manali', 'bandung', 'doom', 'sky', 'rift', 'kolkata', 'bangkok'].includes(track.layout.city) ? track.layout.city : 'gurugram';
@@ -376,7 +418,7 @@ export class World {
       const skyMid = new THREE.Color(this.preset.skyMid);
       hdriState(hdriFor(this.presetName, this.raining, track.layout.city), this.sunDir, (0.2126 * skyMid.r + 0.7152 * skyMid.g + 0.0722 * skyMid.b) * 0.8, this.lite).then((h) => (snap.hdri = h));
     }
-    for (const k of PARK_KEYS) this[k] = PARK_EMPTY[k] === undefined ? null : PARK_EMPTY[k]();
+    for (const k of PARK_KEYS) this[k] = parkEmpty(k);
     (this.parked ||= new Map()).set(snap.id, snap);
     return snap;
   }
@@ -471,6 +513,7 @@ export class World {
     st.lampGlow = this.lampGlow;
     st.lampStreak = this.lampStreak;
     st.lampLight = this.lampLight;
+    st.lampHue = this.lampHue;
     st.ground = this.ground?.material;
     st.groundShown = !!this.ground?.visible;
     // (the world-wide uniforms: numbers and colours copied, textures by reference)
@@ -535,6 +578,7 @@ export class World {
     this.lampGlow = st.lampGlow;
     this.lampStreak = st.lampStreak;
     this.lampLight = st.lampLight;
+    this.lampHue = st.lampHue;
     if (this.ground && st.ground) {
       this.ground.material = st.ground;
       this.ground.visible = st.groundShown;
@@ -596,7 +640,11 @@ export class World {
     this.lampSpots = spots;
   }
 
-  /** Keep the shadow's frustum on `target` (m, world), snapped to its texels (update). */
+  /**
+   * Keep the shadow's frustum on `target` (m, world), snapped to its texels (update). Its height
+   * too: Manali's road climbs far over the ground's zero, and there a frustum centred on that zero
+   * had the auto by its edge, where the shadows fade out (shadowFilter.js).
+   */
   aimSun(target) {
     const sun = this.sun;
     const texel = (sun.shadow.camera.right * 2) / sun.shadow.mapSize.x;
@@ -604,8 +652,8 @@ export class World {
     const x = _lx.set(z.z, 0, -z.x).normalize();
     const y = _ly.crossVectors(z, x);
     const u = Math.round((target.x * x.x + target.z * x.z) / texel) * texel;
-    const v = Math.round((target.x * y.x + target.z * y.z) / texel) * texel;
-    const w = target.x * z.x + target.z * z.z;
+    const v = Math.round((target.x * y.x + target.y * y.y + target.z * y.z) / texel) * texel;
+    const w = target.x * z.x + target.y * z.y + target.z * z.z;
     const c = _lc.set(0, 0, 0).addScaledVector(x, u).addScaledVector(y, v).addScaledVector(z, w);
     sun.target.position.copy(c);
     sun.position.copy(c).addScaledVector(z, 300);
@@ -658,7 +706,7 @@ export class World {
 
   /** Build the city around a track, replacing whatever was there. */
   async buildTrack(track, onProgress = () => {}) {
-    this.disposeTrack();
+    this.disposeTrack(this.track?.layout.city !== track.layout.city);
     // the real map round the track (streets, metro, parks), fetched on demand
     if (track.geo === undefined) {
       track.geo = await loadGeo(track.layout).catch((e) => {
@@ -682,6 +730,9 @@ export class World {
     // (a phone or a tablet only when its player turned on High detail: Game._applyDetail)
     this.builtDetail = this.hiDetail;
     this.hq = lookFor(track.layout).detail && (!this.lite || this.hiDetail) ? await loadHqAssets(this.renderer) : null;
+    // (nothing the last city's builders noted is left for this one's to find: with Gurugram's crowd
+    // still there, whichever city was raced after it had nobody in its streets, 28 Dec 2026)
+    for (const k of PARK_KEYS) this[k] = parkEmpty(k);
     this.track = track;
     this.trackGrid = null;
     // (a long tunnel's bore: world/manali.js sets these; deep inside it the outside isn't drawn)
@@ -705,7 +756,7 @@ export class World {
     this.metroPath = null;
     this.glowMaterials = [];
     this.chevronMat = null;
-    this.people = []; // [x, z] of everyone standing about (no auto may reach them)
+    this.people = []; // [x, z, y] of everyone standing about (no auto may reach them)
     this.crowds = []; // (people/Crowd.js)
     this.groves = []; // (the trees, vegetation.js)
     this.crowdCount = 0;
@@ -717,6 +768,7 @@ export class World {
     // (the building fronts the builders note for the high-quality build's AC units and shutters: hqDressing.js)
     this.fronts = this.hq ? [] : null;
     this.noPier = null;
+    this.piers = track.layout.gurugram ? [] : null; // (the metro's columns, for what is hung on them)
     this.highwayY = null;
     this.pavedY = null; // (a city's paving past the footpaths, for the light on it: world/bangkok.js)
     this.highwayFrame = null;
@@ -764,7 +816,8 @@ export class World {
         this.solids = track.solids = new Solids(track);
         this.solids.beginCapture('concrete');
       }],
-      ['Paving the expressway', () => add(buildHighway(this))],
+      // (the footbridges over NH-48 first: its lamps keep out from under them)
+      ['Paving the expressway', () => (L.gurugram && markBig(this), add(buildHighway(this)))],
       ['Pouring the flyovers', () => add(buildPropsPhase1(this))],
       ['Running the metro', () => (L.metro || L.metroLines) && add(buildMetro(this))],
       ['Blessing the temples', () => (solids().material('stone'), add(buildTemples(this)))],
@@ -781,6 +834,9 @@ export class World {
       ...(L.bandung ? [['Strolling down Braga', () => (solids().material('concrete'), add(buildBandung(this)))]] : []),
       // Park Street, Kolkata (the Christmas event's): every building from the map, the lights, Allen Park's fair
       ...(L.kolkata ? [['Stringing the lights on Park Street', () => (solids().material('concrete'), add(buildParkStreet(this)))]] : []),
+      // Gurugram: Cyber City's towers, MG Road's malls and shop rows, NH-48, Mahipalpur's hotels
+      // (and Delhi's avenues and bazaars, with the same kit: world/cityPlan.js)
+      ...(planned(L) ? [['Raising ' + L.short, () => (solids().material('concrete'), add(buildGurugram(this)))]] : []),
       // Yaowarat, Bangkok: Chinatown's fronts, its sign towers, the canal, the dragon gates and the Odeon Circle
       ...(L.bangkok ? [['Lighting up Yaowarat', () => (solids().material('concrete'), add(buildYaowarat(this)))]] : []),
       ...(doom ? [['Raising Doom City', () => (solids().material('stone'), add(buildDoomCity(this)))]] : []),
@@ -802,6 +858,8 @@ export class World {
           ]),
       // (lamps and gantries first: the trees are planted clear of them)
       ['Switching on streetlights', () => (solids().material('pole'), add(buildPropsPhase2(this)))],
+      // Gurugram's and Delhi's footpaths and medians: hedges, forecourts, railings, signs, whoever walks there (the trees come after)
+      ...(planned(L) ? [['Dressing the footpaths', () => (solids().material('metal'), add(dressGurugram(this)))]] : []),
       ...(event
         ? []
         : [
@@ -864,8 +922,70 @@ export class World {
       const local = o.isInstancedMesh ? o.boundingSphere : (o.geometry.boundingSphere || (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere));
       if (!local) return;
       const sph = local.clone().applyMatrix4(o.matrixWorld);
-      this.statics.push({ o, c: sph.center, r: sph.radius });
+      this.statics.push({ o, c: sph.center, r: sph.radius, see: null });
+      if (o.isMesh && !o.isInstancedMesh && o.geometry.userData.built) packGeometry(o.geometry);
     });
+    this.sight = null;
+    this._unsent = 0;
+    this._pictures = null;
+    const { statics, track } = this;
+    if (this.sightOn && !track.layout.event) loadSight(track, !this.lite ? 'full' : this.builtDetail ? 'high' : 'lite').then((s) => {
+      // (another city up by now, or its streets not as the file has them: all of it drawn)
+      if (this.statics === statics && s?.attach(statics)) this.sight = s;
+    });
+  }
+
+  /**
+   * The city's buffers go up to the graphics card a few a frame once it stands (what the first frame
+   * showed is up already), not each in the frame it first comes round a corner: that one stuttered.
+   */
+  sendAhead(renderer) {
+    if (this._unsent === undefined) return;
+    if (this._unsent >= this.statics.length) return this._sendPictures(renderer);
+    const sent = (this._sent ||= new WeakSet()), W = (this._sendRig ||= sendRig());
+    W.scene.clear();
+    for (let n = 0; n < SEND && this._unsent < this.statics.length; this._unsent++) {
+      const { o } = this.statics[this._unsent];
+      if (!o.isMesh || o.isInstancedMesh || sent.has(o.geometry)) continue;
+      sent.add(o.geometry);
+      n += o.geometry.attributes.position?.count || 0;
+      const m = new THREE.Mesh(o.geometry, W.mat);
+      m.frustumCulled = m.matrixAutoUpdate = false;
+      W.scene.add(m);
+    }
+    const prev = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(W.rt);
+    renderer.render(W.scene, W.cam);
+    renderer.setRenderTarget(prev);
+    renderer.shadowMap.autoUpdate = auto;
+    W.scene.clear();
+  }
+
+  /**
+   * Then its pictures (the benches', the stalls', a hoarding's): each went up in the frame it was first
+   * drawn in, up to 50 ms of it in Safari, mid-race. One or two a frame, while the lights count down.
+   */
+  _sendPictures(renderer) {
+    if (!this._pictures) {
+      const all = new Set();
+      this.content.traverse((o) => {
+        for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) for (const k of PICTURES) if (m[k]?.isTexture) all.add(m[k]);
+      });
+      this._pictures = [...all].filter((t) => t.image && !t.isVideoTexture && renderer.properties?.get(t)?.__version !== t.version);
+    }
+    for (let n = 0; n < SEND_TEXELS && this._pictures.length; ) {
+      const t = this._pictures.pop();
+      if (renderer.properties?.get(t)?.__version === t.version) continue; // (drawn meanwhile)
+      renderer.initTexture(t);
+      n += (t.image.width || 256) * (t.image.height || 256);
+    }
+  }
+
+  /** Can this place on the road (as Track.project has it), at an auto's height, be seen from where the camera is (or might it: true)? */
+  roadSeen({ index, s, d }) {
+    const t = this.track;
+    return !this.sight || this.cell < 0 || d < -t.wallL[index] || d > t.wallR[index] || this.sight.sees(this.cell, s, t.length);
   }
 
   /** View depth (m) past which the fog has hidden everything. */
@@ -879,25 +999,39 @@ export class World {
    * FOG_HIDDEN / density would come out as flat fog colour anyway; skipping
    * it saves its draw calls (about a third of the city on a clear evening,
    * most of it at night or in the rain, when the fog closes in).
+   * Nor those behind the fronts along the street, from this stretch of the lap (world/sight.js),
+   * but for what throws its shadow where the sun's is drawn now.
    */
   _cullFogged(camera) {
     const cut = this.fogCut();
     const shadowCut = Math.max(cut, SHADOW_REACH);
     const cp = _cp.setFromMatrixPosition(camera.matrixWorld);
     const f = camera.getWorldDirection(_cf);
+    const cell = (this.cell = this.sight ? this.sight.cell(this.track, cp) : -1), reach = this.sun.shadow.camera.right, at = this.sun.target.position;
+    // (_lx, _ly: the shadow camera's right and up, aimSun just before)
+    const shades = (s) => {
+      const x = s.c.x - at.x, y = s.c.y - at.y, z = s.c.z - at.z;
+      return Math.abs(x * _lx.x + y * _lx.y + z * _lx.z) < reach + s.r && Math.abs(x * _ly.x + y * _ly.y + z * _ly.z) < reach + s.r;
+    };
     for (const s of this.statics) {
       const depth = (s.c.x - cp.x) * f.x + (s.c.y - cp.y) * f.y + (s.c.z - cp.z) * f.z - s.r;
       // (a small thing's own cut: userData.cut, past which it would be a few pixels)
-      s.o.visible = depth < Math.min(s.o.castShadow ? shadowCut : cut, s.o.userData.cut ?? Infinity);
+      const own = s.o.userData.cut ?? Infinity, seen = depth < Math.min(cut, own) && (cell < 0 || !s.see || s.see[cell] === 1);
+      s.o.visible = seen || (s.o.castShadow && depth < Math.min(shadowCut, own) && shades(s));
+      s.o.layers.mask = seen ? 1 : SHADE_ONLY;
     }
   }
 
-  /** Free the current city's GPU buffers (shared materials are kept). */
-  disposeTrack() {
+  /**
+   * Free the current city's GPU buffers (shared materials are kept). Moving to another city, the
+   * pictures painted for this one alone leave the graphics card too: a sheet of shop fronts is
+   * 20 MB on a phone and 90 MB on a computer. Raced again, they are sent again.
+   */
+  disposeTrack(moving = false) {
     this.solids?.endCapture();
     this.solids = null;
     if (!this.content) return;
-    this._disposeContent(this.content);
+    this._disposeContent(this.content, moving);
     this.scene.remove(this.content);
     this.content = null;
     this.animated = [];
@@ -905,14 +1039,20 @@ export class World {
   }
 
   /** A world's meshes let go of: their geometry, and every material not shared between worlds. */
-  _disposeContent(content) {
+  _disposeContent(content, moving = false) {
+    const pics = (m) => Object.values(m).filter((v) => v?.isCanvasTexture);
+    const kept = new Set([...this.shared].flatMap(pics)), gone = new Set();
     content.traverse((o) => {
       o.geometry?.dispose();
       for (const g of o.userData.geometries || []) g.dispose();
       if (o.isInstancedMesh) o.dispose(); // (its matrices' buffer)
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-      for (const m of mats) if (!this.shared.has(m)) m.dispose();
+      for (const m of mats) if (!this.shared.has(m)) {
+        if (moving) for (const t of pics(m)) if (!kept.has(t)) gone.add(t);
+        m.dispose();
+      }
     });
+    for (const t of gone) t.dispose();
   }
 
   async _run(steps, onProgress) {
@@ -954,6 +1094,9 @@ export class World {
       // lit lettering with no board behind it (cut out by alpha)
       cut: new THREE.MeshToonMaterial({ map: tex, gradientMap: RAMP_SOFT, alphaTest: 0.5 }),
     };
+    // (a sign lies a centimetre or two off its board: from down the road that is less than the
+    // depth buffer can tell apart, and the two flickered)
+    for (const m of Object.values(this.signMats)) Object.assign(m, ON_TOP);
   }
 
   _buildSkyAndLights() {
@@ -1182,6 +1325,7 @@ export class World {
     this.lampStreak = this.raining ? 1 : p.lampStreak ?? 1;
     // (the lamps' light on the road, the walls and the autos, and the autos' own on the road: roadLight.js)
     this.lampLight = p.lampLight ?? 0;
+    this.lampHue = p.lampHue || null; // (what a city's own lamps burn: Gurugram's highways have white LEDs)
     this.vehLight = p.vehLight ?? 0;
     WORLD_FX.uTyres.value = p.tyres ?? 0;
     WORLD_FX.uCityGlow.value.setRGB(...(p.cityGlow || [0, 0, 0]));
@@ -1190,9 +1334,9 @@ export class World {
     // (and a city's own windows, its brightness against the rest its own: world/bangkokFronts.js)
     for (const f of this.windowMats || []) f.emissiveIntensity = p.windowGlow * (f.userData.glowK ?? 1);
     if (p.lampGlow < 0.1) m.lamp.color.setRGB(0.72, 0.72, 0.7); // switched off by day: pale glass
-    else m.lamp.color.setRGB(1, 0.8, 0.5).multiplyScalar(2.2 * p.lampGlow);
+    else m.lamp.color.setRGB(...(p.lampHue || SODIUM.head)).multiplyScalar(2.2 * p.lampGlow);
     // barely there at sunset, a warm pool under every lamp at night
-    m.lightPool.color.setRGB(1, 0.84, 0.6).multiplyScalar(p.lampPool ?? 0.3);
+    m.lightPool.color.setRGB(...(p.lampHue || SODIUM.pool)).multiplyScalar(p.lampPool ?? 0.3);
     // (switched off by day they add nothing: not drawn at all, a long lap's pools are a lot of triangles)
     m.lightPool.visible = (p.lampPool ?? 0.3) > 0.001;
     m.emissiveVC.color.setScalar(0.8 + 0.25 * p.neon);
@@ -1288,8 +1432,8 @@ export class World {
   _envLamps(camera) {
     const L = WORLD_FX.uEnvLamps.value;
     const on = this.lampGlow >= 0.1 && this.lampSpots?.length > 0;
-    WORLD_FX.uEnvLampCol.value.setRGB(1, 0.8, 0.55).multiplyScalar(on ? Math.min(1.3, this.lampGlow) * (this.lampStreak ?? 1) : 0);
-    WORLD_FX.uLampLight.value.setRGB(1, 0.76, 0.47).multiplyScalar(on ? this.lampLight ?? 0 : 0);
+    WORLD_FX.uEnvLampCol.value.setRGB(...(this.lampHue || SODIUM.streak)).multiplyScalar(on ? Math.min(1.3, this.lampGlow) * (this.lampStreak ?? 1) : 0);
+    WORLD_FX.uLampLight.value.setRGB(...(this.lampHue || SODIUM.light)).multiplyScalar(on ? this.lampLight ?? 0 : 0);
     if (!on) {
       for (const l of L) l.w = 0; // (the air's glow has none either: PostFX)
       return;
@@ -1354,6 +1498,10 @@ export class World {
   update(dt, camera, focus, realDt = dt) {
     this.time += dt;
     WORLD_FX.uClock.value = this.time % 3600;
+    const sunIn = this.preset?.stars > 0.1 ? 0.25 : this.preset?.overcast ? 0.15 : 1;
+    WORLD_FX.uSunLit.value.copy(this.sun.color).multiplyScalar((this.sun.intensity / 3) * sunIn);
+    WORLD_FX.uWind.value += ((this.raining && !this.snowing ? 2.4 : 1) - WORLD_FX.uWind.value) * Math.min(1, dt * 0.6);
+    WORLD_FX.uHemiLit.value.copy(this.hemi.color).multiplyScalar(Math.min(1.3, this.hemi.intensity));
     this.sky.update(dt, camera);
     this._envLamps(camera);
     // (the shadow camera's basis, exactly as lookAt() builds it, up = +Y: aimSun)
@@ -1483,3 +1631,5 @@ const _lx = new THREE.Vector3();
 const _ly = new THREE.Vector3();
 const _lc = new THREE.Vector3();
 const _envFwd = new THREE.Vector3();
+/** A street lamp's colour where a preset has none of its own (lampHue): the head, its pool on the road, its streak down it, its light on what stands round. */
+const SODIUM = { head: [1, 0.8, 0.5], pool: [1, 0.84, 0.6], streak: [1, 0.8, 0.55], light: [1, 0.76, 0.47] };

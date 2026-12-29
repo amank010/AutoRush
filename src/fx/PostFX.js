@@ -273,8 +273,13 @@ const lensFrag = /* glsl */ `
         }
         ao = mix(ao, 1.0, ride);
         float lum = max(col.r, max(col.g, col.b));
+        // (a look may ask for more shade than was measured, 1.35 of it: the deepest creases end in a dark
+        // shade of their own colour. Past black the colours turned inside out: burnt edges inside a
+        // kurta's slit, black flecks on its back, 2026-12-28)
+        float shade = 1.0 - aoAmount * (1.0 - ao);
+        if (shade < 0.3) shade = 0.12 + 0.18 * exp((shade - 0.3) / 0.18);
         // (a lit sign or lamp isn't shaded by what's beside it)
-        col *= mix(mix(1.0, ao, aoAmount), 1.0, smoothstep(1.2, 3.0, lum));
+        col *= mix(shade, 1.0, smoothstep(1.2, 3.0, lum));
       }
     #endif
     float dist = sky > 0.5 ? 3000.0 : 1.0 / invZ(d);
@@ -726,6 +731,8 @@ const TAPS = {
   lite: { RAY_STEPS: 14, RAY_REFINE: 4, RAY_GROWTH: '1.44', RAY_SCALE: '1.3', GLOW_TAPS: 4, BLUR_TAPS: 6, MASKS: 6 },
 };
 const MASKS = 6;
+/** What a street lamp scatters from the haze round it, where the preset has no colour of its own for its lamps (lampHue). */
+const LAMP_AIR = [1, 0.7, 0.4];
 
 /**
  * How much of the camera work each graphics tier runs (Game._adaptQuality steps
@@ -847,6 +854,7 @@ export class PostFX {
       // own list), how thick their glow; the mist: how thick, how high (m), the road's height, its colour
       lamps: Array.from({ length: 8 }, () => new THREE.Vector4()),
       lampAir: 0,
+      lampHue: null,
       mist: 0,
       mistTop: 6,
       mistBase: 0,
@@ -1048,6 +1056,13 @@ export class PostFX {
     if (size) this.setSize(...size);
   }
 
+  /** How many samples a pixel the scene's edges are smoothed with (4; 2 on a fast screen that can't keep up: core/fastScreen.js). */
+  setSamples(n) {
+    if (this.rtScene.samples === n) return;
+    this.rtScene.samples = n;
+    this.rtScene.dispose(); // (built again as it is next drawn into)
+  }
+
   setSize(w, h, pixelRatio) {
     const W = Math.max(1, Math.floor(w * pixelRatio));
     const H = Math.max(1, Math.floor(h * pixelRatio));
@@ -1088,7 +1103,7 @@ export class PostFX {
   _setAir(u) {
     const p = this.params;
     u.uLamps.value = p.lamps;
-    u.lampAir.value.setRGB(1, 0.7, 0.4).multiplyScalar(p.lamps.some((l) => l.w > 0) ? p.lampAir : 0);
+    u.lampAir.value.setRGB(...(p.lampHue || LAMP_AIR)).multiplyScalar(p.lamps.some((l) => l.w > 0) ? p.lampAir : 0);
     // (its patches drift on a light wind; a whole number of the noise's tiles, so it never jumps)
     u.mist.value.set(p.mist, 1 / Math.max(1, p.mistTop), p.mistBase, (this.time * 0.004) % 10);
     u.mistColor.value.copy(p.mistColor);
@@ -1098,7 +1113,7 @@ export class PostFX {
   }
 
   /** The camera's own passes, between the scene and the bloom. */
-  _renderCamera(camera, dt) {
+  _renderCamera(camera) {
     const r = this.renderer;
     const q = this.quad;
     const p = this.params;
@@ -1124,8 +1139,6 @@ export class PostFX {
       run(this.dofDownMat, this.rtDofA);
       run(this.dofQuarterMat, this.rtDofB);
     }
-    // (a crisp ink line on a soft wall gives the blur away)
-    this.compMat.uniforms.inkFade.value.set(this.tier >= TIER.TOP ? Math.min(40, p.focusFar) : 40, this.tier >= TIER.TOP ? Math.min(160, p.focusFar + 70) : 160);
     const lu = this.lensMat.uniforms;
     setDepth(lu);
     lu.aoAmount.value = p.ao;
@@ -1152,7 +1165,18 @@ export class PostFX {
         cu.shaftColor.value.copy(p.sunColor);
       }
     }
-    // motion blur: how far this frame's view is from the last, in shutter times
+  }
+
+  /**
+   * The motion blur's memory: how far this frame's view is from the last, in shutter times. Every
+   * frame at every tier that draws it (motionOn). It was once part of the camera's passes, which
+   * the lowest tier goes without: a computer that had stepped down to it smeared the whole picture,
+   * the home page's too, against the one view it had last kept, until the page was loaded again
+   * (the user, 2026-12-29).
+   */
+  _motion(camera, dt) {
+    const p = this.params;
+    const cu = this.compMat.uniforms;
     this._vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const fwd = _tmp2.setFromMatrixColumn(camera.matrixWorld, 2);
     // (a cut to another shot, or the very first frame: no streak across the screen)
@@ -1277,7 +1301,11 @@ export class PostFX {
     r.clear();
     r.render(scene, camera);
     const q = this.quad;
-    if (this.lensMat) this._renderCamera(camera, dt);
+    if (this.lensMat) this._renderCamera(camera);
+    if (this.motionOn) this._motion(camera, dt);
+    // (a crisp ink line on a soft wall gives the lens blur away: only the TOP tier has any)
+    const soft = this.tier >= TIER.TOP ? this.params.focusFar : Infinity;
+    this.compMat.uniforms.inkFade.value.set(Math.min(40, soft), Math.min(160, soft + 70));
     this.compMat.uniforms.tScene.value = this.lensMat ? this.rtLit.texture : this.rtScene.texture;
 
     // bloom: prefilter + downsample chain

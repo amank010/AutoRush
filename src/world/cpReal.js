@@ -3,6 +3,7 @@ import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
 import { CROSS } from '../track/roadMesh.js';
 import { addSignQuad, CP_SHOPS } from './signs.js';
+import { clipped } from './gurugramMats.js';
 import { TrackGrid } from './streets.js';
 
 /**
@@ -64,6 +65,7 @@ export function buildCPReal(world) {
     group,
     {
       plain: world.mats.plain,
+      hedge: clipped(world),
       stucco: world.mats.stucco,
       fine: world.mats.stucco,
       colonial: world.mats.colonial,
@@ -100,8 +102,8 @@ const DARK = C('#2b2a2e');
 const ROOF = C('#c2baa9'); // weathered lime concrete, years of monsoons
 const TANK = C('#26282b'); // the black plastic water tanks on every roof
 const IRON = C('#23282a'); // the black iron railings
-const HEDGE = C('#4f8a3c');
-const HEDGE_LIGHT = C('#5f9a46');
+const HEDGE = C('#ffffff');
+const HEDGE_LIGHT = C('#e4ecd2');
 const KERB = C('#bdb8ad');
 const GRANITE = C('#a9a39a');
 const PAINT = C('#f1f0ea'); // road paint
@@ -335,9 +337,10 @@ function blockOutline(ctx, rings, band, sector, frontOff, sideOff) {
     return [ux * r, uz * r];
   };
   // the circle's side (further back behind a pump's forecourt)
+  const deep = frontOff - (band === 'inner' ? INNER_COL : rings.hw.circle); // (0: the column line; ARCADE: the shops')
   const front = (a) => {
     const r = radiusAt(R, a) + dir * frontOff;
-    return r + dir * forecourt(ctx, ...at(a, r));
+    return r + dir * forecourt(ctx, ...at(a, r), deep);
   };
   const back = (a) => radiusAt(rings.middle, a) - dir * MID_HALF;
   // a radial road's side of the block, `sideOff` in from its real line, at radius r (s: +1 the
@@ -345,7 +348,7 @@ function blockOutline(ctx, rings, band, sector, frontOff, sideOff) {
   const sideAt = (rad, r, s) => {
     const ref = s > 0 ? sector.a0 : sector.a1;
     let a = near(radialAt(rad, r) + s * Math.asin(Math.min(0.99, sideOff / r)), ref);
-    const extra = forecourt(ctx, ...at(a, r));
+    const extra = forecourt(ctx, ...at(a, r), deep);
     if (extra > 0) a = near(radialAt(rad, r) + s * Math.asin(Math.min(0.99, (sideOff + extra) / r)), ref);
     return a;
   };
@@ -369,18 +372,45 @@ function blockOutline(ctx, rings, band, sector, frontOff, sideOff) {
     P.push(at(a, r));
     kinds.push(kind);
   };
+  // a street side, walked by t (0..1) in n bays; where it steps back behind a pump, or forward
+  // again, the step stands square at its place, and is a wall of the street's like the rest
+  const walk = (n, where, kind) => {
+    const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    for (let k = 0; k < n; k++) {
+      P.push(where(k / n));
+      kinds.push(kind);
+      let t0 = k / n;
+      let t1 = (k + 1) / n;
+      const bay = far(where(0.5 / n), where(0));
+      if (far(where(t0), where(t1)) < Math.max(2.2, bay * 3.2)) continue;
+      for (let i = 0; i < 30; i++) {
+        const m = (t0 + t1) / 2;
+        const [a, b] = [far(where(t0), where(m)), far(where(m), where(t1))];
+        if (a > b) t1 = m;
+        else t0 = m;
+      }
+      const [p, q] = [where(t0), where(t1)];
+      const L = far(p, q);
+      if (L < 1) continue;
+      const m = Math.max(1, Math.round(L / BAY));
+      for (let i = 0; i <= m; i++) {
+        P.push([p[0] + ((q[0] - p[0]) * i) / m, p[1] + ((q[1] - p[1]) * i) / m]);
+        kinds.push(kind);
+      }
+    }
+  };
   const nf = Math.max(2, Math.round(((fa1 - fa0) * front((fa0 + fa1) / 2)) / BAY));
-  for (let k = 0; k < nf; k++) {
-    const a = fa0 + ((fa1 - fa0) * k) / nf;
-    push(a, front(a), 'front');
-  }
+  walk(nf, (t) => {
+    const a = fa0 + (fa1 - fa0) * t;
+    return at(a, front(a));
+  }, 'front');
   const rf1 = front(fa1);
   const rb1 = back(ba1);
   const ns = Math.max(2, Math.round(Math.abs(rb1 - rf1) / BAY));
-  for (let k = 0; k < ns; k++) {
-    const r = rf1 + ((rb1 - rf1) * k) / ns;
-    push(k === 0 ? fa1 : sideAt(B, r, -1), r, 'side');
-  }
+  walk(ns, (t) => {
+    const r = rf1 + (rb1 - rf1) * t;
+    return at(t === 0 ? fa1 : sideAt(B, r, -1), r);
+  }, 'side');
   const nb = Math.max(2, Math.round(((ba1 - ba0) * back((ba0 + ba1) / 2)) / 6));
   for (let k = 0; k < nb; k++) {
     const a = ba1 - ((ba1 - ba0) * k) / nb;
@@ -389,10 +419,10 @@ function blockOutline(ctx, rings, band, sector, frontOff, sideOff) {
   const rb0 = back(ba0);
   const rf0 = front(fa0);
   const na = Math.max(2, Math.round(Math.abs(rf0 - rb0) / BAY));
-  for (let k = 0; k < na; k++) {
-    const r = rb0 + ((rf0 - rb0) * k) / na;
-    push(k === 0 ? ba0 : sideAt(A, r, 1), r, 'side');
-  }
+  walk(na, (t) => {
+    const r = rb0 + (rf0 - rb0) * t;
+    return at(t === 0 ? ba0 : sideAt(A, r, 1), r);
+  }, 'side');
   return orient({ pts: P, kinds });
 }
 
@@ -433,20 +463,21 @@ const signedArea = (P) => {
 /**
  * How much further back from (x, z) a petrol pump's forecourt reaches (0:
  * none in front of it): the block stands 2 m behind the forecourt (the
- * drive, 2:35), and its frontage eases back to its line over 14 m either
- * side, not a notch cut into it.
+ * drive, 2:35), straight along it, columns, windows, boards and all, and
+ * comes forward to its line again in a square step at each end (the map's
+ * outlines of these blocks and the drive, 17:51 and 18:08; it bent back in a
+ * curve until 29 Dec 2026, a blank wall behind the pump, and the user asked
+ * whether there is a building there at all). deep: the arcade's depth, for
+ * the shops' line behind the columns, all the way round the step.
  */
-function forecourt(ctx, x, z) {
-  const EASE = 14;
+function forecourt(ctx, x, z, deep = 0) {
   let most = 0;
   for (const h of ctx.holes) {
     const dx = x - h.x;
     const dz = z - h.z;
-    const along = Math.abs(dx * h.tx + dz * h.tz);
-    if (along > h.halfLen + EASE) continue;
+    if (Math.abs(dx * h.tx + dz * h.tz) > h.halfLen + 1 + deep) continue;
     const away = dx * h.rx + dz * h.rz; // (from the forecourt's middle, away from the road)
-    const k = along <= h.halfLen ? 1 : 1 - (along - h.halfLen) / EASE;
-    if (Math.abs(away) < h.halfDepth + 8) most = Math.max(most, (h.halfDepth - away + 2) * k);
+    if (Math.abs(away) < h.halfDepth + 8) most = Math.max(most, h.halfDepth - away + 2 + deep);
   }
   return most;
 }
@@ -577,8 +608,7 @@ function streetFront(ctx, upper, style) {
     let m = 1;
     const want = 2 + Math.floor(rnd() * 3);
     while (m < want && i + m < n && street((k + m) % n) && !cornerBay((k + m) % n)) m++;
-    const pumped = inHole(ctx.holes, P[k][0], P[k][1], 1);
-    if (!pumped && rnd() < 0.85) frieze(ctx, P[k], P[(k + m) % n], style);
+    if (rnd() < 0.85) frieze(ctx, P[k], P[(k + m) % n], style);
     i += m;
   }
   for (let k = 0; k < n; k++) {
@@ -596,18 +626,17 @@ function streetFront(ctx, upper, style) {
     const cx = (ax + bx) / 2;
     const cz = (az + bz) / 2;
     const at = (along, out) => [cx + tx * along + nx * out, cz + tz * along + nz * out];
-    const pumped = inHole(ctx.holes, cx, cz, 1);
     const corner = cornerBay(k);
     const tone = style.tone;
     // ---- the colonnade: a column at the bay's start, the arcade's floor
-    if (style.colonnade && !pumped) {
+    if (style.colonnade) {
       if (!ctx.onRoad(ax, az)) column(cb, ...at(-w / 2, -0.4), GROUND, style.pier === 'square' || upper.corners.includes(k));
       const [fx, fz] = at(0, -ARCADE / 2 - 0.3);
       F.box(fx, 0.12, fz, w + 0.02, 0.24, ARCADE + 0.6, ry, STONE_FLOOR, { faces: '+y+z' });
     }
     // ---- the frieze over the arcade (the boards hang on it), string courses, a pilaster, the cornice
     const [bmx, bmz] = at(0, 0.08);
-    F.box(bmx, GROUND + 0.4, bmz, w + 0.02, 0.8, 0.3, ry, tone, { faces: '+z-y+y' });
+    F.box(bmx, GROUND + 0.38, bmz, w + 0.02, 0.84, 0.3, ry, tone, { faces: '+z-y+y' }); // (its underside just below the arcade's ceiling, not level with it)
     for (let f = 2; f < style.floors; f++) F.box(bmx, GROUND + 0.8 + (f - 1) * FLOOR, bmz, w + 0.02, 0.22, 0.3, ry, LIME, { faces: '+z+y-y' });
     const [px, pz] = at(-w / 2 + 0.25, 0.07);
     F.box(px, (GROUND + 0.8 + H) / 2, pz, corner ? 0.55 : 0.42, H - GROUND - 0.8, 0.18, ry, LIME, { faces: '+z+x-x' });
@@ -651,19 +680,20 @@ function streetFront(ctx, upper, style) {
 function window_(F, at, sx, sill, winW, winH, arched, ry, style, rnd) {
   const [wx, wz] = at(sx, 0.07);
   F.box(wx, sill + winH / 2, wz, winW + 0.3, winH + 0.28, 0.14, ry, LIME_SHADE, { faces: '+z+x-x+y-y' });
-  const [gx, gz] = at(sx, 0.145);
+  // (the glass and its bars each a good two centimetres out from what is behind: a few millimetres flickered from across the park)
+  const [gx, gz] = at(sx, 0.16);
   F.box(gx, sill + winH / 2, gz, winW, winH, 0.01, ry, WINDOW, { faces: '+z' });
   // glazing bars: a cross
-  const [bx, bz] = at(sx, 0.152);
+  const [bx, bz] = at(sx, 0.185);
   F.box(bx, sill + winH / 2, bz, 0.06, winH, 0.01, ry, LIME, { faces: '+z' });
   F.box(bx, sill + winH * 0.62, bz, winW, 0.06, 0.01, ry, LIME, { faces: '+z' });
   const [sx2, sz2] = at(sx, 0.18);
   F.box(sx2, sill - 0.08, sz2, winW + 0.5, 0.14, 0.34, ry, LIME, { faces: '+y+z-y+x-x' });
   if (arched) {
     const q = new THREE.Quaternion().setFromAxisAngle(UP, ry);
-    const [hx, hz] = at(sx, 0.146);
+    const [hx, hz] = at(sx, 0.165);
     F.addGeometry(ARCH_GLASS, new THREE.Matrix4().compose(new THREE.Vector3(hx, sill + winH, hz), q, new THREE.Vector3(winW / 2, winW / 2, 1)), WINDOW);
-    const [fx, fz] = at(sx, 0.16);
+    const [fx, fz] = at(sx, 0.19);
     F.addGeometry(ARCH_FRAME, new THREE.Matrix4().compose(new THREE.Vector3(fx, sill + winH, fz), q, new THREE.Vector3(winW / 2, winW / 2, 1)), LIME);
     const [kx, kz] = at(sx, 0.2);
     F.box(kx, sill + winH + winW / 2 + 0.12, kz, 0.3, 0.42, 0.16, ry, LIME, { faces: '+z+x-x+y' }); // (the keystone)
@@ -817,15 +847,6 @@ function markPoly(world, P, v = 3) {
   }
 }
 
-/** Is (x, z) in a petrol pump's forecourt? */
-const inHole = (holes, x, z, pad = 0) => holes.some((h) => {
-  const dx = x - h.x;
-  const dz = z - h.z;
-  const a = dx * h.tx + dz * h.tz;
-  const b = dx * h.rx + dz * h.rz;
-  return Math.abs(a) < h.halfLen + pad && Math.abs(b) < h.halfDepth + pad;
-});
-
 /**
  * Where the map's petrol pumps by the race road go: a forecourt from the
  * kerb back to the block it stands in front of, along the road at the map's
@@ -950,7 +971,7 @@ function innerApron(ctx, rings, sector) {
     const L = Math.hypot(b1[0] - b0[0], b1[1] - b0[1]) + 0.04;
     const ry = Math.atan2(b1[0] - b0[0], b1[1] - b0[1]);
     H.box(a[0], 0.14, a[1], ISL, 0.28, L, ry, KERB, { faces: '+x-x+y' });
-    H.box(a[0], 0.28 + 0.38, a[1], ISL - 0.9, 0.76, L, ry, (s / 2) % 3 ? HEDGE : HEDGE_LIGHT, { faces: '+x-x+y' });
+    cb.get(a[0], a[1], 'hedge').box(a[0], 0.28 + 0.38, a[1], ISL - 0.9, 0.76, L, ry, (s / 2) % 3 ? HEDGE : HEDGE_LIGHT, { faces: '+x-x+y', tile: [1.5, 1.5], uvOff: [s * 0.37, 0] });
     // the railing along the road side of the island
     const r = pt((t0 + t1) / 2, 0.25);
     H.box(r[0], 0.28 + 0.55, r[1], 0.05, 1.1, 0.05, ry, IRON);
@@ -1107,21 +1128,13 @@ function rcGate(ctx, g) {
     const lx = lxAt(OPEN);
     const [x, z] = W(lx, 0);
     F.box(x, 2.3 - 0.25, z, 0.3, 0.5, g.wid - 2 * T, g.ry, STONE, { faces: '+x-x-y' });
-    // (in shade, not black: the stairs turn down out of sight under it)
-    const [dx, dz] = W(lx - g.head * 0.6, 0);
-    F.box(dx, 1.03, dz, 0.05, 2.06, g.wid - 2 * T, g.ry, C('#45484b'), { faces: g.head > 0 ? '+x' : '-x' });
+    // (the lit stairs under it, and in the open before it: delhiMetro.js stairHead)
+    (world.metroGates ||= []).push({ rc: true, gate: g.ref, x, z, nx: c * g.head, nz: -s * g.head, w: g.wid - 2 * T, h: 2.3, run: OPEN * L });
   }
   // the walls' ends at the stair head
   for (const sz of [-1, 1]) {
     const [x, z] = W(lxAt(0), sz * (hw - T / 2));
     F.box(x, 0.35, z, 0.02, 0.7, T, g.ry, STONE_TOP);
-  }
-  // the stairs in the open part: steps going down, darker the further in
-  for (let k = 0; k < 7; k++) {
-    const u = 0.04 + (k / 7) * (OPEN - 0.06);
-    const [x, z] = W(lxAt(u), 0);
-    const v = 0.62 - k * 0.055;
-    F.box(x, 0.11, z, (OPEN * L) / 7 - 0.12, 0.02, g.wid - 2 * T - 0.05, g.ry, new THREE.Color(v, v, v * 1.01), { faces: '+y' });
   }
   // joints in the granite every 1.2 m, on both walls' outsides
   for (let u = 0.06; u < 0.97; u += 1.2 / L) {

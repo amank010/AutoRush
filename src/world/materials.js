@@ -23,6 +23,9 @@ import {
 } from './textures.js';
 import { LAMPS, VEHICLES, LAMP_VERTEX_PARS, lampVertex, lampPars, lampLight, vehicleLight } from './roadLight.js';
 
+/** What lies on another surface (a sign on its board): drawn a few of the depth buffer's own steps nearer. */
+export const ON_TOP = { polygonOffset: true, polygonOffsetFactor: -0.25, polygonOffsetUnits: -6 };
+
 /** Stepped lighting ramp for the cel-shaded look. */
 export function gradientMap(values) {
   const data = new Uint8Array(values.length * 4);
@@ -117,6 +120,9 @@ export const WORLD_FX = {
   // nearest vehicles' lamps on the road (World.setVehicleLights)
   uLampLight: { value: new THREE.Color(0, 0, 0) },
   uCityGlow: { value: new THREE.Color(0, 0, 0) },
+  uSunLit: { value: new THREE.Color(0, 0, 0) }, // (the sun's light and the sky's now, for water and its spray: world/water.js)
+  uHemiLit: { value: new THREE.Color(0, 0, 0) },
+  uWind: { value: 1 }, // (how hard it blows in the trees: 1 a breeze, 2 and more in the rain; world/vegetation.js)
   uClock: { value: 0 }, // (seconds, for what lights and goes out by itself: Yaowarat's signs, bangkokNeon.js)
   uVeh: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
   uVehDir: { value: Array.from({ length: 6 }, () => new THREE.Vector4()) },
@@ -516,6 +522,19 @@ const LEAF_COLOR_LITE = /* glsl */ `
   }
 `;
 
+/** The same one read (phones), finer and in the crown's own plane: tufts of leaves with dark between them, not strokes drawn down it (leaf: 'fine', Gurugram's). */
+const LEAF_COLOR_FINE = /* glsl */ `
+  {
+    leafMask = smoothstep(0.0, 0.06, vColor.g - vColor.r);
+    if (leafMask > 0.0) {
+      vec3 lp = vWPos * 0.8, la = abs(wn);
+      float tuft = texture2D(uBrush, la.y > 0.62 ? lp.xz : (la.x > la.z ? lp.zy : lp.xy)).r;
+      vec3 shade = mix(vec3(0.46, 0.52, 0.46), vec3(1.26, 1.2, 0.96), smoothstep(0.36, 0.64, tuft));
+      diffuseColor.rgb *= mix(vec3(1.0), shade, leafMask);
+    }
+  }
+`;
+
 /** A tree's crown (green in its vertex colour; bark isn't): clumps of leaves in light and shade, warm and cool. */
 const LEAF_COLOR = /* glsl */ `
   {
@@ -689,7 +708,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
         float stains = smoothstep(0.5, 0.66, streak) * vert * 0.26;`}
         diffuseColor.rgb *= 1.0 - min(0.7, (g0 * 0.32 + stains) * uGrime * uGrimeMul);
         ${grass ? (lite ? GRASS_COLOR_LITE : GRASS_COLOR).replace('GRASS_MIX', grass.toFixed(2)) : ''}
-        ${leaf ? (lite ? LEAF_COLOR_LITE : LEAF_COLOR) : ''}
+        ${leaf ? (!lite ? LEAF_COLOR : leaf === 'fine' ? LEAF_COLOR_FINE : LEAF_COLOR_LITE) : ''}
         // monsoon: everything a little darker, flat ground much darker
         float flatG = smoothstep(0.55, 0.9, wn.y);
         // how wet this spot is: the weather's, or (a road, the cobbles, a footpath) the water standing in its
@@ -879,7 +898,7 @@ export function paintWorld(mat, { paint = 1, grime = 1, road = false, rim = 1, r
       );
     }
   };
-  mat.customProgramCacheKey = () => `paintWorld${road ? 'Road' : ''}${asphalt ? 'Asphalt' : ''}${walls && (!PAINT.lite || PAINT.detail) ? 'Detail' : ''}${relief ? 'Relief' : ''}${grass ? 'Grass' + grass : ''}${leaf ? 'Leaf' : ''}${PAINT.lite ? 'Lite' : ''}`;
+  mat.customProgramCacheKey = () => `paintWorld${road ? 'Road' : ''}${asphalt ? 'Asphalt' : ''}${walls && (!PAINT.lite || PAINT.detail) ? 'Detail' : ''}${relief ? 'Relief' : ''}${grass ? 'Grass' + grass : ''}${leaf ? 'Leaf' + (leaf === 'fine' && PAINT.lite ? 'Fine' : '') : ''}${PAINT.lite ? 'Lite' : ''}`;
   if (typeof WeakRef !== 'undefined') PAINTED.push(new WeakRef(mat));
   return mat;
 }
@@ -1042,8 +1061,8 @@ export function createMaterials({ lite = false } = {}) {
       depthWrite: false,
       fog: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4, // (over the paint on the road too, itself at -3: they crossed, and the light on it flickered)
+      polygonOffsetUnits: -4,
     }),
     shadowBlob: new THREE.MeshBasicMaterial({
       map: tex.blob,

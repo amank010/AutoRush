@@ -775,7 +775,7 @@ export class Boss {
     // (the user, 11 Dec: the hit wanted "some impact too": the recorded hit, a moment's stop,
     // a green flash, a hard shake with the view thrown sideways, the controller's full rumble)
     g.audio?.bossBoltHit?.();
-    if (!g.net && g.hitStopT !== undefined) g.hitStopT = Math.max(g.hitStopT, 0.12);
+    g.hitStop?.(0.2, 0.4);
     const pp = g.post?.params;
     if (pp) {
       pp.flashColor.setRGB(0.35, 1, 0.5);
@@ -1718,7 +1718,7 @@ export class Boss {
     g.particles?.burst(at || _v, GREEN, 40);
     g.particles?.sparks(at || _v, 24);
     g.audio?.bossBoltHit?.();
-    if (!g.net && g.hitStopT !== undefined) g.hitStopT = Math.max(g.hitStopT, 0.08);
+    g.hitStop?.(0.16, 0.5);
     const pp = g.post?.params;
     if (pp) {
       pp.flashColor.setRGB(0.6, 1, 0.75);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Rig, J, JOINT_COUNT } from './Rig.js';
-import { CLIPS, CLIP_NAMES } from './clips.js';
+import { CLIPS, CLIP_NAMES, CLIP_FRAMES, walkStep } from './clips.js';
 
 // a person standing in a T, measured roughly (the same joints the real bodies have)
 const JOINTS = [
@@ -63,4 +63,33 @@ test('every clip is a sound pose all the way round, and loops without a jump', (
     const b = r.solve(CLIPS[name].pose(r, 0.9999)).matrices();
     for (let i = 0; i < a.length; i++) close(a[i], b[i], 0.02, `${name} loops`);
   }
+});
+
+test('a walker swings each arm from the shoulder with the other leg, elbows all but straight, and no foot slides', () => {
+  const r = rig();
+  const { L_ARM, L_FORE, L_HAND, R_HAND, L_FOOT, R_FOOT, L_UP, L_LEG, L_TOE } = J;
+  const at = (t) => {
+    r.solve(CLIPS.walk.pose(r, t));
+    return r.P.map((p) => p.clone());
+  };
+  const bend = (a, b, c) => Math.PI - a.clone().sub(b).angleTo(c.clone().sub(b));
+  const ys = [], elbows = [], knees = [];
+  for (let k = 0; k < 48; k++) {
+    const P = at(k / 48);
+    ys.push(P[L_HAND].y);
+    elbows.push(bend(P[L_ARM], P[L_FORE], P[L_HAND]));
+    knees.push(bend(P[L_UP], P[L_LEG], P[L_FOOT]));
+    // (hands by the thighs, not held out from the body; feet never through the ground)
+    assert.ok(P[L_HAND].x > 0.12 && P[L_HAND].x < 0.3, `hand ${P[L_HAND].x} out at ${k}`);
+    assert.ok(P[L_TOE].y > JOINTS[L_TOE][1] - 0.012 && P[L_FOOT].y > JOINTS[L_FOOT][1] - 0.002, `foot under the ground at ${k}`);
+  }
+  assert.ok(Math.max(...elbows) < 0.6, `elbows fold to ${Math.max(...elbows)} rad`);
+  assert.ok(Math.max(...ys) - Math.min(...ys) < 0.09, `the hands go up and down by ${Math.max(...ys) - Math.min(...ys)}`);
+  assert.ok(Math.max(...knees) > 0.8 && Math.min(...knees) < 0.35, 'the knee bends to swing through, and is all but straight to stand');
+  // the left foot ahead: the right hand ahead too, and the other way half a loop on
+  const a = at(0.02), b = at(0.52);
+  assert.ok(a[L_FOOT].z > a[R_FOOT].z + 0.3 && a[R_HAND].z > a[L_HAND].z + 0.25, 'left foot, right hand');
+  assert.ok(b[R_FOOT].z > b[L_FOOT].z + 0.3 && b[L_HAND].z > b[R_HAND].z + 0.25, 'right foot, left hand');
+  // and flat on the ground, a foot goes back exactly as fast as the walker goes on, frame by frame of the texture
+  for (let f = 1; f < 4; f++) close(at(f / CLIP_FRAMES)[L_FOOT].z - at((f + 1) / CLIP_FRAMES)[L_FOOT].z, walkStep(r) / CLIP_FRAMES, 0.004, `foot slides at frame ${f}`);
 });

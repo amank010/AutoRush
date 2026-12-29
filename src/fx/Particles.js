@@ -682,7 +682,7 @@ export class Particles {
    * way the round was flying (unit); scale: the sparks' size (bigger far off,
    * so a hit down the road still reads).
    */
-  hitSparks(p, dir, n = 8, scale = 1) {
+  hitSparks(p, dir, n = 8, scale = 1, fast = 1) {
     const r = Math.random;
     // (a ricochet skates off along the panel: a little back off it, most of it along it and
     // up; never straight back down the line of fire, where a chase camera behind the shot
@@ -691,7 +691,7 @@ export class Particles {
     const nx = -dir.x / l, nz = -dir.z / l;
     const tx = nz, tz = -nx;
     for (let k = 0; k < n; k++) {
-      const sp = 7 + r() * 9;
+      const sp = (7 + r() * 9) * fast;
       const back = sp * (0.12 + r() * 0.3);
       const along = sp * (r() - 0.5) * 2.2;
       const vx = nx * back + tx * along;

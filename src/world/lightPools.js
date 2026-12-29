@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CROSS } from '../track/roadMesh.js';
+import { GALI } from '../track/Shortcut.js';
 
 const CURB_TOP = 0.22;
 const LIFT = 0.03; // just above the surface (the material also has polygon offset)
@@ -106,6 +107,24 @@ export class LightPools {
       }
     }
     this._grid(n + 1, n + 1, orientUp(verts, n + 1, n + 1));
+  }
+
+  /**
+   * Pool under a lamp beside a shortcut's lane (track/Shortcut.js), as far as the house fronts:
+   * its grid runs with the lane and breaks at the drain's and the paving's edges, or it cut
+   * through the step between them.
+   */
+  onLane(sc, lx, lz, r = 5.5, step = 1) {
+    const { d: dL, index } = sc.project(lx, lz, this.proj), hw = sc.halfWidth, out = hw + sc.verge - 0.01, n = Math.ceil((2 * r) / step), ds = new Set();
+    for (let k = 0; k <= n; k++) ds.add(+Math.max(-out, Math.min(out, dL - r + (2 * r * k) / n)).toFixed(4));
+    for (const e of [-hw - GALI.drain, -hw, hw, hw + GALI.drain]) if (Math.abs(e - dL) < r) ds.add(+(e - EPS).toFixed(4)).add(+(e + EPS).toFixed(4));
+    const cols = [...ds].sort((a, b) => a - b), m = Math.ceil(r / sc.ds), verts = [];
+    let rows = 0;
+    for (let k = Math.max(0, index - m); k <= Math.min(sc.N - 1, index + m); k++, rows++) for (const d of cols) {
+      const x = sc.x[k] - sc.tz[k] * d, z = sc.z[k] + sc.tx[k] * d;
+      verts.push([x, Math.max(0.03, sc.groundAt(d)) + 0.02, z, true, (x - lx) / (2 * r) + 0.5, (lz - z) / (2 * r) + 0.5]);
+    }
+    if (rows > 1 && cols.length > 1) this._grid(rows, cols.length, orientUp(verts, rows, cols.length));
   }
 }
 

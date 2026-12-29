@@ -88,9 +88,10 @@ export const ROAD_TEX_LENGTH = 18; // metres of road per texture repeat
 /** Lanes painted on a carriageway this wide (3 on a standard 14 m road, 4 on a wide one). */
 export const laneCount = (width, lanes = 0) => lanes || Math.max(2, Math.round(width / 4.4));
 
-export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0, medianLine = true, edges = true } = {}) {
-  const W = 512;
-  const H = 1024;
+/** (smooth: a main road kept up, machine-laid, as Gurugram's are: fine grey stone, the paver's joints, a sealed crack or two; fine: twice the pixels) */
+export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, count = 0, medianLine = true, edges = true, smooth = false, fine = false } = {}) {
+  const W = fine ? 1024 : 512;
+  const H = fine ? 2048 : 1024;
   const c = makeCanvas(W, H);
   const ctx = c.getContext('2d');
   const rnd = mulberry32(seed);
@@ -101,75 +102,132 @@ export function roadTexture({ lanes = true, worn = false, seed = 1, width = 14, 
 
   ctx.fillStyle = worn ? '#4a4852' : '#3d4052';
   ctx.fillRect(0, 0, W, H);
-  blotches(ctx, W, H, rnd, ['rgba(30,32,45,ALPHA)', 'rgba(85,86,104,ALPHA)', 'rgba(60,55,70,ALPHA)'], 90, 20, 120, 0.35);
-  strokes(ctx, W, H, rnd, ['rgba(20,22,32,0.18)', 'rgba(110,110,130,0.10)'], 500, 26, 5, Math.PI / 2, 0.25);
-  speckle(ctx, W, H, rnd, ['rgba(140,140,160,0.35)', 'rgba(15,15,22,0.4)', 'rgba(120,110,120,0.3)'], 5000, 1, 2.5);
-
-  // worn tyre paths in each lane (slightly darker/polished bands)
-  for (let l = 0; l < nLanes; l++) {
-    const lc = -half + laneW * (l + 0.5);
-    for (const off of [-0.8, 0.8]) {
-      const x = (lc + off + half) * pxPerM;
-      const g = ctx.createLinearGradient(x - 18, 0, x + 18, 0);
-      g.addColorStop(0, 'rgba(20,20,30,0)');
-      g.addColorStop(0.5, 'rgba(20,20,30,0.22)');
-      g.addColorStop(1, 'rgba(20,20,30,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - 18, 0, 36, H);
-    }
-  }
-
-  // repaired patches: roughly cut, painted with soft brushed edges
-  for (let i = 0; i < (worn ? 9 : 4); i++) {
-    const pw = 30 + rnd() * 90;
-    const ph = 30 + rnd() * 140;
-    const cx = pw / 2 + rnd() * (W - pw);
-    const cy = ph / 2 + rnd() * (H - ph);
-    const outline = () => {
+  if (smooth) {
+    const q = W / 512;
+    // (soft and broad: nothing in it the eye can pick out again 18 m on)
+    blotches(ctx, W, H, rnd, ['rgba(40,42,54,ALPHA)', 'rgba(78,80,98,ALPHA)'], 40, 60 * q, 190 * q, 0.1);
+    speckle(ctx, W, H, rnd, ['rgba(128,130,150,0.34)', 'rgba(20,21,30,0.4)', 'rgba(96,96,112,0.4)', 'rgba(34,35,46,0.4)'], 26000 * q * q, 0.8, 1.7);
+    speckle(ctx, W, H, rnd, ['rgba(168,168,186,0.4)', 'rgba(14,15,22,0.35)'], 1500 * q * q, 1, 2.2);
+    // the joints between two passes of the paver, a hand's breadth off the lane lines
+    for (let l = 1; l < nLanes; l++) {
+      const x = (l * laneW + (l % 2 ? 0.34 : -0.3)) * pxPerM;
+      ctx.strokeStyle = 'rgba(16,17,24,0.15)';
+      ctx.lineWidth = 1.2 * q;
       ctx.beginPath();
-      const n = 12;
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + rnd() * 0.2;
-        const ca = Math.cos(a), sa = Math.sin(a);
-        // squarish (cut) shape with wobbly edges
-        const px = Math.sign(ca) * Math.pow(Math.abs(ca), 0.5) * (pw / 2) * (0.88 + rnd() * 0.18);
-        const py = Math.sign(sa) * Math.pow(Math.abs(sa), 0.5) * (ph / 2) * (0.88 + rnd() * 0.18);
-        if (k === 0) ctx.moveTo(cx + px, cy + py);
-        else ctx.lineTo(cx + px, cy + py);
-      }
-      ctx.closePath();
-    };
-    const tone = worn ? '35,34,40' : '28,30,40';
-    ctx.lineJoin = 'round';
-    outline();
-    ctx.fillStyle = `rgba(${tone},${0.16 + rnd() * 0.12})`;
-    ctx.fill();
-    ctx.strokeStyle = `rgba(${tone},0.14)`;
-    ctx.lineWidth = 7;
-    ctx.stroke();
-    // a slightly lighter sealed seam round the edge
-    ctx.strokeStyle = 'rgba(120,120,140,0.12)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.save();
-    outline();
-    ctx.clip();
-    strokes(ctx, W, H, rnd, [`rgba(${tone},0.12)`, 'rgba(110,110,130,0.06)'], 40, 22, 6, Math.PI / 2, 0.4);
-    ctx.restore();
-  }
-  ctx.strokeStyle = 'rgba(15,15,20,0.5)';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < (worn ? 30 : 12); i++) {
-    let x = rnd() * W;
-    let y = rnd() * H;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let k = 0; k < 6; k++) {
-      x += (rnd() - 0.5) * 30;
-      y += rnd() * 25;
-      ctx.lineTo(x, y);
+      for (let y = 0; y <= H; y += H / 32) ctx.lineTo(x + Math.sin((y / H) * Math.PI * 4) * 0.8 * q, y);
+      ctx.stroke();
     }
-    ctx.stroke();
+    // two cracks run over with bitumen
+    ctx.strokeStyle = 'rgba(18,19,26,0.17)';
+    ctx.lineWidth = 1.6 * q;
+    for (let i = 0; i < 2; i++) {
+      let x = W * (0.2 + 0.55 * i + rnd() * 0.1), y = H * (0.15 + 0.4 * i);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 9; k++) ctx.lineTo((x += (rnd() - 0.5) * 14 * q), (y += (8 + rnd() * 16) * q));
+      ctx.stroke();
+    }
+    // (a village's road: dug up for a pipe and filled in again, patched, dust along its edges)
+    if (worn) {
+      const cut = (x, y, w, h, a) => {
+        ctx.beginPath();
+        for (let k = 0; k <= 24; k++) {
+          const t = (k / 24) * 4, e = Math.floor(t) % 4, u = t - Math.floor(t), j = (rnd() - 0.5) * 2.4 * q;
+          const X = e === 0 ? x + w * u : e === 1 ? x + w + j : e === 2 ? x + w * (1 - u) : x + j, Y = e === 0 ? y + j : e === 1 ? y + h * u : e === 2 ? y + h + j : y + h * (1 - u);
+          k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = `rgba(24,25,33,${a})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(12,13,18,${a * 0.8})`;
+        ctx.lineWidth = 2 * q;
+        ctx.stroke();
+      };
+      cut(W * 0.17, H * 0.06, 0.62 * pxPerM, H * 0.52, 0.17);
+      cut(W * 0.62, H * 0.48, 0.55 * pxPerM, H * 0.4, 0.13);
+      cut(-6, H * 0.3, W * 0.36, 26 * q, 0.16);
+      for (let k = 0; k < 5; k++) cut(W * (0.06 + rnd() * 0.72), H * (0.04 + k * 0.19 + rnd() * 0.05), (0.9 + rnd() * 1.6) * pxPerM, (30 + rnd() * 70) * q, 0.08 + rnd() * 0.1);
+      for (const s of [0, 1]) {
+        const g = ctx.createLinearGradient(s ? W : 0, 0, s ? W - 1.7 * pxPerM : 1.7 * pxPerM, 0);
+        g.addColorStop(0, 'rgba(150,132,102,0.5)');
+        g.addColorStop(0.35, 'rgba(150,132,102,0.24)');
+        g.addColorStop(1, 'rgba(150,132,102,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(s ? W - 1.7 * pxPerM : 0, 0, 1.7 * pxPerM, H);
+      }
+      blotches(ctx, W, H, rnd, ['rgba(142,126,98,ALPHA)'], 26, 12 * q, 60 * q, 0.1);
+    }
+  } else {
+    blotches(ctx, W, H, rnd, ['rgba(30,32,45,ALPHA)', 'rgba(85,86,104,ALPHA)', 'rgba(60,55,70,ALPHA)'], 90, 20, 120, 0.35);
+    strokes(ctx, W, H, rnd, ['rgba(20,22,32,0.18)', 'rgba(110,110,130,0.10)'], 500, 26, 5, Math.PI / 2, 0.25);
+    speckle(ctx, W, H, rnd, ['rgba(140,140,160,0.35)', 'rgba(15,15,22,0.4)', 'rgba(120,110,120,0.3)'], 5000, 1, 2.5);
+
+    // worn tyre paths in each lane (slightly darker/polished bands)
+    for (let l = 0; l < nLanes; l++) {
+      const lc = -half + laneW * (l + 0.5);
+      for (const off of [-0.8, 0.8]) {
+        const x = (lc + off + half) * pxPerM;
+        const g = ctx.createLinearGradient(x - 18, 0, x + 18, 0);
+        g.addColorStop(0, 'rgba(20,20,30,0)');
+        g.addColorStop(0.5, 'rgba(20,20,30,0.22)');
+        g.addColorStop(1, 'rgba(20,20,30,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - 18, 0, 36, H);
+      }
+    }
+
+    // repaired patches: roughly cut, painted with soft brushed edges
+    for (let i = 0; i < (worn ? 9 : 4); i++) {
+      const pw = 30 + rnd() * 90;
+      const ph = 30 + rnd() * 140;
+      const cx = pw / 2 + rnd() * (W - pw);
+      const cy = ph / 2 + rnd() * (H - ph);
+      const outline = () => {
+        ctx.beginPath();
+        const n = 12;
+        for (let k = 0; k < n; k++) {
+          const a = (k / n) * Math.PI * 2 + rnd() * 0.2;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          // squarish (cut) shape with wobbly edges
+          const px = Math.sign(ca) * Math.pow(Math.abs(ca), 0.5) * (pw / 2) * (0.88 + rnd() * 0.18);
+          const py = Math.sign(sa) * Math.pow(Math.abs(sa), 0.5) * (ph / 2) * (0.88 + rnd() * 0.18);
+          if (k === 0) ctx.moveTo(cx + px, cy + py);
+          else ctx.lineTo(cx + px, cy + py);
+        }
+        ctx.closePath();
+      };
+      const tone = worn ? '35,34,40' : '28,30,40';
+      ctx.lineJoin = 'round';
+      outline();
+      ctx.fillStyle = `rgba(${tone},${0.16 + rnd() * 0.12})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(${tone},0.14)`;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      // a slightly lighter sealed seam round the edge
+      ctx.strokeStyle = 'rgba(120,120,140,0.12)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.save();
+      outline();
+      ctx.clip();
+      strokes(ctx, W, H, rnd, [`rgba(${tone},0.12)`, 'rgba(110,110,130,0.06)'], 40, 22, 6, Math.PI / 2, 0.4);
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(15,15,20,0.5)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < (worn ? 30 : 12); i++) {
+      let x = rnd() * W;
+      let y = rnd() * H;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (rnd() - 0.5) * 30;
+        y += rnd() * 25;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   }
 
   const paint = (x0, y0, w, h, col) => {

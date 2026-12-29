@@ -6,9 +6,10 @@ OpenStreetMap): Cyber City's glass towers, MG Road under the Yellow Line, the
 IFFCO Chowk flyover, NH-48 and its U-turn flyovers, the Rapid Metro, and the
 lanes of Mahipalpur village — and through Delhi: Jantar Mantar to Parliament,
 Connaught Place and New Delhi station, Kartavya Path and India Gate, and the Red Fort;
-Mumbai's Marine Drive; Bengaluru's Indiranagar, under the Purple Line; and in
+Mumbai's Marine Drive; Bengaluru's Indiranagar, under the Purple Line; in
 Manali, up the Dhundi hairpins in the snow, through the Atal Tunnel and over the
-Chandra into Lahaul, and back.
+Chandra into Lahaul, and back; and abroad, Bandung's Jalan Asia-Afrika and
+Bangkok's Yaowarat Road.
 
 Built with **Three.js + Vite** (plain JavaScript). The auto-rickshaw is a Bajaj RE
 style 3D model, simplified to ~15k triangles and stored as a compressed glTF
@@ -154,7 +155,7 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   worth no points (nitro is its own reward). A planted median has proper U-turn gaps
   (`markOpenings` in `world/corridor.js`), and past one roughly midway between two
   stations the far carriageway has a canister of its own (none within 200 m of another),
-  so going over can pay. A can goes only where the asphalt plainly leads.
+  so going over can pay.
   A can goes only where the asphalt plainly leads: none on NH-48's expressway, which has
   a kerb, a footpath and a strip of grass between it and the race road, with no gap.
 - **Takedowns**: ram an auto from behind at speed (75+ km/h, closing faster than
@@ -179,8 +180,8 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   race is over (last place, points kept, no finishing bonus, the cup waits; online: back to
   the start line, patched up). Your auto going over costs health too, however it happened
   (rammed over by the police, nose first into something at speed, flipped by a friend):
-  about 20 at city speed, 35 flat out, less with armour (`FLIP_DAMAGE`). Nothing on the track mends an auto (the user's rule): the
-  ARMOUR upgrade is what keeps it going. Pickups in the road like the nitro
+  about 20 at city speed, 35 flat out, less with armour (`FLIP_DAMAGE`). Repair kits on the
+  road (`RepairPickups.js`, halfway between two stations) mend some of it, and the ARMOUR upgrade makes it last. Pickups in the road like the nitro
   (`WeaponPickups.js`): rifle, shotgun, grenades (thrown back) and rockets (forward, homing a
   little). Get in front of a CPU rival and it opens fire, for as long as you stay in its
   sights (`RIVAL_GUNS` by difficulty: how quick to react, how long its bursts, its aim, its
@@ -198,6 +199,13 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   right hand off the bars and raises a pistol at you, as far round as his arm reaches
   from the saddle (`buildRiderGun`; Blender-built pistol). Police vehicles have the most health and take a fraction of
   each hit (`TOUGH`); shot out, a unit spins to a stop, smoking, and drops out of the chase.
+  **A hit that lands** (`weapons/HitFeel.js`): the vehicle struck blinks white and is squashed on
+  its springs; a heavy blow (a shotgun close up, a rocket, a hard ram) holds the action for three
+  frames or so, swings a crescent of light across what it hit, throws faster sparks and crunches low; hits
+  that keep coming climb in pitch; the health bar leaves a white trail that catches up, and what
+  the run has taken off adds up in one small number at its end. It is only seen and heard: health,
+  aim and shoves are the same without it. A stream of rounds blinks fewer than three times a second
+  (safe for people whom flashing lights harm), and online the action never holds.
   GUNS and ARMOUR upgrades in the garage's WEAPONS tab. Numbers in `src/weapons/arsenal.js`;
   balance measured with whole-race runs (no-render, virtual clock, see *Gun balance* below).
 - **Police chases** (single-player): cross a stop line on red (0.5 s after it turned)
@@ -307,7 +315,18 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
   - **Mahipalpur Junction**: out of the Rangpuri hairpin onto the elevated
     Mahipalpur Flyover, down to Abdul Gaffar Khan Marg, and back through the
     lanes of Mahipalpur village beside the airport.
-- **Four Delhi tracks** (`src/track/layouts/sansad.js`, `cp.js`, `kartavya.js`,
+  - **What stands along them** is `src/world/gurugram*.js` (`gurugram.js` builds it, the tables of
+    what stands where are in `gurugramPlan.js`, by metres along the lap and side): the towers, malls,
+    hotels and shops in their real order, made after Street View, photographs and drives of the roads
+    (looked at, never used as textures) with invented names. `gurugramMap.js` holds the map's own
+    building outlines for what fills in behind. The laps' shape, widths, medians and shortcut
+    are not touched by any of it.
+  - **Direction boards** (`gurugramSigns.js`) are the kinds that stand there: a straight mast of three
+    steel tubes, a pipe portal, boards on flyover edges and foot bridges. Whatever road an arrow on a board or on the
+    asphalt names is built (`ROADS` in the plan, `gurugramWays.js` sets it out, `gurugramRoads.js` builds
+    it): its lanes, kerbs, median and trees run on as on the map, behind the race's barriers.
+    `gurugramWays.test.js` checks that every arrow has its road and that none lies on the lap.
+- **Five Delhi tracks** (`src/track/layouts/sansad.js`, `cp.js`, `cpc.js`, `kartavya.js`,
   `redfort.js`), traced the same way; the set pieces are in `src/world/delhi.js`:
   - **Jantar Mantar – Sansad Marg**: from the dharna site on Jantar Mantar Road
     (shamianas, a crowd behind Delhi Police barricades with placards and tricolours,
@@ -316,17 +335,33 @@ the countdown shows **1** is a perfect-start boost; single player has none.)
     police lines by the observatory (Samrat, Misra, Ram and Jai Prakash Yantras).
     Placards and banners are generic on purpose: no party, person or cause.
     It comes free with Delhi (the first Delhi track a player owns).
-  - **Connaught Place**: round the Outer and Inner Circles between the white
+  - **New Delhi Station** (`cp.js`): round the Outer and Inner Circles between the white
     colonnaded blocks, past Palika Bazar and the flag in Central Park, up
     Chelmsford Road to New Delhi station, over the station flyover above the
     platforms and back by Bhavbhuti and Vivekanand Marg.
+  - **Connaught Place** (`cpc.js`, the blocks in `cpReal.js`): the circles alone, at their real size.
   - **Kartavya Path**: east down Kartavya Path to India Gate (canopy and War
     Memorial behind it), round the C-Hexagon, back past Parliament with
-    Rashtrapati Bhavan and North and South Block ahead.
+    Rashtrapati Bhavan and North and South Block ahead. The canals along the lawns and Vijay
+    Chowk's fountains are where the map has them.
   - **Lal Qila Circuit**: Netaji Subhash Marg past Chandni Chowk and the Lahori
     Gate, under the railway viaduct, along the Ring Road behind the fort walls,
-    past Shantivan and the Delhi Gate; Jama Masjid over Old Delhi's roofs.
-  - Delhi Metro runs underground there: stations show as entrances with their boards.
+    past Shantivan and the Delhi Gate; Jama Masjid over Old Delhi's roofs. The fort (`delhiFort.js`)
+    stands on its real line, both gates behind their barbicans, the palaces' marble over the river wall;
+    `layout.delhi.redFort` holds the line, the palaces and the open forecourt (`world.courts`). The same file
+    has the Ajmeri Gate, on the New Delhi Station lap.
+  - **What stands along them** is written as Gurugram's is, by metres along the lap and side: the
+    tables in `src/world/delhiPlan.js`, the ministries, bungalows and old houses in `delhiBlocks.js`,
+    the map's own outlines for what fills in behind in `delhiMap.js`, the painted windows, name boards and
+    shop signs in `delhiSheet.js`, street-name plates, carts and cycle rickshaws in `delhiThings.js`.
+    After photographs, the map and Street View (looked at, never used as textures); shops' names are
+    invented. Google has no Street View of Connaught Place and next to none of Sansad Marg and the Red Fort's
+    roads, so those are from photographs and drives. The laps themselves are unchanged.
+  - **Delhi Metro** runs underground there, so a station shows as its ways in (`delhiMetro.js`): granite steps
+    up, a canopy, stairs either side of two escalators going down between lit walls to the ticket gates,
+    and the gate's number, the station's name and its lines on the front. Three builds, as the real ones are:
+    red sandstone (Central Secretariat, Patel Chowk, Seva Teerth), steel and glass (Lal Quila, Jama
+    Masjid), a glazed vault (Rajiv Chowk, Barakhambha Road, New Delhi). The roundel is the game's own.
   - The sign atlas holds one city's signs at a time (World rebuilds it on a city change).
 - **Indiranagar, Bengaluru** (`src/track/layouts/indiranagar.js`, the city in
   `src/world/bengaluru.js` and `src/world/indiranagarStreet.js`): 4.0 km at real
@@ -430,6 +465,9 @@ itself (`faces.js`: 16 faces drawn in canvas strokes; `material.js`: clothes, sk
   not its triangle's winding (`material.js`): simplifying a mesh flips the odd triangle.
 - **Poses** are set by where things should be, not by joint angles (`Rig.js`, `clips.js`),
   so the same clip fits a body standing in a T or in an A.
+- **Walking**: arms swing from the shoulder with the opposite leg, elbows all but straight, and a foot on the ground
+  stays where it is (`stride` in `clips.js`). `HANG` there is how far out each body's arms hang, so that no hand sinks
+  into a hip or a skirt.
 - **Crowds** (`Crowd.js`) play those clips on the GPU from a texture of skin matrices,
   each person with their own colours, face and phase; they cast real shadows.
 - **People in vehicles** aren't these bodies: they are modelled sitting down, from solid parts (`seatedPeople` in
@@ -449,7 +487,7 @@ To change them, put the reference files in `../People:NPC` and `../Environment`,
 
 ```bash
 cd scripts/assets && npm i
-node people/build.mjs     # src/people/models/people.glb
+node people/build.mjs     # src/people/models/people.glb (people/mend.mjs, run at its end, puts right what the simplifier broke)
 node props/build.mjs      # src/world/models/props.glb
 ```
 
@@ -495,6 +533,8 @@ rate, render resolution and draw calls in the corner (dev builds only).
   three.js lights added (one that can be hidden recompiles every lit material). On a wet
   road each stretches into a streak. The same lamps light the air: ground mist and halos are
   worked out in the lens pass from depth, on phones in the final composite.
+- **A city's own lamps**: a preset's `lampHue` (`world/looks.js`) is the colour of the lamp heads, their pools
+  and streaks, what they light and the glow of the air; Gurugram's are its white LEDs. Without one they are the old warm ones.
 - **Look per track** (`world/looks.js`, `world/palette.js`): mist, colour grade and how much
   the lamps show, by time of day, the events' tracks included.
 - **Fallen leaves** (`world/leafLitter.js`) lie under the trees and lift in an auto's wake; one in five is still coming down.
@@ -519,9 +559,37 @@ rate, render resolution and draw calls in the corner (dev builds only).
   of columns with the name on a band across it; with the platform off to one side the hall
   has its own terracotta floor, ribbon of windows and arched roof, and a bridge across to the
   platform. Delhi's run underground, so there it's the entrance on the pavement, turned towards
-  a driver coming up to it (`metroEntrances` in `world/delhi.js`).
+  a driver coming up to it (`metroEntrances` in `world/delhi.js`, built by `world/delhiMetro.js`).
 - **Buildings** get real geometry near the road (`dress`, `towerFrame`, `balconies` in
   `buildings.js`), and metro stations are built in layers (`stationBody` in `metro.js`).
+- **Water** (`world/water.js`: canals, ponds, fountains; the sea is `mumbai.js`'s) is worked out in the shader
+  with nothing to load: ripples tilting a mirror of the painted sky, more of a mirror the flatter it's
+  looked at (Fresnel), the sun's glitter, and in a shallow pool the net of light on its floor (caustics).
+  What stands beside it shows in it through the same screen-space mirror as a wet road. No tree is
+  planted in it, no crossing road drowned by it.
+- **Wind** (`windy` in `world/vegetation.js`) moves the crowns and leaves in the vertex shader, more in the rain.
+- **Skin** (`people/material.js`) turns warm where the light goes round into its shade.
+- **The nimbu-mirchi** (`vehicles/Charm.js`): the lemon and chillies at the back of the Indian autos hang on a
+  thread worked out by Verlet integration, so they trail at speed, swing out in a bend and jump on a landing.
+
+### Only what can be seen
+
+Down a street most of a city is behind the fronts along it. For every ten metres of a lap it is
+worked out ahead of time which of the city's pieces and which stretches of the road show at all
+(`world/sightBake.js`, with the graphics card's occlusion queries, from everywhere on the road a camera follows an
+auto), and kept in one small file per track and build (`src/world/sight/<track>-<lite|high|full>.bin`: a phone's
+city, a phone's with High detail, a computer's; 10 to 20 KB, 80 for the Atal Tunnel's 12 km; a player loads one).
+`World._cullFogged` leaves the rest undrawn, along with what the haze has hidden: a quarter to a third fewer draw calls
+on most tracks (15 to 58 %), with the picture the same to a few pixels.
+What still throws a shadow into view is drawn into the shadow map alone. Safari rounds sines otherwise than
+Chrome and so draws other curtains: the file says whose arithmetic it was made with, and in another's a piece is
+known by its name and place.
+
+**After changing anything that stands on a track, run `npm run sight <track>`** (every track: `npm run sight`;
+about two minutes each). Until then the game finds its file out of date and draws the whole city, which looks
+the same and costs more; `tests/browser/sight.spec.js` says which tracks need it. It hides
+nothing it isn't sure of: a piece the file doesn't know is drawn, and off the race road (a
+shortcut, a long jump, a photo) everything is. `?sight=off` draws everything, to compare.
 
 ## Play online
 
@@ -756,6 +824,7 @@ npx playwright install chromium firefox webkit
 npm run test:browser             # production build + local relay + browser matrix
 npm run test:browser:report      # opens the last HTML report
 npm run test:build               # builds site + portal; validates links and assets
+npm run sight                    # not a test: after changing what stands along a track (see *Only what can be seen*)
 npm audit
 ```
 
@@ -792,7 +861,7 @@ src/
                      vegetation, props, street furniture (streetProps.js), lamp
                      light pools, signs, sky; corridor.js (where an auto can drive:
                      walls, kerbs, footpaths), solids.js (what it can hit, and the
-                     props it can knock down)
+                     props it can knock down), sight.js (which of it shows from where)
   vehicles/          auto model (+ models/auto-rickshaw.glb), liveries, physics, CPU drivers,
                      lanes.js (lanes, carriageways, the way over a median),
                      CrashBody.js (a flipped auto's rigid-body tumble)
@@ -801,6 +870,7 @@ src/
   race/Crashes.js    takedowns: when a hit flips an auto, its effects, the slow-motion cut scene
   weapons/           guns: arsenal.js (the numbers), Combat.js (aiming, firing, damage, wrecks,
                      rivals' and police's shooting, online), GunFx.js (muzzle flashes, tracers),
+                     HitFeel.js (what makes a hit land: blink, squash, hold, crunch),
                      gunModels.js (the GLB, mounting a pair on a vehicle), WeaponPickups.js
   race/Police.js     police chases: heat, units, roadblocks, line of sight, escape and arrest
                      (vehicles/PoliceUnit.js, PoliceDriver.js, policeModel.js, policeLights.js;
@@ -888,7 +958,8 @@ old hand-drawn layouts are kept apart.
 ## Dev helpers
 
 - `?view=track&s=300` — static camera at 300 m along the track (also `view=auto`, `view=top`, `view=free`).
-- `?track=cyber` / `nh48` / `mahipalpur` — always race that track.
+- `?track=cyber` / `nh48` / `mahipalpur` … — always race that track (one you own; else Cyber City).
+- `?sight=off` — draw the whole city, seen or not (see *Only what can be seen*).
 - `?nodaily=1` — don't show the daily bonus pop-up.
 - `?room=1234` — open straight into multiplayer room 1234 (this is the invite link).
 - `?time=night` — start in night mode. `?weather=rain` / `?weather=clear` — skip the

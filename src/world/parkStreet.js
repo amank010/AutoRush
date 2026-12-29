@@ -430,7 +430,7 @@ function christmas(world) {
     if (logo) {
       const w = 6.2, h = w / logo.aspect;
       for (const f of [1, -1]) {
-        const ox = mx - fr.tx * f * 0.05, oz = mz - fr.tz * f * 0.05;
+        const ox = mx - fr.tx * f * 0.16, oz = mz - fr.tz * f * 0.16; // (clear of the truss's own bars)
         addSignQuad(cb.get(ox, oz, 'neon'), logo, ox, my + Y + 0.35, oz, w, h, fr.heading + (f > 0 ? Math.PI : 0));
       }
       for (let k = 0; k < 28; k++) {

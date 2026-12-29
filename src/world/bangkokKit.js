@@ -65,14 +65,41 @@ export function bar(cb, ax, ay, az, bx, by, bz, w, h, col = WHITE, key = 'plain'
  * one (far.i). The town's own: TrackGrid.nearest only looks in the cells round a point, some 40 m.
  */
 export function lapReach(track) {
-  const n = Math.max(1, Math.round(6 / track.ds));
-  const P = [];
+  const n = Math.max(1, Math.round(6 / track.ds)), DOZEN = 36;
+  const P = [], B = [];
   for (let i = 0; i < track.N; i += n) P.push(track.x[i], track.z[i], i);
+  // (asked some hundred thousand times a city: the samples by the dozen, each dozen in its box, and
+  // a box further off than the nearest so far is passed over whole)
+  for (let k = 0; k < P.length; k += DOZEN) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let j = k; j < Math.min(P.length, k + DOZEN); j += 3) {
+      x0 = Math.min(x0, P[j]);
+      x1 = Math.max(x1, P[j]);
+      z0 = Math.min(z0, P[j + 1]);
+      z1 = Math.max(z1, P[j + 1]);
+    }
+    B.push(x0, x1, z0, z1);
+  }
+  let best = Infinity, near = 0;
+  const look = (k, x, z) => {
+    const e = Math.min(P.length, (k + 1) * DOZEN);
+    for (let j = k * DOZEN; j < e; j += 3) {
+      const dx = P[j] - x, dz = P[j + 1] - z, d = dx * dx + dz * dz;
+      if (d > best || (d === best && P[j + 2] > far.i)) continue;
+      best = d;
+      far.i = P[j + 2];
+      near = k;
+    }
+  };
   const far = (x, z) => {
-    let best = Infinity;
-    for (let k = 0; k < P.length; k += 3) {
-      const d = (P[k] - x) ** 2 + (P[k + 1] - z) ** 2;
-      if (d < best) [best, far.i] = [d, P[k + 2]];
+    // (the last answer's dozen first: neighbours ask one after another)
+    const k0 = near;
+    best = Infinity;
+    look(k0, x, z);
+    for (let k = 0, q = 0; q < B.length; k++, q += 4) {
+      if (k === k0) continue;
+      const dx = x < B[q] ? B[q] - x : x > B[q + 1] ? x - B[q + 1] : 0, dz = z < B[q + 2] ? B[q + 2] - z : z > B[q + 3] ? z - B[q + 3] : 0;
+      if (dx * dx + dz * dz <= best) look(k, x, z);
     }
     return Math.sqrt(best);
   };

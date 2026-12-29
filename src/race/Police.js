@@ -519,9 +519,19 @@ export class Police {
       for (const t of [u.model.map, u.model.bar.redMat.map]) if (t) this.game.renderer?.initTexture(t);
     }
     const was = roots.map((r) => r.visible);
-    for (const r of roots) r.visible = true;
+    // (nor left out for being out of the picture: their shadows' shaders are built as they're drawn)
+    const culled = [];
+    for (const r of roots) {
+      r.visible = true;
+      r.traverse((o) => {
+        if (!o.isMesh || !o.frustumCulled) return;
+        o.frustumCulled = false;
+        culled.push(o);
+      });
+    }
     const out = compile();
     roots.forEach((r, i) => (r.visible = was[i]));
+    for (const o of culled) o.frustumCulled = true;
     return out;
   }
 
@@ -642,6 +652,7 @@ export class Police {
 
   /** The player knocked down a prop (world/solids.js breakable). */
   smash(br) {
+    if (br.mat === 'plant') return; // (a hedge on a median: nobody is chased over a shrub)
     this._offence((HEAT.smash[br.kind] ?? HEAT.smash.other) * this.cfg.heatMul);
   }
 

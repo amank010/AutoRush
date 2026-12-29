@@ -19,13 +19,93 @@ const stand = (rig, t, amt = 1) => {
     hipRot: [0, 0, -sway * 0.018 * amt],
     spine: [0.02 + sin(t * TAU * 2) * 0.008, sway * 0.03 * amt, sway * 0.02 * amt],
     neck: [0.02, sin(t * TAU + 1) * 0.14 * amt, 0],
+    armL: { up: [0.14 + rig.hang, -1, 0.02], fore: [0.06 + rig.hang, -1, 0.2] },
+    armR: { up: [-0.14 - rig.hang, -1, 0.02], fore: [-0.06 - rig.hang, -1, 0.2] },
   };
 };
 const shoulderY = (rig) => rig.shoulderY;
+/** How far out each body's arms hang (Rig.hang), so that no hand sinks into a hip or a skirt (People.test.js measures it). */
+export const HANG = { man_kurta: 0.1, man_shirt: 0.06, teen: 0.07, saree: 0.14, woman_kurta: 0.12, woman_lehenga: 0.17, police: 0.07 };
 
-/** What a walker covers in one loop of the walk (m), and how high a street stall's stool is. */
-export const WALK_STEP = 1;
+/** What a walker covers in one loop of the walk (m): two steps that suit their own legs, a short woman's shorter than a tall man's. */
+export const walkStep = (rig) => 1.45 * (rig.legLen[0] + rig.legLen[1]);
+/** How high a street stall's stool is. */
 export const STOOL_Y = 0.44;
+/** On a seat at STOOL_Y, the feet flat before it. lean: how far forward from the hips. */
+const seated = (rig, t, lean) => {
+  const R = rig.rest, w = Math.abs(R[J.L_UP].x), sway = sin(t * TAU);
+  return {
+    hip: [R[J.HIPS].x, STOOL_Y + 0.115, R[J.HIPS].z - 0.05],
+    spine: [lean + 0.008 * sin(t * TAU * 2), 0.02 * sway, 0],
+    legL: { foot: [w + 0.05, R[J.L_FOOT].y, 0.36], pole: [0.16, 0.6, 1] },
+    legR: { foot: [-w - 0.06, R[J.R_FOOT].y, 0.32], pole: [-0.16, 0.6, 1] },
+  };
+};
+/** Half the width of the about-turn a walker makes at each end of their stretch (m). */
+export const WALK_TURN = 0.2;
+
+const ease = (u) => {
+  const k = Math.max(0, Math.min(1, u));
+  return k * k * (3 - 2 * k);
+};
+// (the share of the loop a foot is on the ground: a whole number of the texture's frames, so that
+// it lands and leaves on one, and never slides in between)
+const DOWN = 7 / 12;
+
+/**
+ * A walk, as people walk: the heel comes down first, the foot rolls over and leaves off its toes;
+ * the body is lowest with the feet apart and rises over the standing leg; each arm hangs from its
+ * shoulder and swings with the other side's leg, the elbow giving a little more on the way
+ * forward. Never a hand put at a height: that folds the elbow, and the hands go up and down.
+ * swing: how far the arms go, of a brisk walk's.
+ */
+function stride(rig, t, swing = 1) {
+  const R = rig.rest, STEP = walkStep(rig);
+  // a foot, q after its heel came down
+  const leg = (foot, toe, side, q) => {
+    const F = R[foot], ball = R[toe].z - F.z + 0.02, heel = -0.045;
+    // how far its toes point down: up at first, flat, then the heel lifts; off the ground, up again
+    let p = q < 0.1 ? -0.28 * (1 - ease(q / 0.1)) : q < 0.33 ? 0 : 0.72 * ((q - 0.33) / (DOWN - 0.33)) ** 1.6;
+    // (the ankle, turned about the heel or the ball of the foot on the ground)
+    const roll = (a) => {
+      const at = a > 0 ? ball : heel;
+      return [at * (1 - cos(a)) + F.y * sin(a), F.y * (cos(a) - 1) + at * sin(a)];
+    };
+    let z, y;
+    if (q <= DOWN) {
+      const [dz, dy] = roll(p);
+      z = STEP * (0.27 - q) + dz;
+      y = dy;
+    } else {
+      const u = (q - DOWN) / (1 - DOWN), a = roll(0.72), b = roll(-0.28);
+      const z0 = STEP * (0.27 - DOWN) + a[0], z1 = STEP * 0.27 + b[0], v = -0.18 * STEP;
+      p = 0.72 * (1 - ease(u / 0.62)) - 0.28 * ease((u - 0.5) / 0.5);
+      z = z0 + (z1 - z0) * ease(u) + v * (u * u * u - u * u);
+      y = a[1] + (b[1] - a[1]) * ease(u) + 0.05 * sin(Math.PI * u ** 0.8);
+    }
+    return { foot: [F.x * 0.6, F.y + y, F.z + z], pole: [side * 0.08, 0, 1], turn: [p, side * 0.07, 0], toe: q <= DOWN ? Math.max(0, p) * 0.8 : Math.max(0, p) * 0.4 };
+  };
+  // an arm, k from furthest back (-1) to furthest ahead (1), its forearm a moment behind
+  const arm = (side, k, late) => {
+    const a = 0.02 + 0.32 * swing * k, b = a + 0.12 + (0.12 + 0.16 * late) * swing;
+    return { up: [side * (0.13 + rig.hang), -cos(a), sin(a)], fore: [side * (0.05 + rig.hang - 0.07 * late), -cos(b), sin(b)] };
+  };
+  const c = cos((t - 0.02) * TAU), late = cos((t - 0.08) * TAU); // 1: the left foot ahead, and the right arm
+  const over = sin((t - 0.02) * TAU); // 1: over the left leg
+  // (as high as these legs allow: all but straight as the heel comes down, a little give in the knee over it)
+  const H = R[J.HIPS], l = rig.legLen[0] + rig.legLen[1], up = R[J.L_FOOT].y + H.y - R[J.L_UP].y;
+  const low = up + 0.01 + Math.sqrt((0.994 * l) ** 2 - (0.212 * STEP) ** 2), high = up + 0.995 * l;
+  return {
+    hip: [H.x + 0.016 * over, (low + high) / 2 - ((high - low) / 2) * cos((t - 0.02) * TAU * 2), H.z],
+    hipRot: [0, -0.08 * c, 0.035 * over],
+    spine: [0.035, 0.08 * c + 0.07 * swing * c, -0.03 * over],
+    neck: [-0.02, -0.07 * swing * c, -0.005 * over],
+    legL: leg(J.L_FOOT, J.L_TOE, 1, t % 1),
+    legR: leg(J.R_FOOT, J.R_TOE, -1, (t + 0.5) % 1),
+    armL: arm(1, -c, -late),
+    armR: arm(-1, c, late),
+  };
+}
 
 /** Clip name -> { frames over a loop, cycles a second, pose(rig, t) }. */
 export const CLIPS = {
@@ -175,35 +255,11 @@ export const CLIPS = {
       };
     },
   },
-  // Along the footpath, two steps to a loop, WALK_STEP metres of ground: the crowd's shader moves
+  // Along the footpath, two steps to a loop, walkStep metres of ground: the crowd's shader moves
   // whoever walks at that pace (material.js), so that a foot on the ground stays where it is
-  walk: {
-    speed: 1.12,
-    pose(rig, t) {
-      const R = rig.rest, A = WALK_STEP * 0.3, D = 0.6;
-      const step = (k) => {
-        const q = (t + k) % 1;
-        // (down on the heel, its toes still up, flat, then up off the toes)
-        if (q < D) return [A - (2 * A * q) / D, 0, q < 0.12 ? (q - 0.12) * 2.42 : q > 0.42 ? (q - 0.42) * 3.6 : 0];
-        const u = (q - D) / (1 - D);
-        return [-A + 2 * A * (u * u * (3 - 2 * u)), 0.085 * sin(u * Math.PI), 0.65 * (1 - u) - 0.29 * u];
-      };
-      const [zl, yl, tl] = step(0), [zr, yr, tr] = step(0.5);
-      const bob = 0.012 * cos(t * TAU * 2);
-      const sw = sin((t + 0.08) * TAU), hy = R[J.HIPS].y - 0.03;
-      const L = R[J.L_FOOT], Q = R[J.R_FOOT];
-      return {
-        hip: [R[J.HIPS].x + 0.012 * sin(t * TAU), R[J.HIPS].y - 0.028 + bob, R[J.HIPS].z],
-        hipRot: [0, -0.07 * sw, 0],
-        spine: [0.05, 0.12 * sw, 0],
-        neck: [-0.02, -0.05 * sw, 0],
-        legL: { foot: [L.x * 0.62, L.y + yl, L.z + zl], pole: [0.1, 0, 1], turn: [tl * 0.6, 0, 0] },
-        legR: { foot: [Q.x * 0.62, Q.y + yr, Q.z + zr], pole: [-0.1, 0, 1], turn: [tr * 0.6, 0, 0] },
-        armL: { hand: [0.25, hy + 0.06 + Math.abs(sw) * 0.03, 0.05 - 0.21 * sw], pole: [0.7, -0.2, -1] },
-        armR: { hand: [-0.25, hy + 0.06 + Math.abs(sw) * 0.03, 0.05 + 0.21 * sw], pole: [-0.7, -0.2, -1] },
-      };
-    },
-  },
+  walk: { speed: 0.96, pose: (rig, t) => stride(rig, t) },
+  // in no hurry: slower, the arms hardly swinging
+  stroll: { speed: 0.8, pose: (rig, t) => stride(rig, t, 0.55) },
   // At a street stall's table on a low stool (its seat at STOOL_Y), a bowl in front: up to the mouth and down again
   stool: {
     speed: 0.32,
@@ -219,6 +275,32 @@ export const CLIPS = {
         legR: { foot: [-w - 0.09, R[J.R_FOOT].y, 0.3], pole: [-0.22, 0.6, 1] },
         armL: { hand: [0.12, 0.79, 0.3], pole: [1, -0.6, -0.5] },
         armR: { hand: [-0.1 + up * 0.04, 0.8 + up * (H.y + dy - 0.87), 0.31 - up * 0.06], pole: [-1, -0.5, -0.5] },
+      };
+    },
+  },
+  // waiting on a bench: hands on the knees, a look up the road and back
+  seat: {
+    speed: 0.1,
+    pose(rig, t) {
+      const w = Math.abs(rig.rest[J.L_UP].x);
+      return {
+        ...seated(rig, t, 0.07),
+        neck: [0.03, 0.34 * sin(t * TAU), 0.02 * sin(t * TAU)],
+        armL: { hand: [w + 0.02, 0.67, 0.2], pole: [1, -0.5, -0.8] },
+        armR: { hand: [-w - 0.03, 0.67, 0.18], pole: [-1, -0.5, -0.8] },
+      };
+    },
+  },
+  // a glass of chai on a stool: from the knee up for a sip, and down again
+  chai: {
+    speed: 0.16,
+    pose(rig, t) {
+      const R = rig.rest, w = Math.abs(R[J.L_UP].x), up = ease(Math.max(0, sin(t * TAU)) ** 0.8 * 1.15), top = R[J.HEAD].y + STOOL_Y + 0.115 - R[J.HIPS].y - 0.07;
+      return {
+        ...seated(rig, t, 0.1),
+        neck: [0.08 - up * 0.12, -0.16 * (1 - up) + 0.02 * sin(t * TAU), 0],
+        armL: { hand: [w + 0.02, 0.67, 0.2], pole: [1, -0.5, -0.8] },
+        armR: { hand: [-w - 0.02 + up * (w - 0.06), 0.72 + up * (top - 0.72), 0.24 - up * 0.02], pole: [-1, -0.6, -0.6] },
       };
     },
   },

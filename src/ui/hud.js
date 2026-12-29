@@ -1,3 +1,4 @@
+import { replay } from './replay.js';
 import * as THREE from 'three';
 import { MEGA_DRIFT } from '../progress/RaceRewards.js';
 import { Callouts } from './callouts.js';
@@ -14,6 +15,7 @@ export const ordinal = (n) => {
  * CSS media queries of the same name in styles.css.
  */
 export const COMPACT_QUERY = '(max-aspect-ratio: 4/5), (max-height: 520px)';
+const HIT_NUM_GAP = 170; // ms between two bounces of the number by a health bar (_hitNumber)
 const HP_JOLT_MS = 240; // (the health bar's jolt for a hit: .cl-hp.hit, 0.22 s)
 const HIT_MARK_HOLD = 220; // ms the hit cross stays after the last round to land (a stream keeps it up: _hitMark)
 const TAG_RANGE = 150; // metres: friends' name tags fade out towards this
@@ -101,7 +103,7 @@ export class HUD {
         t.className = 'toast show ' + (it.cls || '');
         this._placeWords();
         this._fitCallout(t);
-        this.restack();
+        this.restackSoon();
       },
       out: (it) => (t.className = 'toast out ' + (it.cls || '')),
     });
@@ -144,6 +146,7 @@ export class HUD {
    * in the way. Called when one of them comes or goes, and 10 times a second.
    */
   restack() {
+    this._stackT = 0.1;
     if (!document.body.classList.contains('racing')) return;
     this._fitMusic();
     this._placeWords();
@@ -476,10 +479,12 @@ export class HUD {
       this.el.countdown.style.visibility = 'hidden';
     }
     this.callouts.update(this._clock, this._clock < this._popUntil);
-    if ((this._stackT -= dt) <= 0) {
-      this._stackT = 0.1;
-      this.restack();
-    }
+    if ((this._stackT -= dt) <= 0) this.restack();
+  }
+
+  /** With the next frame's tick: several things coming at once (a wreck: points, a call-out) are one restack. */
+  restackSoon() {
+    this._stackT = 0;
   }
 
   /** Point the HUD at another track (redraws the minimap). */
@@ -986,7 +991,7 @@ export class HUD {
       const k = v.hpMax ? Math.max(0, Math.min(1, v.wrecked ? 0 : v.hp / v.hpMax)) : 1;
       const hk = k.toFixed(3);
       if (hk !== t.hpK) {
-        t.hpFill.style.setProperty('--hp', hk);
+        t.hp.style.setProperty('--hp', hk); // (its fill, and the white that catches up: styles.css)
         t.hpK = hk;
       }
       const cls = 'tag-hp' + (k < 0.25 ? ' low' : k < 0.5 ? ' mid' : '') + (v.hpShowT > 0 ? ' hit' : '');
@@ -1012,7 +1017,7 @@ export class HUD {
     const hp = Math.max(0, Math.min(1, st.hp));
     const hk = hp.toFixed(3);
     if (hk !== this.last.hp) {
-      el.hpFill.style.setProperty('--hp', hk);
+      el.hp.style.setProperty('--hp', hk);
       el.hp.classList.toggle('mid', hp < 0.5 && hp >= 0.25);
       el.hp.classList.toggle('low', hp < 0.25);
       // (a jolt for a hit; under a stream of them, each jolt plays out before the next: restarted
@@ -1085,15 +1090,24 @@ export class HUD {
         const fill = document.createElement('i');
         tag.append(fill);
         el.hpTags.append(tag);
-        t = { tag, fill, hp: '' };
+        // (what the player's run of hits has taken off: one small number at its end)
+        const num = document.createElement('b');
+        num.className = 'hp-num';
+        const said = document.createElement('i'); // (what bounces: the box itself is placed by its transform, and would jump aside)
+        num.append(said);
+        el.hpTags.append(num);
+        t = { tag, num, said, hp: '', seq: 0, n: '' };
         this.hpTagEls.set(v, t);
       }
       seen.add(v);
-      t.tag.style.transform = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
-      t.tag.style.opacity = (Math.min(1, v.hpShowT / 0.5) * Math.max(0, Math.min(1, (120 - d) / 40))).toFixed(2);
+      const at = `translate(${((v3.x * 0.5 + 0.5) * width).toFixed(1)}px, ${((-v3.y * 0.5 + 0.5) * height).toFixed(1)}px)`;
+      const alpha = (Math.min(1, v.hpShowT / 0.5) * Math.max(0, Math.min(1, (120 - d) / 40))).toFixed(2);
+      t.tag.style.transform = t.num.style.transform = at;
+      t.tag.style.opacity = t.num.style.opacity = alpha;
+      this._hitNumber(v.tally, t);
       const k = Math.max(0, v.hp / v.hpMax).toFixed(3);
       if (k !== t.hp) {
-        t.fill.style.setProperty('--hp', k);
+        t.tag.style.setProperty('--hp', k);
         t.tag.classList.toggle('low', k < 0.3);
         t.hp = k;
       }
@@ -1101,8 +1115,22 @@ export class HUD {
     for (const [v, t] of this.hpTagEls) {
       if (seen.has(v)) continue;
       t.tag.remove();
+      t.num.remove();
       this.hpTagEls.delete(v);
     }
+  }
+
+  /** The number beside a health bar: up by each hit of a run, a bounce at most every HIT_NUM_GAP; blank once the run is over. */
+  _hitNumber(tally, t) {
+    if (!tally || tally.n < 0.5) return;
+    if (tally.seq === t.seq) return;
+    t.seq = tally.seq;
+    const n = '-' + Math.max(1, Math.round(tally.n));
+    if (n !== t.n) t.said.textContent = t.n = n;
+    const now = performance.now();
+    if (now - (t.pop || 0) < HIT_NUM_GAP) return;
+    t.pop = now;
+    replay(t.said, 'pop');
   }
 
   /**
@@ -1127,16 +1155,10 @@ export class HUD {
       this._markUntil = now + (m.kill ? 520 : HIT_MARK_HOLD);
       hm.classList.remove('hidden', 'out');
       if (fresh) {
-        hm.classList.remove('go', 'kill', 'heavy');
-        void hm.offsetWidth; // (restart the pop)
         hm.classList.toggle('kill', m.kill);
         hm.classList.toggle('heavy', !!m.heavy);
-        hm.classList.add('go');
-        if (!m.kill && !el.lock.classList.contains('hidden')) {
-          el.lock.classList.remove('hit');
-          void el.lock.offsetWidth;
-          el.lock.classList.add('hit');
-        }
+        replay(hm, 'go');
+        if (!m.kill && !el.lock.classList.contains('hidden')) replay(el.lock, 'hit');
       }
     }
     if (!m || now > this._markUntil) {

@@ -34,6 +34,7 @@ const OPENING_CLEAR = 8; // m kept clear of trees and lamps either side of one
 /** The median and its two kerbs, across (m). */
 export const MEDIAN_SPAN = CURB + MEDIAN + CURB;
 const TWO_WAY_MIN = 60; // m: shorter than this, a median is only a traffic island: no crossing it
+const OVERHEAD = 3; // m: people this far above the road are on a bridge over it (an auto's roof is at 1.8 m)
 const EX_BARRIER = 0.32; // the expressway's crash barrier: half its width at the foot
 const EX_GREEN = 0.26; // (the verge and median grass stand this high, as highway.js lays them)
 
@@ -114,7 +115,7 @@ function opening(track, i) {
 }
 
 /** The expressway beside sample i's road, on the driver's right (not while walled in). */
-function besideExpressway(track, i) {
+export function besideExpressway(track, i) {
   return !!track.exD && track.exD[i] > 0 && !walled(track, i);
 }
 
@@ -385,9 +386,11 @@ export function clearMedianEnds(track) {
 
 /**
  * Work out track.wallL / wallR once the city round the track is built.
- * people: [[x, z]] everyone standing about (protesters, constables): the
+ * people: [[x, z, y]] everyone standing about (protesters, constables): the
  * wall stops well short of them, wherever they are, so no auto can ever
- * reach a person (barricades stand between them and the road).
+ * reach a person (barricades stand between them and the road). Whoever is
+ * up on a foot bridge over the road narrows nothing (y may be left out: down
+ * at the road's level).
  * Returns the steps where the wall jumps inward along the road (the foot
  * of a flyover's ramp, the mouth of an underpass, the end of a crowd):
  * [{ s, side, d0, d1 }] a face across the footpath at s from d0 out to
@@ -408,8 +411,9 @@ export function buildCorridor(track, people = []) {
   }
   track.twoWay = funnels(track, wallR);
   const proj = { index: 0, s: 0, d: 0, y: 0 };
-  for (const [x, z] of people) {
+  for (const [x, z, y] of people) {
     track.project(x, z, -1, proj);
+    if (y > proj.y + OVERHEAD) continue;
     const a = Math.abs(proj.d);
     const walls = proj.d < 0 ? wallL : wallR;
     if (a > walls[proj.index] + 1.5) continue;

@@ -53,7 +53,7 @@ export const SANSAD = {
   halfWidth: 8, // Sansad Marg and Raisina Road: wide Lutyens' avenues
   sampleSpacing: 1.0,
   // Lutyens' Delhi: lawns, red sandstone pavements, heritage lamps, big old trees
-  env: { paver: 'sandstone', ground: [0.74, 0.98, 0.6], lamps: 'heritage', treeScale: 1.3, lowrise: 'colonial', foliage: [0.78, 0.9, 0.74] },
+  env: { paver: 'sandstone', ground: [0.74, 0.98, 0.6], lamps: 'heritage', treeScale: 1.3, lowrise: 'colonial', foliage: [0.6, 0.8, 0.62], road: 'smooth', sideWalks: true, gapTrees: 0.6, hoardings: false },
   geo,
   points,
   marks: m,
@@ -106,9 +106,9 @@ export const SANSAD = {
   decor: {
     hoardings: [],
     gantries: [
-      { cp: m.jm2, off: 0, signs: ['rs_parliament'] },
-      { cp: m.sansad0, off: 30, signs: ['rs_patel'] },
-      { cp: m.sansad1, off: 20, signs: ['rs_jantar', 'rs_cp'] },
+      { cp: m.jm2, off: 0, boards: ['g_parl'] },
+      { cp: m.sansad0, off: 30, boards: ['g_cp'] },
+      { cp: m.sansad1, off: 20, boards: ['g_jantar'] },
     ],
     slogans: [
       { cp: m.dharna, off: 60, key: 'sl_delhi_lane' },

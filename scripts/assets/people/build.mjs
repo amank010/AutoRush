@@ -11,6 +11,7 @@ import { EXTMeshoptCompression, KHRMeshQuantization } from '@gltf-transform/exte
 import { MeshoptEncoder } from 'meshoptimizer';
 import { reorder, quantize } from '@gltf-transform/functions';
 import { BODIES } from './bodies.js';
+import { mend } from './mend.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GAME = resolve(here, '../../..');
@@ -109,6 +110,9 @@ function faceUv(f) { const o = new Float32Array((f.length / 3) * 2); for (let i 
 scene.setExtras({ people: meta });
 await browser.close();
 server.close();
+
+// (its simplifier's mistakes put right, and the far level made: see mend.mjs)
+if (!only.length) console.log(mend(doc).join('\n'));
 
 await MeshoptEncoder.ready;
 doc.createExtension(KHRMeshQuantization);

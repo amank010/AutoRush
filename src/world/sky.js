@@ -439,6 +439,7 @@ class Skyline {
       return;
     }
     if (this.style === 'delhi') return this.paintDelhi(layer, color, windowCol);
+    if (this.style === 'gurugram') return this.paintGurugram(layer, color, windowCol);
     if (this.style === 'mumbai') return this.paintMumbai(layer, color, windowCol);
     if (this.style === 'bengaluru') return this.paintBengaluru(layer, color, windowCol);
     if (this.style === 'bandung') return this.paintBandung(layer, color, windowCol);
@@ -470,6 +471,87 @@ class Skyline {
         }
       }
       x += w + (rnd() < 0.3 ? rnd() * 30 : 0);
+    }
+    this.hazeBase(ctx, W, H, color);
+    layer.tex.needsUpdate = true;
+  }
+
+  /**
+   * Gurugram's horizon: treetops and low roofs along the bottom; behind them, in clusters with sky
+   * between, estates of flats (four or five slim towers of a height, notched down their sides, a
+   * frame of beams on the roof) and glass offices (broad, some cut on a slope, some stepped, a mast
+   * on the odd one); a crane where one is still going up.
+   */
+  paintGurugram(layer, color, windowCol) {
+    const { canvas, seed, dense } = layer;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const rnd = mulberry32(seed + 48);
+    const far = layer.key === 'skylineFar';
+    const lit = (x, y, w, h, p, dx, dy) => {
+      ctx.fillStyle = windowCol;
+      for (let wy = y + 5; wy < y + h - 6; wy += dy) for (let wx = x + 2; wx < x + w - 3; wx += dx) if (rnd() < p) ctx.fillRect(wx, wy, 2, 2.4);
+      ctx.fillStyle = color;
+    };
+    ctx.fillStyle = color;
+    // the clusters, the far ones closer together
+    let x = rnd() * 60;
+    while (x < W) {
+      if (rnd() < (far ? 0.62 : 0.45)) {
+        // an estate: the same tower over and over
+        const n = 2 + Math.floor(rnd() * (far ? 5 : 3)), w = 15 + rnd() * 9, h = (far ? 78 : 58) + rnd() * (far ? 74 : 58), cut = 2 + rnd() * 1.6, crown = rnd() < 0.7, gap = 5 + rnd() * 9;
+        for (let k = 0; k < n && x < W; k++) {
+          const t = h * (0.9 + rnd() * 0.16), top = H - t;
+          ctx.fillRect(x + cut, top, w - cut * 2, t);
+          ctx.fillRect(x, top + 5, w * 0.3, t);
+          ctx.fillRect(x + w * 0.7, top + 5, w * 0.3, t);
+          if (crown) {
+            ctx.fillRect(x + w * 0.2, top - 7, 1.6, 8);
+            ctx.fillRect(x + w * 0.72, top - 7, 1.6, 8);
+            ctx.fillRect(x + w * 0.14, top - 8, w * 0.72, 2);
+          } else ctx.fillRect(x + w * 0.32, top - 6, w * 0.36, 7);
+          lit(x + 1, top + 4, w - 2, t, 0.2, 4, 5);
+          x += w + gap * (0.6 + rnd() * 0.8);
+        }
+      } else {
+        // an office or two
+        const n = 1 + Math.floor(rnd() * 2.4 * dense);
+        for (let k = 0; k < n && x < W; k++) {
+          const w = 24 + rnd() * 34, h = (far ? 60 : 44) + rnd() * (far ? 84 : 62), top = H - h, q = rnd();
+          ctx.fillRect(x, top, w, h);
+          if (q < 0.26) {
+            ctx.beginPath();
+            ctx.moveTo(x, top + 0.5);
+            ctx.lineTo(x + w, top - 9 - rnd() * 10);
+            ctx.lineTo(x + w, top + 0.5);
+            ctx.fill();
+          } else if (q < 0.5) ctx.fillRect(x + w * 0.42, top - 13 - rnd() * 10, w * 0.58, 26);
+          else if (q < 0.62) ctx.fillRect(x + w * 0.44, top - 26, 1.6, 27);
+          else if (q < 0.7) {
+            ctx.fillRect(x + w * 0.5, top - 24, 1.6, 24);
+            ctx.fillRect(x + w * 0.5 - 9, top - 24, 34, 1.4);
+          }
+          lit(x, top, w, h, 0.17, 5, 6);
+          x += w + 3 + rnd() * 14;
+        }
+      }
+      x += (far ? 26 : 60) + rnd() * (far ? 90 : 210);
+    }
+    // the low roofs and the trees before them
+    for (x = 0; x < W; ) {
+      const w = 12 + rnd() * 30, h = 15 + rnd() * 15;
+      if (rnd() < 0.55) {
+        ctx.fillRect(x, H - h, w + 1, h);
+        if (rnd() < 0.4) ctx.fillRect(x + rnd() * (w - 7), H - h - 4, 6, 5);
+      } else {
+        for (let a = x - 3; a < x + w + 3; a += 5) {
+          ctx.beginPath();
+          ctx.arc(a, H - h * 0.72 + rnd() * 4, 5 + rnd() * 4, 0, 7);
+          ctx.fill();
+        }
+        ctx.fillRect(x - 2, H - h * 0.72, w + 4, h);
+      }
+      x += w;
     }
     this.hazeBase(ctx, W, H, color);
     layer.tex.needsUpdate = true;

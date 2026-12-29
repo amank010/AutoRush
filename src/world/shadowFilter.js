@@ -41,6 +41,17 @@ const GRID = /* glsl */ `
 	vec2 f = at + 0.5 - base;
 	base = ( base - 0.5 ) * texel;`;
 
+/**
+ * The map covers only so far round the auto (75-105 m each way). It used to end in a straight
+ * line across the road and up every front it crossed, and that line swept over the buildings
+ * ahead as the auto drove: whole fronts switching from shade to sun, one after another (the
+ * user, 2026-12-27: "flickering on the buildings structures in all cities"). The last fifth of
+ * it now lets the sun in little by little.
+ */
+const FADE = /* glsl */ `
+	vec2 toEdge = abs( shadowCoord.xy - 0.5 );
+	shadow = mix( shadow, 1.0, smoothstep( 0.385, 0.495, max( toEdge.x, toEdge.y ) ) );`;
+
 /** (what reaches each vertex: the wall's lean to the light, in metres off the wall) */
 const OFFSET = /* glsl */ `{
 			vec3 shDepth = vec3( directionalShadowMatrix[ i ][ 0 ][ 2 ], directionalShadowMatrix[ i ][ 1 ][ 2 ], directionalShadowMatrix[ i ][ 2 ][ 2 ] );
@@ -65,7 +76,7 @@ export function smoothShadows(lite) {
     return true;
   };
   // (from the texel's size to the end of its five samples: the first such function, a flat map's)
-  if (!swap('shadowmap_pars_fragment', /vec2 texelSize = vec2\( 1\.0 \) \/ shadowMapSize;[\s\S]*?\) \* 0\.2;/, GRID + (lite ? TENT3 : TENT5))) return;
+  if (!swap('shadowmap_pars_fragment', /vec2 texelSize = vec2\( 1\.0 \) \/ shadowMapSize;[\s\S]*?\) \* 0\.2;/, GRID + (lite ? TENT3 : TENT5) + FADE)) return;
   swap(
     'shadowmap_vertex',
     /shadowWorldPosition = worldPosition \+ vec4\( shadowWorldNormal \* directionalLightShadows\[ i \]\.shadowNormalBias, 0 \);/,

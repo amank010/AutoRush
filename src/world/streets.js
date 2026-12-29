@@ -4,15 +4,17 @@ import { streetWidth } from '../track/geoData.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { mulberry32 } from './textures.js';
 import { Occupancy } from './occupancy.js';
+import { coping, mapWaters, stillWater } from './water.js';
 
 const C = (h) => new THREE.Color(h);
 const WHITE = C('#ffffff');
-const WATER = C('#6fa8c8');
 // side streets sit just above the ground plane; bigger roads on top where they cross
 const STREET_Y = [0.1, 0.08, 0.06, 0.04, 0.02];
 const PARK_Y = -0.05; // under the race road and the footpaths, over the ground plane
 export const SIDE_WALK = 2.4; // m: a side street's footpath (env.sideWalks)
 const KERB_FACE = C('#a8a499');
+// a pond's or a canal's stone edge, and its faces (Delhi's: red sandstone)
+const EDGE = { delhi: [C('#c08a6d'), C('#95614c')], other: [C('#b3ada0'), C('#86817a')] };
 
 /**
  * Nearest-track-sample lookups on a coarse grid, for "is this point on the
@@ -23,6 +25,7 @@ export class TrackGrid {
     this.track = track;
     this.cell = cell;
     this.cells = new Map();
+    this.about = new Map(); // (filled as it is asked, see nearest)
     for (let i = 0; i < track.N; i += 2) {
       const k = this._key(Math.floor(track.x[i] / cell), Math.floor(track.z[i] / cell));
       let list = this.cells.get(k);
@@ -40,16 +43,22 @@ export class TrackGrid {
     const tr = this.track;
     const ci = Math.floor(x / this.cell);
     const cj = Math.floor(z / this.cell);
+    // (the samples of the nine cells round it, gathered once: this is asked hundreds of thousands
+    // of times as a city goes up, mostly far from the race road, where there are none)
+    const key = this._key(ci, cj);
+    let list = this.about.get(key);
+    if (!list) {
+      list = [];
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const i of this.cells.get(this._key(ci + di, cj + dj)) || []) list.push(i);
+      this.about.set(key, list.length ? list : (list = NONE));
+    }
     let best = -1;
     let bd = Infinity;
-    for (let di = -1; di <= 1; di++) {
-      for (let dj = -1; dj <= 1; dj++) {
-        const list = this.cells.get(this._key(ci + di, cj + dj));
-        if (!list) continue;
-        for (const i of list) {
-          const d2 = (tr.x[i] - x) ** 2 + (tr.z[i] - z) ** 2;
-          if (d2 < bd) [bd, best] = [d2, i];
-        }
+    for (let k = 0; k < list.length; k++) {
+      const i = list[k], ex = tr.x[i] - x, ez = tr.z[i] - z, d2 = ex * ex + ez * ez;
+      if (d2 < bd) {
+        bd = d2;
+        best = i;
       }
     }
     if (best < 0) return null;
@@ -81,6 +90,7 @@ export class TrackGrid {
   }
 }
 const _near = {};
+const NONE = [];
 
 /**
  * Real side streets and parks from the track's map data: every street
@@ -112,14 +122,20 @@ export function buildStreets(world) {
   const walks = !!track.layout.env?.sideWalks;
   const carriage = walks ? new Occupancy(bb.minX - reach, bb.minZ - reach, bb.maxX + reach, bb.maxZ + reach, 1) : null;
   const segs = [];
+  const lay = walks ? new Strip((B, a, b, c, d, y, v0, v1) => B.quad([a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]], [d[0], y, d[1]], [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1], WHITE)) : null;
+  // (every piece laid, its footpaths with it, for whoever paves up to them: world/gurugramStreet.js)
+  // (the roads that leave the lap first: world/gurugramRoads.js)
+  const laid = world.real ? (world.laidStreets = [...(world.real.laid || [])]) : null;
   // (occupancy 3 and up: landmarks, temples, hoardings, already standing there)
   const blocked = (x, z, half) => grid.onRoad(x, z, half) || (world.highwayY && world.highwayY(x, z) !== null) || occ.get(x, z) >= 3;
+  let nth = 0;
   for (const road of geo.roads) {
     // (a city that builds its flyovers up off the map, layout.mapBridges: Bengaluru's Domlur flyover, world/bengaluru.js)
     if (road.cls > maxCls || road.tunnel || (road.bridge && track.layout.mapBridges)) continue;
     const w = streetWidth(track.layout, road);
     const half = w / 2;
-    const y = STREET_Y[road.cls];
+    // (each a few millimetres over or under the next: two of one class crossing at one height flickered)
+    const y = STREET_Y[road.cls] + (walks ? 0 : (nth++ % 5) * 0.003);
     // resample the polyline every STEP metres
     const P = road.pts;
     const S = [];
@@ -155,7 +171,8 @@ export function buildStreets(world) {
       const [rbx, rbz] = nrm(k + 1);
       const v0 = (along - L) / 12;
       const v1 = along / 12;
-      cb.get(ax, az, 'street').quad(
+      if (lay) lay.add(cb.get(ax, az, 'street'), [ax - rax * half, az - raz * half], [ax + rax * half, az + raz * half], [bx + rbx * half, bz + rbz * half], [bx - rbx * half, bz - rbz * half], y, v0, v1);
+      else cb.get(ax, az, 'street').quad(
         [ax - rax * half, y, az - raz * half],
         [ax + rax * half, y, az + raz * half],
         [bx + rbx * half, y, bz + rbz * half],
@@ -164,6 +181,7 @@ export function buildStreets(world) {
         WHITE,
       );
       occ.markRect((ax + bx) / 2, (az + bz) / 2, walks ? w + 2 * SIDE_WALK + 1 : w + 3, L + 0.5, Math.atan2(bx - ax, bz - az), 2);
+      laid?.push([ax, az, bx, bz, half + (walks ? SIDE_WALK : 0)]);
       if (walks) {
         // (a metre narrower than it is: the grid's 1 m cells would otherwise reach out over its own footpaths)
         carriage.markRect((ax + bx) / 2, (az + bz) / 2, Math.max(1, w - 1.2), L + 0.6, Math.atan2(bx - ax, bz - az), 1);
@@ -171,6 +189,7 @@ export function buildStreets(world) {
       }
     }
   }
+  lay?.flush();
   if (walks) sideWalks(world, cb, segs, carriage, inCity);
 
   // ------------------------------------------------------- parks and water
@@ -185,8 +204,11 @@ export function buildStreets(world) {
     }
     return c;
   };
+  let water = null; // (its material, once there is some)
+  const ponds = new Map(mapWaters(world).map(({ g, P }) => [g, P]));
   for (const g of geo.green) {
-    const P = g.pts;
+    const wet = g.kind === 'water', P = wet ? ponds.get(g) : g.pts;
+    if (!P) continue; // (Bandung's river, Bangkok's canal: in channels of their own)
     const n = P.length / 2;
     if (n < 3) continue;
     let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -201,14 +223,16 @@ export function buildStreets(world) {
     const contour = [];
     for (let k = 0; k < n; k++) contour.push(new THREE.Vector2(P[k * 2], P[k * 2 + 1]));
     const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-    const water = g.kind === 'water';
-    // (Bandung's river and Bangkok's canal run in their own channels, world/bandung.js, bangkok.js)
-    if (water && (track.layout.bandung || track.layout.bangkok)) continue;
-    const key = water ? 'water' : 'grass';
+    const key = wet ? 'water' : 'grass';
+    if (wet) {
+      water ||= stillWater(world, 'pond', { body: '#4d5a40', bank: 0.3 });
+      const [col, side] = EDGE[track.layout.city] || EDGE.other;
+      coping(P, (x, z) => cb.get(x, z, 'kerb'), { top: 0.3, y0: -0.12, w: 0.6, col, side, skip: (x, z) => occ.get(x, z) === 2 || grid.onRoad(x, z, 1) });
+    }
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
     const b = cb.get(cx, cz, key);
-    const y = water ? PARK_Y + 0.01 : PARK_Y;
+    const y = wet ? 0 : PARK_Y; // (a pond a hand over the grass round it, under any street that crosses it)
     for (const [a, c, d] of tris) {
       const pa = contour[a];
       const pc = contour[c];
@@ -217,17 +241,19 @@ export function buildStreets(world) {
       // negative signed area in (x, z)
       const area = (pc.x - pa.x) * (pd.y - pa.y) - (pd.x - pa.x) * (pc.y - pa.y);
       const [p1, p2] = area < 0 ? [pc, pd] : [pd, pc];
-      b.quad([pa.x, y, pa.y], [p1.x, y, p1.y], [p2.x, y, p2.y], [p2.x, y, p2.y], [pa.x / 4, pa.y / 4, p1.x / 4, p1.y / 4, p2.x / 4, p2.y / 4, p2.x / 4, p2.y / 4], water ? WATER : WHITE, [0, 1, 0]);
+      b.quad([pa.x, y, pa.y], [p1.x, y, p1.y], [p2.x, y, p2.y], [p2.x, y, p2.y], [pa.x / 4, pa.y / 4, p1.x / 4, p1.y / 4, p2.x / 4, p2.y / 4, p2.x / 4, p2.y / 4], WHITE, [0, 1, 0]);
     }
     // keep buildings out, and plant the park (env.parkTrees 'none': the layout plants its own)
     const plant = track.layout.env?.parkTrees !== 'none';
+    // (all of a canal, narrow as it is: the lawns beside it stop at its edge, gurugramStreet.js verges)
+    if (wet) for (let z = z0 + 1; z < z1; z += 2) for (let x = x0 + 1; x < x1; x += 2) if (inside(P, x, z) && occ.get(x, z) < 3) occ.markCircle(x, z, 1.4, 1);
     const step = 6;
     for (let z = z0 + step / 2; z < z1; z += step) {
       for (let x = x0 + step / 2; x < x1; x += step) {
         if (!inside(P, x, z)) continue;
         if (occ.get(x, z) >= 3) continue;
         occ.markCircle(x, z, 3.5, 1);
-        if (water || !plant || rnd() > 0.32) continue;
+        if (wet || !plant || rnd() > 0.32) continue;
         const tx = x + (rnd() - 0.5) * 4;
         const tz = z + (rnd() - 0.5) * 4;
         if (!inCity(tx, tz) || grid.onRoad(tx, tz, 3)) continue;
@@ -238,11 +264,48 @@ export function buildStreets(world) {
 
   const group = new THREE.Group();
   group.name = 'streets';
-  cb.build(group, { street: mats.roadOld, grass: mats.grass, water: mats.plain, walk: mats.paver, kerb: mats.plain });
+  cb.build(group, { street: mats.roadOld, grass: mats.grass, water: water || mats.plain, walk: mats.paver, kerb: mats.plain });
   group.traverse((o) => {
     if (o.isMesh) o.receiveShadow = true;
   });
   return group;
+}
+
+/**
+ * A flat strip laid piece by piece (a, b: its two edges where the piece starts; c, d: b's and a's
+ * where it ends): the pieces that run on from each other in one straight line, to the centimetre,
+ * come out as one, emit(B, a, b, c, d, ...rest), rest the first piece's but its last number, which
+ * is the last piece's. A town of side streets cut every 2 m was 130,000 triangles of flat road.
+ */
+class Strip {
+  constructor(emit) {
+    this.emit = emit;
+    this.q = null;
+  }
+  add(B, a, b, c, d, ...rest) {
+    const q = this.q, same = (p, r) => Math.abs(p[0] - r[0]) < 1e-3 && Math.abs(p[1] - r[1]) < 1e-3;
+    if (q && q.B === B && q.y === rest[0] && same(q.d, a) && same(q.c, b) && q.mid.length < 60) {
+      // (every join there has been must still lie on the longer line)
+      const off = (p, from, to) => {
+        const x = to[0] - from[0], z = to[1] - from[1];
+        return Math.abs((p[0] - from[0]) * z - (p[1] - from[1]) * x) / (Math.hypot(x, z) || 1);
+      };
+      q.mid.push([a, b]);
+      if (q.mid.every(([l, r]) => off(l, q.a, d) < 0.01 && off(r, q.b, c) < 0.01)) {
+        q.c = c;
+        q.d = d;
+        q.rest[q.rest.length - 1] = rest[rest.length - 1];
+        return;
+      }
+    }
+    this.flush();
+    this.q = { B, a, b, c, d, y: rest[0], rest, mid: [] };
+  }
+  flush() {
+    const q = this.q;
+    if (q) this.emit(q.B, q.a, q.b, q.c, q.d, ...q.rest);
+    this.q = null;
+  }
 }
 
 /**
@@ -268,6 +331,23 @@ function sideWalks(world, cb, segs, carriage, inCity) {
     if (d < kerb + 0.08) return false;
     if (d < walkEnd + 0.05) return !!(track.mouth?.[n.i] & (n.d < 0 ? 1 : 2));
     return true;
+  };
+  // (each side's strip: the paving, the kerb's face towards the street, the edge's towards the yard beyond)
+  const P3 = (p, h) => [p[0], h, p[1]];
+  const uv = (...ps) => ps.flatMap((p) => [p[0] / 2, p[1] / 2]);
+  const lay = (sg) => new Strip(({ walk, kerb }, I0, O0, O1, I1, top, y) => {
+    // (wound to face up: the way the carriageway's quad is)
+    if (sg > 0) walk.quad(P3(I0, top), P3(O0, top), P3(O1, top), P3(I1, top), uv(I0, O0, O1, I1), WHITE, [0, 1, 0]);
+    else walk.quad(P3(O0, top), P3(I0, top), P3(I1, top), P3(O1, top), uv(O0, I0, I1, O1), WHITE, [0, 1, 0]);
+    const ox = O0[0] - I0[0], oz = O0[1] - I0[1], l = Math.hypot(ox, oz) || 1;
+    vquad(kerb, I0, I1, y - 0.02, top, -ox / l, -oz / l);
+    vquad(kerb, O0, O1, y - 0.04, top, ox / l, oz / l);
+  });
+  const strips = { 1: lay(1), [-1]: lay(-1) }, pairs = new Map();
+  const into = (x, z) => {
+    const walk = cb.get(x, z, 'walk');
+    if (!pairs.has(walk)) pairs.set(walk, { walk, kerb: cb.get(x, z, 'kerb') });
+    return pairs.get(walk);
   };
   for (const [ax, az, bx, bz, rax, raz, rbx, rbz, half, y] of segs) {
     const top = Math.max(y + 0.14, 0.2);
@@ -303,23 +383,16 @@ function sideWalks(world, cb, segs, carriage, inCity) {
       const t1 = best[1] < T.length - 1 ? edge(T[best[1]], T[best[1] + 1]) : 1;
       if (t1 - t0 < 0.08) continue;
       const I0 = at(t0, half), I1 = at(t1, half), O0 = at(t0, half + SIDE_WALK), O1 = at(t1, half + SIDE_WALK);
-      const P3 = (p, h) => [p[0], h, p[1]];
-      const uv = (...ps) => ps.flatMap((p) => [p[0] / 2, p[1] / 2]);
-      const B = cb.get(ax, az, 'walk');
-      // (wound to face up: the way the carriageway's quad is)
-      if (sg > 0) B.quad(P3(I0, top), P3(O0, top), P3(O1, top), P3(I1, top), uv(I0, O0, O1, I1), WHITE, [0, 1, 0]);
-      else B.quad(P3(O0, top), P3(I0, top), P3(I1, top), P3(O1, top), uv(O0, I0, I1, O1), WHITE, [0, 1, 0]);
-      const K = cb.get(ax, az, 'kerb');
-      const rx = (rax + rbx) / 2, rz = (raz + rbz) / 2;
-      // the kerb's face towards the street, and the edge's towards the yard beyond
-      vquad(K, I0, I1, y - 0.02, top, -sg * rx, -sg * rz);
-      vquad(K, O0, O1, y - 0.04, top, sg * rx, sg * rz);
+      const B = into(ax, az), K = B.kerb;
+      strips[sg].add(B, I0, O0, O1, I1, top, y);
       // (where it stops short: a face across its end)
       const tx = bx - ax, tz = bz - az, tl = Math.hypot(tx, tz) || 1;
       if (t0 > 0.001) vquad(K, I0, O0, y - 0.02, top, -tx / tl, -tz / tl);
       if (t1 < 0.999) vquad(K, I1, O1, y - 0.02, top, tx / tl, tz / tl);
     }
   }
+  strips[1].flush();
+  strips[-1].flush();
 }
 
 /** A vertical face from p to q (x, z), y0 up to y1, wound to face (nx, nz). */

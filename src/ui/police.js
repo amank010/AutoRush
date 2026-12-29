@@ -1,3 +1,4 @@
+import { replay } from './replay.js';
 const $ = (id) => document.getElementById(id);
 const HEAT_WORD = { 2: 'THEY DRIFT NOW', 3: 'BACKUP COMING', 4: 'ALL UNITS', 5: 'EVERYTHING THEY HAVE' };
 const LABEL = { warn: 'HEAT RISING', pursuit: 'PURSUIT', evade: 'EVADING', bust: 'BUSTED' };
@@ -84,9 +85,6 @@ export class PoliceHUD {
   }
 
   _bump() {
-    const r = this.el.root;
-    r.classList.remove('bump');
-    void r.offsetWidth;
-    r.classList.add('bump');
+    replay(this.el.root, 'bump');
   }
 }

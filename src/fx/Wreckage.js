@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { plainRange } from '../core/packGeometry.js';
 import { surfaceAt } from '../world/corridor.js';
 import { RAMP_SOFT } from '../world/materials.js';
 
@@ -45,7 +46,7 @@ export class Wreckage {
       const n = r.v1 - r.v0;
       const pos = new Float32Array(n * 3);
       const nor = new Float32Array(n * 3);
-      const sn = src.attributes.normal.array;
+      const sn = plainRange(src.attributes.normal, r.v0, r.v1);
       for (let k = 0; k < n; k++) {
         // into the prop's own frame: its foot at the origin, unturned
         const dx = r.saved[k * 3] - br.x;
@@ -54,17 +55,17 @@ export class Wreckage {
         pos[k * 3] = dx * c - dz * s;
         pos[k * 3 + 1] = dy;
         pos[k * 3 + 2] = dx * s + dz * c;
-        const ax = sn[(r.v0 + k) * 3];
-        const az = sn[(r.v0 + k) * 3 + 2];
+        const ax = sn[k * 3];
+        const az = sn[k * 3 + 2];
         nor[k * 3] = ax * c - az * s;
-        nor[k * 3 + 1] = sn[(r.v0 + k) * 3 + 1];
+        nor[k * 3 + 1] = sn[k * 3 + 1];
         nor[k * 3 + 2] = ax * s + az * c;
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       if (src.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(src.attributes.uv.array.slice(r.v0 * 2, r.v1 * 2), 2));
-      if (src.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(src.attributes.color.array.slice(r.v0 * 3, r.v1 * 3), 3));
+      if (src.attributes.color) g.setAttribute('color', new THREE.BufferAttribute(plainRange(src.attributes.color, r.v0, r.v1), 3));
       const idx = src.index.array.slice(r.i0, r.i1);
       for (let k = 0; k < idx.length; k++) idx[k] -= r.v0;
       g.setIndex(new THREE.BufferAttribute(n > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));

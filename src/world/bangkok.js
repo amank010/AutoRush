@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { CROSS } from '../track/roadMesh.js';
 import { TrackGrid } from './streets.js';
-import { Occupancy } from './occupancy.js';
+import { Occupancy, inRing } from './occupancy.js';
 import { mulberry32, makeCanvas, canvasTexture, grateTexture } from './textures.js';
 import { paintWorld, RAMP_SOFT, setWallDetail } from './materials.js';
 import { layFronts, ROWS } from './bangkokPlan.js';
@@ -18,6 +18,7 @@ import { buildCourt } from './bangkokCourt.js';
 import { Crowd } from '../people/Crowd.js';
 import { lapReach } from './bangkokKit.js';
 import { gantryLegs } from './props.js';
+import { stillWater } from './water.js';
 
 /**
  * Yaowarat, Bangkok's Chinatown, at 1:1 (layout.bangkok: the track yaowarat): the real map
@@ -127,15 +128,6 @@ export function at(track, s, d, out = {}) {
 }
 const _f = {};
 
-/** Is (x, z) in the ring P (flat x, z)? */
-export function inRing(P, x, z) {
-  let c = false;
-  for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
-    if (P[i + 1] > z !== P[j + 1] > z && x < ((P[j] - P[i]) * (z - P[i + 1])) / (P[j + 1] - P[i + 1]) + P[i]) c = !c;
-  }
-  return c;
-}
-
 // ---------------------------------------------------------------- textures
 
 /** A concrete yard: poured slabs, their joints, patches and stains. 4 m to a tile of 8. */
@@ -198,29 +190,6 @@ function brickWalkTexture() {
   return canvasTexture(c, { repeat: true, aniso: 8 });
 }
 
-let WATER_TEX = null;
-/** Still canal water: dark green, a slow drift of ripples and floating leaves. */
-function waterTexture() {
-  if (WATER_TEX) return WATER_TEX;
-  const S = 256;
-  const c = makeCanvas(S, S);
-  const g = c.getContext('2d');
-  const r = mulberry32(5);
-  g.fillStyle = '#2f4238';
-  g.fillRect(0, 0, S, S);
-  for (let k = 0; k < 260; k++) {
-    g.strokeStyle = r() < 0.5 ? `rgba(112,140,118,${0.05 + r() * 0.12})` : `rgba(14,26,20,${0.08 + r() * 0.16})`;
-    g.lineWidth = 1 + r() * 2.4;
-    const x = r() * S, y = r() * S, w = 14 + r() * 50;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.quadraticCurveTo(x + w / 2, y + (r() - 0.5) * 9, x + w, y + (r() - 0.5) * 4);
-    g.stroke();
-  }
-  WATER_TEX = canvasTexture(c, { repeat: true, aniso: 4 });
-  return WATER_TEX;
-}
-
 // ---------------------------------------------------------------- the ground and the canal
 
 const WATER_Y = -1.75;
@@ -274,22 +243,12 @@ function ground(ctx) {
   // (the shared plane down below the canal's bed; World._groundFor puts it back for any other track)
   if (world.ground) world.ground.position.y = -3.2;
   // ---- the water
-  const tex = waterTexture();
-  const wmat = paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, map: tex }), { paint: 0.25, grime: 0, road: true });
+  const wmat = stillWater(world, 'canal', { body: '#3c4d3d', bank: 0.42 });
   for (const P of canal) {
-    const wg = new THREE.ShapeGeometry(new THREE.Shape(ring(P)));
-    const wp = wg.attributes.position, wu = wg.attributes.uv;
-    for (let k = 0; k < wu.count; k++) wu.setXY(k, wp.getX(k) / 7, wp.getY(k) / 7);
-    const w = new THREE.Mesh(wg, wmat);
+    const w = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(ring(P))), wmat);
     w.rotation.x = -Math.PI / 2;
     w.position.y = WATER_Y;
     w.name = 'yaowarat:canal';
-    let last = performance.now();
-    w.onBeforeRender = () => {
-      const now = performance.now();
-      tex.offset.y += ((now - last) / 1000) * 0.012; // (hardly moving)
-      last = now;
-    };
     out.push(w);
   }
   canalBanks(ctx, canal);

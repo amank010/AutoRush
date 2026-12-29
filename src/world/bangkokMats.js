@@ -44,7 +44,7 @@ export function markMaterials(ctx) {
 }
 
 /** Lit from the ground at night by warm floodlights: its own colour, most on what faces down or sideways and low down, hardly any on a top. */
-function flooded(mat, name) {
+export function flooded(mat, name) {
   const base = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, r) => {
     base(shader, r);
@@ -56,8 +56,8 @@ function flooded(mat, name) {
   return mat;
 }
 
-/** The sky in it: mirror glass ('pane') or gold leaf ('gold'), both in the vertex colour. Phones: a plain gradient of the horizon's colours. */
-function mirror(mat, { kind, lite }) {
+/** The sky in it: mirror glass ('pane') or gold leaf ('gold'), both in the vertex colour. Phones: a plain gradient of the horizon's colours. grey: how much of the sky's own colour the glass takes out (0 to 1). */
+export function mirror(mat, { kind, lite, grey = 0 }) {
   const base = mat.onBeforeCompile;
   const pane = kind === 'pane';
   mat.onBeforeCompile = (shader, r) => {
@@ -82,20 +82,21 @@ function mirror(mat, { kind, lite }) {
           vec3 sky = ${lite ? 'mix(fogColor * 0.8, fogColor * 1.3, smoothstep(0.0, 0.5, R.y))' : `textureLod(uSkyTexM, suv, ${pane ? '1.0' : '3.5'}).rgb`};
           // (low down it is the houses across the street it shows, not the sky)
           sky *= mix(0.3, 1.0, smoothstep(${pane ? '0.02, 0.3' : '-0.5, 0.3'}, R.y));
-          vec3 tint = vColor.rgb;
+          vec3 tint = vColor.rgb;${grey ? `
+          sky = mix(sky, vec3(dot(sky, vec3(0.3, 0.59, 0.11))) * vec3(0.97, 1.0, 1.03), ${grey.toFixed(2)});` : ''}
           totalEmissiveRadiance += sky * mix(tint * ${pane ? '0.62' : '0.75'}, vec3(1.0), F * 0.8) * glassK${pane ? '' : ' * 0.62'};
         }`);
     if (lite) shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D uSkyTexM;', '#ifndef USE_FOG\nconst vec3 fogColor = vec3(0.3, 0.32, 0.36);\n#endif');
   };
   const key = mat.customProgramCacheKey.bind(mat);
-  mat.customProgramCacheKey = () => key() + 'Mirror' + kind + (lite ? 'L' : '');
+  mat.customProgramCacheKey = () => key() + 'Mirror' + kind + (lite ? 'L' : '') + (grey || '');
   return mat;
 }
 
 let CURTAIN = null;
 /** 8 by 6 panes, 1.35 by 1.6 m each: near black (the mirror is the shader's), metal bars, a lit room here and there. */
 export const PANES = { w: 8 * 1.35, h: 6 * 1.6 };
-function curtainTexture() {
+export function curtainTexture() {
   if (CURTAIN) return CURTAIN;
   const W = 1024, H = 1024;
   const c = makeCanvas(W, H), l = makeCanvas(W / 2, H / 2);
@@ -141,7 +142,7 @@ function curtainTexture() {
 let HEDGE = null;
 /** Clipped leaves: small, crowded, dark between; 1.6 m to a tile. */
 export const HEDGE_M = 1.6;
-function hedgeTexture() {
+export function hedgeTexture() {
   if (HEDGE) return HEDGE;
   const S = 512;
   const c = makeCanvas(S, S);
@@ -238,7 +239,7 @@ function shingleTexture() {
 let STONE = null;
 /** Slabs of polished stone or panel, 1.2 by 0.6 m, their joints; 4.8 m to a repeat. */
 export const SLAB = [4.8, 4.8];
-function stoneTexture() {
+export function stoneTexture() {
   if (STONE) return STONE;
   const S = 512;
   const c = makeCanvas(S, S);

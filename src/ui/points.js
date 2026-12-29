@@ -1,3 +1,4 @@
+import { replay } from './replay.js';
 import { COMPACT_QUERY } from './hud.js';
 import { CHAIN } from '../race/StuntChain.js';
 const $ = (id) => document.getElementById(id);
@@ -53,12 +54,11 @@ export class PointsHUD {
       if (n >= CHAIN.show) {
         clearTimeout(this.lostT);
         this.chainNum.textContent = `×${n}`;
-        this.chainRow.className = `chain-row${n >= 8 ? ' t3' : n >= 5 ? ' t2' : ''}`;
+        this.chainRow.classList.remove('lost');
+        this.chainRow.classList.toggle('t3', n >= 8);
+        this.chainRow.classList.toggle('t2', n >= 5 && n < 8);
         this.box.classList.add('chaining');
-        if (n > was) {
-          void this.chainRow.offsetWidth;
-          this.chainRow.classList.add('up');
-        }
+        if (n > was) replay(this.chainRow, 'up');
       } else if (!this.chainRow.classList.contains('lost')) this.box.classList.remove('chaining');
     }
     if (n >= CHAIN.show && Math.abs(frac - this.chainF) > 0.004) {
@@ -89,9 +89,7 @@ export class PointsHUD {
   add({ points, label, kind }, withChip = true) {
     this.target += points;
     if (!withChip) {
-      this.main.classList.remove('bump');
-      void this.main.offsetWidth;
-      this.main.classList.add('bump');
+      replay(this.main, 'bump');
       return;
     }
     const chip = document.createElement('div');
@@ -108,9 +106,7 @@ export class PointsHUD {
     this.feed.prepend(chip);
     while (this.feed.children.length > (compact.matches ? 2 : 3)) this.feed.lastElementChild.remove();
     this.onChange?.(); // (the HUD keeps the ticker clear of a banner: HUD.restack)
-    this.main.classList.remove('bump');
-    void this.main.offsetWidth; // restart the bump animation
-    this.main.classList.add('bump');
+    replay(this.main, 'bump');
   }
 
   /** Nitro earned by driving that pays no coins (a near miss: race/NitroEarn.js): "+10% NEAR MISS", in green. */
@@ -138,9 +134,7 @@ export class PointsHUD {
     }
     // the full-throttle meter snapping back to empty flashes red
     if (frac === 0 && this.lastFrac > 0.12) {
-      this.meter.classList.remove('reset');
-      void this.meter.offsetWidth;
-      this.meter.classList.add('reset');
+      replay(this.meter, 'reset');
     }
     if (Math.abs(frac - this.lastFrac) > 0.004 || (frac === 0 && this.lastFrac !== 0)) this._meter(frac);
   }

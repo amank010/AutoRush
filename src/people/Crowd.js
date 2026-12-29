@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { peopleLib } from './People.js';
 import { personMaterial, personDepthMaterial, packColor } from './material.js';
-import { CLIPS, CLIP_FRAMES } from './clips.js';
+import { CLIPS, walkStep } from './clips.js';
 import { MEN, WOMEN } from './faces.js';
 import { mulberry32 } from '../world/textures.js';
 
@@ -34,6 +34,8 @@ const MEN_BODIES = ['man_kurta', 'man_shirt', 'teen'];
 const WOMEN_BODIES = ['saree', 'woman_kurta', 'woman_lehenga'];
 // (Indian dress: nobody wears it in a city abroad, setCrowdStyle)
 const INDIAN_DRESS = new Set(['man_kurta', 'saree', 'woman_kurta', 'woman_lehenga']);
+const LONG_SKIRT = new Set(['saree', 'woman_lehenga']);
+const SEATED = new Set(['stool', 'seat', 'chai']);
 // (Indonesia's women: a hijab over a long tunic and trousers of one colour, People.js woman_hijab)
 // (clearly cloth: no tone that could pass for skin)
 const HIJAB_DRESS = ['#2f4f7a', '#7a3b52', '#3f6b5a', '#5a4a7a', '#1f2430', '#4a6a8a', '#6b6f3a', '#8a2f3a'].map((c) => new THREE.Color(c));
@@ -75,7 +77,7 @@ export class Crowd {
    */
   constructor({ lite = false, seed = 4111 } = {}) {
     this.items = [];
-    this.spots = []; // [x, z] of everyone, drawn or not
+    this.spots = []; // [x, z, y] of everyone, drawn or not
     this.lite = lite;
     this.rnd = mulberry32(seed);
     this.thin = mulberry32(seed + 1);
@@ -107,12 +109,14 @@ export class Crowd {
    * opts: body (a key), clip (name), color (their clothes), bottom, trim, skin, hair,
    * face (atlas cell), speed (x the clip's own); work: they're at work there (a
    * stall's seller; the police always are), out at night too; walk: they go up and
-   * down that many metres from here, the way they face. The rest picked at random.
+   * down that many metres from here, the way they face, 0.2 m to one side going and to
+   * the other coming back (clips.js WALK_TURN). The rest picked at random.
    * Returns the person, or null if a phone leaves this one out.
    */
   add(x, y, z, ry, s, opts) {
-    this.spots.push([x, z]);
-    if (this.lite && this.thin() > LITE_SHARE) return null;
+    this.spots.push([x, z, y]);
+    // (a phone draws a share of them, but whoever is at work always: no cart or stall without its keeper)
+    if (this.lite && this.thin() > LITE_SHARE && !opts.work) return null;
     const rnd = this.rnd;
     const pick = (a) => a[Math.floor(rnd() * a.length)];
     const police = opts.body === 'police';
@@ -123,6 +127,10 @@ export class Crowd {
     const woman = thai ? 'woman_blouse' : 'woman_hijab';
     let body = opts.body || (female ? (abroad ? woman : pick(WOMEN_BODIES)) : pick(MEN_BODIES));
     if (abroad && INDIAN_DRESS.has(body)) body = female ? woman : rnd() < (thai ? 0.35 : 0.55) ? 'man_shirt' : 'teen';
+    // (a sari or a lehenga parts over a full stride: whoever walks is in a kurta)
+    if (opts.walk && LONG_SKIRT.has(body)) body = 'woman_kurta';
+    // (and a kurta's skirt, cut for standing, juts out over a seat: whoever sits is in a sari)
+    if (SEATED.has(opts.clip) && body === 'woman_kurta') body = 'saree';
     const hijab = body === 'woman_hijab';
     const dress = hijab ? (opts.color || pick(HIJAB_DRESS)) : null;
     const scarf = hijab ? pick(HIJABS) : null;
@@ -140,7 +148,7 @@ export class Crowd {
       bottom: police ? (thai ? RTP_KHAKI : abroad ? POLRI_DARK : KHAKI) : hijab ? dress.clone().multiplyScalar(0.86) : opts.bottom || pick(cloth),
       trim: police ? BELT : hijab ? scarf : opts.trim || (female && !thai ? pick(SAREES) : BELT),
       face: opts.face ?? (abroad ? (female ? pick(FACES_WOMEN_ID) : pick(thai ? FACES_MEN_TH : FACES_MEN_ID)) : female ? pick(WOMEN) : pick(MEN)),
-      seed: rnd(),
+      seed: police ? 0.55 + rnd() * 0.45 : rnd(), // (what their cloth is woven in, material.js: a uniform is plain)
       phase: rnd(),
       speed: (opts.speed ?? 1) * (0.85 + rnd() * 0.3),
       work: police || !!opts.work,
@@ -175,7 +183,7 @@ export class Crowd {
       it.cx = it.x + (Math.sin(it.ry) * it.walk) / 2;
       it.cz = it.z + (Math.cos(it.ry) * it.walk) / 2;
       const clip = CLIPS[it.clip];
-      this.data.anim.set([lib.rowOf[it.body][it.clip], CLIP_FRAMES, clip.speed * it.speed, it.phase], k * 4);
+      this.data.anim.set([lib.rowOf[it.body][it.clip], walkStep(lib.bodies[it.body].rig), clip.speed * it.speed, it.phase], k * 4);
       counts[it.body] = (counts[it.body] || 0) + 1;
     });
     this.meshes = {};

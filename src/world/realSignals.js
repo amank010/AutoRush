@@ -47,7 +47,7 @@ export function signalSpots(track, signals, scale) {
     const mid = track.wrapS((g.from + g.to) / 2);
     let mouth = null;
     for (const j of track.junctions || []) {
-      if (j.open) continue;
+      if (j.open || (j.named && !j.signal)) continue;
       const off = Math.abs(track.deltaS(j.s, mid));
       if (off < SNAP && (!mouth || j.w > mouth.w || (j.w === mouth.w && off < Math.abs(track.deltaS(mouth.s, mid))))) mouth = j;
     }
@@ -61,7 +61,7 @@ export function signalSpots(track, signals, scale) {
     }
     s = track.wrapS(s);
     if (out.some((o) => Math.abs(track.deltaS(o.s, s)) < MERGE)) continue;
-    out.push({ s, side: mouth ? mouth.side : 0, nodes: g.nodes });
+    out.push({ s, side: mouth ? mouth.signal || mouth.side : 0, nodes: g.nodes });
   }
   return out.sort((a, b) => a.s - b.s);
 }

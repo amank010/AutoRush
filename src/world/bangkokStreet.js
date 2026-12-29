@@ -333,16 +333,17 @@ export function walkers(ctx) {
       }
       const l = 6 + rnd() * 9, m = Math.ceil(l / 0.5), room = F.depth(track.indexAt(wrap(s + l / 2, L)), sg);
       const by = stalls.some(([q, g]) => g === sg && Math.abs(q - s - l / 2) < l / 2 + 2.2);
-      const lo = by ? 1.72 : 1.15, hi = Math.min(room - 0.52, 4.2);
+      const lo = by ? 1.9 : 1.25, hi = Math.min(room - 0.66, 4.2);
       let ok = null;
       for (let t = 0; t < 7 && !ok && hi > lo; t++) {
         const out = lo + (hi - lo) * ((rnd() + t) / 7), A = F.stand(s, sg, out), B = F.stand(s + l, sg, out);
         let good = Math.abs(F.kerbAt(A.i, sg) - F.kerbAt(B.i, sg)) < 0.25;
         for (let k = 0; k <= m && good; k++) {
           const u = k / m, x = A.x + (B.x - A.x) * u, z = A.z + (B.z - A.z) * u, q = s + l * u;
-          if (F.mouthAt(q, sg) || F.depth(track.indexAt(wrap(q, L)), sg) < out + 0.48) good = false;
-          else if (near(standing, x, z, 0.3) || near(ctx.things, x, z, 0.32) || near(ctx.trees, x, z, 0.75)) good = false;
-          else if (taken.some((p) => p.sg === sg && Math.abs(p.out - out) < 0.52 && q > p.a - 0.6 && q < p.b + 0.6)) good = false;
+          // (they go up one side of the line and back down the other, WALK_TURN off it)
+          if (F.mouthAt(q, sg) || F.depth(track.indexAt(wrap(q, L)), sg) < out + 0.62) good = false;
+          else if (near(standing, x, z, 0.44) || near(ctx.things, x, z, 0.46) || near(ctx.trees, x, z, 0.85)) good = false;
+          else if (taken.some((p) => p.sg === sg && Math.abs(p.out - out) < 0.84 && q > p.a - 0.6 && q < p.b + 0.6)) good = false;
           // (the chord of a bend must not leave the footpath)
           else if (k === m >> 1) {
             const M = F.stand(q, sg, out);
@@ -353,7 +354,7 @@ export function walkers(ctx) {
       }
       if (ok) {
         const [P, Q] = rnd() < 0.5 ? [ok.B, ok.A] : [ok.A, ok.B], w = Math.hypot(Q.x - P.x, Q.z - P.z);
-        ctx.crowd.add(P.x, P.y, P.z, Math.atan2(Q.x - P.x, Q.z - P.z), 0.94 + rnd() * 0.1, { clip: 'walk', walk: w, speed: 0.9 + rnd() * 0.25 });
+        ctx.crowd.add(P.x, P.y, P.z, Math.atan2(Q.x - P.x, Q.z - P.z), 0.94 + rnd() * 0.1, { clip: rnd() < 0.3 ? 'stroll' : 'walk', walk: w, speed: 0.9 + rnd() * 0.22 });
         taken.push({ sg, out: ok.out, a: s, b: s + l });
         s += every * (0.5 + rnd());
       } else s += 1.8;

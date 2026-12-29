@@ -58,6 +58,8 @@ export function buildSigns(ctx) {
     m.visible = false;
   }
   ctx.neon = [];
+  // (dealt from the start each time: the same names over the shops on every visit, and for everyone)
+  for (const k of Object.keys(turn)) delete turn[k];
   const T = towers(ctx);
   for (const b of ctx.built) {
     overShops(ctx, b);

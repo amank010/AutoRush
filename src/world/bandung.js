@@ -14,6 +14,7 @@ import { paintWorld, RAMP_SOFT, setWallDetail } from './materials.js';
 import { lonLatToReal, geoFrame, GEO_FRAMES } from '../track/route.js';
 import { streetWidth } from '../track/geoData.js';
 import { Crowd } from '../people/Crowd.js';
+import { stillWater } from './water.js';
 
 /**
  * Central Bandung at 1:1 (layout.bandung: the track asiaafrika), on the real
@@ -506,7 +507,8 @@ function front(ctx, [ax, az, bx, bz, nx, nz, L], H, floors, st, nth) {
     const depth = (st.dress === 'office' ? 1.4 : 1.6) + (st.jit ?? 0) * 2;
     const [cx, cz] = at(L / 2, depth / 2);
     P.box(cx, 3.45 + (st.jit ?? 0), cz, L - 0.03, 0.2, depth, ry, st.trim);
-    P.box(cx + nx * (depth / 2 - 0.05), 3.3 + (st.jit ?? 0), cz + nz * (depth / 2 - 0.05), L - 0.03, 0.42, 0.1, ry, st.deep);
+    // (its fascia a little proud of its edge, at the front and at both ends: level with it, the two flickered)
+    P.box(cx + nx * (depth / 2 - 0.02), 3.3 + (st.jit ?? 0), cz + nz * (depth / 2 - 0.02), L - 0.008, 0.42, 0.1, ry, st.deep);
     if (st.dress === 'ruko' && atlas) {
       // one board per shophouse unit (two bays), standing on the canopy's front edge, as
       // the shophouses' are: nothing in front of it, so no canopy edge hides its foot
@@ -1491,33 +1493,6 @@ function yardTexture() {
   return YARD;
 }
 
-let FLOW = null;
-/** The Cikapundung's water: brown-green, the current's streaks and the light on its ripples (a 6 m tile). */
-function flowTexture() {
-  if (FLOW) return FLOW;
-  const S = 256;
-  const c = makeCanvas(S, S);
-  const g = c.getContext('2d');
-  const rnd = mulberry32(1641);
-  const grd = g.createLinearGradient(0, 0, S, 0);
-  grd.addColorStop(0, '#4c5a3c');
-  grd.addColorStop(0.5, '#5e6c48');
-  grd.addColorStop(1, '#4a5739');
-  g.fillStyle = grd;
-  g.fillRect(0, 0, S, S);
-  for (let k = 0; k < 140; k++) {
-    const x = rnd() * S, y = rnd() * S, l = 12 + rnd() * 40;
-    g.strokeStyle = rnd() < 0.5 ? 'rgba(190,200,170,0.28)' : 'rgba(40,48,30,0.35)';
-    g.lineWidth = 1 + rnd() * 2;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.bezierCurveTo(x + 3, y + l * 0.3, x - 3, y + l * 0.6, x + 1, y + l);
-    g.stroke();
-  }
-  FLOW = canvasTexture(c, { repeat: true, aniso: 4 });
-  return FLOW;
-}
-
 /**
  * The ground: a paved town all round the lap (no grass lots), its edge far
  * out in the haze, holes where the river runs. The world's shared plane goes
@@ -1563,24 +1538,14 @@ function urbanGround(ctx) {
   if (!rivers.length) return out;
   // ---- the water, sunk in its channel, flowing south
   const WATER_Y = -1.7;
-  const tex = flowTexture();
-  const wmat = paintWorld(new THREE.MeshToonMaterial({ gradientMap: RAMP_SOFT, map: tex }), { paint: 0.35, grime: 0, road: true });
+  const wmat = stillWater(world, 'river', { body: '#6b7048', bank: 0.4, flow: [0, 0.55] }); // (brown-green, the current south)
   for (const P of rivers) {
     const contour = [];
     for (let k = 0; k < P.length; k += 2) contour.push(new THREE.Vector2(P[k], -P[k + 1]));
-    const wg = new THREE.ShapeGeometry(new THREE.Shape(contour));
-    const wp = wg.attributes.position, wu = wg.attributes.uv;
-    for (let k = 0; k < wu.count; k++) wu.setXY(k, wp.getX(k) / 6, wp.getY(k) / 6);
-    const wm = new THREE.Mesh(wg, wmat);
+    const wm = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(contour)), wmat);
     wm.rotation.x = -Math.PI / 2;
     wm.position.y = WATER_Y;
     wm.name = 'bandung:river';
-    let last = performance.now();
-    wm.onBeforeRender = () => {
-      const now = performance.now();
-      tex.offset.y += ((now - last) / 1000) * 0.09; // (the current, south)
-      last = now;
-    };
     out.push(wm);
   }
   // ---- the walls down to it and the parapet along its banks (not across a road: a bridge carries it there)

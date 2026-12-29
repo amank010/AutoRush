@@ -261,6 +261,8 @@ function streetThings(world, rnd, pots) {
         // a plant in a pot at the back of the footpath
         const p = spot(s, side, WALK - 0.5);
         if (!ok(p, 0.4, side)) continue;
+        // (Gurugram's and Delhi's streets have open ground too: there only by somebody's wall, not alone on a footpath)
+        if (world.real && ![1.2, 2, 2.8].some((o) => world.buildMask?.get(p.x + p.rx * side * o, p.z + p.rz * side * o))) continue;
         pots.push([p.x, p.y, p.z, rnd() * Math.PI * 2, 0.85 + rnd() * 0.3]);
         keep(p, 0.6, 0.6, 1.0, 'stone', true);
       }

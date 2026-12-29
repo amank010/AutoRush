@@ -186,8 +186,10 @@ function mansionFront(ctx, e, H, st, K, nth) {
     P.box(cx, G - 0.55, cz, L - 0.04, 0.14, AD, ry, st.trim.clone().multiplyScalar(0.8));
     for (let k = 0; k <= n; k++) {
       const corner = k === 0 || k === n;
-      const w = corner ? 0.9 : 0.7;
-      const u = Math.min(L - w / 2, Math.max(w / 2, k * bw));
+      // (an end one 3 cm in from the side wall's face: flush with it, the two flickered)
+      const w = corner ? 0.87 : 0.7;
+      const end = w / 2 + (corner ? 0.03 : 0);
+      const u = Math.min(L - end, Math.max(end, k * bw));
       const [px, pz] = at(u, -0.36);
       P.box(px, (G - 1.1) / 2, pz, w, G - 1.1, 0.7, ry, st.trim);
       P.box(px, 0.25, pz, w + 0.14, 0.5, 0.84, ry, st.deep); // (its base)
@@ -256,10 +258,10 @@ function mansionFront(ctx, e, H, st, K, nth) {
         const w = bw * 0.7;
         const [cx, cz] = at(u, 0.42);
         P.box(cx, y + 0.06, cz, w, 0.14, 0.84, ry, st.trim);
-        const [fx, fz] = at(u, 0.82);
+        const [fx, fz] = at(u, 0.77);
         P.box(fx, y + 1.0, fz, w, 0.08, 0.08, ry, IRON);
         for (let q = 0; q <= 6; q++) {
-          const [px, pz] = at(u - w / 2 + (q / 6) * w, 0.82);
+          const [px, pz] = at(u - w / 2 + (q / 6) * w, 0.77);
           P.box(px, y + 0.55, pz, 0.04, 0.9, 0.04, ry, IRON);
         }
       }
@@ -326,9 +328,11 @@ function towerFront(ctx, e, H, st, K, nth) {
   K.wallQuad(cb.get(mx, mz, st.key), ax, az, bx, bz, nx, nz, G, H, [0, 0, L / 12, (H - G) / tile], st.wall);
   // a concrete canopy over the lobby, its fascia, a board on it now and then
   const depth = 2.2;
-  const [cx, cz] = at(L / 2, depth / 2);
-  P.box(cx, G - 0.9, cz, L - 0.04, 0.24, depth, ry, st.trim);
-  P.box(cx + nx * (depth / 2 - 0.05), G - 1.1, cz + nz * (depth / 2 - 0.05), L - 0.04, 0.5, 0.1, ry, st.deep);
+  // (the slab ends behind its fascia: both at the same face, they flickered along its whole length)
+  const [cx, cz] = at(L / 2, depth / 2 - 0.06);
+  P.box(cx, G - 0.9, cz, L - 0.04, 0.24, depth - 0.12, ry, st.trim);
+  const [qx, qz] = at(L / 2, depth - 0.07);
+  P.box(qx, G - 1.1, qz, L - 0.02, 0.5, 0.14, ry, st.deep);
   if (L > 8 && ctx.atlas && rnd() < 0.6) {
     const id = ctx.style.shopKey + ((st.shop + nth) % ctx.style.shops);
     if (ctx.atlas.items.has(id)) K.fascia(cb, P, at, L / 2, Math.min(L * 0.5, 7), G - 0.62, G + 0.3, depth + 0.12, ry, ctx.atlas.get(id), st.deep, depth - 0.08);

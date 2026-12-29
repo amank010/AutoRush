@@ -248,6 +248,30 @@ export function seaFront(track) {
 
 // ------------------------------------------------------------------ the sea
 
+/**
+ * Is (x, z) inside the ring P of [x, z]s? Asked about every metre of the town, of a coastline of
+ * hundreds of points: its edges are filed by the strips of z they cross, and one strip's looked at.
+ */
+function ringTest(P, z0, z1) {
+  const n = Math.min(512, Math.ceil(P.length / 4)), h = (z1 - z0) / n || 1;
+  const strips = Array.from({ length: n }, () => []);
+  const at = (z) => Math.min(n - 1, Math.max(0, Math.floor((z - z0) / h)));
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const [xi, zi] = P[i], [xj, zj] = P[j];
+    if (zi === zj) continue;
+    for (let k = at(Math.min(zi, zj)); k <= at(Math.max(zi, zj)); k++) strips[k].push(xi, zi, xj, zj);
+  }
+  return (x, z) => {
+    const E = strips[at(z)];
+    let c = false;
+    for (let k = 0; k < E.length; k += 4) {
+      const zi = E[k + 1], zj = E[k + 3];
+      if (zi > z !== zj > z && x < ((E[k + 2] - E[k]) * (z - zi)) / (zj - zi) + E[k]) c = !c;
+    }
+    return c;
+  };
+}
+
 /** The sea rings as [x, z] lists, with a point-in-sea test and a grid of their edges. */
 function seaShape(geo) {
   const rings = (geo.sea || []).map((f) => {
@@ -265,18 +289,13 @@ function seaShape(geo) {
       z0 = Math.min(z0, z);
       z1 = Math.max(z1, z);
     }
-    return { P, ccw: a > 0, box: [x0, z0, x1, z1] };
+    return { P, ccw: a > 0, box: [x0, z0, x1, z1], has: ringTest(P, z0, z1) };
   });
   const inside = (x, z) => {
     for (const r of rings) {
       const [x0, z0, x1, z1] = r.box;
       if (x < x0 || x > x1 || z < z0 || z > z1) continue;
-      let c = false;
-      const P = r.P;
-      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
-        if (P[i][1] > z !== P[j][1] > z && x < ((P[j][0] - P[i][0]) * (z - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
-      }
-      if (c) return true;
+      if (r.has(x, z)) return true;
     }
     return false;
   };
@@ -881,7 +900,7 @@ function driveBeyond(ctx) {
         const [x, z] = mid((a + b) / 2);
         const m = grid.nearest(x, z, near);
         if (m && m.dist < HW + 3 && Math.abs(m.d) < HW + 0.2) continue;
-        const q = [P(fi, a, 0), P(fj, a, 0), P(fj, b, 0), P(fi, b, 0)];
+        const q = [P(fi, a, -0.012), P(fj, a, -0.012), P(fj, b, -0.012), P(fi, b, -0.012)]; // (just under the lap's own where the two meet)
         cb.get(x, z, 'road').quad(q[0], q[1], q[2], q[3], [j / n, tv0, j / n, tv1, (j + 1) / n, tv1, (j + 1) / n, tv0], W, [0, 1, 0]);
       }
     };
@@ -1509,7 +1528,7 @@ function pickUpZone(ctx) {
     const x = f.x + f.rx * mid + Math.sin(ry) * 0.17;
     const z = f.z + f.rz * mid + Math.cos(ry) * 0.17;
     addSignQuad(cb.get(x, z, 'signBoard'), item, x, 3.6, z, 0.72, 0.72 / item.aspect, ry);
-    cb.get(x, z, 'plain').box(x, 3.6, z, 0.76, 0.76 / item.aspect + 0.04, 0.04, ry, C('#2b2e31'));
+    cb.get(x, z, 'plain').box(x - Math.sin(ry) * 0.04, 3.6, z - Math.cos(ry) * 0.04, 0.76, 0.76 / item.aspect + 0.04, 0.04, ry, C('#2b2e31')); // (behind its letters)
   }
 }
 
@@ -2172,6 +2191,7 @@ export function inside(P, x, z) {
 
 export function edgeDist(P, x, z) {
   let best = Infinity;
+  let near = Infinity;
   const n = P.length / 2;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
@@ -2181,7 +2201,13 @@ export function edgeDist(P, x, z) {
     const dz = P[j * 2 + 1] - az;
     const L2 = dx * dx + dz * dz || 1e-9;
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2));
-    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+    const ex = x - ax - dx * t;
+    const ez = z - az - dz * t;
+    // (Math.hypot is slow, and only the nearest edges' counts: the rest are told by their squares)
+    const d = ex * ex + ez * ez;
+    if (d > near) continue;
+    near = Math.min(near, d * (1 + 1e-12));
+    best = Math.min(best, Math.hypot(ex, ez));
   }
   return best;
 }

@@ -144,6 +144,22 @@ test('nobody standing about can be reached: the wall stops short of them', () =>
   near(tr.wallL[i], HW + 0.2, 'the other side is untouched');
 });
 
+test('people up on a foot bridge do not shut the road under them', () => {
+  const tr = flatTrack();
+  const fr = tr.frameAt(500);
+  tr.divided.fill(1);
+  buildCorridor(tr);
+  const open = tr.wallR[tr.indexAt(500)];
+  const at = (d, y) => [fr.x + fr.rx * d, fr.z + fr.rz * d, y];
+  // walking across, 6 m over both carriageways
+  const steps = buildCorridor(tr, [at(2, 6.2), at(tr.halfWidth + 2, 6.2), at(tr.halfWidth + 8, 6.2)]);
+  near(tr.wallR[tr.indexAt(500)], open, 'as wide as with nobody there');
+  assert.ok(!steps.some((st) => Math.abs(st.s - 500) < 20), 'and no wall across it');
+  // the same people down on the road's level do
+  buildCorridor(tr, [at(tr.halfWidth + 2, 0.2)]);
+  assert.ok(tr.wallR[tr.indexAt(500)] < open - 5);
+});
+
 test('NH-48: over the verge onto the expressway beside the service road, as far as its crash barrier', () => {
   const tr = new Track(TRACKS.find((l) => l.id === 'nh48'));
   for (const k of ['elevated', 'sunk', 'divided', 'mouth']) tr[k] = new Uint8Array(tr.N);

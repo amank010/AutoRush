@@ -1460,7 +1460,7 @@ export function buildManali(world) {
       const ry = fr.heading + Math.PI - side * 0.25;
       for (const o of [-w * 0.38, w * 0.38]) cb.get(x, z, 'plain').box(x + Math.cos(ry) * o, y + (yUp + h / 2) / 2, z - Math.sin(ry) * o, 0.08, yUp + h / 2, 0.08, ry, POST);
       cb.get(x, z, 'plain').box(x, y + yUp + h / 2, z, w + 0.08, h + 0.08, 0.05, ry, C('#2b2b2b'));
-      addSignQuad(cb.get(x, z, 'signToon'), atlas.get(key), x + Math.sin(ry) * 0.04, y + yUp + h / 2, z + Math.cos(ry) * 0.04, w, h, ry);
+      addSignQuad(cb.get(x, z, 'signToon'), atlas.get(key), x + Math.sin(ry) * 0.07, y + yUp + h / 2, z + Math.cos(ry) * 0.07, w, h, ry); // (clear of its posts, which stand 4 cm out)
     };
     const portal = track.cpS[track.layout.marks.sPortal];
     const slogans = ['bro_slow', 'bro_curves', 'bro_ice', 'bro_hurry'];
@@ -1551,7 +1551,7 @@ export function buildManali(world) {
       const ry = h + Math.PI;
       for (const o of [-0.55, 0.55]) cb.get(x, z, 'plain').box(x + fr.rx * o, y + (1.2 + bh) / 2, z + fr.rz * o, 0.06, 1.2 + bh, 0.06, h, C('#d9d9d6'));
       cb.get(x, z, 'plain').box(x, y + 1.2 + bh / 2, z, w + 0.06, bh + 0.06, 0.04, h, C('#d9d9d6'));
-      addSignQuad(cb.get(x, z, 'signBoard'), item, x + Math.sin(ry) * 0.03, y + 1.2 + bh / 2, z + Math.cos(ry) * 0.03, w, bh, ry);
+      addSignQuad(cb.get(x, z, 'signBoard'), item, x + Math.sin(ry) * 0.06, y + 1.2 + bh / 2, z + Math.cos(ry) * 0.06, w, bh, ry);
     }
     // cones along both edges of the apron, white-banded
     for (let s = APRON0 + 3; s < APRON1 - 6; s += 3.2) {
@@ -1627,8 +1627,8 @@ export function buildManali(world) {
         const y = groundAt(x, z);
         const top = Math.max(y + 2.5, p0[1] + 2.7);
         for (const q of [-1.0, 1.0]) cb.get(x, z, 'plain').box(x + rightX * q, (y + top) / 2 - 0.3, z + rightZ * q, 0.1, top - y + 0.6, 0.1, ry, POST);
-        cb.get(x, z, 'plain').box(x, top, z, 2.75, 0.84, 0.05, ry, C('#1b1b1b'));
-        addSignQuad(cb.get(x, z, 'signToon'), raceRight ? item : flip, x + Math.sin(ry) * 0.035, top, z + Math.cos(ry) * 0.035, 2.65, 0.74, ry);
+        cb.get(x, z, 'plain').box(x, top, z, 2.75, 0.84, 0.13, ry, C('#1b1b1b')); // (deeper than its posts, or they come through its face)
+        addSignQuad(cb.get(x, z, 'signToon'), raceRight ? item : flip, x + Math.sin(ry) * 0.095, top, z + Math.cos(ry) * 0.095, 2.65, 0.74, ry);
       }
       // and under the middle two, the road's closed: ROAD CLOSED / सड़क बंद (NH-505 shuts past Koksar in winter)
       {
@@ -1661,7 +1661,7 @@ export function buildManali(world) {
     const w = hw * 2 + 2.2;
     const h = w / item.aspect;
     cb.get(fr.x, fr.z, 'plain').box(fr.x, fr.y + H, fr.z, w + 0.3, h + 0.3, 0.7, fr.heading, C('#1b1233'));
-    for (const f of [-1, 1]) addSignQuad(cb.get(fr.x, fr.z, 'signBoard'), item, fr.x + fr.tx * f * 0.37, fr.y + H, fr.z + fr.tz * f * 0.37, w, h, fr.heading + (f < 0 ? Math.PI : 0));
+    for (const f of [-1, 1]) addSignQuad(cb.get(fr.x, fr.z, 'signBoard'), item, fr.x + fr.tx * f * 0.4, fr.y + H, fr.z + fr.tz * f * 0.4, w, h, fr.heading + (f < 0 ? Math.PI : 0));
   }
 
   // ---- the race's two ends (a shuttle, Track.shuttle): round each turning

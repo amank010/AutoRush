@@ -65,11 +65,15 @@ export const CYBER_CITY = {
   tagline: 'Cyber City, MG Road under the metro, the IFFCO flyover and NH-48',
   halfWidth: 8.5, // drivable half-width (m): Golf Course Road and MG Road are six-lane roads
   sampleSpacing: 1.0,
-  // glass towers on grey granite: modern Gurugram
-  env: { paver: 'granite', ground: [1, 1, 1] },
+  // glass towers on grey granite: modern Gurugram, dust on its open ground
+  env: { paver: 'granite', ground: [1.07, 1.0, 0.86], lamps: 'gurugram', road: 'smooth', sideWalks: true, gapTrees: 0.3 },
   geo,
   points,
   marks: m,
+  // (its surroundings from the real map and Street View: world/gurugram.js; no made-up city round it)
+  gurugram: true,
+  streetChunk: 400,
+  cityFill: { density: 0, towers: 0, glass: 0, places: false },
 
   // Elevation keys: { cp, off (metres along track from that control point), y }.
   // Values are blended with a C2 smootherstep between consecutive keys.
@@ -101,6 +105,9 @@ export const CYBER_CITY = {
     { from: [m.nh48, 10], to: [m.cyberTurn, -35] },
   ],
 
+  // (as wide as NH-48 is where it runs straight on for Delhi and the lap turns off it: world/junctions.js)
+  mouths: [{ at: [m.cyberTurn, -3.5], side: -1, span: 15.5, reach: 19, signal: 1 }],
+
   // The Yellow Line on MG Road's median, carrying on along its real route
   // at both ends: east towards Guru Dronacharya, south to IFFCO Chowk.
   metro: {
@@ -112,14 +119,6 @@ export const CYBER_CITY = {
   },
   // the Rapid Metro loop round Cyber City (OpenStreetMap geometry, geo data)
   metroLines: [{ key: 'rapid' }],
-
-  // Hand-placed landmarks (control point + metres, side +1 = driver's right).
-  landmarks: {
-    // the Gateway Tower, leaning over Sector Road at the Cyber City corner
-    gateway: { at: [m.start, 110], side: -1, setback: 20, clearBefore: 40 },
-    // a white sweep of offices opposite it, the slanted tower behind
-    cowork: { at: [m.start, 70], side: 1, setback: 34 },
-  },
 
   // place names on the minimap (real metres)
   mapLabels: [['NH-48', 760, -2080], ['MG ROAD', 1500, -1060], ['CYBER CITY', 1980, -2780], ['IFFCO CHOWK', -60, -700], ['SIKANDERPUR', 2580, -1180], ['UDYOG VIHAR', 700, -2700]],
@@ -140,12 +139,13 @@ export const CYBER_CITY = {
       { cp: m.shankar, off: 40, side: -1, key: 'bb_realestate' },
       { cp: m.nh48c, off: 30, side: -1, key: 'bb_autorush' },
     ],
+    // (what each says: world/gurugramSheet.js GUIDES)
     gantries: [
-      { cp: m.sector, off: -30, signs: ['rs_sikanderpur'] },
-      { cp: m.mg0, off: 60, signs: ['rs_mg'] },
-      { cp: m.mg3, off: -10, signs: ['rs_iffco'] },
-      { cp: m.nh48, off: 80, signs: ['rs_nh48', 'rs_airport'] },
-      { cp: m.nh48c, off: -20, signs: ['rs_cyberexit'] },
+      { cp: m.sector, off: -30, boards: ['g_welcome'] },
+      { cp: m.mg0, off: 60, boards: ['g_iffco'] },
+      { cp: m.mg3, off: -10, boards: ['g_flyover'] },
+      { cp: m.nh48, off: 80, boards: ['g_delhi'] },
+      { cp: m.nh48c, off: -20, boards: ['g_exit1', 'g_exit2', 'g_exit3'] },
     ],
     slogans: [
       { cp: m.sector, off: 60, key: 'sl_speed' },

@@ -48,6 +48,13 @@ const FOOT = C('#5a4a1a');
  * barriers in Gurugram) and a NO ENTRY sign. You can see down the streets,
  * you can't drive into them.
  *
+ * A crossing too wide for the rules below (several carriageways side by side, or
+ * a slip road running off alongside) opens where its layout says: layout.mouths
+ * [{ at: [cp, m], side, span (half its length along the road), reach (m out from
+ * the lap's middle its asphalt runs), signal }]; `named` in the list, so the traffic
+ * lights stay where the map has them (realSignals.js), unless one is this junction's:
+ * signal, the side of the road its pole stands on, just before the opening.
+ *
  * Sets track.junctions [{ s, i, side, w, span, reach, ux, uz }], and per
  * sample track.mouth (bit 1: a street opens on the left, bit 2: on the
  * right) and track.mouthReach (how far out from the centreline it runs).
@@ -150,6 +157,13 @@ export function findJunctions(track) {
     if (lanes.some((l) => l.side === j.side && Math.abs(track.deltaS(l.s, j.s)) < l.span + j.span + 2)) merged.splice(k, 1);
   }
   merged.push(...lanes);
+  for (const q of L.mouths || []) {
+    const s = track.wrapS(track.cpS[q.at[0]] + q.at[1]);
+    const i = track.indexAt(s);
+    // (whatever the rules found there is part of it)
+    for (let k = merged.length - 1; k >= 0; k--) if (!merged[k].open && merged[k].side === q.side && Math.abs(track.deltaS(merged[k].s, s)) < merged[k].span + q.span) merged.splice(k, 1);
+    merged.push({ i, s, side: q.side, w: q.span * 2, cls: 0, span: q.span, reach: q.reach, ux: -q.side * track.tz[i], uz: q.side * track.tx[i], name: null, named: true, signal: q.signal || 0 });
+  }
   // keep an opening only where the whole of it is a plain stretch of road
   // (not on a bend as tight as a U-turn's: a street there meets the turn's
   // middle, Marine Drive's at G Road, not its kerb)
@@ -273,9 +287,9 @@ export function buildJunctions(world) {
       } else {
         // a water-filled road barrier, orange and white turn about
         solids?.material('plastic');
-        const col = k % 2 ? WHITE : ORANGE;
-        cb.get(x, z, 'plain').box(x, y + 0.24, z, 0.56, 0.48, 1.75, fr.heading, col);
-        cb.get(x, z, 'plain').box(x, y + 0.66, z, 0.34, 0.36, 1.6, fr.heading, col);
+        const col = k % 2 ? WHITE : ORANGE, bl = Math.min(1.75, (open * 2) / n - 0.05); // (never into the next one)
+        cb.get(x, z, 'plain').box(x, y + 0.24, z, 0.56, 0.48, bl, fr.heading, col);
+        cb.get(x, z, 'plain').box(x, y + 0.66, z, 0.34, 0.36, bl - 0.15, fr.heading, col);
         if (col === ORANGE) cb.get(x, z, 'plain').box(x, y + 0.62, z, 0.36, 0.08, 1.5, fr.heading, WHITE);
       }
     }
@@ -289,15 +303,22 @@ export function buildJunctions(world) {
     cb.get(px, pz, 'plain').box(px, py + 1.2, pz, 0.08, 2.4, 0.08, fr.heading, POST);
     const face = fr.heading + Math.PI; // towards the oncoming race
     discQ.setFromEuler(new THREE.Euler(Math.PI / 2, face, 0, 'YXZ'));
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(px, py + 2.45, pz), discQ, new THREE.Vector3(1, 1, 1));
+    const FX = Math.sin(face), FZ = Math.cos(face); // (the disc stands on its post's face, the bar on the disc's)
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(px + FX * 0.07, py + 2.45, pz + FZ * 0.07), discQ, new THREE.Vector3(1, 1, 1));
     cb.get(px, pz, 'plain').addGeometry(disc, m, RED);
-    const bx = px - Math.sin(fr.heading) * 0.03;
-    const bz = pz - Math.cos(fr.heading) * 0.03;
+    const bx = px + FX * 0.105;
+    const bz = pz + FZ * 0.105;
     cb.get(bx, bz, 'plain').box(bx, py + 2.45, bz, 0.56, 0.13, 0.02, face, WHITE);
     solids?.end();
     // AHEAD ONLY, at the near corner (a blue disc, a white arrow up): the race goes on, not in here
+    // (Gurugram's and Delhi's, where the lap itself goes round a corner there: an arrow that way)
     {
       const s0 = j.s - open - 0.8;
+      track.frameAt(j.s + open + 6, fr);
+      const h1 = fr.heading;
+      track.frameAt(s0 - 4, fr);
+      const bend = Math.atan2(Math.sin(h1 - fr.heading), Math.cos(h1 - fr.heading)); // (left is positive)
+      const turn = world.real && Math.abs(bend) > 0.7 ? Math.sign(bend) * (Math.PI / 2) : 0;
       track.frameAt(s0, fr);
       const d0 = track.warpD(track.indexAt(s0), j.side * (CROSS.HW + 1.3));
       const ax = fr.x + fr.rx * d0;
@@ -307,10 +328,10 @@ export function buildJunctions(world) {
       solids?.begin({ kind: 'sign', mat: 'sheet', strength: 2.5, mass: 0.05, x: ax, y: ay, z: az, ry: fr.heading, colors: [BLUE, WHITE, POST] });
       cb.get(ax, az, 'plain').box(ax, ay + 1.2, az, 0.08, 2.4, 0.08, fr.heading, POST);
       discQ.setFromEuler(new THREE.Euler(Math.PI / 2, aface, 0, 'YXZ'));
-      cb.get(ax, az, 'plain').addGeometry(disc, new THREE.Matrix4().compose(new THREE.Vector3(ax, ay + 2.45, az), discQ, new THREE.Vector3(1, 1, 1)), BLUE);
+      cb.get(ax, az, 'plain').addGeometry(disc, new THREE.Matrix4().compose(new THREE.Vector3(ax + Math.sin(aface) * 0.07, ay + 2.45, az + Math.cos(aface) * 0.07), discQ, new THREE.Vector3(1, 1, 1)), BLUE);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, aface, 0));
       for (const [w, h, rz, ox, oy] of [[0.09, 0.36, 0, 0, -0.06], [0.08, 0.2, -0.785, -0.062, 0.07], [0.08, 0.2, 0.785, 0.062, 0.07]]) {
-        const g = new THREE.BoxGeometry(w, h, 0.02).rotateZ(rz).translate(ox, oy, 0.035);
+        const g = new THREE.BoxGeometry(w, h, 0.02).rotateZ(rz).translate(ox, oy, 0).rotateZ(turn).translate(0, 0, 0.105);
         cb.get(ax, az, 'plain').addGeometry(g, new THREE.Matrix4().compose(new THREE.Vector3(ax, ay + 2.45, az), q, new THREE.Vector3(1, 1, 1)), WHITE);
         g.dispose();
       }
@@ -349,9 +370,9 @@ function trafficIsland(cb, track, j, open) {
     const x = fr.x + fr.rx * dm;
     const z = fr.z + fr.rz * dm;
     const ry = Math.atan2(fr.tx, fr.tz);
-    const paint = plain ? KERB_GREY : k % 2 ? KERB_YELLOW : KERB_BLACK;
+    const paint = plain ? KERB_GREY : k % 2 ? KERB_YELLOW : KERB_BLACK, less = k % 2 ? 0 : 0.008; // (every other block a hair smaller: where two overlap on the bend, one is over the other)
     // the kerb all round (its sides painted), paving on top
-    cb.get(x, z, 'plain').box(x, fr.y + Hk / 2, z, W, Hk, len, ry, paint, { faces: '+x-x+y' });
+    cb.get(x, z, 'plain').box(x, fr.y + (Hk - less) / 2, z, W - less * 2, Hk - less, len, ry, paint, { faces: '+x-x+y' });
     cb.get(x, z, 'plain').box(x, fr.y + Hk + 0.01, z, W - 0.36, 0.02, len, ry, ISLAND_PAVING, { faces: '+y' });
   }
   // the ends: rounded off by a bollard each, the kerb painted across

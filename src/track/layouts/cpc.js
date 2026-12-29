@@ -103,7 +103,7 @@ export const CPC = {
   // (a 2 km lap with four tight junction turns: cans a little closer, the
   // same 8 to the kilometre as the other Delhi tracks)
   nitroEvery: 115,
-  env: { paver: 'granite', ground: [0.88, 0.96, 0.8], lamps: 'heritage', treeScale: 1.2, lowrise: 'colonial', shopSides: 'colonial', foliage: [0.86, 0.95, 0.8], kerb: 'cp', junctions: 'island', hoardings: { zone: 'cpcOuter', side: -1 }, parkTrees: 'none', gapTrees: 0.1 },
+  env: { paver: 'granite', ground: [0.88, 0.96, 0.8], lamps: 'heritage', treeScale: 1.2, lowrise: 'colonial', shopSides: 'colonial', foliage: [0.68, 0.84, 0.66], kerb: 'cp', junctions: 'island', hoardings: { zone: 'cpcOuter', side: -1 }, parkTrees: 'none', gapTrees: 0.1, road: 'smooth' },
   geo,
   points,
   marks: m,

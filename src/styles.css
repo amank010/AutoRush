@@ -4760,7 +4760,20 @@ body.mp .sp-only {
   transform-origin: left center;
   transform: scaleX(var(--hp, 1));
   background: linear-gradient(180deg, #8dff8a, #2fd25a 55%, #1c9e44);
-  transition: transform 0.18s ease-out;
+  transition: transform 0.12s ease-out;
+}
+/* what a hit has just taken off a health bar stays white a moment, then drains after it: theirs,
+   the one over whoever was hit, the player's own (--hp is on the bar itself, for both) */
+.tag-hp::before,
+.hp-tag::before,
+.cl-hp::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  transform: scaleX(var(--hp, 1));
+  background: #fff6df;
+  transition: transform 0.42s cubic-bezier(0.5, 0, 0.3, 1) 0.26s;
 }
 .tag-hp.mid i {
   background: linear-gradient(180deg, #ffe08a, #ffb21f 55%, #e0730e);
@@ -10090,7 +10103,32 @@ body.touch .hud-btn.rear::before {
   transform-origin: left center;
   transform: scaleX(var(--hp, 1));
   background: linear-gradient(180deg, #ffe08a, #ff8a1f);
-  transition: transform 0.15s ease-out;
+  transition: transform 0.12s ease-out;
+}
+/* … and how much, one number for a run of hits, at the bar's end (hud.js _hitNumber) */
+.hp-num {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: -11px 0 0 34px;
+  font: 400 17px/1.2 var(--display);
+  color: #fff6df;
+  text-shadow: 1px 0 0 var(--ink), -1px 0 0 var(--ink), 0 1px 0 var(--ink), 0 -1px 0 var(--ink), 1.5px 2px 0 var(--ink);
+  letter-spacing: 0.02em;
+  will-change: transform, opacity;
+}
+.hp-num i {
+  display: block;
+  font-style: normal;
+  transform-origin: 0 70%;
+}
+.hp-num i.pop {
+  animation: hp-num 0.24s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes hp-num {
+  35% {
+    transform: translateY(-4px) scale(1.35);
+  }
 }
 .hp-tag.cop i {
   background: linear-gradient(180deg, #9ec4ff, #2a5cff);

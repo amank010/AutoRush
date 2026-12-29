@@ -60,7 +60,7 @@ export const MAHIPALPUR = {
   halfWidth: 7,
   sampleSpacing: 1.0,
   // an urban village: brick and patchy plaster, dust
-  env: { paver: 'interlock', ground: [1.07, 0.96, 0.84], lowrise: 'brick', shopSides: 'brick', foliage: [1.08, 1.0, 0.8] },
+  env: { paver: 'interlock', ground: [1.09, 0.97, 0.82], lowrise: 'brick', shopSides: 'brick', foliage: [1.08, 1.0, 0.8], lamps: 'gurugram', gapTrees: 0.3, road: 'smooth', sideWalks: true },
   geo,
   points,
   marks: m,
@@ -95,6 +95,15 @@ export const MAHIPALPUR = {
     },
   ],
 
+  // the junctions too wide for the side streets' own rules (world/junctions.js), as wide as the roads
+  // that leave there (world/gurugramPlan.js ROADS): the highway's Gurugram side at the hairpin, the
+  // road off to Aerocity and the terminals before the ramp, and the highway itself, straight on for
+  // Delhi where the lap turns right at the crossing
+  mouths: [
+    { at: [m.rangpuri, 21], side: -1, span: 13.5, reach: 16 },
+    { at: [m.ramp0, -26.5], side: -1, span: 7.5, reach: 17 },
+    { at: [m.junction, -8], side: -1, span: 23, reach: 27 },
+  ],
   dividedRoads: [
     { from: [m.down0, 45], to: [m.junction, -30] },
     { from: [m.agk, -24], to: [m.village, -30] }, // (opens just after the village gali)
@@ -104,20 +113,23 @@ export const MAHIPALPUR = {
   landmarks: { atc: { at: [m.fly1, 0], side: -1, dist: 170 } },
   cityBounds: { minX: -560, maxX: 560, minZ: -560, maxZ: 560 },
   // an urban village and the airport's edge: low, green, a few hotel towers
-  cityFill: { density: 0.6, towers: 0.08, glass: 0.14 },
+  // (its surroundings from the real map and Street View: world/gurugram.js; no made-up city round it)
+  gurugram: true,
+  streetChunk: 400,
+  cityFill: { density: 0, towers: 0, glass: 0, places: false },
 
   decor: {
     hoardings: [
       { cp: m.lane1, off: 0, side: -1, key: 'bb_samosa' },
-      { cp: m.fly0, off: -40, side: -1, key: 'bb_realestate' },
-      { cp: m.fly1, off: 40, side: -1, key: 'bb_autorush' },
-      { cp: m.junction, off: -60, side: -1, key: 'bb_bollywood' },
+      { cp: m.fly0, off: -40, side: -1, out: 19, key: 'bb_realestate' }, // (these three past the highway's other carriageway)
+      { cp: m.fly1, off: 40, side: -1, out: 20, key: 'bb_autorush' },
+      { cp: m.junction, off: -60, side: -1, out: 25, key: 'bb_bollywood' },
       { cp: m.agk, off: 0, side: -1, key: 'bb_chai' },
     ],
+    // (what each says: world/gurugramSheet.js GUIDES; the ramp's and the second one's are on the foot bridges by them)
     gantries: [
-      { cp: m.ramp0, off: -10, signs: ['rs_airport', 'rs_mahipalpur'] },
-      { cp: m.fly2, off: 0, signs: ['rs_mahipalpur', 'rs_gurugram'] },
-      { cp: m.agk, off: 30, signs: ['rs_vasantkunj'] },
+      { cp: m.fly2, off: 0, boards: ['g_chowk'] },
+      { cp: m.agk, off: 30, boards: [] },
     ],
     slogans: [
       { cp: m.start, off: -30, key: 'sl_horn' },

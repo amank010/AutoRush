@@ -102,6 +102,7 @@ export class Wrap {
     });
     this.E = E;
     this.W = u;
+    this.square = 0;
     // its runs: from one sharp corner to the next
     this.runs = [];
     let from = null;
@@ -112,6 +113,18 @@ export class Wrap {
       }
     }
     this.runs.push([from ?? 0, u]);
+  }
+  /**
+   * Which way "out" runs at t (0 to 1) along piece e, for a strip that stops there or goes on round
+   * the corner. Yaowarat's walls lean over bit by bit from one end's mitre to the other's; with
+   * `square` set (Gurugram's) what stands out stands straight out and only the corners are mitred,
+   * and with `square` 2 not even they are where a strip stops at a sharp one: a house between two
+   * party walls, whose floors and frames end flush with its neighbours'.
+   */
+  way(e, t, stops = true) {
+    if (!this.square) return [e.A.m[0] + (e.Z.m[0] - e.A.m[0]) * t, e.A.m[1] + (e.Z.m[1] - e.A.m[1]) * t];
+    const k = t * e.L < 1e-3 ? e.A : (1 - t) * e.L < 1e-3 ? e.Z : null;
+    return !k || (this.square > 1 && k.sharp && stops) ? [e.nx, e.nz] : k.m;
   }
   /** Where u is, o out of the wall: { x, z, nx, nz, rx, rz }. */
   at(u, o = 0) {
@@ -127,26 +140,29 @@ export class Wrap {
     const l = Math.hypot(nx, nz) || 1;
     nx /= l;
     nz /= l;
-    const mx = e.A.m[0] + (e.Z.m[0] - e.A.m[0]) * t, mz = e.A.m[1] + (e.Z.m[1] - e.A.m[1]) * t;
+    const [mx, mz] = this.way(e, t);
     return { x: e.a[0] + (e.b[0] - e.a[0]) * t + mx * o, z: e.a[1] + (e.b[1] - e.a[1]) * t + mz * o, nx, nz, rx: nz, rz: -nx };
   }
   /** The pieces of [u0, u1]: fn(a, b, normal at a, normal at b, how far along at a, at b), a and b giving [x, z] at an offset. */
   span(u0, u1, fn) {
-    const T = u1 - u0;
+    const T = u1 - u0, round = this.closed && T > this.W - 1e-3;
     for (const e of this.E) {
       const p = Math.max(u0, e.u0), q = Math.min(u1, e.u1);
       if (q - p < 1e-4) continue;
-      const end = (t) => (o) => [e.a[0] + (e.b[0] - e.a[0]) * t + (e.A.m[0] + (e.Z.m[0] - e.A.m[0]) * t) * o, e.a[1] + (e.b[1] - e.a[1]) * t + (e.A.m[1] + (e.Z.m[1] - e.A.m[1]) * t) * o];
+      const end = (t, stops) => {
+        const [mx, mz] = this.way(e, t, stops && !round);
+        return (o) => [e.a[0] + (e.b[0] - e.a[0]) * t + mx * o, e.a[1] + (e.b[1] - e.a[1]) * t + mz * o];
+      };
       const nor = (t) => {
         const x = e.A.n[0] + (e.Z.n[0] - e.A.n[0]) * t, z = e.A.n[2] + (e.Z.n[2] - e.A.n[2]) * t, l = Math.hypot(x, z) || 1;
         return [x / l, 0, z / l];
       };
       const a = (p - e.u0) / e.L, b = (q - e.u0) / e.L;
-      fn(end(a), end(b), nor(a), nor(b), (p - u0) / T, (q - u0) / T, p, q);
+      fn(end(a, u0 > e.u0 - 1e-3), end(b, u1 < e.u1 + 1e-3), nor(a), nor(b), (p - u0) / T, (q - u0) / T, p, q);
     }
   }
-  /** Facing out, u0..u1 by y0..y1, o out. uv: [left, bottom, right, top] of a painted cell, or tile: metres to a repeat (counted up from `from`). */
-  wall(key, u0, u1, y0, y1, o, col = WHITE, kb = 1, kt = 1, { uv = null, tile = null, from = 0 } = {}) {
+  /** Facing out, u0..u1 by y0..y1, o out. uv: [left, bottom, right, top] of a painted cell, or tile: metres to a repeat (counted up from `from`; `on`: so many whole repeats further along). */
+  wall(key, u0, u1, y0, y1, o, col = WHITE, kb = 1, kt = 1, { uv = null, tile = null, from = 0, on = 0 } = {}) {
     if (y1 - y0 < 0.01) return;
     const B = this.B(key);
     this.span(u0, u1, (a, b, na, nb, s, t, p, q) => {
@@ -155,7 +171,7 @@ export class Wrap {
       if (uv) {
         const x0 = uv[0] + (uv[2] - uv[0]) * s, x1 = uv[0] + (uv[2] - uv[0]) * t;
         m = [x0, uv[1], x1, uv[1], x1, uv[3], x0, uv[3]];
-      } else if (tile) m = [p / tile[0], (y0 - from) / tile[1], q / tile[0], (y0 - from) / tile[1], q / tile[0], (y1 - from) / tile[1], p / tile[0], (y1 - from) / tile[1]];
+      } else if (tile) m = [p / tile[0] + on, (y0 - from) / tile[1], q / tile[0] + on, (y0 - from) / tile[1], q / tile[0] + on, (y1 - from) / tile[1], p / tile[0] + on, (y1 - from) / tile[1]];
       put(B, [l[0], y0, l[1]], [r[0], y0, r[1]], [r[0], y1, r[1]], [l[0], y1, l[1]], m, na, nb, col, kb, kb, kt, kt);
     });
   }
@@ -208,7 +224,8 @@ export class Wrap {
   }
   /** Square to the wall at u, from o0 out to o1, facing along it (dir 1) or back (-1): a band's end, a window's jamb. ki, ko: its shade inside and out. */
   end(key, u, dir, y0, y1, o0, o1, col = WHITE, ki = 1, ko = ki) {
-    const eps = dir > 0 ? -1e-4 : 1e-4;
+    // (taken from the side the thing itself is on: a band's end behind it, a recess's jamb before it)
+    const eps = dir > 0 === (this.square > 0 && o1 <= 0) ? 1e-4 : -1e-4;
     const a = this.at(u + eps, o0), b = this.at(u + eps, o1), n = [a.rx * dir, 0, a.rz * dir], B = this.B(key);
     if (dir > 0) put(B, [b.x, y0, b.z], [a.x, y0, a.z], [a.x, y1, a.z], [b.x, y1, b.z], NOUV, n, n, col, ko, ki, ki, ko);
     else put(B, [a.x, y0, a.z], [b.x, y0, b.z], [b.x, y1, b.z], [a.x, y1, a.z], NOUV, n, n, col, ki, ko, ko, ki);
@@ -390,12 +407,16 @@ export class Stand {
   tube(key, Q, r, col = WHITE, n = 6, k = 1) {
     const B = this.B(key);
     const P = Q.map((q) => this.p(...q));
-    let prev = null;
+    let prev = null, e = null;
     for (let i = 0; i < P.length; i++) {
       const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)];
       const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-      const s = Math.abs(d.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
-      const e = new THREE.Vector3().crossVectors(d, s).normalize(), f = new THREE.Vector3().crossVectors(e, d).normalize();
+      // (each ring's sideways is the last one's, squared to the bar again: a fresh one at every
+      // point turned half over wherever a pipe bends from upright to level, and pinched it there)
+      if (e) e.addScaledVector(d, -e.dot(d));
+      if (!e || e.lengthSq() < 1e-6) e = new THREE.Vector3().crossVectors(d, Math.abs(d.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0));
+      e.normalize();
+      const f = new THREE.Vector3().crossVectors(e, d).normalize();
       const R = typeof r === 'function' ? r(i / (P.length - 1)) : r;
       const ring = [];
       for (let v = 0; v <= n; v++) {

@@ -467,7 +467,7 @@ const STALLS = {
       const { S } = K, y = K.body('p_yellow', 0.83, 0.38, { y1: 0.8 });
       K.flat('f_sweet', -0.82, 0.82, 0.39, y + 0.04, 0, y + 0.24);
       K.flat('f_sweet', -0.82, 0.82, -0.39, y + 0.04, 0, y + 0.24);
-      for (const m of [-1, 1]) S.quad('metal', [m * 0.82, y, 0.39], [m * 0.82, y, -0.39], [m * 0.82, y + 0.24, 0], [m * 0.82, y + 0.24, 0], [m, 0, 0], STEEL, 0.9);
+      for (const m of [-1, 1]) S.quad('metal', [m * 0.8, y, 0.38], [m * 0.8, y, -0.38], [m * 0.8, y + 0.24, 0], [m * 0.8, y + 0.24, 0], [m, 0, 0], STEEL, 0.9); // (inside the glass, not in its plane)
       K.glass(-0.82, 0.82, y + 0.03, y + 0.42, -0.4, 0.4);
       for (let k = 0; k < (K.L ? 2 : 6); k++) K.bowls(-0.7 + k * 0.16, y + 0.45, 0.2, 6, k % 2 ? C('#f4c8d4') : WHITE, 0.055);
       S.box('goods', 0.36, 0.7, y + 0.45, y + 0.7, -0.14, 0.14, C('#2f6fb2'), 'fklrt');

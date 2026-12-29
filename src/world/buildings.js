@@ -4,6 +4,7 @@ import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { FACADE_TILE, mulberry32 } from './textures.js';
 import { addSignQuad, addCurvedSign, BRANDS, MALLS, SHOPS, CP_SHOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
+import { planned } from './cityPlan.js';
 import { geoFrame } from '../track/route.js';
 import { propModels } from './propModels.js';
 
@@ -607,8 +608,8 @@ export function buildBuildings(world) {
     const [px, pz] = L2W(x, z, ry, 0, d / 2 + 2.5);
     cb.get(px, pz, 'plain').box(px, 6.2, pz, w * 0.3, 0.8, 5, ry, SANDSTONE);
     for (let k = 0; k < 4; k++) {
-      const [qx, qz] = L2W(x, z, ry, -w * 0.13 + (w * 0.26 * k) / 3, d / 2 + 4.6);
-      cb.get(qx, qz, 'plain').box(qx, 3.1, qz, 0.8, 6.2, 0.8, ry, C('#f0e2c8'));
+      const [qx, qz] = L2W(x, z, ry, -w * 0.13 + (w * 0.26 * k) / 3, d / 2 + 4.52);
+      cb.get(qx, qz, 'plain').box(qx, 2.92, qz, 0.8, 5.84, 0.8, ry, C('#f0e2c8')); // (up into the slab, not flush with its edge)
     }
     world.clear.markRect(px, pz, w * 0.3 + 0.6, 5.6, ry, 5.6, 6.8);
   }
@@ -1031,8 +1032,12 @@ export function buildBuildings(world) {
     ['oldDelhi', { spec: oldDelhiSpec, setback: 14, gap: () => 1 }],
     ['paharganj', { spec: paharganjSpec, setback: 14, gap: () => 1 }],
   ];
-  for (const side of [-1, 1]) {
+  // (Gurugram's own stand there already, as they do on the map, and Delhi's: world/gurugram.js. Only
+  // Connaught Place's colonnades are still these)
+  const own = planned(track.layout);
+  if (!track.layout.gurugram) for (const side of [-1, 1]) {
     for (const [kind, opts] of ROWS) {
+      if (own && !kind.startsWith('cp')) continue;
       for (const zone of track.zones) if ((zone.kind || zone.name) === kind) roadsideRow(zone, side, opts);
     }
   }
@@ -1043,7 +1048,8 @@ export function buildBuildings(world) {
   const empty = 1 - (fill.density ?? 0.75); // share of plots left open (parks, fields)
   const towerMix = fill.towers ?? 0.35; // residential towers
   const glassMix = towerMix + (fill.glass ?? 0.25); // glass offices; the rest low-rise
-  if (fill.style === 'delhi' || fill.style === 'oldDelhi') delhiFill(bb, fill);
+  if (own && !track.layout.gurugram) void 0; // (Delhi's town behind is on the map too: world/gurugramBack.js)
+  else if (fill.style === 'delhi' || fill.style === 'oldDelhi') delhiFill(bb, fill);
   else for (let gz = bb.minZ; gz < bb.maxZ; gz += 34) {
     for (let gx = bb.minX; gx < bb.maxX; gx += 34) {
       if (rnd() < empty) continue;

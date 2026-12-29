@@ -31,7 +31,8 @@ const fromEuler = (out, r) => (r ? out.setFromEuler(_e.set(r[0], r[1], r[2])) : 
  *   spine: [x, y, z] the whole back's bend, neck: [x, y, z] neck and head's,
  *   armL, armR: { hand: [x, y, z] reach there, pole: [x, y, z] elbow that way }
  *            or { up: [x, y, z] upper arm's direction, fore: [x, y, z] forearm's },
- *   legL, legR: { foot: [x, y, z], pole: [x, y, z] knee that way, turn: [x, y, z] the foot's own turn }
+ *   legL, legR: { foot: [x, y, z], pole: [x, y, z] knee that way, turn: [x, y, z] the foot's own turn,
+ *                 toe: how far its toes stay bent back up as the heel lifts (rad) }
  * } all in the body's own frame, y up, facing +z; its left is +x.
  */
 export class Rig {
@@ -50,6 +51,8 @@ export class Rig {
     this.hipY = R[J.HIPS].y;
     this.ankle = [R[J.L_FOOT].clone(), R[J.R_FOOT].clone()];
     this.shoulderY = (R[J.L_ARM].y + R[J.R_ARM].y) / 2;
+    /** How much further out than a slim body's its arms hang (a slope: metres out for each metre down), to clear its own hips and skirts. */
+    this.hang = 0;
   }
 
   /** Bone a -> b turned to point along dir (a unit vector) from where a now is: sets b's position and a's turn. */
@@ -131,6 +134,7 @@ export class Rig {
       _d.subVectors(R[toe], R[foot]).applyQuaternion(Q[foot]);
       P[toe].copy(P[foot]).add(_d);
       Q[toe].copy(Q[foot]);
+      if (spec?.toe) Q[toe].multiply(_q.setFromEuler(_e.set(-spec.toe, 0, 0)));
     }
     return this;
   }

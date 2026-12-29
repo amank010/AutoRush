@@ -5,11 +5,14 @@ import { addSignQuad, SHOPS } from './signs.js';
 import { CROSS } from '../track/roadMesh.js';
 import { TrackGrid } from './streets.js';
 import { GALI, LAWN } from '../track/Shortcut.js';
+import { obbOverlap } from './occupancy.js';
 
 const C = (h) => new THREE.Color(h);
 const WHITE = C('#ffffff');
 const DRAIN = C('#4f4b47');
 const KERB = C('#c9c2b6');
+const SLAB = ['#a39e93', '#969187', '#aba698', '#8e897f'].map(C);
+const PLANAR = { paver: 2, grass: 4, tar: 6, setts: 2.4, dust: 5 }; // (laid by the world's own metres: so many to a repeat)
 const WIRE = C('#26262a');
 const POLE = C('#8d8f93');
 const IRON = C('#2c2f33');
@@ -37,7 +40,8 @@ const SIDEWAYS = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0,
  *  - a village gali (def.houses): worn asphalt with open drains, a paved
  *    strip, and an unbroken row of narrow shop-houses down both sides, with
  *    awnings, scooters parked out front, electric poles with lamps, and
- *    wires and washing strung across;
+ *    wires and washing strung across (Gurugram's has its own houses and
+ *    all that stands before them, gurugramGali.js: only the ground here);
  *  - a lane across open lawns: kerbs, footpaths, iron railings, heritage
  *    lamps and trees, with the lawn kept clear of buildings.
  * The race road's footpath opens for the lane at both ends (junctions.js).
@@ -155,6 +159,7 @@ export function buildShortcuts(world) {
     const hw = sc.halfWidth;
     const N = sc.N;
     const gali = !!sc.def.houses;
+    const own = gali && !!world.real;
     const R = (k) => [-sc.tz[k], sc.tx[k]];
     const P = (k, d) => [sc.x[k] - sc.tz[k] * d, sc.z[k] + sc.tx[k] * d];
     const off = (k) => onRoad(sc.x[k], sc.z[k], -CROSS.WALK); // (this bit of the lane is the race road's own)
@@ -174,8 +179,10 @@ export function buildShortcuts(world) {
       const [bx, bz] = P(k, d1);
       const [cx, cz] = P(k + 1, d1n);
       const [dx, dz] = P(k + 1, d0n);
-      const sc2 = key === 'paver' ? 2 : key === 'grass' ? 4 : 0; // (world-planar: pavers 2 m, grass 4 m)
-      const UV = uv || (sc2 ? [ax / sc2, az / sc2, bx / sc2, bz / sc2, cx / sc2, cz / sc2, dx / sc2, dz / sc2] : [0, 0, 1, 0, 1, 1, 0, 1]);
+      const sc2 = PLANAR[key] || 0;
+      // (the tar's cracks laid askew: along the lane the same one came back every few metres)
+      const [cu, su] = key === 'tar' ? [0.79 / sc2, 0.61 / sc2] : [1 / sc2, 0];
+      const UV = uv || (sc2 ? [[ax, az], [bx, bz], [cx, cz], [dx, dz]].flatMap(([x, z]) => [x * cu + z * su, z * cu - x * su]) : [0, 0, 1, 0, 1, 1, 0, 1]);
       cb.get(ax, az, key).quad([ax, y, az], [bx, y, bz], [cx, y, cz], [dx, y, dz], UV, col);
     };
     // a vertical face along the lane at d, from y0 to y1 (facing +d if out)
@@ -186,12 +193,24 @@ export function buildShortcuts(world) {
       cb.get(ax, az, key).quad(q[0], q[1], q[2], q[3], [0, 0, 1, 0, 1, 1, 0, 1], col);
     };
 
+    // a stone over the drain, from f to g of the metre after sample k
+    const slab = (k, side, f, g, col) => {
+      const at = (d, t) => {
+        const a = P(k, side * d);
+        const b = P(k + 1, side * d);
+        return [a[0] + (b[0] - a[0]) * t, 0.05, a[1] + (b[1] - a[1]) * t];
+      };
+      const [n, m] = side < 0 ? [hw + 0.55, hw] : [hw, hw + 0.55];
+      cb.get(sc.x[k], sc.z[k], 'plain').quad(at(n, f), at(m, f), at(m, g), at(n, g), [0, 0, 1, 0, 1, 1, 0, 1], col);
+    };
+
     // ---- the lane's surface and edges
     for (let k = 0; k < N - 1; k++) {
       if (off(k) || off(k + 1)) continue;
       const v0 = (k * sc.ds) / 12;
       const v1 = ((k + 1) * sc.ds) / 12;
-      strip('street', k, -hw, hw, 0.03, WHITE, [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1]);
+      if (own) strip('tar', k, -hw - 0.12, hw + 0.12, 0.03, WHITE); // (on in under the drain's stones: the grass showed in the step between them)
+      else strip('street', k, -hw, hw, 0.03, WHITE, [0.2, v0, 0.8, v0, 0.8, v1, 0.2, v1]);
       for (const side of [-1, 1]) {
         // a band of this side from a to b out from the centre, cut back where it would reach the race road
         const dMax = gali ? hw + FRONT + 0.2 : hw + WALK;
@@ -206,7 +225,18 @@ export function buildShortcuts(world) {
           if (side < 0) strip(key, k, -b0, -a0, y, col, uv, -b1, -a1);
           else strip(key, k, a0, b0, y, col, uv, a1, b1);
         };
-        if (gali) {
+        if (own) {
+          // the drain under its slabs, a joint between every two, one gone here and there; interlocking
+          // pavers up to the houses, and packed earth where one stands back from the line
+          const q = ((k * 37 + (side > 0 ? 11 : 0)) % 23) / 23;
+          if (r0 >= hw + 0.55 && r1 >= hw + 0.55) {
+            slab(k, side, 0, 0.95, q > 0.93 ? DRAIN : SLAB[Math.floor(q * 40) % 4]);
+            slab(k, side, 0.95, 1, DRAIN);
+          } else band('plain', hw, hw + 0.55, 0.05, SLAB[0]);
+          band('setts', hw + 0.55, hw + FRONT + 0.2, 0.14, WHITE);
+          if (r0 >= hw + 0.55 && r1 >= hw + 0.55) face('plain', k, side * (hw + 0.55), 0.03, 0.14, side < 0, KERB);
+          if (r0 >= dMax && r1 >= dMax) strip('dust', k, ...(side < 0 ? [-(hw + FRONT + 3.4), -(hw + FRONT + 0.2)] : [hw + FRONT + 0.2, hw + FRONT + 3.4]), 0.06, WHITE);
+        } else if (gali) {
           band('plain', hw, hw + 0.55, 0.05, DRAIN); // open drain
           band('paver', hw + 0.55, hw + FRONT + 0.2, 0.14, WHITE); // paving up to the shops
           if (r0 >= hw + 0.55 && r1 >= hw + 0.55) face('plain', k, side * (hw + 0.55), 0.03, 0.14, side < 0, KERB);
@@ -239,7 +269,7 @@ export function buildShortcuts(world) {
       }
       return true;
     };
-    for (const side of gali ? [-1, 1] : []) {
+    for (const side of gali && !own ? [-1, 1] : []) {
       let k = 2;
       while (k < N - 2) {
         let w = 4 + rnd() * 2.5;
@@ -265,7 +295,7 @@ export function buildShortcuts(world) {
 
     // ---- poles, lamps, wires, washing (a gali); lamps and trees (a lawn lane)
     // (each one an auto can knock down: the verge is open to it)
-    for (let k = 8, n = 0; k < N - 8; k += gali ? 16 : 24, n++) {
+    for (let k = 8, n = 0; k < N - 8 && !own; k += gali ? 16 : 24, n++) {
       if (off(k)) continue;
       const side = n % 2 ? 1 : -1;
       const ry = Math.atan2(sc.tx[k], sc.tz[k]);
@@ -287,7 +317,7 @@ export function buildShortcuts(world) {
       }
     }
     // bins and carts out on the verge, clear of the poles, the lamps and the scooters
-    for (let k = 20 + Math.floor(rnd() * 10), n = 0; k < N - 20; k += Math.round((gali ? 34 : 40) + rnd() * 18), n++) {
+    for (let k = 20 + Math.floor(rnd() * 10), n = 0; k < N - 20 && !own; k += Math.round((gali ? 34 : 40) + rnd() * 18), n++) {
       const side = n % 2 ? -1 : 1;
       const d = gali ? hw + 1.35 : hw + 1.45;
       // (only where the verge is whole, a little either side)
@@ -301,11 +331,13 @@ export function buildShortcuts(world) {
       const y0 = gali ? GALI.paveY : LAWN.y;
       const cart = rnd() < (gali ? 0.45 : 0.4);
       if (cart) (gali ? thela : iceCream)(x, z, ry, y0);
+      // (the ice-cream man, behind the railing where no auto comes: streetProps.js puts him there)
+      if (cart && !gali) (world.sellers ||= []).push([...P(k, side * (hw + WALK + 0.75)), LAWN.y, ry]);
       else bins(x, z, ry, y0);
       verge.push([x, z, cart ? 1.1 : 0.7]);
     }
     if (gali) {
-      for (let k = 10; k < N - 10; k += 9) {
+      for (let k = 10; k < N - 10 && !own; k += 9) {
         if (off(k)) continue;
         const [rx, rz] = R(k);
         const x = sc.x[k];
@@ -345,7 +377,7 @@ export function buildShortcuts(world) {
         if (off(k)) continue;
         for (const side of [-1, 1]) {
           const [tx, tz] = P(k + (side > 0 ? 6 : 0), side * (hw + WALK + 3.5));
-          const type = rnd() < 0.5 ? 'round' : 'ashoka';
+          const type = rnd() < 0.5 ? 'round' : world.real ? 'peepal' : 'ashoka';
           if (!onRoad(tx, tz, 0.5)) world.treeRequests.push({ x: tx, z: tz, type });
         }
       }
@@ -436,6 +468,7 @@ export function buildShortcuts(world) {
       grass: world.mats.grass,
       emissive: world.mats.emissiveVC,
       signBoard: world.signMats.board,
+      ...(world.real ? { tar: world.real.mats.tar, setts: world.real.mats.setts, dust: world.real.mats.dust } : {}),
     },
     new Set(['plain', 'shop', 'brick'])
   );
@@ -443,22 +476,4 @@ export function buildShortcuts(world) {
     if (o.isMesh) o.receiveShadow = true;
   });
   return group;
-}
-
-/** Do two rectangles (centre, width along local x, depth along local z, turned ry) overlap? */
-function obbOverlap(x1, z1, w1, d1, r1, x2, z2, w2, d2, r2) {
-  const axes = [r1, r2].flatMap((r) => [[Math.cos(r), -Math.sin(r)], [Math.sin(r), Math.cos(r)]]);
-  const corners = (x, z, w, d, r) => {
-    const c = Math.cos(r);
-    const s = Math.sin(r);
-    return [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
-  };
-  const A = corners(x1, z1, w1 - 0.1, d1 - 0.1, r1);
-  const B = corners(x2, z2, w2 - 0.1, d2 - 0.1, r2);
-  for (const [ax, az] of axes) {
-    const pa = A.map(([x, z]) => x * ax + z * az);
-    const pb = B.map(([x, z]) => x * ax + z * az);
-    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
-  }
-  return true;
 }

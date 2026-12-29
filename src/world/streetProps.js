@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { isIndonesia, isThailand } from '../track/cities.js';
+import { SHELTERS } from './cityPlan.js';
 import { ChunkedBuilder } from '../core/GeoBuilder.js';
 import { CROSS } from '../track/roadMesh.js';
 import { Crowd } from '../people/Crowd.js';
@@ -46,8 +47,9 @@ export function buildStreetProps(world) {
   const lights = []; // traffic signals' lamps: { x, y, z, ry, phase }
   // who's out and about: at the carts, the bus stops, along the footpaths (with dice of their
   // own, pdice, never rnd: the props after them must come out the same on a phone, see Crowd)
-  const crowd = new Crowd({ lite: world.lite, seed: 5521 + track.N });
-  const spots = (world.gatherings = []); // [x, z] of what people stand round: carts, stalls, bus stops
+  // (Gurugram's and Delhi's: one crowd with whoever walks there, gurugramStreet.js)
+  const shared = world.real?.crowd, crowd = shared || new Crowd({ lite: world.lite, seed: 5521 + track.N });
+  const spots = (world.gatherings ||= []); // [x, z] of what people stand round: carts, stalls, bus stops (a city's own shops already in it)
   const pdice = mulberry32(6607 + track.N);
   const proj0 = { index: 0, s: 0, d: 0, y: 0 };
   /**
@@ -63,12 +65,41 @@ export function buildStreetProps(world) {
     if (SURF.kind === 'road' || SURF.kind === 'kerb') return false;
     // (nobody stands on a median the lap runs both sides of)
     if (proj0.d > 0 && track.twin?.[proj0.index] && proj0.d < track.twinD[proj0.index]) return false;
+    return !driven();
+  };
+  /** Is the point just projected (proj0) on ground an auto can drive over? */
+  const driven = () => {
     const wall = openWall(track, proj0.index, proj0.d < 0 ? -1 : 1);
-    return !(wall > HW + 1 && Math.abs(proj0.d) < wall + 2);
+    // (each street's own width: Park Street's and 100 Feet Road's wide stretches were taken for open
+    // verges all along, and nine carts stood there with nobody at them, 28 Dec 2026)
+    return wall > (track.hws ? track.hws[proj0.index] : HW) + 1 && Math.abs(proj0.d) < wall + 2;
   };
   /** Someone standing about, if they can stand there. */
   const person = (x, y, z, ry, s, opts) => {
     if (standable(x, z)) crowd.add(x, y, z, ry, s, opts);
+  };
+  /**
+   * A cart nobody could stand at the usual side of (its back to a wall, its front on the kerb) isn't
+   * left alone: whoever keeps it stands at its end, or as near as there is ground to stand on.
+   * at: where it is, ry the way it faces, hx and hz its half length and depth.
+   */
+  const tend = (at, ry, hx, hz) => {
+    // (everybody who is out, those a phone leaves undrawn too: the same street on both)
+    if (crowd.spots.some((p) => Math.hypot(p[0] - at.x, p[1] - at.z) < 2.9)) return;
+    const c = Math.cos(ry), n = Math.sin(ry);
+    for (const easy of [false, true]) for (const [lx, lz] of [[-hx - 0.5, 0], [hx + 0.5, 0], [0, -hz - 0.45], [-hx - 0.5, -hz - 0.3], [hx + 0.5, -hz - 0.3], [0, hz + 0.6], [-hx - 0.9, -hz], [hx + 0.9, -hz], [-1, -hz - 0.8], [1, -hz - 0.8]]) {
+      const x = at.x + lx * c + lz * n, z = at.z - lx * n + lz * c;
+      if (easy) {
+        // (its own ground and the shop front's count as taken: only a wall, the road, a post are in the way)
+        if (world.buildMask?.get(x, z) === 1) continue;
+        track.project(x, z, -1, proj0);
+        surfaceAt(track, proj0.index, proj0.d);
+        if (SURF.kind === 'road' || SURF.kind === 'kerb' || driven()) continue;
+        if (nearby(solids, x, z).some((q) => Math.hypot(q.x - x, q.z - z) < Math.min(q.hx, q.hz) + 0.3)) continue;
+      } else if (!standable(x, z)) continue;
+      crowd.add(x, FOOT, z, Math.abs(lx) > hx ? ry + (lx < 0 ? 0.7 : -0.7) : lz < 0 ? ry : ry + Math.PI, 0.98, { clip: 'folded', body: 'man_shirt', work: true });
+      return;
+    }
   };
   /**
    * A spot on the footpath at (s, side), d from the road's middle, that someone could
@@ -114,6 +145,20 @@ export function buildStreetProps(world) {
     for (const c of nearby(solids, x, z)) if (Math.hypot(c.x - x, c.z - z) < r + Math.max(c.hx, c.hz) + 0.4) return false;
     return { x, z, fr: { ...fr } };
   };
+  /**
+   * Room for a cart or a stall, and the side it is on. On NH-48's right is the verge an auto may
+   * cross to the expressway, where nobody stands (standable): five of its nine carts stood there
+   * with no one at them. Over the road then, or none.
+   */
+  const pitchAt = (s, side, d, r, along) => {
+    for (const sg of [side, -side]) {
+      const at = room(s, sg, d, r, along);
+      if (!at) break;
+      track.project(at.x, at.z, -1, proj0);
+      if (!shared || !driven()) return { at, side: sg };
+    }
+    return {};
+  };
   /** A frame at (x, z) whose local +z faces ry (local +x along the road). */
   const local = (x, z, ry) => {
     const c = Math.cos(ry);
@@ -157,6 +202,12 @@ export function buildStreetProps(world) {
   // panipuri carts, chai stalls, its hoardings or its traffic police; the city's own is its builder's)
   const abroad = isIndonesia(track.layout.city) || isThailand(track.layout.city);
 
+  // the ice-cream men of a lane across a lawn, behind its railings by their carts (shortcuts.js)
+  for (const [x, z, y, ry] of world.sellers || []) {
+    crowd.add(x, y, z, ry, 0.97, { clip: pdice() < 0.5 ? 'idle' : 'folded', work: true, body: 'man_shirt' });
+    spots.push([x, z]);
+  }
+
   // ---------------------------------------------------------- dustbins
   // twin bins on a steel frame, green for wet waste and blue for dry
   const binGeo = new THREE.CylinderGeometry(0.24, 0.21, 0.62, 10);
@@ -189,8 +240,7 @@ export function buildStreetProps(world) {
   for (let s = 60 + rnd() * 80; !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar';
-    const side = rnd() < 0.5 ? -1 : 1;
-    const at = room(s, side, kerb + 1.05, 1.15, 1.2);
+    const { at, side } = pitchAt(s, rnd() < 0.5 ? -1 : 1, kerb + 1.05, 1.15, 1.2);
     s += busy ? 110 + rnd() * 60 : 260 + rnd() * 160;
     if (!at) continue;
     const ry = faceRoad(at.fr, side);
@@ -200,8 +250,8 @@ export function buildStreetProps(world) {
     prop({ kind: 'cart', mat: 'wood', strength: 3.5, mass: 0.22, x: at.x, y: FOOT, z: at.z, ry, colors: [WOOD, WOOD_DARK, canopy], fruit: heaps.flat().map(C) }, () => {
       // the bed, its rim and the handles
       L.box('plain', 0, FOOT + 0.86, 0, 1.9, 0.08, 1.0, WOOD);
-      for (const lz of [-0.48, 0.48]) L.box('plain', 0, FOOT + 0.95, lz, 1.9, 0.12, 0.04, WOOD_DARK);
-      for (const lx of [-0.93, 0.93]) L.box('plain', lx, FOOT + 0.95, 0, 0.04, 0.12, 1.0, WOOD_DARK);
+      for (const lz of [-0.485, 0.485]) L.box('plain', 0, FOOT + 0.955, lz, 1.93, 0.13, 0.05, WOOD_DARK);
+      for (const lx of [-0.935, 0.935]) L.box('plain', lx, FOOT + 0.955, 0, 0.05, 0.13, 0.93, WOOD_DARK);
       for (const lz of [-0.3, 0.3]) L.box('plain', 1.25, FOOT + 0.82, lz, 0.6, 0.04, 0.04, WOOD_DARK);
       // two big wheels under the middle, a prop leg at each end
       for (const lz of [-0.56, 0.56]) {
@@ -234,6 +284,7 @@ export function buildStreetProps(world) {
       const [bx, bz] = L.W(0.55 - k * 1.1 + (pdice() - 0.5) * 0.25, 1.05 + pdice() * 0.2);
       person(bx, FOOT, bz, ry + Math.PI + (pdice() - 0.5) * 0.5, 0.94 + pdice() * 0.1, { clip: k ? 'phone' : 'talk' });
     }
+    tend(at, ry, 1.0, 0.56);
     occ.markCircle(at.x, at.z, 1.6, 3);
   }
 
@@ -245,9 +296,7 @@ export function buildStreetProps(world) {
   for (let s = 140 + rnd() * 120; cartGeo && !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi';
-    const side = rnd() < 0.5 ? -1 : 1;
-    const dd = kerb + 1.55;
-    const at = room(s, side, dd, 1.6, 1.8);
+    const { at, side } = pitchAt(s, rnd() < 0.5 ? -1 : 1, kerb + 1.55, 1.6, 1.8);
     s += busy ? 170 + rnd() * 90 : 320 + rnd() * 240;
     if (!at) continue;
     const road = faceRoad(at.fr, side);
@@ -268,6 +317,7 @@ export function buildStreetProps(world) {
       const ez = at.z + Math.cos(a) * 2.25;
       person(ex, FOOT, ez, a + Math.PI, 0.94 + pdice() * 0.1, { clip: 'eat' });
     }
+    tend(at, road, 1.3, 0.6);
     occ.markCircle(at.x, at.z, 2.4, 3);
   }
 
@@ -297,9 +347,9 @@ export function buildStreetProps(world) {
   for (let s = 70 + sdice() * 90; !seaface && !abroad && s < track.length - 30; ) {
     const zone = track.zoneAt(s).style;
     const busy = zone === 'bazaar' || zone === 'oldDelhi' || zone === 'paharganj' || zone === 'cpInner';
-    const side = sdice() < 0.5 ? -1 : 1;
+    const first = sdice() < 0.5 ? -1 : 1;
     const kind = STALLS[Math.floor(sdice() * STALLS.length)];
-    const at = room(s, side, stallAt, 1.7, STALL_W / 2 + 0.3);
+    const { at, side } = pitchAt(s, first, stallAt, 1.7, STALL_W / 2 + 0.3);
     s += busy ? 75 + sdice() * 55 : 170 + sdice() * 110;
     if (!at) continue;
     const ry = faceRoad(at.fr, side);
@@ -384,6 +434,7 @@ export function buildStreetProps(world) {
       // (turned to the stall, or to whoever's next to them)
       person(x, FOOT, z, ry + Math.PI + (pdice() - 0.5) * 1.1, 0.94 + pdice() * 0.1, { clip: k === 1 ? 'eat' : pdice() < 0.5 ? 'eat' : pdice() < 0.5 ? 'talk' : 'phone' });
     }
+    tend(at, ry, hx, hz);
     occ.markCircle(at.x, at.z, 2.6, 3);
   }
 
@@ -396,12 +447,20 @@ export function buildStreetProps(world) {
   const stops = [];
   // (env.busStops false: the layout's city builds the real ones, world/bengaluru.js)
   const ownStops = track.layout.env?.busStops === false;
-  for (let s = 80; !seaface && !ownStops && s < track.length - 60; s += 9) {
-    if (stops.length >= 2 || stops.some((t) => Math.abs(track.deltaS(t, s)) < track.length / 3)) continue;
+  if (shared) world.shelters = []; // (Gurugram's and Delhi's are steel, with their own names: world/gurugramThings.js, shelter)
+  // (Delhi's: where the map has a stop, on its side of the road, or a few metres along: cityPlan.js SHELTERS)
+  const mapped = (shared && SHELTERS[track.layout.id]) || [], real = Array.isArray(mapped[0]);
+  const tries = real
+    ? mapped.flatMap(([s, , sg = -1]) => [0, 6, -6, 12, -12, 18, -18, 26, -26].map((o) => [track.wrapS(s + o), sg]))
+    : Array.from({ length: Math.max(0, Math.ceil((track.length - 140) / 9)) }, (_, k) => [80 + k * 9, 0]);
+  for (const [s, sg] of seaface || ownStops ? [] : tries) {
+    if (stops.some((t) => Math.abs(track.deltaS(t, s)) < (real ? 80 : track.length / 3)) || (!real && stops.length >= 2)) continue;
     let straight = true;
-    for (let ds = -10; ds <= 10; ds += 2) if (Math.abs(track.curv[track.indexAt(s + ds)]) > 1 / 300) straight = false;
+    for (let ds = -10; ds <= 10; ds += 2) if (Math.abs(track.curv[track.indexAt(s + ds)]) > 1 / (real ? 70 : 300)) straight = false;
     if (!straight) continue;
-    const side = track.divided[track.indexAt(s)] || stops.length % 2 === 0 ? -1 : 1;
+    // (Gurugram's always on the left, where its buses stop: on NH-48's right is the verge an auto may
+    // cross to the expressway, and whoever waits there keeps it off, corridor.js: a wall nobody can see)
+    const side = sg || (shared || track.divided[track.indexAt(s)] || stops.length % 2 === 0 ? -1 : 1);
     const dBack = CROSS.walkEnd - 0.15 - BUS_D / 2;
     const at = room(s, side, dBack, 2.6, BUS_L / 2 + 0.5);
     if (!at || !room(s - BUS_L / 2 + 1, side, dBack, 1.4, 1) || !room(s + BUS_L / 2 - 1, side, dBack, 1.4, 1)) continue;
@@ -421,16 +480,19 @@ export function buildStreetProps(world) {
     const zBack = -BUS_D / 2 + 0.1;
     const ad = atlas.get(ADS[stops.length % ADS.length]);
     // (a real bus stop is bolted down: it doesn't come off for an auto)
-    solids.quiet(() => {
+    if (shared) world.shelters.push({ s, side, x: at.x, y: FOOT, z: at.z, ry, L: BUS_L, D: BUS_D });
+    else solids.quiet(() => {
       // steel uprights, back and front
       for (const lx of [-hx + 0.1, -hx / 3, hx / 3, hx - 0.1]) L.box('plain', lx, FOOT + BUS_H / 2, zBack, 0.11, BUS_H, 0.11, STEEL);
       for (const lx of [-hx + 0.1, hx - 0.1]) L.box('plain', lx, FOOT + BUS_H / 2, BUS_D / 2 - 0.15, 0.11, BUS_H, 0.11, STEEL);
       // the roof (overhanging the front), with a coloured fascia
       L.box('plain', 0, FOOT + BUS_H + 0.06, 0.2, BUS_L + 0.5, 0.14, BUS_D + 0.5, C('#e8e4dc'));
-      L.box('plain', 0, FOOT + BUS_H - 0.12, BUS_D / 2 + 0.42, BUS_L + 0.5, 0.36, 0.06, trim);
+      // (the fascia a few centimetres proud of the roof's edge all round: level with it, the two flickered)
+      L.box('plain', 0, FOOT + BUS_H - 0.12, BUS_D / 2 + 0.46, BUS_L + 0.56, 0.36, 0.08, trim);
       // glass at the back and the ends
       L.box('plain', 0, FOOT + 1.75, zBack - 0.02, BUS_L - 0.2, 2.5, 0.04, GLASS);
-      L.box('plain', 0, FOOT + 2.2, zBack + 0.01, BUS_L - 0.2, 0.08, 0.05, WHITE);
+      // (a rail along it, well clear: a finger's breadth off the glass the sun came through to it in dots)
+      L.box('plain', 0, FOOT + 2.2, zBack + 0.13, BUS_L - 0.2, 0.07, 0.07, WHITE);
       for (const lx of [-hx + 0.1, hx - 0.1]) L.box('plain', lx, FOOT + 1.75, 0, 0.04, 2.5, BUS_D - 0.3, GLASS);
       // two long benches
       for (const lx of [-hx / 2, hx / 2]) {
@@ -438,7 +500,7 @@ export function buildStreetProps(world) {
         for (const o of [-1.4, 0, 1.4]) L.box('plain', lx + o, FOOT + 0.23, zBack + 0.32, 0.06, 0.46, 0.38, DARK);
       }
       // the route board hung under the fascia, and a lit advert in the end panel
-      L.sign(atlas.get('bus_stop'), 0, FOOT + BUS_H - 0.62, BUS_D / 2 + 0.47, 2.3);
+      L.sign(atlas.get('bus_stop'), 0, FOOT + BUS_H - 0.62, BUS_D / 2 + 0.46, 2.3);
       L.box('emissive', hx - 1.3, FOOT + 1.45, zBack + 0.1, 1.5, 2.3, 0.14, C('#ffffff').multiplyScalar(0.55));
       L.sign(ad, hx - 1.3, FOOT + 1.45, zBack + 0.19, 1.4, false);
     });
@@ -455,7 +517,8 @@ export function buildStreetProps(world) {
   // (env.hoardings: only in that zone kind, on that side: Connaught Place's
   // colonnades have none in front of them)
   const hz = track.layout.env?.hoardings;
-  for (let s = 140 + rnd() * 120; !abroad && s < track.length - 60 && boards < 4; s += 31) {
+  // (false: none at all: New Delhi's council allows none on Lutyens' avenues)
+  for (let s = 140 + rnd() * 120; !abroad && hz !== false && s < track.length - 60 && boards < 4; s += 31) {
     let side = rnd() < 0.5 ? -1 : 1;
     if (hz) {
       if (track.zoneAt(s).kind !== hz.zone) continue;
@@ -480,10 +543,12 @@ export function buildStreetProps(world) {
         L.box('plain', lx, FOOT + 2.2, -0.6, 0.08, 4.4, 0.08, STEEL); // (its stay)
       }
       L.box('plain', 0, FOOT + 5, -0.12, 6.2, 3.3, 0.14, C('#2a2433'));
-      L.sign(item, 0, FOOT + 5, -0.04, 5.9, false);
+      L.sign(item, 0, FOOT + 5, 0, 5.9, false);
     }, legs.map(([x, z]) => [x, z, 0.12, 0, 0, FOOT, FOOT + 6.5, true, 'pole']));
     occ.markRect(at.x, at.z, 6.8, 1.2, ry, 3);
     for (const lx of [-2.6, 0, 2.6]) solids.pole(...L.W(lx, 0), 0.8);
+    // (Gurugram's poles and trees come after it: none up through the board between its legs)
+    if (shared) world.clear.markRect(at.x, at.z, 6.6, 1.2, ry, FOOT + 3.2, FOOT + 6.8);
   }
 
   // ------------------------------------------------- the real traffic lights
@@ -591,13 +656,16 @@ export function buildStreetProps(world) {
     // behind the fence: the trench and its heap of earth, and a sign
     const back = room(at0, side, kerb + 2.2, 0.5, 5);
     if (back) {
+      // (both along the road, the heap on the side away from it: laid across the footpath, the
+      // trench's end stood out over the kerb, something to hit where nothing was to be seen)
       const L = local(back.x, back.z, back.fr.heading);
+      const out = -side * 0.9; // (local +x is the road's left)
       solids.quiet(() => {
-        L.box('plain', 0, FOOT + 0.01, 0, 6.5, 0.02, 1.0, C('#4a3526'));
-        L.box('plain', 1.5, FOOT + 0.18, -0.9, 2.2, 0.36, 0.8, C('#b58a5a'));
-        L.box('plain', -1.2, FOOT + 0.12, -0.95, 1.6, 0.24, 0.7, C('#a67c50'));
+        L.box('plain', 0, FOOT + 0.01, 0, 1.0, 0.02, 6.5, C('#4a3526'));
+        L.box('plain', out, FOOT + 0.18, 1.5, 0.8, 0.36, 2.2, C('#b58a5a'));
+        L.box('plain', out * 1.05, FOOT + 0.12, -1.2, 0.7, 0.24, 1.6, C('#a67c50'));
       });
-      solids.offer(back.x, back.z, 3.2, 0.9, back.fr.heading, FOOT, FOOT + 0.36, false, 'concrete');
+      solids.offer(back.x, back.z, 0.9, 3.2, back.fr.heading, FOOT, FOOT + 0.36, false, 'concrete');
     }
     for (const e of [-1, 1]) {
       for (const k of [0, 1]) {
@@ -700,7 +768,7 @@ export function buildStreetProps(world) {
 
   const group = new THREE.Group();
   group.name = 'streetProps';
-  crowd.build(world, group);
+  if (!shared) crowd.build(world, group);
   cb.build(group, { plain: world.mats.plain, signBoard: world.signMats.board, emissive: world.mats.emissiveVC }, new Set(['plain']));
   const signals = (world.signals = new Signals(lights, group, world.mats.tex.glow));
   world.animated.push(signals);

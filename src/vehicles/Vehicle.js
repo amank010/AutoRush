@@ -851,10 +851,12 @@ export class Vehicle {
     this.drift = THREE.MathUtils.lerp(this.drift, THREE.MathUtils.clamp(-this.slip * 0.55, -0.4, 0.4) * (1 - this.driftAmt), 1 - Math.exp(-dt * 6));
     m.root.position.copy(this.renderPos);
     // road bumps (the old-town road is rougher)
-    const rough = this.sc || tr.zones[tr.zoneIndex[i]].style === 'bazaar' ? 0.018 : 0.008;
-    const t = performance.now() * 0.001;
-    const spd = Math.abs(this.speed);
-    m.root.position.y += Math.sin(t * 23 + this.renderPos.x) * Math.sin(t * 17 + this.renderPos.z) * rough * Math.min(1, spd / 10);
+    const rough = this.sc || tr.zones[tr.zoneIndex[i]].style === 'bazaar' ? 0.009 : 0.004;
+    // (a slow rise and dip of the whole auto, a few millimetres, on its own clock: tied to where the
+    // auto was and the wall's clock it ran at 14-27 Hz at speed and the auto trembled on the screen,
+    // the user, 29 Dec: "auto is shaking a little bit while racing". The springs do the real bumps.)
+    this.bumpT = (this.bumpT ?? Math.random() * 60) + dt * Math.min(1, Math.abs(this.speed) / 10);
+    m.root.position.y += Math.sin(this.bumpT * 7.1) * Math.sin(this.bumpT * 4.3) * rough;
     // pitch: on the ground, the road's; in the air the nose slowly follows
     // the way the auto is flying, but never so far down (or up) near the
     // road that the wheel there would go into it
@@ -931,7 +933,7 @@ export class Vehicle {
     lightLamps(m, braking, this.signals);
     m.wiper?.update(dt); // (sweeping the windscreen while it rains)
     // (Dr. D's cape, streaming out behind with the speed, swinging out in a bend)
-    if (m.cape && m.root.visible) animateCape(m.cape, t, this.speed, this.visualSteer * Math.min(1, spd / 12));
+    if (m.cape && m.root.visible) animateCape(m.cape, performance.now() * 0.001, this.speed, this.visualSteer * Math.min(1, Math.abs(this.speed) / 12));
   }
 
   /** The tumbling body's pose; its shadow stays flat on the road below. */

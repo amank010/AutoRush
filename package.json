@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
+    "sight": "node scripts/sight.mjs",
     "test": "node scripts/test.mjs",
     "test:browser": "playwright test",
     "test:browser:report": "playwright show-report",

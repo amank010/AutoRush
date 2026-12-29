@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { Rig, JOINT_COUNT, J } from './Rig.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CLIPS, CLIP_NAMES, CLIP_FRAMES } from './clips.js';
+import { CLIPS, CLIP_NAMES, CLIP_FRAMES, HANG } from './clips.js';
 import { faceAtlas } from './faces.js';
 import { BONE_TEXELS } from './material.js';
 import url from './models/people.glb?url';
@@ -22,6 +22,7 @@ export class PeopleLib {
     for (const key of Object.keys(meta)) {
       const m = meta[key];
       this.bodies[key] = { key, female: m.female, height: m.height, rig: new Rig(m.joints, m.parents), lods: [null, null, null] };
+      this.bodies[key].rig.hang = HANG[key] || 0;
     }
     gltf.scene.traverse((o) => {
       if (!o.isMesh) return;
@@ -30,13 +31,35 @@ export class PeopleLib {
       o.updateMatrixWorld(true);
       this.bodies[mt[1]].lods[+mt[2]] = this._geometry(o);
     });
+    // Thailand's woman: the kurta's body in a blouse and trousers, built here
+    this._addBlouse('woman_kurta', 'woman_blouse');
+    this._underKurta('woman_kurta');
     // Indonesia's woman (abroad crowds): the kurta's body in a hijab, built here
     this._addHijab('woman_kurta', 'woman_hijab');
-    // Thailand's: the same body in a blouse and trousers
-    this._addBlouse('woman_kurta', 'woman_blouse');
     this.keys = Object.keys(this.bodies);
     this.faces = faceAtlas(lite ? 512 : 1024);
     this.bones = this._boneTexture();
+  }
+
+  /** Her thighs drawn in a little above the kurta's hem, so that they never come through the front of it in a stride. */
+  _underKurta(key, hem = 0.5) {
+    const src = this.bodies[key];
+    if (!src || src.lods.some((g) => !g)) return;
+    const R = src.rig.rest, v = new THREE.Vector3(), q = new THREE.Vector3(), d = new THREE.Vector3();
+    src.lods = src.lods.map((g0, l) => {
+      const g = new THREE.BufferGeometry().copy(g0), P = g.attributes.position, I = g.attributes.aInfo;
+      for (let i = 0; i < P.count; i++) {
+        v.fromBufferAttribute(P, i);
+        if (Math.round(I.getX(i) * 255) !== 2 || v.y < hem) continue;
+        // (towards the bone: the thigh's, or above it the middle of her hips on that side)
+        const [a, b] = v.x > 0 ? [R[J.L_UP], R[J.L_LEG]] : [R[J.R_UP], R[J.R_LEG]];
+        const along = q.subVectors(v, a).dot(d.subVectors(b, a)) / d.lengthSq();
+        q.copy(a).addScaledVector(d, Math.max(0, Math.min(1, along)));
+        const { thin, front } = UNDER_KURTA[l], k = 1 - thin * Math.min(1, (v.y - hem) / 0.12);
+        P.setXYZ(i, q.x + (v.x - q.x) * k, v.y, q.z + Math.min(front, (v.z - q.z) * k));
+      }
+      return g;
+    });
   }
 
   /**
@@ -90,6 +113,7 @@ export class PeopleLib {
     const lods = src.lods.map((g) => {
       const onArm = (V) => ARM.has(Math.round(V.aJoint[0]));
       let T = triangles(g);
+      T = waistUp(T, hem, [R[J.L_UP], R[J.R_UP]]);
       T = cutPart(T, 1, (V) => (onArm(V) ? 1 : V.position[1] - hem), null);
       T = cutPart(T, 1, (V) => {
         if (!onArm(V)) return 1;
@@ -111,7 +135,7 @@ export class PeopleLib {
       // points of her shoulders is blouse too, up to a clean edge
       T = cutPart(T, 0, (V) => {
         const [x, y, z] = V.position;
-        if (!onArm(V)) return y - (1.292 - z * 0.42 - Math.abs(x) * 0.12);
+        if (!onArm(V)) return y - neckline(x, z);
         const A = arm[x > 0 ? 0 : 1];
         return v.set(x, y, z).sub(A.a).dot(A.d) / A.d.lengthSq() - sleeve;
       }, (V) => ({ ...V, aInfo: [1 / 255, Math.max(0.85, V.aInfo[1]), 0, 1] }));
@@ -168,6 +192,12 @@ export class PeopleLib {
   }
 }
 
+/** Under a kurta, by level of detail: how much of a thigh's thickness is drawn in, and how far before its bone its front may come (m). The coarser the cloth, the more it cuts its corners. */
+const UNDER_KURTA = [{ thin: 0.2, front: 1 }, { thin: 0.3, front: 0.005 }, { thin: 0.3, front: 0.005 }];
+
+/** A round neck, higher behind: how high the cloth goes on her at (x, z). */
+const neckline = (x, z) => 1.292 - z * 0.42 - Math.abs(x) * 0.12;
+
 const ATTRS = ['position', 'normal', 'uv', 'aJoint', 'aWeight', 'aInfo'];
 /** A geometry's triangles, each corner its own { attribute: [numbers] }. */
 function triangles(g) {
@@ -178,6 +208,30 @@ function triangles(g) {
   }));
   for (let t = 0; t < ix.length; t += 3) out.push([corner(ix[t]), corner(ix[t + 1]), corner(ix[t + 2])]);
   return out;
+}
+/**
+ * Trousers whose top edge was hidden under a long tunic, and runs up and down as it likes, carried
+ * straight up to a waist above a hem at that height; from just under it they are drawn in towards
+ * the hips' middle on either side, so that no thigh comes through the cloth over it.
+ */
+function waistUp(T, hem, hips) {
+  const at = (V) => V.position.map((x) => Math.round(x * 2000)).join(), legs = T.filter((t) => t.every((V) => Math.round(V.aInfo[0] * 255) === 2)), edges = new Map();
+  for (const t of legs) for (let k = 0; k < 3; k++) {
+    const a = t[k], b = t[(k + 1) % 3], key = [at(a), at(b)].sort().join('|');
+    if (edges.has(key)) edges.set(key, null);
+    else edges.set(key, [a, b]);
+  }
+  const top = hem + 0.04, up = (V) => ({ ...V, position: [V.position[0], top, V.position[2]] }), add = [];
+  for (const e of edges.values()) {
+    if (!e || e.some((V) => V.position[1] < hem - 0.12 || V.position[1] > top - 0.002)) continue;
+    const [a, b] = e, A = up(a), B = up(b);
+    add.push([b, a, A], [b, A, B]);
+  }
+  const inside = (V) => {
+    const [x, y, z] = V.position, k = 0.12 * Math.max(0, Math.min(1, (y - hem + 0.015) / 0.03)), H = hips[x > 0 ? 0 : 1];
+    return k ? { ...V, position: [x + (H.x - x) * k, y, z + (H.z - z) * k] } : V;
+  };
+  return T.concat(add).map((t) => (Math.round(t[0].aInfo[0] * 255) === 2 ? t.map(inside) : t));
 }
 /** Those of one part cut along f = 0, straight whatever way they run: past it (f < 0) each corner goes through turn, or is dropped. */
 function cutPart(T, part, f, turn) {

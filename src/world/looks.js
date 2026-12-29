@@ -48,6 +48,30 @@ const CITY_LOOK = {
   // (Park Street's Christmas night: the road wet and glossy, every lamp, light net and shop in it,
   // water standing along the gutters; the user's snowy-night reference, 22 Dec)
   kolkata: { wet: 0.62, puddles: 0.4, grime: 1.4 },
+  // (Gurugram, as Street View and a night's drive have it: wide roads of dry grey asphalt, dust along
+  // the kerbs; by night too, polished by its traffic, a broad dull shine under every lamp)
+  gurugram: {
+    grime: 1.3,
+    // (the expressway and Cyber City's roads are kept up: hardly a crack in the drive's frames)
+    cracks: 0.12,
+    tyres: 0.7,
+    at: {
+      night: { damp: 0.1, puddles: 0.05, asphalt: [2.45, 2.24, 1.52] },
+      sunset: { puddles: 0.08, asphalt: [2.7, 2.5, 1.74] },
+      morning: { puddles: 0.03, asphalt: [2.2, 2.09, 1.5] },
+    },
+  },
+  // (Delhi: the avenues' and the Ring Road's asphalt the same dry grey, patched here and there; dust along the kerbs)
+  delhi: {
+    grime: 1.35,
+    cracks: 0.16,
+    tyres: 0.75,
+    at: {
+      night: { damp: 0.1, puddles: 0.05, asphalt: [2.45, 2.24, 1.52] },
+      sunset: { puddles: 0.07, asphalt: [2.6, 2.4, 1.68] },
+      morning: { puddles: 0.03, asphalt: [2.2, 2.09, 1.5] },
+    },
+  },
   // (Yaowarat: by night a tropical street hosed down by its kitchens, the signs' colours running down
   // it; by day dry, sun-bleached asphalt)
   bangkok: {
@@ -135,6 +159,40 @@ const NCR_EVENING = {
   hazeDensity: 0.0021,
 };
 
+// (Gurugram's morning, set beside Street View and the drive of December 2026: a strong sun under a deep
+// blue sky, the road a mid grey in it (about 110 of 255: 110 to 128 there), its shade dark but never
+// black, a light blue air over what is far off. The first go at it, that same week, had bleached the
+// road and turned the horizon milky, and the user missed the old one's colour: 28 Dec)
+const NCR_MORNING = {
+  skyTop: '#2a66b4',
+  skyMid: '#6e9ed0',
+  skyHorizon: '#c2d2e0',
+  skyGround: '#cfc6b6',
+  cloudColor: '#efeae0',
+  cloudShade: '#8496b0',
+  fogColor: '#b4c6d8',
+  fogDensity: 0.0009,
+  // (the sun a good way up: the wide roads lie in it, the towers' shade across them here and there)
+  sunDir: [0.68, 0.46, -0.5],
+  sunIntensity: 3,
+  sunLightColor: '#ffeccf',
+  // (more of the sky's fill than the look leaves the other cities, and hardly blue: between towers
+  // this tall the road went black in their shade, then navy)
+  hemiSky: '#cfd0d2',
+  hemiGround: '#a1968a',
+  hemiIntensity: 3.95,
+  // (what's far off goes a pale blue, a shade darker than the sky behind it, so that no tower on the
+  // horizon reads as a cut-out)
+  hazeColor: '#a8bed3',
+  hazeSun: '#e6dac0',
+  hazeDensity: 0.0008,
+  mist: 0.0004,
+  mistColor: '#cfdbe6',
+  skylineColor: '#9db2c8',
+  skylineFar: '#b9cad9',
+  post: { ...PRESETS.morning.post, saturation: 1.12, contrast: 1.16, bloomStrength: 0.12 },
+};
+
 // (the night as the default's, its moonlight and the city's glow lifted: the look takes a third of the
 // sky's fill away by day for depth, and at night that left the unlit road black)
 // (2.15 until 22 Dec: with the lamps lighting the street, the parts between them sank to black)
@@ -217,13 +275,63 @@ const BANGKOK_EVENING = {
   hazeDensity: 0.0021,
 };
 
+// (Gurugram's lamps: white LEDs on tall masts, a hint of green in them; the rest of the cities burn
+// the old warm sodium, World.js)
+const LED = [0.94, 0.96, 0.76];
+
+// (Gurugram after dark, set beside a drive round these same roads at night (28 Dec 2026): white lamps
+// in pairs down the medians, the asphalt between them a plain dry grey (55 to 125 of 255, no blue in
+// it), hedges and trees green in their light, a slate sky with hardly a star; the offices lit floor
+// by floor, gurugramNight.js)
+const GURUGRAM_NIGHT = {
+  hemiIntensity: 3.1,
+  hemiSky: '#62676a',
+  hemiGround: '#33322b',
+  skyTop: '#0b0e13',
+  skyMid: '#181b20',
+  skyHorizon: '#3b3d40',
+  // (the moon, dull through the haze)
+  sunColor: '#8f9290',
+  sunIntensity: 0.6,
+  sunLightColor: '#959a98',
+  lampHue: LED,
+  cityGlow: [0.06, 0.061, 0.054],
+  // (over 0.1 it is night, World.applyPreset)
+  stars: 0.12,
+  starShow: 0.03,
+  // (what is far off melts into the horizon's glow, not into black)
+  fogColor: '#2b2e30',
+  fogDensity: 0.0034,
+  cloudColor: '#2c2e31',
+  cloudShade: '#111317',
+  windowGlow: 1.6,
+  lampGlow: 1.15,
+  lampPool: 3,
+  lampLight: 1.1,
+  lampAir: 0.013,
+  neon: 1.25,
+  skylineColor: '#1b1d20',
+  skylineFar: '#282b2e',
+  skyReflect: '#2f3233',
+  mistColor: '#282a28',
+  hazeSun: '#33363a',
+  glowSize: 0.66,
+  lightTint: [0.008, 0.012, -0.012],
+  shadeTint: [-0.005, 0.004, 0.006],
+  grade: { ...PRESETS.night.grade, warm: 0, saturation: 1.04 },
+  post: { ...PRESETS.night.post, warm: 0, exposure: 1.3, bloomStrength: 0.36, threshold: 1.2, saturation: 1.07 },
+};
+
 export const CITY_PRESETS = {
   bangkok: { sunset: BANGKOK_EVENING, night: BANGKOK_NIGHT },
   bandung: { night: NIGHT },
-  gurugram: { sunset: NCR_EVENING, night: NIGHT },
+  gurugram: { morning: NCR_MORNING, sunset: { ...NCR_EVENING, lampHue: LED }, night: GURUGRAM_NIGHT },
   kolkata: { night: KOLKATA_NIGHT },
   delhi: {
-    night: NIGHT,
+    // (the plain's winter morning, as Gurugram's: the avenues' great trees dark green under a deep blue sky)
+    morning: NCR_MORNING,
+    // (its lamps are warm still: sodium on the main roads, lanterns on the avenues)
+    night: { ...GURUGRAM_NIGHT, lampHue: undefined, cityGlow: [0.066, 0.058, 0.046], post: { ...GURUGRAM_NIGHT.post, warm: 0.04 } },
     sunset: {
       ...NCR_EVENING,
       // (Lutyens' sandstone and the old city's red stone glow warmer in it)

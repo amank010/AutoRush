@@ -183,6 +183,45 @@ test.describe('people', () => {
     await desktop.close();
   });
 
+  test('a city raced after another is the one it is by itself: who is in its streets, its bus stops, its trees, whatever is solid', async ({ page }) => {
+    // (28 Dec 2026: Gurugram's crowd stayed on the world, and whichever city was raced after it had
+    // nobody in its streets and bus stops nobody could see: World.js, PARK_KEYS)
+    test.setTimeout(300_000);
+    const street = () => page.evaluate(() => {
+      const g = window.__game, W = g.world, tr = g.track, r2 = (v) => Math.round(v * 100) / 100;
+      // (what is drawn there, but for the people: how many of them are drawn close by goes by where the camera is)
+      let props = 0;
+      W.content.getObjectByName('streetProps').traverse((o) => {
+        if (o.isMesh && !o.geometry.isInstancedBufferGeometry) props += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3;
+      });
+      return {
+        track: tr.layout.id,
+        people: W.people.map(([x, z]) => `${r2(x)} ${r2(z)}`),
+        crowds: W.crowds.map((c) => c.items.length),
+        solid: W.solids.colliders.map((c) => `${c.mat} ${r2(c.x)} ${r2(c.z)} ${r2(c.hx)} ${r2(c.hz)}`),
+        walls: [...tr.wallL, ...tr.wallR].map(r2),
+        trees: W.treeCount,
+        props,
+      };
+    });
+    await boot(page);
+    expect(await page.evaluate(() => {
+      const p = window.__game.profile;
+      p.add(100000);
+      return ['delhi', 'mumbai'].map((c) => !!p.unlockCity(c));
+    }), 'both cities bought').toEqual([true, true]);
+    for (const track of ['cp', 'marine']) {
+      await boot(page, `police=off&quality=full&dpr=0.5&view=track&track=${track}`); // (the first one built on its page)
+      const alone = await street();
+      expect(alone.track).toBe(track);
+      expect(alone.crowds.reduce((a, n) => a + n, 0), `${track}: people about`).toBeGreaterThan(10);
+      await boot(page, 'police=off&quality=full&dpr=0.5'); // (Cyber City behind the home screen)
+      await raceOn(page, track);
+      const after = await street();
+      for (const k of Object.keys(alone)) expect(after[k], `${track} after Cyber City: ${k}`).toEqual(alone[k]);
+    }
+  });
+
   test('whoever sits, sits on the seat, whole and covered: legs on the cushion, not through it; no skin below the lap; nobody in a long garment sits on the ground', async ({ page }) => {
     test.setTimeout(240_000);
     await boot(page, 'police=off&quality=full&dpr=0.5');
@@ -363,18 +402,28 @@ test.describe('people', () => {
         const lights = W.signals.lights.map((l) => l.s);
         const stray = lights.filter((s) => !mapped.some((m) => Math.abs(tr.deltaS(s, m)) < 60));
         const items = W.crowds.flatMap((c) => c.items);
-        // round a cart, a stall or a bus shelter, at a metro station, or at a signal's crossing
-        const lonely = items.filter((i) => !(
+        // round a cart, a stall, a bus shelter or a shop's door, at a metro station, at a signal's
+        // crossing, or before a monument, on its forecourt (the Red Fort's visitors). (Whoever walks is on their way somewhere, up on a balcony they are at home:
+        // Gurugram's footpaths and its gali, 28 Dec 2026.)
+        const lonely = items.filter((i) => !i.walk && i.y < 2 && !(
           W.gatherings.some(([x, z]) => Math.hypot(x - i.x, z - i.z) < 6)
           || W.stationNames.some((n) => Math.hypot(n.x - i.x, n.z - i.z) < 48)
           || W.signals.lights.some((l) => Math.hypot(l.x - i.x, l.z - i.z) < 24) // (the pole's on one kerb, they may wait on the other)
+          || (W.courts || []).some((c) => (tr.project(i.x, i.z, c.i, pj), Math.abs(tr.deltaS(pj.s, c.i * tr.ds)) < c.half + 1 && pj.d * c.side > 12 && pj.d * c.side < c.far))
         )).map((i) => [Math.round(i.x), Math.round(i.z), i.clip, i.body]);
-        return { lights: lights.length, stray, people: items.length, lonely: lonely.slice(0, 6), lonelyN: lonely.length };
+        // (nor a fruit cart, a chai stall or a pani-puri man's tricycle by the road with nobody at it:
+        // NH-48 had five, on the verge where nobody may stand)
+        const empty = W.solids.breakables.filter((b) => {
+          tr.project(b.x, b.z, -1, pj);
+          return b.kind === 'cart' && Math.abs(pj.d) < 16 && !W.people.some(([x, z]) => Math.hypot(x - b.x, z - b.z) < 3);
+        }).map((b) => [Math.round(b.x), Math.round(b.z)]);
+        return { lights: lights.length, stray, people: items.length, lonely: lonely.slice(0, 6), lonelyN: lonely.length, empty };
       });
       expect(r.lights, `${track}: has real signals`).toBeGreaterThan(0);
       expect(r.stray, `${track}: signals not on the map`).toEqual([]);
       expect(r.people, `${track}: people about`).toBeGreaterThan(10);
       expect(r.lonelyN, `${track}: people standing about with nothing near them ${JSON.stringify(r.lonely)}`).toBe(0);
+      expect(r.empty, `${track}: carts and stalls with nobody at them`).toEqual([]);
     }
   });
 
@@ -405,7 +454,7 @@ test.describe('people', () => {
     expect(on.lights).toEqual(off.lights);
   });
 
-  test('nobody and nothing stands on the road, on any track', async ({ page }) => {
+  test('nobody and nothing stands on the road, and no cart is left alone, on any track', async ({ page }) => {
     test.setTimeout(300_000);
     for (const track of ['cyber', 'nh48', 'mahipalpur', 'sansad', 'cp', 'kartavya', 'redfort', 'cpc', 'marine', 'indiranagar', 'atal', ...ABROAD]) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');
@@ -415,8 +464,10 @@ test.describe('people', () => {
         const tr = g.track;
         const pj = { index: 0, s: 0, d: 0, y: 0 };
         const out = [];
-        for (const [x, z] of g.world.people) {
+        for (const [x, z, y = 0] of g.world.people) {
           tr.project(x, z, -1, pj);
+          // (crossing by a foot bridge, 6 m over the autos)
+          if (y > tr.y[pj.index] + 4) continue;
           // (a road passing overhead isn't in the way: only one at their own level; its own width there)
           if (Math.abs(pj.d) < tr.hwAt(pj.index) + 0.3 && tr.y[pj.index] < 1) out.push(['road', Math.round(x), Math.round(z), +pj.d.toFixed(1)]);
           // nor in a shortcut's lane, where the player can drive
@@ -426,6 +477,14 @@ test.describe('people', () => {
             if (hit) out.push(['lane', Math.round(x), Math.round(z)]);
           }
         }
+        // nor in a pond or a canal (India Gate's visitors stood in one, 28 Dec 2026), under a road as it may run
+        const ponds = g.world.waters || [];
+        const wet = (x, z) => ponds.some(({ P }) => {
+          let c = false;
+          for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) if (P[i + 1] > z !== P[j + 1] > z && x < ((P[j] - P[i]) * (z - P[i + 1])) / (P[j + 1] - P[i + 1]) + P[i]) c = !c;
+          return c;
+        });
+        for (const [x, z, y = 0] of g.world.people) if (y < 3 && wet(x, z)) out.push(['in the water', Math.round(x), Math.round(z)]);
         // and nothing solid across the race road's lanes, at the height of an auto (rivals use them all)
         const so = g.world.solids;
         for (const c of so.colliders) {
@@ -435,6 +494,11 @@ test.describe('people', () => {
           const ground = tr.y[pj.index];
           // (the road's own width there: a city's streets aren't all the standard width, track.hwAt)
           if (Math.abs(pj.d) < tr.hwAt(pj.index) - 0.4 && c.y0 < ground + 1.9 && c.y1 > ground + 0.3 && !(c.br >= 0)) out.push(['solid', c.mat, Math.round(c.x), Math.round(c.z), +pj.d.toFixed(1), +pj.s.toFixed(0)]);
+        }
+        // nor a cart or a stall anywhere with nobody at it (nine of them stood so in Kolkata and Bengaluru)
+        for (const c of so.breakables) if (c.kind === 'cart' && !g.world.people.some(([x, z]) => Math.hypot(x - c.x, z - c.z) < 3)) {
+          tr.project(c.x, c.z, -1, pj);
+          out.push(['nobody at the cart', Math.round(pj.s), +pj.d.toFixed(1)]);
         }
         return out;
       });
@@ -670,7 +734,7 @@ test.describe('people', () => {
       sansad: ['dst_centralsecretariat', 'dst_patelchowk'],
       cp: ['dst_barakhambharoad', 'dst_newdelhi', 'dst_rajivchowk'],
       kartavya: ['dst_centralsecretariat', 'dst_sevateerth'],
-      redfort: ['dst_lalquila'],
+      redfort: ['dst_jamamasjid', 'dst_lalquila'],
     };
     for (const track of Object.keys(expected)) {
       await boot(page, 'police=off&quality=lite&dpr=0.5');

@@ -107,6 +107,7 @@ export class Combat {
     this.game = game;
     this.fx = fx;
     this.meshes = meshes;
+    this.feel = null; // (weapons/HitFeel.js: the player's blows, seen and heard; Game gives it one)
     this.projectiles = [];
     this.pool = { rocket: [], grenade: [], mine: [] };
     this.lock = null; // what the player's guns are locked on to (for the HUD's reticle)
@@ -135,6 +136,7 @@ export class Combat {
     for (const p of this.projectiles) this._dropProjectile(p);
     this.projectiles.length = 0;
     this.fx?.clear();
+    this.feel?.clear();
     for (const v of g.vehicles || []) this.arm(v);
     for (const u of g.police?.pool || []) this.arm(u);
     this.lock = null;
@@ -243,6 +245,7 @@ export class Combat {
     this.hitFlash *= Math.exp(-realDt * HIT_FADE);
     if (this.hitFlash < 0.004) this.hitFlash = 0;
     this.fx?.update(dt, g.camera);
+    this.feel?.update(realDt);
     if (g.net) this._netTick(dt);
   }
 
@@ -1370,7 +1373,7 @@ export class Combat {
     }
     this._crack(o, at, amount, blast, from);
     const mine = shooter === g.player && o !== g.player;
-    if (mine) this._impact(o, at, from, blast);
+    if (mine) this._impact(o, at, from, blast, amount, weapon);
     if (!blast) {
       if (!mine) g.particles?.sparks(at, o.police ? 3 : 4);
       const near = g.crashes?._near?.(at);
@@ -1525,9 +1528,10 @@ export class Combat {
    * weakens; and the cross on the screen (this.mark, ui/hud.js). A blast has
    * its own fireball: just the tick and the cross.
    */
-  _impact(o, at, from, blast = false) {
+  _impact(o, at, from, blast = false, amount = 0, weapon = 'mg') {
     const g = this.game;
     const heavy = !!o.police;
+    this.feel?.hit(o, at, from, { dmg: Math.min(o.hp, this._dmgOf(o, amount, g.player)), blast, weapon });
     if (at && !blast) {
       const cam = g.camera?.position;
       const d = cam ? cam.distanceTo(at) : 20;
@@ -1543,7 +1547,7 @@ export class Combat {
     }
     if (this.t - this.tickT > TICK_GAP || blast) {
       this.tickT = this.t;
-      g.audio?.hitConfirm?.(heavy, o.hpMax ? 1 - Math.max(0, o.hp) / o.hpMax : 0);
+      g.audio?.hitConfirm?.(heavy, o.hpMax ? 1 - Math.max(0, o.hp) / o.hpMax : 0, this.feel?.count() || 1);
     }
     this.mark = { v: o, seq: (this.mark?.seq || 0) + 1, kill: false, heavy };
   }
@@ -1558,6 +1562,7 @@ export class Combat {
     const g = this.game;
     this.mark = { v: o, seq: (this.mark?.seq || 0) + 1, kill: true, heavy: !!o.police };
     g.audio?.killConfirm?.(!!o.police);
+    this.feel?.kill(o);
     g.chase?.addShake?.(0.3);
     g.haptics?.pulse?.(0.6, 0.85, 240);
     if (!shot) g.hitStop?.();

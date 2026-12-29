@@ -300,3 +300,128 @@ test('nitro pickups, audio, particles, skid marks and takedown recovery operate 
   expect(result.progress).toBeGreaterThan(100);
   await capture(page, info, 'pack-simulation');
 });
+
+test('at every quality step the motion blur remembers the last frame, not an old one (the smeared picture only a reload cured, the user, 29 Dec)', async ({ page }, info) => {
+  test.skip(!['chromium', 'webkit'].includes(info.project.name), 'the renderer’s own sums: two engines are enough');
+  await boot(page, 'quality=full&dpr=0.5&police=off');
+  const off = await page.evaluate(() => {
+    const g = window.__game;
+    g.renderer.setAnimationLoop(null);
+    const out = {};
+    for (const tier of [2, 1, 0]) {
+      g.post.setTier(tier);
+      const cam = g.camera;
+      const vp = () => {
+        cam.updateMatrixWorld();
+        return cam.projectionMatrix.clone().multiply(cam.matrixWorldInverse).elements;
+      };
+      g._qaDraw(g.scene, cam, 1 / 60);
+      const was = vp();
+      cam.position.x += 0.4;
+      g._qaDraw(g.scene, cam, 1 / 60);
+      const from = g.post.compMat.uniforms.prevVP.value.elements;
+      out[tier] = { off: Math.max(...was.map((v, i) => Math.abs(v - from[i]))), ink: g.post.compMat.uniforms.inkFade.value.toArray() };
+    }
+    return out;
+  });
+  for (const tier of [2, 1, 0]) expect(off[tier].off, `tier ${tier}: blurred from the frame before`).toBeLessThan(1e-3);
+  expect(off[0].ink).toEqual([40, 160]);
+});
+
+test('once the lights go green no shader is compiled and no picture of the city goes up: not at a hit, a wreck or the police', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'shader programs: one engine is enough');
+  test.setTimeout(150_000);
+  await boot(page, 'quality=full&dpr=0.5&time=night&weather=rain', { renderContinuously: true });
+  await page.evaluate(() => {
+    const g = window.__game;
+    g.qDone = true;
+    g.startRace();
+  });
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+  // (the pictures go up a few a frame while the lights count down: a slow machine may still be at it)
+  await page.waitForFunction(() => window.__game.world._pictures?.length === 0, null, { timeout: 60_000 });
+  const late = await page.evaluate(async () => {
+    const g = window.__game;
+    const gl = g.renderer.getContext();
+    const out = [];
+    let mat = null;
+    let obj = null;
+    const own = g.renderer.renderBufferDirect.bind(g.renderer);
+    g.renderer.renderBufferDirect = (c, s, ge, m, o, gr) => {
+      mat = m;
+      obj = o;
+      return own(c, s, ge, m, o, gr);
+    };
+    for (const k of ['linkProgram', 'texStorage2D']) {
+      const f = gl[k].bind(gl);
+      gl[k] = (...a) => {
+        out.push(`${k} ${mat?.name || mat?.type} on ${obj?.name || obj?.type}`);
+        return f(...a);
+      };
+    }
+    g.debugAutopilot('hard');
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(500);
+    // a round lands, a rocket wrecks a rival, the police turn out
+    const near = () => g.vehicles.filter((v) => v !== g.player && !v.wrecked && !v.crash).sort((a, b) => a.pos.distanceTo(g.player.pos) - b.pos.distanceTo(g.player.pos))[0];
+    const hit = (o, dmg, w) => {
+      const at = o.pos.clone();
+      at.y += 0.9;
+      g.combat._hit(o, dmg, g.player, w, at, g.player.pos);
+    };
+    hit(near(), 1, 'mg');
+    await wait(600);
+    const o = near();
+    o.hp = 1;
+    hit(o, 5, 'rocket');
+    await wait(3500);
+    const c = g.police.pool.map((u) => u.model.root);
+    for (const r of c) r.visible = true;
+    await wait(400);
+    return out;
+  });
+  expect(late).toEqual([]);
+});
+
+test('a loading screen never costs the picture its extras; a 120 Hz screen just short of its rate lets go of the lightest thing first', async ({ page }, info) => {
+  test.skip(info.project.name !== 'chromium', 'one engine is enough');
+  await boot(page, 'quality=full&dpr=1&police=off');
+  await page.evaluate(() => window.__game.startRace());
+  await page.waitForFunction(() => window.__game.state === 'race', null, { timeout: 60_000 });
+  const r = await page.evaluate(() => {
+    const g = window.__game;
+    g.renderer.setAnimationLoop(null);
+    const feed = (raw, n) => {
+      for (let i = 0; i < n; i++) g._adaptQuality(raw);
+    };
+    const now = () => ({ tier: g.post.tier, ratio: g.pixelRatio, samples: g.post.rtScene.samples });
+    g.pixelRatio = g.maxPixelRatio = 1.5;
+    g.qDone = g.qTierDone = false;
+    g.qTrial = null;
+    g.qHold = 0;
+    const out = { start: now() };
+    // a city going up: nine seconds of 60 ms frames, and the first two of the race
+    g.state = 'loading';
+    feed(0.06, 150);
+    g.state = 'race';
+    feed(0.06, 33);
+    feed(0.012, 80);
+    out.loaded = now();
+    // racing at 100 of 120: the edges' samples go first, and stay gone as it helps
+    g.params.delete('dpr');
+    g.clock.hz = 120;
+    feed(0.01, 310);
+    out.short = now();
+    const programs = g.renderer.info.programs.length;
+    feed(1 / 120, 800);
+    out.kept = now();
+    g._qaDraw(g.scene, g.camera, 1 / 60);
+    out.compiled = g.renderer.info.programs.length - programs;
+    return out;
+  });
+  expect(r.loaded).toEqual(r.start);
+  expect(r.start.samples).toBe(4);
+  expect(r.short).toEqual({ ...r.start, samples: 2 });
+  expect(r.kept).toEqual(r.short);
+  expect(r.compiled).toBe(0);
+});

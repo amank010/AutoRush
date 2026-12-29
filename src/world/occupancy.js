@@ -76,3 +76,32 @@ export class Occupancy {
     }
   }
 }
+
+/** Is (x, z) in the ring P (flat x, z)? */
+export function inRing(P, x, z) {
+  let c = false;
+  for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
+    if (P[i + 1] > z !== P[j + 1] > z && x < ((P[j] - P[i]) * (z - P[i + 1])) / (P[j + 1] - P[i + 1]) + P[i]) c = !c;
+  }
+  return c;
+}
+
+/** Do two rectangles (centre, width along local x, depth along local z, turned ry) overlap? */
+export function obbOverlap(x1, z1, w1, d1, r1, x2, z2, w2, d2, r2) {
+  // (further apart than their corners reach)
+  if ((x2 - x1) ** 2 + (z2 - z1) ** 2 > (Math.hypot(w1, d1) + Math.hypot(w2, d2)) ** 2 / 4) return false;
+  const axes = [r1, r2].flatMap((r) => [[Math.cos(r), -Math.sin(r)], [Math.sin(r), Math.cos(r)]]);
+  const corners = (x, z, w, d, r) => {
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    return [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
+  };
+  const A = corners(x1, z1, w1 - 0.1, d1 - 0.1, r1);
+  const B = corners(x2, z2, w2 - 0.1, d2 - 0.1, r2);
+  for (const [ax, az] of axes) {
+    const pa = A.map(([x, z]) => x * ax + z * az);
+    const pb = B.map(([x, z]) => x * ax + z * az);
+    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+  }
+  return true;
+}

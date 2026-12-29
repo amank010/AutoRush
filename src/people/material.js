@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RAMP_SOFT, withCityAO, ENV_PARS, ENV_AMBIENT, envUniforms } from '../world/materials.js';
 import { FACE_GRID } from './faces.js';
 import { JOINT_COUNT } from './Rig.js';
-import { WALK_STEP } from './clips.js';
+import { CLIP_FRAMES, WALK_TURN } from './clips.js';
 
 /** What a person's parts are painted as (the asset's part numbers, see bodies.js). */
 export const PART = { SKIN: 0, TOP: 1, BOTTOM: 2, HAIR: 3, SHOES: 4, TRIM: 5, HAT: 6, EYE: 7 };
@@ -14,14 +14,26 @@ export const packColor = (c) => {
 };
 
 /**
- * Whoever walks (iMore.w: how long a stretch, m) goes up and down it at the pace of their steps:
- * x how far along it they are, y which way they face (1, or -1 coming back).
+ * Whoever walks (iMore.w: how long a stretch, m) goes up one side of it and back down the other at
+ * the pace of their steps, round a small half-circle at each end, as anyone turns back: never an
+ * about-face on the spot. x, y: where they are, across it and along it; z, w: the cosine and the
+ * sine of which way they face.
  */
 const PERSON_WALK = /* glsl */ `
-  vec2 personWalk() {
-    if (iMore.w <= 0.0) return vec2(0.0, 1.0);
-    float q = mod((uTime * iAnim.z + iAnim.w) * ${WALK_STEP.toFixed(3)} + fract(iAnim.w * 7.31) * 2.0 * iMore.w, 2.0 * iMore.w);
-    return q < iMore.w ? vec2(q, 1.0) : vec2(2.0 * iMore.w - q, -1.0);
+  vec4 personWalk() {
+    float W = iMore.w;
+    if (W <= 0.0) return vec4(0.0, 0.0, 1.0, 0.0);
+    const float R = ${WALK_TURN.toFixed(3)};
+    float L = W + 3.14159265 * R; // one way, and its turn
+    float q = mod((uTime * iAnim.z + iAnim.w) * iAnim.y + fract(iAnim.w * 7.31) * 2.0 * L, 2.0 * L);
+    float back = step(L, q);
+    q -= back * L;
+    float a = max(0.0, q - W) / R, s = 1.0 - 2.0 * back;
+    float c = cos(a), n = sin(a);
+    return vec4(-s * R * c, mix(min(q, W) + R * n, W - min(q, W) - R * n, back), s * c, s * n);
+  }
+  vec2 personTurn(vec2 p, vec4 w) {
+    return vec2(p.x * w.z + p.y * w.w, p.y * w.z - p.x * w.w);
   }
 `;
 
@@ -39,7 +51,7 @@ const PERSON_VERT = /* glsl */ `
     attribute vec4 aWeight;
     attribute vec4 iColors; // skin, top, bottom, hair
     attribute vec4 iMore;   // trim, face cell, pattern seed, (shoes are the trim's dark)
-    attribute vec4 iAnim;   // the clip's first row in the bone texture, frames in it, cycles a second, phase
+    attribute vec4 iAnim;   // the clip's first row in the bone texture, what their walk covers in a loop (m), cycles a second, phase
     uniform highp sampler2D uBones;
     uniform float uTime;
     vec3 unpackColor(float v) {
@@ -54,13 +66,13 @@ const PERSON_VERT = /* glsl */ `
       return mat4(a.x, b.x, c.x, 0.0, a.y, b.y, c.y, 0.0, a.z, b.z, c.z, 0.0, a.w, b.w, c.w, 1.0);
     }
     mat4 personSkin() {
-      float t = fract(uTime * iAnim.z + iAnim.w) * iAnim.y;
+      float t = fract(uTime * iAnim.z + iAnim.w) * ${CLIP_FRAMES}.0;
       float f0 = floor(t);
       float row0 = iAnim.x + f0;
       #ifdef PERSON_FAR
         return bone(aJoint.x, row0); // (far off: its strongest joint alone, no blending between frames)
       #else
-        float f1 = mod(f0 + 1.0, iAnim.y);
+        float f1 = mod(f0 + 1.0, ${CLIP_FRAMES}.0);
         float row1 = iAnim.x + f1;
         float k = t - f0;
         // (its two strongest joints: enough at this size, and a quarter of the texture reads)
@@ -78,16 +90,15 @@ const PERSON_BEGIN = /* glsl */ `
   #ifdef PERSON_CROWD
     mat4 pSkin = personSkin();
     objectNormal = mat3(pSkin) * objectNormal;
-    vec2 pWalk = personWalk();
-    objectNormal.xz *= pWalk.y;
+    vec4 pWalk = personWalk();
+    objectNormal.xz = personTurn(objectNormal.xz, pWalk);
   #endif
 `;
 const PERSON_POS = /* glsl */ `
   vObjP = position;
   #ifdef PERSON_CROWD
     transformed = (pSkin * vec4(transformed, 1.0)).xyz;
-    transformed.xz *= pWalk.y;
-    transformed.z += pWalk.x;
+    transformed.xz = personTurn(transformed.xz, pWalk) + pWalk.xy;
     {
       int part = int(aInfo.x * 255.0 + 0.5);
       vec3 cs = unpackColor(iColors.x);
@@ -117,6 +128,7 @@ const PERSON_FRAG_HEAD = /* glsl */ `
   varying vec2 vCell;
   varying vec4 vHem;
   float pSoftLight = 0.0; // (1 on skin and cloth: see the gradient lookup)
+  float pSkin = 0.0;
   float pHash(vec3 p) {
     p = fract(p * 0.1031);
     p += dot(p, p.zyx + 31.32);
@@ -175,7 +187,7 @@ const PERSON_COLOR = /* glsl */ `
       if (kind < 1.0) {
         // skin: a little warmth and unevenness
         tone = 0.96 + 0.08 * n;
-        pSoftLight = 1.0;
+        pSoftLight = pSkin = 1.0;
       } else if (kind < 3.0) {
         // cloth: checks, stripes or plain by person, soft folds, the weave
         pSoftLight = 1.0;
@@ -235,8 +247,9 @@ export function personMaterial({ far = false, faces, bones = null, time = null, 
       vec3 personGradient(vec3 normal, vec3 lightDirection) {
         vec3 hard = getGradientIrradiance(normal, lightDirection);
         if (pSoftLight < 0.5) return hard;
-        float d = dot(normal, lightDirection);
-        return vec3(mix(0.58, 1.0, smoothstep(-0.35, 0.75, d)));
+        float d = dot(normal, lightDirection), k = mix(0.58, 1.0, smoothstep(-0.35, 0.75, d));
+        // (light goes into skin and comes out again red, further round into the shade than the rest of it does)
+        return pSkin > 0.5 ? vec3(mix(0.58, 1.0, smoothstep(-0.6, 0.66, d)), k, mix(0.58, 1.0, smoothstep(-0.27, 0.8, d))) : vec3(k);
       }
       #define getGradientIrradiance personGradient`,
     );
@@ -296,13 +309,12 @@ export function personDepthMaterial({ far = false, bones, time }) {
         }`)
       .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
         {
-          float t = fract(uTime * iAnim.z + iAnim.w) * iAnim.y;
+          float t = fract(uTime * iAnim.z + iAnim.w) * ${CLIP_FRAMES}.0;
           float row0 = iAnim.x + floor(t);
           float w = aWeight.x / (aWeight.x + aWeight.y);
           transformed = ((bone(aJoint.x, row0) * w + bone(aJoint.y, row0) * (1.0 - w)) * vec4(transformed, 1.0)).xyz;
-          vec2 pWalk = personWalk();
-          transformed.xz *= pWalk.y;
-          transformed.z += pWalk.x;
+          vec4 pWalk = personWalk();
+          transformed.xz = personTurn(transformed.xz, pWalk) + pWalk.xy;
         }`);
   };
   m.customProgramCacheKey = () => `personDepth${far ? 'F' : ''}`;

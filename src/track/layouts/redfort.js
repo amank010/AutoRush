@@ -55,7 +55,7 @@ export const REDFORT = {
   halfWidth: 8.5, // Netaji Subhash Marg and the Ring Road
   sampleSpacing: 1.0,
   // Old Delhi: brick, dust and wires
-  env: { paver: 'interlock', ground: [1.0, 0.9, 0.8], lowrise: 'brick', shopSides: 'brick', foliage: [1.0, 0.96, 0.84] },
+  env: { paver: 'interlock', ground: [1.0, 0.9, 0.8], lowrise: 'brick', shopSides: 'brick', foliage: [0.78, 0.86, 0.7], road: 'smooth', sideWalks: true, gapTrees: 0.5 },
   geo,
   points,
   marks: m,
@@ -91,14 +91,24 @@ export const REDFORT = {
   stations: [],
 
   delhi: {
-    // the walls' real line (an elongated octagon: the Lahori Gate in the
-    // west wall, the Delhi Gate in the south, the east wall above the old
-    // Yamuna bank along the Ring Road); OpenStreetMap's outline is the
-    // whole site, lawns and all, right up to the roads
+    // the walls on their real line (OpenStreetMap's: the Lahori Gate in the
+    // west, the Delhi Gate in the south, the river side set well back from the
+    // Ring Road), but for the north corner, drawn in from the lap, which runs
+    // closer there than the real road; river: the edges the palaces stand over
     redFort: {
       lahori: [16511, -20555],
       delhiGate: [16652, -20149],
-      walls: [[16510, -20843], [16610, -20948], [16924, -20896], [17088, -20724], [17088, -20209], [17028, -20149], [16570, -20149], [16510, -20209]],
+      walls: [[16503, -20531], [16482, -20235], [16557, -20150], [16886, -20128], [16970, -20206], [16985, -20381], [16997, -20581], [16999, -20682], [16984, -20837], [16909, -20903], [16742, -21004], [16670, -21004], [16610, -20963], [16527, -20885]],
+      river: [5, 6],
+      palaces: [
+        { at: [16977, -20404], w: 20, d: 16, h: 6.6, bays: 5 }, // Mumtaz Mahal
+        { at: [16984, -20531], w: 33, d: 16, h: 7.4, bays: 5, roof: 'kiosks' }, // Rang Mahal
+        { at: [16990, -20581], w: 14, d: 15, h: 6.6, bays: 3, burj: true }, // Khas Mahal and the Muthamman Burj
+        { at: [16989, -20619], w: 20, d: 15, h: 7, bays: 5, roof: 'kiosks' }, // Diwan-i-Khas
+        { at: [16979, -20657], w: 15, d: 18, h: 5.6, bays: 3, roof: 'low' }, // the Hammam
+        { at: [16943, -20660], w: 10, d: 13, h: 9.5, bays: 3, roof: 'domes', back: 26 }, // Moti Masjid, behind it
+      ],
+      court: { half: 14 },
     },
     jamaMasjid: { at: [15997, -19979] },
     railBridge: true,
@@ -117,9 +127,9 @@ export const REDFORT = {
       { cp: m.ring, off: 40, side: -1, key: 'bb_bollywood' },
     ],
     gantries: [
-      { cp: m.start, off: 60, signs: ['rs_redfort'] },
-      { cp: m.ring, off: -60, signs: ['rs_ringroad'] },
-      { cp: m.nishadraj, off: 20, signs: ['rs_daryaganj'] },
+      { cp: m.start, off: 60, boards: ['g_lalqila'] },
+      { cp: m.ring, off: -60, boards: ['g_rajghat'] },
+      { cp: m.nishadraj, off: 20, boards: ['g_jama'] },
     ],
     slogans: [
       { cp: m.salimgarh, off: 40, key: 'sl_delhi_lane' },

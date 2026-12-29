@@ -1,5 +1,6 @@
 import { isThailand } from '../track/cities.js';
 import * as THREE from 'three';
+import { ON_TOP } from './materials.js';
 import { bar } from './bangkokKit.js';
 import { ChunkedBuilder, GeoBuilder } from '../core/GeoBuilder.js';
 import { mulberry32 } from './textures.js';
@@ -7,6 +8,7 @@ import { addSignQuad, addCurvedSign } from './signs.js';
 import { CROSS, RAMP_SOLID_BELOW } from '../track/roadMesh.js';
 import { LightPools } from './lightPools.js';
 import { modelMaterial } from './hqAssets.js';
+import { planned } from './cityPlan.js';
 
 const C = (h) => new THREE.Color(h);
 const METAL = C('#4a4a58');
@@ -42,6 +44,10 @@ export function gantryLegs(track) {
 /** A street lamp as a breakable (Solids.begin): steel, it takes a real hit to fold one. */
 // the banners on Marine Drive's lamp posts (signs.js registerMumbaiSigns)
 const MARINE_BANNERS = ['mb_ban_0', 'mb_ban_1', 'mb_ban_2', 'mb_ban_3'];
+const LED_BODY = C('#5d6367');
+const UP = new THREE.Vector3(0, 1, 0);
+let MAST_GEO = null;
+const MAST_M = new THREE.Matrix4(), MAST_P = new THREE.Vector3(), MAST_Q = new THREE.Quaternion(), MAST_S = new THREE.Vector3();
 const LAMP_SPEC = (x, y, z, ry) => ({ kind: 'lamp', mat: 'pole', strength: 6.5, mass: 0.3, x, y, z, ry, lamp: true, colors: [METAL, C('#9a9a9a')] });
 
 /** Soft additive point sprites for every light source (one draw call). */
@@ -199,7 +205,7 @@ export function buildPropsPhase1(world) {
     const i = track.indexAt(s);
     track.frameAt(s, fr);
     const base = h.side > 0 && track.divided[i] ? CROSS.farWalkEnd : CROSS.walkEnd;
-    const d = h.side * (Math.max(base, track.elevated[i] ? 12 : 0) + 5);
+    const d = h.side * (Math.max(base, track.elevated[i] ? 12 : 0) + (h.out ?? 5));
     const x = fr.x + fr.rx * d;
     const z = fr.z + fr.rz * d;
     if (!occ.rectFree(x, z, 14, 4, fr.heading, 0)) continue;
@@ -212,8 +218,12 @@ export function buildPropsPhase1(world) {
     const ox = x + Math.sin(ry) * 0.3;
     const oz = z + Math.cos(ry) * 0.3;
     addSignQuad(cb.get(ox, oz, 'signBoard'), item, ox, poleH + 3.2, oz, 12.8, 6.4, ry);
-    // spot lights under the board
-    cb.get(ox, oz, 'emissive').box(ox, poleH - 0.3, oz, 11, 0.15, 0.3, ry, C('#fff2d0').multiplyScalar(2));
+    // spot lights under the board, held out before it on arms (run into its
+    // lower edge, the strip and the board flickered from down the road)
+    const lx = x + Math.sin(ry) * 0.85;
+    const lz = z + Math.cos(ry) * 0.85;
+    cb.get(ox, oz, 'emissive').box(lx, poleH - 0.55, lz, 11, 0.15, 0.3, ry, C('#fff2d0').multiplyScalar(2));
+    for (const u of [-4.6, 0, 4.6]) cb.get(x, z, 'plain').box(x + Math.sin(ry) * 0.42 + Math.cos(ry) * u, poleH - 0.47, z + Math.cos(ry) * 0.42 - Math.sin(ry) * u, 0.1, 0.1, 0.9, ry, C('#5a5a66'));
     occ.markRect(x, z, 16, 6, fr.heading, 3);
   }
 
@@ -237,7 +247,7 @@ export function buildPropsPhase1(world) {
         if (kind === 'railing') {
           B.box(x, PARA + 0.55, z, 0.06, 1.1, 0.06, ry, STEEL);
           for (const y of [PARA + 0.45, PARA + 1.05]) B.box(x, y, z, 0.07, 0.07, 2.02, ry, STEEL, { faces: '+x-x+y-y' });
-        } else if (kind === 'hedge') {
+        } else if (kind === 'hedge' && !track.layout.gurugram) { // (Gurugram's own: gurugramStreet.js)
           B.box(x, PARA + 0.45, z, 0.7, 0.9, 2.04, ry, n % 3 ? C('#4f8a3c') : C('#5f9a46'), { faces: '+x-x+y' });
           if (n % 5 === 1) B.box(x, PARA + 0.95, z, 0.8, 0.35, 1.2, ry, C('#c2307a'), { faces: '+x-x+y+z-z' });
         }
@@ -276,7 +286,7 @@ export function buildPropsPhase2(world) {
   // has a pair under every one of its median's lamps; a knocked-down lamp's
   // pool just goes out, its builder's key 'pool': see Wreckage)
   const pools = new ChunkedBuilder(240);
-  const lampCol = C('#ffd28a');
+  const lampCol = C(track.layout.gurugram ? '#f1f4dc' : '#ffd28a'); // (its highways' are white LEDs)
   const solids = world.solids;
   const addGlow = (x, y, z, c = lampCol) => {
     solids?.glow(glowPos.length / 3); // (a lamp being recorded goes dark with it)
@@ -321,6 +331,9 @@ export function buildPropsPhase2(world) {
   // (Bangkok's, env.lamps 'bangkok': a slim galvanised pole at the kerb, its arm curving up and out
   // over the lanes to one flat lamp head; both footpaths, staggered)
   const bkk = world.env?.lamps === 'bangkok';
+  // (Gurugram's, env.lamps 'gurugram': tall galvanised masts, eight-sided and tapering, a slender arm
+  // rising from the top to one flat LED head; two arms on the medians' masts)
+  const ggn = world.env?.lamps === 'gurugram';
   // (or in the zones the layout names: Mumbai's Fort has the black posts, the rest of the lap ordinary poles)
   const heritageZones = new Set(world.env?.heritageZones || []);
   // (Bandung's high-quality build: the real Victorian post lamp, world.hq, in place of the iron
@@ -365,6 +378,10 @@ export function buildPropsPhase2(world) {
       if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => curvedBody(px, pz, baseY, armDir, armLen, h, ry, armRy));
       return curvedBody(px, pz, baseY, armDir, armLen, h, ry, armRy);
     }
+    if (ggn) {
+      if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => mastBody(px, pz, baseY, [armDir], armLen, h, ry));
+      return mastBody(px, pz, baseY, [armDir], armLen, h, ry);
+    }
     if (knock) return breakable(LAMP_SPEC(px, baseY, pz, armRy), () => lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy));
     return lampBody(px, pz, baseY, armDir, armLen, h, ry, armRy);
   };
@@ -380,6 +397,27 @@ export function buildPropsPhase2(world) {
     addPool(lx, lz, lampHint);
     return true;
   };
+  /** Gurugram's: the mast on its flange, a door low in it, a collar at the top; the arms (dirs: one, or a median's two), each climbing a little to its flat head. */
+  function mastBody(px, pz, baseY, dirs, armLen, h, ry, pool = addPool) {
+    const b = cb.get(px, pz, 'plain');
+    b.box(px, baseY + 0.025, pz, 0.46, 0.05, 0.46, ry, GALV);
+    const H = h - 0.55;
+    MAST_M.compose(MAST_P.set(px, baseY + H / 2, pz), MAST_Q.setFromAxisAngle(UP, ry), MAST_S.set(1, H, 1));
+    b.addGeometry((MAST_GEO ||= new THREE.CylinderGeometry(0.075, 0.13, 1, 8, 1, true)), MAST_M, GALV);
+    b.box(px, baseY + H + 0.02, pz, 0.2, 0.18, 0.2, ry, GALV);
+    for (const dir of dirs) {
+      const q = (d, y) => [px + dir[0] * d, baseY + y, pz + dir[1] * d];
+      const A = q(0.04, H), B = q(armLen * 0.42, H + 0.36), D = q(armLen + 0.1, H + 0.5), aRy = Math.atan2(dir[0], dir[1]);
+      bar(cb, ...A, ...B, 0.075, 0.075, GALV);
+      bar(cb, ...B, ...D, 0.06, 0.06, GALV);
+      const lx = px + dir[0] * (armLen + 0.34), lz = pz + dir[1] * (armLen + 0.34), y = baseY + H + 0.5;
+      cb.get(lx, lz, 'plain').box(lx, y + 0.02, lz, 0.3, 0.09, 0.66, aRy, LED_BODY);
+      cb.get(lx, lz, 'lamp').box(lx, y - 0.04, lz, 0.22, 0.04, 0.48, aRy, WHITE);
+      addGlow(lx, y - 0.16, lz);
+      pool(lx, lz, lampHint);
+    }
+    return true;
+  }
   /** Bangkok's street lamp: an eight-sided pole on its bolted base, tapering, the arm curving over in four lengths, the lamp's flat head. */
   function curvedBody(px, pz, baseY, dir, armLen, h, ry, armRy) {
     const METAL = GALV;
@@ -667,6 +705,7 @@ export function buildPropsPhase2(world) {
       // double-arm pole in the median
       const [mx, mz] = P(CROSS.medianCentre);
       breakable({ ...LAMP_SPEC(mx, 0.22, mz, Math.atan2(fr.rx, fr.rz)), strength: 8, mass: 0.35 }, () => {
+        if (ggn) return void mastBody(mx, mz, 0.22, [[fr.rx, fr.rz], [-fr.rx, -fr.rz]], 2.3, 10.4, fr.heading);
         cb.get(mx, mz, 'plain').box(mx, 5.2, mz, 0.3, 10, 0.3, fr.heading, METAL);
         for (const sd of [-1, 1]) {
           const ax = mx + fr.rx * sd * 1.4;
@@ -692,6 +731,12 @@ export function buildPropsPhase2(world) {
       if (!track.sunk?.[lampHint] && !track.medianClear?.[lampHint] && occ.get(rx2, rz2) < 3) lamp(rx2, rz2, 0.22, [-fr.rx, -fr.rz], bkk ? 2.2 : 3.2, bkk ? 8.4 : 9, fr.heading);
     }
   }
+  // the roads that leave the lap, Gurugram's: the same masts (world/gurugramRoads.js), pools of light only near by
+  for (const q of world.real?.lamps || []) {
+    if (q.y < 1 && clear.blocked(q.x, q.z, q.y + 0.3, q.y + q.h, 0.6)) continue;
+    solids?.quiet(() => mastBody(q.x, q.z, q.y, q.dirs, q.arm, q.h, q.ry, q.v < 130 ? (x, z) => lightPools.onSurface(x, z, q.ground, 9, world.lite ? 6 : 9) : () => {}));
+    solids?.pole(q.x, q.z, 0.4);
+  }
   // lamps under the metro viaduct soffit (the road underneath glows)
   if (world.metroPath) {
     const P = new THREE.Vector3();
@@ -712,8 +757,9 @@ export function buildPropsPhase2(world) {
   // before the bend, stand closer, and run on across the mouth of the street that carries
   // straight on: the closure a city race puts up, so the way round is plain from far off)
   const across = track.layout.env?.turnBoards === 'across';
+  const ministry = planned(track.layout); // (Gurugram's and Delhi's: the road ministry's plain boards)
   const sharp = rift ? 1 / 240 : 1 / 70;
-  const every = rift ? 4 : isThailand(track.layout.city) ? 6 : across ? 3 : 5;
+  const every = rift ? 4 : isThailand(track.layout.city) ? 6 : across ? 3 : ministry ? 4 : 5;
   const LEAD = across ? 7 : 0; // m: boards this far before and after the bend
   const bendK = (s) => {
     const k = track.curv[track.indexAt(s)];
@@ -748,9 +794,22 @@ export function buildPropsPhase2(world) {
     // face the road
     const ry = Math.atan2(-outer * fr.rx, -outer * fr.rz);
     const zone = track.zones[track.zoneIndex[i]].style;
-    const item = atlas.get(track.layout.env?.doom ? 'chevron_g' : track.layout.env?.skyCity ? 'chevron_c' : track.layout.env?.rift ? 'chevron_r' : track.layout.bangkok ? 'chevron_th' : zone === 'bazaar' ? 'chevron_y' : 'chevron');
+    const item = atlas.get(track.layout.env?.doom ? 'chevron_g' : track.layout.env?.skyCity ? 'chevron_c' : track.layout.env?.rift ? 'chevron_r' : track.layout.bangkok ? 'chevron_th' : zone === 'bazaar' || ministry ? 'chevron_y' : 'chevron');
     const base = y + (elev ? 1.05 : CURB_TOP);
     if (clear.blocked(x, z, base, base + 1.9, 1.6)) continue;
+    if (ministry) {
+      // (the road ministry's own: one black arrow on a yellow square, on a post banded black and white)
+      const t0 = item.uv[0] + 0.002 * (item.uv[2] - item.uv[0]), q = (item.uv[2] - item.uv[0]) * 0.247, uv = [t0, item.uv[1], t0 + q, item.uv[3]];
+      breakable({ kind: 'chevron', mat: 'sheet', strength: 1.5, mass: 0.04, x, y: base, z, ry, colors: [C('#ffd23f'), C('#1b1b1b'), METAL] }, () => {
+        const b = cb.get(x, z, 'plain'), foot = elev ? 0.5 : 0.95;
+        for (let j = 0; j < (elev ? 2 : 4); j++) b.box(x, base + (foot / (elev ? 2 : 4)) * (j + 0.5), z, 0.09, foot / (elev ? 2 : 4), 0.09, ry, j % 2 ? C('#22242a') : WHITE);
+        b.box(x, base + foot + 0.61, z, 1.26, 1.26, 0.035, ry, C('#1b1b1b'));
+        const ox = x + Math.sin(ry) * 0.025, oz = z + Math.cos(ry) * 0.025;
+        addSignQuad(cb.get(x, z, 'chevron'), outer > 0 ? { uv: [uv[2], uv[1], uv[0], uv[3]] } : { uv }, ox, base + foot + 0.61, oz, 1.2, 1.2, ry);
+        board(x, z, 1.2, ry, base + foot, base + foot + 1.2);
+      });
+      continue;
+    }
     // (on a flyover's parapet nothing can reach it: Solids.end drops it)
     breakable({ kind: 'chevron', mat: 'sheet', strength: 1.5, mass: 0.04, x, y: base, z, ry, colors: [track.layout.bangkok ? C('#d9a406') : C('#ff3fae'), C('#1b1233'), METAL] }, () => {
       cb.get(x, z, 'plain').box(x, base + 0.35, z, 0.1, 0.7, 0.1, ry, METAL);
@@ -768,7 +827,7 @@ export function buildPropsPhase2(world) {
   // left, to the lap's traffic and the other carriageway's, and it never
   // looks like a way over)
   if (track.closedMedian && track.openings?.length) {
-    const item = atlas.get('chevron');
+    const item = atlas.get(ministry ? 'chevron_y' : 'chevron');
     const q = (item.uv[2] - item.uv[0]) / 4; // (one of its four arrows, turned round)
     const one = { uv: [item.uv[0] + q, item.uv[1], item.uv[0], item.uv[3]] };
     for (const o of track.openings) {
@@ -864,6 +923,7 @@ export function buildPropsPhase2(world) {
   // ------------------------------------------------- direction gantries
   const decor = track.layout.decor || {};
   for (const g of decor.gantries || []) {
+    if (g.boards) continue; // (Gurugram's: world/gurugramSigns.js)
     const s = track.cpS[g.cp] + g.off;
     const i = track.indexAt(s);
     track.frameAt(s, fr);
@@ -988,7 +1048,7 @@ export function buildPropsPhase2(world) {
   // --------------------------------------------------------------- meshes
   const group = new THREE.Group();
   group.name = 'props2';
-  const chevronMat = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1, 1, 1).multiplyScalar(1.9) });
+  const chevronMat = new THREE.MeshBasicMaterial({ map: atlas.texture, color: new THREE.Color(1, 1, 1).multiplyScalar(1.9), ...ON_TOP });
   world.chevronMat = chevronMat;
   cb.build(group, {
     plain: mats.plain,

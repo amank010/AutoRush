@@ -66,7 +66,7 @@ export const CP = {
   halfWidth: 8, // the CP circles and Chelmsford Road
   sampleSpacing: 1.0,
   // Connaught Place: white plaster, grey stone, heritage lamps
-  env: { paver: 'granite', ground: [0.88, 0.96, 0.8], lamps: 'heritage', treeScale: 1.15, lowrise: 'colonial', shopSides: 'colonial', foliage: [0.88, 0.95, 0.82] },
+  env: { paver: 'granite', ground: [0.88, 0.96, 0.8], lamps: 'heritage', treeScale: 1.15, lowrise: 'colonial', shopSides: 'colonial', foliage: [0.68, 0.84, 0.66], road: 'smooth', sideWalks: true, gapTrees: 0.4, kerb: 'cp' },
   geo,
   points,
   marks: m,
@@ -108,6 +108,7 @@ export const CP = {
     flag: { at: [14660, -18010] },
     palika: { at: [14585, -17790] },
     newDelhiStation: { paharganj: [14600, -19060], ajmeri: [14860, -19000] },
+    ajmeriGate: { at: [15070.7, -19489], deg: -39 },
     towers: [
       { at: [14527, -17643], kind: 'jeevan' },
       { at: [15060, -17700], kind: 'round' },
@@ -129,8 +130,8 @@ export const CP = {
       { cp: m.minto, off: 20, side: -1, key: 'bb_autorush' },
     ],
     gantries: [
-      { cp: m.chelmsford, off: 80, signs: ['rs_ndls'] },
-      { cp: m.bhavbhuti, off: -40, signs: ['rs_cp', 'rs_ajmeri'] },
+      { cp: m.chelmsford, off: 80, boards: ['g_ndls'] },
+      { cp: m.bhavbhuti, off: -40, boards: ['g_ajmeri'] },
     ],
     slogans: [
       { cp: m.chelmsford, off: 140, key: 'sl_delhi_lane' },

@@ -71,6 +71,86 @@ for (const track of ['sansad', 'cp', 'kartavya', 'redfort']) {
   });
 }
 
+// (the user, 27 Dec: "the shortcut path got some buildings in between": blocks of flats set down
+// behind Mahipalpur's houses stood in its lane, drawn there but solid nowhere)
+for (const [track, quality] of [['mahipalpur', 'full'], ['mahipalpur', 'lite'], ['redfort', 'full']]) {
+  test(`${track}, ${quality}: nothing stands in the shortcut's lane, solid or only drawn`, async ({ page }, info) => {
+    test.skip(info.project.name !== 'chromium', 'game logic');
+    await raceOn(page, track, `quality=${quality}`);
+    const out = await page.evaluate(() => {
+      const g = window.__game;
+      const found = [];
+      let cuts = 0;
+      for (const sc of g.track.shortcuts) {
+        const pr = {};
+        for (const c of g.world.solids.colliders) {
+          if (c.br >= 0 || c.y0 > 1.9 || c.y1 < 0.3) continue;
+          if (sc.covers(c.x, c.z, 0, pr) && Math.abs(pr.d) < sc.halfWidth) found.push(['solid', c.mat, Math.round(c.x), Math.round(c.z)]);
+        }
+        // every surface of the city cut through at an auto's height: that cut may cross no line down the lane, nor across it
+        const Y = 1.3, CELL = 8, hw = sc.halfWidth - 0.5;
+        const cells = new Map();
+        const key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+        const P = (k, d) => [sc.x[k] - sc.tz[k] * d, sc.z[k] + sc.tx[k] * d];
+        const box = [Infinity, Infinity, -Infinity, -Infinity];
+        const line = (a, b) => {
+          for (const [x, z] of [a, b]) {
+            box[0] = Math.min(box[0], x), box[1] = Math.min(box[1], z), box[2] = Math.max(box[2], x), box[3] = Math.max(box[3], z);
+            cells.set(key(x, z), [...(cells.get(key(x, z)) || []), [a, b]]);
+          }
+        };
+        for (let k = Math.ceil((sc.uIn + 4) / sc.ds); k < (sc.uOut - 4) / sc.ds; k++) {
+          for (const d of [-hw, 0, hw]) line(P(k, d), P(k + 1, d));
+          if (k % 2) line(P(k, -hw), P(k, hw));
+        }
+        const cross = ([ax, az], [bx, bz], [[cx, cz], [dx, dz]]) => {
+          const rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz, den = rx * sz - rz * sx;
+          if (Math.abs(den) < 1e-9) return false;
+          const t = ((cx - ax) * sz - (cz - az) * sx) / den, u = ((cx - ax) * rz - (cz - az) * rx) / den;
+          return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+        };
+        const V = g.camera.position.constructor;
+        const v = [new V(), new V(), new V()];
+        g.world.content.updateMatrixWorld(true);
+        g.world.content.traverse((o) => {
+          const pos = o.isMesh && !o.isSkinnedMesh && o.geometry.attributes.position;
+          if (!pos) return;
+          const idx = o.geometry.index;
+          if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+          for (let i = 0; i < (o.isInstancedMesh ? o.count : 1); i++) {
+            const m = o.matrixWorld.clone();
+            if (o.isInstancedMesh) {
+              const own = m.clone();
+              o.getMatrixAt(i, own);
+              m.multiply(own);
+            }
+            const bb = o.geometry.boundingBox.clone().applyMatrix4(m);
+            if (bb.max.x < box[0] || bb.min.x > box[2] || bb.max.z < box[1] || bb.min.z > box[3] || bb.min.y > Y || bb.max.y < Y) continue;
+            for (let t = 0; t < (idx ? idx.count : pos.count); t += 3) {
+              v.forEach((p, c) => p.fromBufferAttribute(pos, idx ? idx.getX(t + c) : t + c).applyMatrix4(m));
+              const cut = [];
+              v.forEach((a, c) => {
+                const b = v[(c + 1) % 3];
+                if (a.y > Y !== b.y > Y) cut.push([a.x + ((b.x - a.x) * (Y - a.y)) / (b.y - a.y), a.z + ((b.z - a.z) * (Y - a.y)) / (b.y - a.y)]);
+              });
+              if (cut.length < 2) continue;
+              cuts++;
+              const [a, b] = cut, near = new Set();
+              for (let f = 0, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 4)); f <= n; f++) {
+                for (const ex of [-4, 4]) for (const ez of [-4, 4]) near.add(key(a[0] + ((b[0] - a[0]) * f) / n + ex, a[1] + ((b[1] - a[1]) * f) / n + ez));
+              }
+              if ([...near].some((c) => cells.get(c)?.some((l) => cross(a, b, l)))) found.push(['drawn', o.name || o.parent?.name, Math.round(a[0]), Math.round(a[1])]);
+            }
+          }
+        });
+      }
+      return { found: found.slice(0, 8), cuts };
+    });
+    expect(out.cuts, 'the houses beside it were looked at').toBeGreaterThan(500);
+    expect(out.found).toEqual([]);
+  });
+}
+
 for (const [track, names] of [['cyber', ['Belvedere Towers', 'DLF Phase 2', 'Moulsari Avenue', 'Phase 3', 'Cyber City']], ['nh48', ['Belvedere Towers', 'DLF Phase 2', 'Moulsari Avenue', 'Phase 3', 'Cyber City']]]) {
   test(`${track}: every station lies along its viaduct, and the viaduct has no knots`, async ({ page }, info) => {
     test.skip(info.project.name !== 'chromium', 'game logic');
@@ -103,8 +183,10 @@ test('NH-48: over the expressway median to the far lanes and back, with a barrie
     const p = g.player;
     const tr = g.track;
     // well inside an open stretch beside the expressway, a spot with nothing solid
-    // on the way over and back (the verges' trees and lamps are meant to be solid)
+    // on the way over and back (the verges' trees and lamps are meant to be solid;
+    // their hedges are not, an auto goes through them: clearAt leaves them out)
     const LEG = 60;
+    const free = (x, z, y) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => g.world.solids.clearAt(x + a, z + b, y, 1));
     const clearAt = (s) => {
       const k0 = tr.indexAt(s);
       if (!tr.exD[k0]) return false;
@@ -114,7 +196,7 @@ test('NH-48: over the expressway median to the far lanes and back, with a barrie
         const f = tr.frameAt(s + ds, {});
         const t = Math.abs(ds - LEG) / LEG; // over, then back: a V across the road
         const d = tr.exD[k] - 2 + (tr.halfWidth - 2 - (tr.exD[k] - 2)) * Math.min(1, t);
-        if (g.world.solids.matNear(f.x + f.rx * d, f.z + f.rz * d, 3)) return false;
+        if (!free(f.x + f.rx * d, f.z + f.rz * d, tr.y[k])) return false;
       }
       return true;
     };

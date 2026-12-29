@@ -17,6 +17,8 @@ const TRACER_LEN = 6; // m
 const FLASH_LIFE = 0.05; // s
 const IMPACT_LIFE = 0.11; // s a hit's flash on the metal lasts (the player's rounds: Combat._impact)
 const MAX_IMPACTS = 24;
+const SWEEP_LIFE = 0.17; // s a heavy blow's crescent takes to cross what it hit
+const SWEEP_N = 9; // (its quads)
 // in slow motion, the round itself: a bullet (drawn a few times its size: a few metres off, still a
 // bullet), a hot tracer glow at its base, and the long thin trail it leaves
 const SLOW_TRAIL = 2.6; // m
@@ -200,6 +202,7 @@ export class GunFx {
     this.flashes = [];
     this.tracers = [];
     this.impacts = [];
+    this.sweeps = [];
     this.len = TRACER_LEN; // (in slow motion, the trail behind the bullet: setTimeScale)
     this.slow = 0; // 0: rounds are streaks; 1: slow motion, each a bullet with its trail
   }
@@ -250,6 +253,15 @@ export class GunFx {
   }
 
   /**
+   * A heavy blow at `at`, landing along `dir` (weapons/HitFeel.js): a crescent of light swept across it,
+   * its hot edge leading. size: m from its middle to its rim; cold: off a police unit's plate (bluer).
+   */
+  sweep(at, dir, size = 1, cold = false) {
+    if (this.sweeps.length > 5) this.sweeps.shift();
+    this.sweeps.push({ at: at.clone(), dir: dir.clone(), size, cold, way: Math.random() < 0.5 ? 1 : -1, t: 0 });
+  }
+
+  /**
    * A tracer from `from` to `to`. target/local: the vehicle it hits and where
    * on it (its frame): the streak homes on that point as the vehicle moves.
    * onArrive(at): called when it gets there (the hit lands then); it may
@@ -279,7 +291,7 @@ export class GunFx {
     for (const tr of this.tracers) if (!tr.done) tr.onArrive?.(tr.to);
     this.tracers.length = 0;
     this.flashes.length = 0;
-    this.impacts.length = 0;
+    this.impacts.length = this.sweeps.length = 0;
     for (const b of [this.main, this.over]) {
       b.n = 0;
       b.geo.setDrawRange(0, 0);
@@ -336,6 +348,33 @@ export class GunFx {
       this._billboard(h.at, h.size * 1.25 * grow, h.rot, STAR, r * 0.3, g * 0.3, b * 0.3, k * k);
       this._billboard(h.at, h.size * grow, h.rot + 0.7, STAR, r * 1.15, g * 1.15, b * 1.15, k);
     }
+    // ---- heavy blows: a crescent, thick in its middle, drawn on from one end and gone from the other
+    // (over everything, as the player's own flashes: the blow lands between two bodies, which would hide it)
+    this.b = this.over;
+    for (let i = this.sweeps.length - 1; i >= 0; i--) {
+      const w = this.sweeps[i];
+      w.t += dt;
+      if (w.t > SWEEP_LIFE) {
+        this.sweeps.splice(i, 1);
+        continue;
+      }
+      const u = w.t / SWEEP_LIFE, head = Math.min(1, u * 2.1), tail = Math.max(0, u * 1.7 - 0.7), k = 1 - u * u;
+      // (which way the blow went on the screen: the crescent bulges that way; straight ahead, upwards)
+      const px = w.dir.dot(_r), py = w.dir.dot(_u) + 0.25, mid = Math.atan2(py, px), R = w.size * (1.05 + 0.45 * u), span = 2.7;
+      const [r, g, b] = w.cold ? [1.5, 1.95, 2.8] : [2.8, 2.2, 1.35];
+      const rim = (out, a, s) => out.copy(w.at).addScaledVector(_r, Math.cos(a) * s).addScaledVector(_u, Math.sin(a) * s);
+      for (let q = 0; q < SWEEP_N; q++) {
+        const a = tail + ((head - tail) * q) / SWEEP_N, c = tail + ((head - tail) * (q + 1)) / SWEEP_N;
+        const ta = 0.58 * R * Math.sin(a * Math.PI), tc = 0.58 * R * Math.sin(c * Math.PI), aa = mid + (a - 0.5) * span * w.way, ac = mid + (c - 0.5) * span * w.way;
+        rim(_p0, aa, R - ta);
+        rim(_p1, ac, R - tc);
+        rim(_p2, ac, R + tc * 0.35);
+        rim(_p3, aa, R + ta * 0.35);
+        const f = q / SWEEP_N;
+        this._quad(_p0, _p1, _p2, _p3, [0.5 + 0.5 * f, 0, 0.5 + 0.5 * (f + 1 / SWEEP_N), 1], r, g, b, k);
+      }
+    }
+    this.b = this.main;
     // ---- tracers
     const slow = this.slow;
     let slugs = 0;

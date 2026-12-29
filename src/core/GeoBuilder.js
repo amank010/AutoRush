@@ -290,6 +290,7 @@ export class GeoBuilder {
     g.setIndex(this.count > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
+    g.userData.built = true; // (the city's: packed once it stands, core/packGeometry.js)
     return g;
   }
 

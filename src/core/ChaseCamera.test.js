@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ChaseCamera } from './ChaseCamera.js';
+import { ChaseCamera, follow } from './ChaseCamera.js';
 
 const onScreen = (w, h) => {
   const c = new ChaseCamera({});
@@ -248,4 +248,40 @@ test('knocked round and sliding on sideways, the camera keeps to the way the aut
   const f = chase(n);
   film(f, n, 10);
   assert.equal(f.slideK, 0);
+});
+
+test('following: the same place however the time is cut into frames', () => {
+  const T = (t) => 30 * t;
+  const go = (cuts) => {
+    let x = 0, t = 0;
+    for (const dt of cuts) {
+      x = follow(x, T(t), T(t + dt), 9, dt);
+      t += dt;
+    }
+    return x;
+  };
+  const fine = go(Array(1200).fill(1 / 1200));
+  for (const cuts of [[1], Array(60).fill(1 / 60), [0.1, 0.02, 0.38, 0.5]]) assert.ok(Math.abs(go(cuts) - fine) < 1e-9);
+  assert.equal(follow(3, 0, 9, 9, 0), 3, 'no time, no move');
+});
+
+test('frames missed here and there on a 120 Hz screen: the auto keeps its place in the picture (the user, 29 Dec: "auto is shaking a little bit")', () => {
+  // the auto's size on the screen, by how far it is; at 40 m/s, turning a little
+  const film = (pattern) => {
+    const v = driving();
+    v.vz = 40;
+    v.speed = 40;
+    const c = chase(v), d = [];
+    let t = 0;
+    for (let i = 0; i < 600; i++) {
+      const dt = pattern[i % pattern.length];
+      t += dt;
+      v.renderPos.z = 40 * t;
+      c.update(dt, v, 1, false);
+      if (i > 300) d.push(c.camera.position.distanceTo(v.renderPos));
+    }
+    return Math.max(...d) - Math.min(...d);
+  };
+  assert.ok(film([1 / 120]) < 1e-3);
+  assert.ok(film([1 / 120, 1 / 120, 2 / 120, 1 / 120, 2 / 120]) < 2e-3, 'no nearer or further with a longer frame (it was 12 cm)');
 });

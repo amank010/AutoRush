@@ -153,7 +153,8 @@ function hftKerb(ctx) {
       const x = fr.x + fr.rx * d;
       const z = fr.z + fr.rz * d;
       const w = cr.opp0 - (cr.med0 - KERB) + 0.06;
-      cb.get(x, z, 'plain').box(x, (kh + 0.025) / 2, z, w, kh + 0.025, 1.0, fr.heading, Math.floor(s) % 2 ? BLACK : WHITE, { faces: '+x-x+y' });
+      const less = Math.floor(s) % 2 ? 0.008 : 0; // (the black ones a hair smaller: on a bend each overlaps the next)
+      cb.get(x, z, 'plain').box(x, (kh + 0.025 - less) / 2, z, w - less * 2, kh + 0.025 - less, 1.0, fr.heading, less ? BLACK : WHITE, { faces: '+x-x+y' });
     });
   }
   // (the studs: every 4 m where it's bare)
@@ -215,7 +216,8 @@ function cmhPlanter(ctx) {
       const d = (a + b) / 2;
       const x = fr.x + fr.rx * d;
       const z = fr.z + fr.rz * d;
-      cb.get(x, z, 'plain').box(x, (kh + 0.025) / 2, z, b - a + 0.06, kh + 0.025, 0.9, fr.heading, blk ? BLACK : yellowHere ? YELLOW : WHITE, { faces: '+x-x+y' });
+      const less = blk ? 0.008 : 0;
+      cb.get(x, z, 'plain').box(x, (kh + 0.025 - less) / 2, z, b - a + 0.06 - less * 2, kh + 0.025 - less, 0.9, fr.heading, blk ? BLACK : yellowHere ? YELLOW : WHITE, { faces: '+x-x+y' });
     }
     // the soil between
     {
